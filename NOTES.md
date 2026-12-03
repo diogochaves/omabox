@@ -15829,6 +15829,17 @@ from them.
     without one is no problem there (omabox reads Omarchy's own fallbacks, so `theme_check` was
     right): `t_look` drops `red` instead, `t_unit_theme_check` takes either version's line. The
     contract's `moveBarWidget` line comes from its own stand-in tree; 4.6 still takes 2 arguments.
+780. **Omarchy 4.6 turns Quickshell's crash handler off: a shell crash left nothing to report**
+    (2026-12-03, #506). 4.6's `omarchy-launch-shell` runs the shell with `QS_DISABLE_CRASH_HANDLER=1`
+    (its desktop reports crashes through systemd-coredump and `omarchy-crash-watch`) and relaunches it
+    itself after any non-zero exit. In a box, which has neither, a crash wrote no report under
+    `~/.cache/quickshell/crashes`: `restart-shell` said "exited while starting" with nothing to show,
+    a SIGKILL'd shell went unsaid at the next command, `output`'s cycles missed a crash, and the
+    crash dialog and Quickshell's own restart that the suite waits for never came (12 checks). The
+    box's `systemd-cat` stand-in, which the launcher runs the shell through, now unsets it for the
+    shell (tag `omarchy-shell`): the box's shell crashes as on 4.5, with its report, its dialog closed
+    as it opens (finding 183). A real 4.6 desktop differs only in that dialog, which a box never
+    shows. The shell tests (`t_shell_*`, `t_omarchy_restart`, `t_output` and the rest) pass on rc3.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

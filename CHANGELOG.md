@@ -43,6 +43,9 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 - **`check` on Omarchy 4.6**: a clean box has blur off and an opaque bar, so holes behind windows
   are found again, the stock bar's see-through glyphs are no holes, and runs agree (#508,
   finding 778).
+- **Shell crashes on Omarchy 4.6 went unreported**: 4.6 turns Quickshell's crash handler off; a
+  box's shell has it again, so `up`, `restart-shell` and the next command name the crash and its
+  report (#506, finding 780).
 
 ## 1.6.1 — 2026-11-26
 

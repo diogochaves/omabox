@@ -21,6 +21,11 @@ log=$HOME/${tag:-systemd-cat}.log
 if [ "$tag" = omarchy-shell ]; then
   log=$HOME/shell.log
   [ $# = 0 ] || echo $$ > "$XDG_RUNTIME_DIR/omabox-shell.pid"
+  # Quickshell's crash handler back on (#506): Omarchy 4.6's launcher turns it off (its desktop reports
+  # crashes through systemd-coredump, which a box has not), and a crash then left no report for
+  # `up`, `restart-shell` and the next command to name. Its dialog the box's Hyprland closes as it
+  # opens (finding 183), as on 4.5.
+  unset QS_DISABLE_CRASH_HANDLER
   # The box's own quickshell (#151: the launcher runs the bar in every box now), not a stub of a test's
   # in the box HOME's ~/.local/bin, which comes before /usr/bin; the shell's PATH stays the session's.
   # `up --quickshell`'s build when share/session.sh linked one (finding 358). With --log-times (#276):
