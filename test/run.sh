@@ -25707,12 +25707,13 @@ t_record_frames_log() {
   check_match "at 120 fps: its summary" "^0 .*[0-9]+ frames: [0-9]+ new, [0-9]+ repeated, [0-9]+ skipped" "$rc $(paste -sd ' ' <<<"$out")"
   check "...more frames than the screen drew: repeats, a third of them or more ($(grep -o '[0-9]* frames: .* skipped' <<<"$out"))" \
     awk -F'\t' 'NR > 1 { n++; if ($5 == "repeated") r++ } END { exit !(n > 100 && r >= n / 3) }' "$l"
-  # start, then stop --frames-log: the same log, made at stop.
+  # start, then stop --frames-log: the same log, made at stop; named relative to the caller's folder,
+  # as -o is (#500: it failed with "Invalid argument").
   rm -f "$l"
   ob record -b "$B" start -o "$v" --fps 60 >/dev/null 2>&1
   ob record -b "$B" hold 1s >/dev/null 2>&1
-  out=$(ob record -b "$B" stop --frames-log "$l" 2>&1)
-  check_match "record stop --frames-log: its summary" "[0-9]+ frames: [0-9]+ new, [0-9]+ repeated, [0-9]+ skipped \($l\)" "$out"
+  out=$(cd "${l%/*}" && ob record -b "$B" stop --frames-log "${l##*/}" 2>&1)
+  check_match "record stop --frames-log NAME (relative): its summary, the log's full path" "[0-9]+ frames: [0-9]+ new, [0-9]+ repeated, [0-9]+ skipped \(/.*/${l##*/}\)" "$out"
   check "...and the log" test -s "$l"
   check_eq "...nothing recording" "box '$B': not recording" "$(ob record -b "$B" status)"
   check "down" ob down "$B"

@@ -823,6 +823,21 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
                 "record: --frames-log is not for a jailed agent yet (its file would need to be one of the jail's)",
             ));
         }
+        // (#500: a relative path is the caller's folder's, as -o's is; getcwd's, with no link on
+        // its way, which `resolved` refuses. A folder not there is still refused, never made)
+        if o.flog.first() != Some(&b'/') {
+            match std::env::current_dir() {
+                Ok(d) => o.flog = cat!(shell::bytes(&d), "/", o.flog),
+                Err(e) => {
+                    return Err(ctx.die(cat!(
+                        "record: --frames-log: cannot resolve ",
+                        o.flog,
+                        ": ",
+                        crate::shots::why(&e)
+                    )));
+                }
+            }
+        }
         if let Err(m) = crate::shots::OutFile::resolved(&o.flog, false) {
             return Err(ctx.die(cat!("record: --frames-log: ", m)));
         }

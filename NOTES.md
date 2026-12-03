@@ -15729,6 +15729,12 @@ from them.
     workspace 11, or no window focused) while its windows stay on workspace 9 with their own
     classes: Omarchy's Hyprland or rc3's config, not this build, which changes nothing a nested box
     uses. Open, under Open.
+768. **`record --frames-log` took only an absolute path** (2026-12-03, #500). A relative one failed
+    with "cannot write …: Invalid argument": the check and stop's write took it through
+    `OutFile::resolved`, which holds the folder the path names and expects it resolved already, so
+    `dir_of`'s `.` failed. It is made absolute against getcwd's folder first (no link on its way,
+    which `resolved` refuses), as `-o`'s is the caller's; a folder that is not there is still refused
+    before anything is recorded (#488). `t_record_frames_log`'s stop case names it relative.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

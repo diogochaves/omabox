@@ -18,6 +18,8 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   off your workspace). `omabox setup --aquamarine` now builds on Omarchy's aquamarine patches when
   your Hyprland is built against them, and `doctor` no longer sends you round `setup --aquamarine`
   when no build of omabox's fits (#504, finding 767).
+- **`record --frames-log` with a relative path** failed with "Invalid argument"; it is the caller's
+  folder's now, as `-o` is (#500, finding 768).
 
 ## 1.6.1 — 2026-11-26
 
