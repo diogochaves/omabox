@@ -16,11 +16,13 @@ use crate::select::select_box;
 use crate::shell::strip_nl;
 
 /// The dock's state per monitor, from $m (monitors), $l (layers), $c (clients), $w (workspaces),
-/// $modes ({workspace id: Omarchy's mode}), $cfg (shell.json's dock), $on (its service enabled).
+/// $modes ({workspace id: Omarchy's mode}), $cfg (shell.json's dock), $on (its service enabled),
+/// $vis (Omarchy 4.6's visibility, omshell::dock_visibility, or "" for 4.5's dock, #507).
 const DOCK_JQ: &str = r#"
   (($cfg.position // "bottom") | ascii_downcase | if IN("top","bottom","left","right") then . else "bottom" end) as $pos
   | ($cfg.autohide == true) as $ah
-  | {enabled: $on, position: $pos, autohide: $ah,
+  | {enabled: $on, position: $pos, autohide: (if $vis != "" then ($vis == "hidden") else $ah end),
+     visibility: (if $vis != "" then $vis else null end),
      monitors: [$m[] | . as $mon | (.activeWorkspace.id // 0) as $id
        | ($modes[$id | tostring] // "") as $own
        | (first($w[]? | select(.id == $id) | .tiledLayout) // "dwindle") as $tiled
@@ -29,18 +31,32 @@ const DOCK_JQ: &str = r#"
        | (first($l[$mon.name]?.levels? // {} | .[]? | .[]? | select(.namespace == $ns)) // null) as $lay
        | {name, workspace: $id, layout: $mode, fullscreen: $fs,
           layer: (if $lay then {at: [$lay.x, $lay.y], size: [$lay.w, $lay.h]} else null end)}
+       | ([$c[]? | select(.mapped != false and .workspace.id == $id)] | length > 0) as $occupied
        | .state = (if ($on | not) then "off" elif $lay == null then "none"
+                   elif $vis != "" then
+                     (if $vis == "off" or $fs >= 2 then "hidden"
+                      elif $vis == "hidden" or $fs == 1 or ($vis == "first-app" and $occupied) then "tucked"
+                      else "shown" end)
                    elif $mode != "floating" or $fs >= 2 then "hidden"
                    elif $ah or $fs == 1 then "tucked" else "shown" end)
+       | .occupied = $occupied
        | .input = ({shown: "icons", tucked: "edge"}[.state] // "none")]}"#;
 
 /// DOCK_JQ's object as lines.
 const DOCK_TEXT_JQ: &str = r#"
   if .enabled | not then "off: its service is disabled in this box (omabox dock on brings it back)"
-  else .position as $p | .autohide as $ah | .monitors[]
+  else .position as $p | .autohide as $ah | .visibility as $vis | .monitors[]
     | (if .layer then " (\(.layer.size[0])x\(.layer.size[1]) at \(.layer.at[0]),\(.layer.at[1]))" else "" end) as $g
     | "\(.name): " + (
         if .state == "none" then "no dock layer: its shell has not drawn one (omabox log shell)"
+        elif $vis != null then
+          (if .state == "hidden" and $vis == "off" then "hidden\($g): its visibility is off (shell.json's dock.visibility); the dock takes no input"
+           elif .state == "hidden" then "hidden\($g): a fullscreen window on workspace \(.workspace); the dock takes no input there"
+           elif .state == "tucked" then
+             "tucked away\($g) on workspace \(.workspace) (" + (if .fullscreen == 1 then "a maximised window"
+               elif $vis == "hidden" then "visibility hidden" else "visibility first-app, and the workspace has a window" end)
+             + "): input only on the strip along the \($p) edge, until the pointer reaches it"
+           else "shown along the \($p)\($g) on workspace \(.workspace) (visibility \($vis)): input on its icons, elsewhere to the window" end)
         elif .state == "hidden" and .layout != "floating" then
           "hidden\($g): workspace \(.workspace) is \(.layout), not floating; the dock takes no input there"
         elif .state == "hidden" then
@@ -149,6 +165,15 @@ fn state(ctx: &Ctx) -> Res<Vec<u8>> {
         .kv("--argjson", "modes", format!("{{{}}}", modes.join(",")))
         .kv("--argjson", "cfg", &cfg)
         .kv("--argjson", "on", on)
+        .kv(
+            "--arg",
+            "vis",
+            if omshell::dock_everywhere(&omshell::tree(ctx)) {
+                omshell::dock_visibility(ctx)
+            } else {
+                Vec::new()
+            },
+        )
         .kv("--arg", "ns", DOCK_NS)
         .arg(DOCK_JQ)
         .run(None, jq::Err::Inherit);

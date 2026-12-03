@@ -38,6 +38,8 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   `setup --aquamarine` now, explained by `doctor` (#513, finding 775).
 - **`diff` on Omarchy 4.6** listed the shell's clipboard history and agent state as changes; they
   are noise now (#510, finding 776).
+- **Omarchy 4.6's dock**: `dock`, `windows` and input checks follow 4.6's rules (on every workspace,
+  tucked by its visibility setting) instead of 4.5's floating-only dock (#507, finding 777).
 
 ## 1.6.1 — 2026-11-26
 

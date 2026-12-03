@@ -187,6 +187,8 @@ up_ok() { UP_OUT=$(ob up "$@" 2>&1); }
 # OM: up's --omarchy for OMABOX_TEST_OMARCHY's tree (empty without one), for the box tests whose
 # checks differ between the two, so their 4.0 branch runs on a 4.5 host too.
 omarchy45() { grep -qs centerBegin "${1:-${OMABOX_TEST_OMARCHY:-/usr/share/omarchy}}/shell/plugins/bar/Bar.qml"; }
+# omarchy46_dock (#507): the dock is Omarchy 4.6's, on every workspace, tucked or shown by its visibility.
+omarchy46_dock() { grep -qs 'readonly property bool present:' "${1:-${OMABOX_TEST_OMARCHY:-/usr/share/omarchy}}/shell/plugins/dock/DockWindow.qml"; }
 OM=(); [ -z "${OMABOX_TEST_OMARCHY:-}" ] || OM=(--omarchy "$OMABOX_TEST_OMARCHY")
 # omarchy_here (#247): the Omarchy under test is there, told as up tells it (install::omarchy_at: the
 # Hyprland bootstrap a box's Omarchy config loads), so boxes can be Omarchy's. Without it every box is
@@ -3208,9 +3210,11 @@ omarchy_contract_45() {
   oc "the shell's start-up cover is skipped when ~/.local/state/omarchy/background-intro.session-id holds OMARCHY_SESSION_ID or HYPRLAND_INSTANCE_SIGNATURE (share/shell.sh)" \
     "BackgroundIntro.qml tells a new login another way: every box starts under a black cover again" \
     bash -c 'grep -qF "/.local/state/omarchy/background-intro.session-id" "$1" && grep -qF "(Quickshell.env(\"OMARCHY_SESSION_ID\") || Quickshell.env(\"HYPRLAND_INSTANCE_SIGNATURE\"))" "$1"' _ "$s/services/BackgroundIntro.qml"
+  # (4.6 moved it to startup-cover.qml, the same layer: #507)
+  local cover=$s/services/BackgroundIntro.qml; [ -f "$s/startup-cover.qml" ] && cover=$s/startup-cover.qml
   oc "the start-up cover is a layer omarchy-background on the Overlay level (wait_ready waits it out)" \
-    "not so in services/BackgroundIntro.qml" \
-    bash -c 'grep -qF "WlrLayershell.layer: WlrLayer.Overlay" "$1" && grep -qF "WlrLayershell.namespace: \"omarchy-background\"" "$1"' _ "$s/services/BackgroundIntro.qml"
+    "not so in ${cover#"$s"/}" \
+    bash -c 'grep -qF "WlrLayershell.layer: WlrLayer.Overlay" "$1" && grep -qF "WlrLayershell.namespace: \"omarchy-background\"" "$1"' _ "$cover"
   # Intros (finding 417): share/bin's omarchy-theme-bg-boot-intro says there is none without the OWE
   # daemon, which omarchy-theme-set and the shell ask by name.
   oc "omarchy-theme-set asks omarchy-theme-bg-boot-intro --resolve-only for an intro, by name (share/bin's stand-in)" \
@@ -3235,9 +3239,16 @@ omarchy_contract_45() {
   # The dock's input (#309, finding 611: omshell's input_layers, `dock`): shown only on a floating
   # workspace with no fullscreen window, as Omarchy keeps the mode in workspace-layouts/N.lua (else
   # default.lua's); `dock off|on` is the shell's setPluginEnabled.
+  # (4.6: on every workspace, by its visibility; tucked, input on its edge strip: #507, omshell's 4.6 model)
+  if omarchy46_dock "$o"; then
+    oc "4.6: the dock shows unless off or fullscreen, tucked by visibility (hidden, first-app with a window, a maximised one), input on its icons or its edge strip (omabox's dock model)" \
+      "not so in plugins/dock/DockWindow.qml" \
+      bash -c 'grep -qF "readonly property bool present: !!dock && dock.visibility !== \"off\" && (floating || !!workspace)" "$1" && grep -qF "readonly property bool shown: present && fullscreenMode < 2" "$1" && grep -qF "dock.visibility === \"hidden\" || fullscreenMode === 1 || (dock.visibility === \"first-app\" && occupied)" "$1" && grep -qF "item: window.contentShown ? body : null" "$1" && grep -qF "item: window.shown && window.autohide ? edgeTrigger : null" "$1"' _ "$s/plugins/dock/DockWindow.qml"
+  else
   oc "the dock shows only on a floating workspace with no fullscreen window, input on its icons only then (omabox's hidden dock)" \
     "not so in plugins/dock/DockWindow.qml" \
     bash -c 'grep -qF "readonly property bool shown: !!dock && dock.isFloating(workspaceId) && fullscreenMode < 2" "$1" && grep -qF "item: window.contentShown ? body : null" "$1"' _ "$s/plugins/dock/DockWindow.qml"
+  fi
   oc "a workspace's mode is mode = \"...\" in workspace-layouts/N.lua, else default.lua's default = \"...\" (omshell::ws_mode)" \
     "not so in bin/omarchy-hyprland-workspace-layout-current" \
     bash -c 'grep -qF "MODES_DIR=\"\${XDG_STATE_HOME:-\$HOME/.local/state}/omarchy/workspace-layouts\"" "$1" && grep -qF "s/.*mode = \"\([a-z]*\)\".*/\1/p" "$1" && grep -qF "\$MODES_DIR/default.lua" "$1" && grep -qF "s/.*default = \"\([a-z]*\)\".*/\1/p" "$2"' _ "$o/bin/omarchy-hyprland-workspace-layout-current" "$o/bin/omarchy-hyprland-workspace-layout-default"
@@ -15523,6 +15534,18 @@ t_dnd_dock() {
     no "the dock's layer" "no omarchy-dock layer in this box"; ob down "$B" >/dev/null; return
   fi
   out=$(ob dock -b "$B" 2>&1); rc=$?
+  if omarchy46_dock; then
+    # Omarchy 4.6 (#507): on every workspace; with the default visibility (first-app) it tucks away
+    # once the workspace has a window, taking input only on its edge strip; floating changes nothing.
+    check_match "4.6: dock on a workspace with a window: tucked, input on its edge strip only" "^0 [A-Z0-9-]+: tucked away \([0-9]+x[0-9]+ at [0-9]+,[0-9]+\) on workspace 1 \(visibility first-app, and the workspace has a window\): input only on the strip along the bottom edge, until the pointer reaches it$" "$rc $out"
+    check_eq "...--json: state tucked, input edge, visibility first-app" "tucked edge first-app" "$(ob dock -b "$B" --json | jq -r '"\(.monitors[0].state) \(.monitors[0].input) \(.visibility)"')"
+    check "...windows names it as possibly over the window (its edge strip takes input)" bash -c '"$1" windows -b "$2" | grep -qE "^layer \"omarchy-dock\" .* (spans the screen|is full width at the bottom edge), possibly over"' _ "$CLI" "$B"
+    ob run -b "$B" -- omarchy-hyprland-workspace-layout-toggle back >/dev/null 2>&1
+    check "...floating: still tucked (4.6 shows it by visibility, not layout)" until_ok 5 bash -c '"$1" dock -b "$2" | grep -qE "^[A-Z0-9-]+: tucked away"' _ "$CLI" "$B"
+    # The window closed: an empty workspace, the dock out, input on its icons.
+    ob run -b "$B" -- pkill -x foot >/dev/null 2>&1
+    check "...an empty workspace: shown, input on its icons" until_ok 5 bash -c '"$1" dock -b "$2" | grep -qE "^[A-Z0-9-]+: shown along the bottom \([0-9]+x[0-9]+ at [0-9]+,[0-9]+\) on workspace 1 \(visibility first-app\): input on its icons"' _ "$CLI" "$B"
+  else
   check_match "dock on a tiled workspace: hidden, no input" "^0 [A-Z0-9-]+: hidden \([0-9]+x[0-9]+ at [0-9]+,[0-9]+\): workspace 1 is [a-z]+, not floating; the dock takes no input there$" "$rc $out"
   check_eq "...--json: state hidden, input none" "hidden none" "$(ob dock -b "$B" --json | jq -r '.monitors[0] | "\(.state) \(.input)"')"
   out=$(ob windows -b "$B")
@@ -15548,6 +15571,7 @@ t_dnd_dock() {
     check_match "...a --no-raise click there: sent; nothing said, or said as a may with dock's way out" \
       "^0 ($|omabox: a layer (spanning the screen|full width at the bottom edge), \"omarchy-dock\" .* may go to it .*\(omabox dock says where it takes input; omabox dock off takes it away\)$)" "$rc $out"
   else skip "a click where the window meets the shown dock" "the floating window ends above the dock"; fi
+  fi
   out=$(ob dock -b "$B" off 2>&1); rc=$?
   check_match "dock off: said, exit 0" "^0 omabox: box '$B': dock off: its service disabled" "$rc $out"
   check "...its layer gone" ob wait -b "$B" --timeout 1s layer omarchy-dock --gone

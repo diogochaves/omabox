@@ -15796,6 +15796,17 @@ from them.
     of Qt's: `t_proto_error` takes either. `t_desk_copy` found two links in the box's DMS folders:
     dux-shell, DMS's successor in Arch since 2026-11-29, links `DankMaterialShell` to `dms` itself as
     it starts; the check leaves those out.
+777. **Omarchy 4.6's dock is on every workspace** (2026-12-03, #507). 4.5's showed only on a
+    floating workspace, which omabox modelled (finding 611): elsewhere it was dropped from what input
+    meets. 4.6's DockWindow.qml shows it unless `dock.visibility` (shell.json; an old `autohide: true`
+    is `hidden`, the default `first-app`) is `off` or a fullscreen window covers it, and tucks it
+    away when that is `hidden`, a window is maximised, or (`first-app`) the workspace has a window:
+    then only a strip along its edge takes input, until the pointer reaches it. `omshell::
+    dock_everywhere` tells 4.6's dock by its file, `dock_visibility` reads the box's setting;
+    `dock_hidden_on` drops the dock only when it is off, `dock` says shown, tucked (and why) or hidden
+    on 4.6's terms and gives `visibility` in `--json`. The start-up cover moved to
+    `shell/startup-cover.qml`, the same layer; the contract checks follow both. Checked in a box: an
+    empty workspace's dock shown, tucked once a window opens (not drawn in the shot), floating or not.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

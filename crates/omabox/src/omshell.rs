@@ -8,6 +8,11 @@
 //! input mask is empty. Floating is not a Hyprland layout: Omarchy keeps each workspace's mode in
 //! `~/.local/state/omarchy/workspace-layouts/N.lua` (`mode = "floating"`), a default for the rest in
 //! `default.lua`, as `omarchy-hyprland-workspace-layout-current` reads them.
+//!
+//! Omarchy 4.6 (#507) shows the dock on every workspace: gone only when shell.json's `dock.visibility`
+//! is `off` or a fullscreen window covers it; tucked away (input only on a strip along its edge, until
+//! the pointer reaches it) when that is `hidden`, a window is maximised, or (`first-app`, the default)
+//! the workspace has a window; else shown, input on its icons. Told apart by its DockWindow.qml.
 
 use crate::boxes::box_home_read;
 use crate::boxmeta::BoxMeta;
@@ -289,10 +294,54 @@ pub fn ws_mode(ctx: &Ctx, id: i64) -> Vec<u8> {
     read("default.lua", "default")
 }
 
+/// The tree TREE's dock is Omarchy 4.6's, on every workspace (#507): its DockWindow.qml has `present`.
+pub fn dock_everywhere(tree: &[u8]) -> bool {
+    std::fs::read(crate::shell::path(&cat!(
+        tree,
+        "/shell/plugins/dock/DockWindow.qml"
+    )))
+    .is_ok_and(|t| crate::exit::contains(&t, b"readonly property bool present:"))
+}
+
+/// The box's dock `visibility` as Omarchy 4.6's DockModel.normalizeVisibility makes it of its
+/// shell.json: always, first-app, hidden or off; an old `autohide: true` is hidden; else first-app.
+pub fn dock_visibility(ctx: &Ctx) -> Vec<u8> {
+    let cfg = box_home_read(&ctx.d, ".config/omarchy/shell.json", crate::boxes::READ_CAP)
+        .unwrap_or_default();
+    let v = jq::jq(
+        &[
+            "-r",
+            r#"(.dock // {} | objects) as $d | ($d.visibility // "" | tostring | ascii_downcase | ltrimstr(" ") | rtrimstr(" ")) as $v
+            | if ($v | IN("always","first-app","hidden","off")) then $v elif $d.autohide == true then "hidden" else "first-app" end"#,
+        ],
+        Some(&cfg),
+        jq::Err::Null,
+    );
+    let t = strip_nl(&v.text());
+    if v.ok() && !t.is_empty() {
+        t
+    } else {
+        b"first-app".to_vec()
+    }
+}
+
 /// The monitors (by name) of MONITORS (`hyprctl -j monitors`) whose dock is hidden: their active
 /// workspace is not floating, so the dock there takes no input. A fullscreen window hides it too,
-/// which WIN_JQ already knows (it drops top layers behind one).
+/// which WIN_JQ already knows (it drops top layers behind one). On Omarchy 4.6 (#507) only a dock set
+/// `off` takes none; a tucked one still takes input on its edge strip.
 pub fn dock_hidden_on(ctx: &Ctx, monitors: &[u8]) -> Vec<Vec<u8>> {
+    if dock_everywhere(&tree(ctx)) {
+        if dock_visibility(ctx) != b"off" {
+            return Vec::new();
+        }
+        let r = jq::jq(&["-r", ".[]?.name"], Some(monitors), jq::Err::Null);
+        return r
+            .text()
+            .split(|&c| c == b'\n')
+            .filter(|l| !l.is_empty())
+            .map(<[u8]>::to_vec)
+            .collect();
+    }
     let r = jq::jq(
         &["-r", ".[]? | \"\\(.activeWorkspace.id // 0) \\(.name)\""],
         Some(monitors),
