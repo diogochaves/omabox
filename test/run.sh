@@ -3219,9 +3219,10 @@ omarchy_contract_45() {
   oc "the shell runs omarchy-theme-bg-boot-intro by name (share/bin's stand-in)" "not so in services/BackgroundIntro.qml" \
     oc_has "$s/services/BackgroundIntro.qml" 'command: ["omarchy-theme-bg-boot-intro"]'
   # Per-monitor workspaces (#292, finding 416): share/session.sh seeds the blocks.
-  oc "monitor-workspaces.lua reads blocks from ~/.local/state/omarchy/monitor-workspaces, BLOCK<TAB>CONNECTOR<TAB>IDENTITY (share/session.sh seeds it)" \
+  # (4.5: ~/.local/state/omarchy/monitor-workspaces; 4.6: monitors/workspaces, the same lines: #505)
+  oc "monitor-workspaces.lua reads blocks from ~/.local/state/omarchy/monitor-workspaces or monitors/workspaces, BLOCK<TAB>CONNECTOR<TAB>IDENTITY (share/session.sh seeds both)" \
     "not so in default/hypr/monitor-workspaces.lua: a box's screen is on workspaces 11-20 again" \
-    bash -c 'grep -qF "STATE_DIR .. \"/monitor-workspaces\"" "$1" && grep -qF "line:match(\"^(%d+)\\t([^\\t]*)\\t(.+)\$\")" "$1"' _ "$o/default/hypr/monitor-workspaces.lua"
+    bash -c '{ grep -qF "STATE_DIR .. \"/monitor-workspaces\"" "$1" || { grep -qF "/omarchy/monitors\"" "$1" && grep -qF "STATE_DIR .. \"/workspaces\"" "$1"; }; } && grep -qF "line:match(\"^(%d+)\\t([^\\t]*)\\t(.+)\$\")" "$1"' _ "$o/default/hypr/monitor-workspaces.lua"
   # Notifications kept across starts (#293, finding 419): up --clean clears them.
   oc "the shell keeps notifications in ~/.local/state/omarchy/notifications (up --clean clears it)" \
     "not in plugins/notifications/Service.qml" oc_has "$s/plugins/notifications/Service.qml" '"/.local/state/omarchy/notifications"'

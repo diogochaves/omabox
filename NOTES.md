@@ -15757,6 +15757,15 @@ from them.
     those two namespaces keep the certain words (and `--window --no-raise`'s refusal); any other
     drawn layer is said as a maybe, on the screen path too, with no refusal.
     `t_unit_wait_facts` covers it (`probe screen_layer`, a `t-edge` namespace).
+772. **Omarchy 4.6 moved the per-monitor workspace blocks: every box came up on workspace 11**
+    (2026-12-03, #505). 4.6 rc3's `monitor-workspaces.lua` reads `~/.local/state/omarchy/monitors/
+    workspaces` (and keeps its merged list beside it), the same `BLOCK<TAB>CONNECTOR<TAB>IDENTITY`
+    lines as 4.5's `monitor-workspaces`. `share/session.sh` seeded only 4.5's file, so FALLBACK took
+    block 0 again (finding 416's bug) and the box's screen got block 1: workspace 11. Pinned and
+    floating windows, `scene`, interactive boxes' stand-ins, `keys-to-box`'s SUPER+1, the dock's
+    check and more went wrong (about 20 checks of the suite on rc3; #505's `t_monitors_window` was
+    one). The session seeds both files now; the contract check takes either layout; `diff` counts the
+    new folder as noise. Found in the rc3 triage of 2026-12-03.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

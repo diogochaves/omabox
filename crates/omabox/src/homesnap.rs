@@ -333,6 +333,8 @@ pub const NOISE: &[&str] = &[
     ".local/state/omarchy/background-intro.*",
     ".local/state/omarchy/clipboard-images",
     ".local/state/omarchy/monitor-workspaces*",
+    // (Omarchy 4.6 keeps the blocks, and the merged list, in a folder of their own: #505)
+    ".local/state/omarchy/monitors",
     ".local/state/omarchy/notifications",
     // (Omarchy 4.5's shell: its agents' usage, read as it starts; mise, as a shell activates it)
     ".local/state/omarchy/agents",

@@ -28,6 +28,8 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 - **`drag` and `click` at a point a layer draws over**: a layer other than the notifications or the
   dock is said as one that *may* take the input, no longer as one that does (a frame's edge overlay
   draws there and leaves the press to the window; #501, finding 771).
+- **Omarchy 4.6: boxes came up on workspace 11** (4.6 moved its per-monitor workspace file): the
+  box seeds both layouts now, so its screen is on 1 again (#505, finding 772).
 
 ## 1.6.1 — 2026-11-26
 

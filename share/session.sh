@@ -238,8 +238,9 @@ fi
 # start (a save's, `up --from`, is its box's from before); the merged list Omarchy clears itself.
 mw_main=HEADLESS-2
 [ "${OMABOX_INTERACTIVE:-0}" != 1 ] && [ "${OMABOX_WAYLAND_SCREEN:-0}" != 1 ] || mw_main=WAYLAND-1
-[ "$plain" = 1 ] || { mkdir -p "$HOME/.local/state/omarchy" && rm -f -- "$HOME/.local/state/omarchy/monitor-workspaces" &&
-  printf '0\t%s\t%s\n0\t\tFALLBACK\n' "$mw_main" "$mw_main" > "$HOME/.local/state/omarchy/monitor-workspaces"; }
+# (Omarchy 4.6 keeps it as ~/.local/state/omarchy/monitors/workspaces, the same lines: both written)
+[ "$plain" = 1 ] || { mkdir -p "$HOME/.local/state/omarchy/monitors" && rm -f -- "$HOME/.local/state/omarchy/monitor-workspaces" "$HOME/.local/state/omarchy/monitors/workspaces" &&
+  printf '0\t%s\t%s\n0\t\tFALLBACK\n' "$mw_main" "$mw_main" | tee "$HOME/.local/state/omarchy/monitors/workspaces" > "$HOME/.local/state/omarchy/monitor-workspaces"; }
 
 # `up --hyprland PATH` (finding 116): which build runs, in box.log (this script's stderr), as that
 # build says once it is up: the first line of `hyprctl version` (version, commit, dirty or clean).
