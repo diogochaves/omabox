@@ -15752,7 +15752,7 @@ Bugs, ideas and pending work live in the GitHub issues; the reasoning stays here
   `hyprland 0.57.2-12`, `t_monitors_window` finds the stand-in's focus or workspace moved (workspace
   11, or nothing focused) after the box's windows are made, though they land on workspace 9 as asked.
   Not yet known whether the real desktop on 4.6 does the same; no baseline on this machine (the
-  0.57.1 test build no longer loads: libjxl).
+  0.57.1 test build no longer loads: libjxl). #505.
 - Desk boxes, step 1 (#321, finding 700), four questions for Diogo, each with step 1's cautious
   default: (1) a jailed agent starting a desk box: refused until step 2's copy of the desktop honours
   what a jail hides; (2) `config desktop desk`: refused until a desk box is complete; (3) a `$HOME`
