@@ -34,6 +34,8 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   the ABI check now runs for a jailed caller too (#511, finding 773).
 - **A Hyprland whose RUNPATH holds its own aquamarine**: omabox named `/usr/lib`'s copy instead of
   the one the loader takes (#512, finding 774).
+- **"skipping the aquamarine in …" on every command** while a private build does not fit: said by
+  `setup --aquamarine` now, explained by `doctor` (#513, finding 775).
 
 ## 1.6.1 — 2026-11-26
 

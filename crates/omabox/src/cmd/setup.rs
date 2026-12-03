@@ -766,6 +766,11 @@ impl Setup {
     /// source for is no failure (finding 655): boxes run on the system's, said with what interactive
     /// boxes go without, and install.sh goes on.
     fn aquamarine(&self, ctx: &Ctx, force: bool) -> Res<()> {
+        // (#513: why a private build is skipped, said here, where it decides what to build)
+        crate::install::with_skips_said(|| self.aquamarine_said(ctx, force))
+    }
+
+    fn aquamarine_said(&self, ctx: &Ctx, force: bool) -> Res<()> {
         let want = hypr_aq_soname(ctx)?;
         let aq = aq_resolve_env(ctx, &want, b"").ok_or(Exit(1))?;
         let Some(source) = aq_source_for(&want, &installed_hypr(b"/")) else {

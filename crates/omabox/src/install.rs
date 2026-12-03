@@ -609,6 +609,33 @@ fn exit_contains(hay: &[u8], needle: &[u8]) -> bool {
     crate::exit::contains(hay, needle)
 }
 
+thread_local! {
+    /// Whether aq_pick says why it skips a private build (#513): only where that is the point, as
+    /// setup --aquamarine; up and the rest said it on every command while a build did not fit.
+    static SKIPS_SAID: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// F with aq_pick's skip lines said (setup --aquamarine's resolve, #513).
+pub fn with_skips_said<T>(f: impl FnOnce() -> T) -> T {
+    let was = SKIPS_SAID.with(|s| s.replace(true));
+    let r = f();
+    SKIPS_SAID.with(|s| s.set(was));
+    r
+}
+
+/// aq_pick's skip lines said from now on, on this thread (the suite's probes: what they test).
+pub fn say_skips() {
+    SKIPS_SAID.with(|s| s.set(true));
+}
+
+/// A line of aq_pick's on a private build it skips: said only inside with_skips_said; doctor's note
+/// says the gist (aq_skipped_build, #504).
+fn skip_say(m: impl AsRef<[u8]>) {
+    if SKIPS_SAID.with(std::cell::Cell::get) {
+        say(m);
+    }
+}
+
 /// aq_pick SONAME SYSDIR PRIVATE_LIBDIR...: which aquamarine a box runs. The first private build that
 /// has SONAME, else the system's in SYSDIR; one with another soname is stale (built before an
 /// aquamarine upgrade): skipped, said so. FIXED for every private build, and a system one that exports
@@ -641,7 +668,7 @@ fn aq_pick_env(
         let there = shell::path(&p).exists();
         // One the box could not load is no build to use (an unreadable copy, another user's checkout).
         if there && !access(&p, libc::R_OK) {
-            say(cat!(
+            skip_say(cat!(
                 "skipping the aquamarine in ",
                 d,
                 ": ",
@@ -651,7 +678,7 @@ fn aq_pick_env(
             continue;
         }
         if there && let Some(why) = aq_incompatible(bin, d) {
-            say(cat!("skipping the aquamarine in ", d, ": ", why));
+            skip_say(cat!("skipping the aquamarine in ", d, ": ", why));
             continue;
         }
         if there {
@@ -681,7 +708,7 @@ fn aq_pick_env(
         let has = elf_needed(&f, "SONAME")
             .map(|v| v.join(&b'\n'))
             .unwrap_or(b"another".to_vec());
-        say(cat!(
+        skip_say(cat!(
             "skipping the aquamarine in ",
             d,
             ": Hyprland links ",

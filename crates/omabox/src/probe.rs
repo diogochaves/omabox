@@ -190,6 +190,8 @@ fn line(v: &[u8]) -> Res<()> {
 pub fn run(boxes: Vec<u8>, words: &[Vec<u8>]) -> Res<()> {
     let mut ctx = Ctx::new(b"", boxes);
     ctx.parsed();
+    // (#513: aq_pick's skip lines, quiet elsewhere, are what the suite's aquamarine probes read)
+    crate::install::say_skips();
     let Some((name, args)) = words.split_first() else {
         return Err(usage());
     };

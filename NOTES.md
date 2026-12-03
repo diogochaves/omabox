@@ -15782,6 +15782,13 @@ from them.
     checks and `t_hyprland_folder`'s copy described `/usr/lib`'s file, and that test's folder box died.
     The RUNPATH's copy comes first now; a Hyprland without one (stock) is unchanged.
     `t_unit_aq_runpath` covers both.
+775. **Why a private aquamarine is skipped was said on every command** (2026-12-03, #513). While a
+    private build did not fit (another soname, unreadable, #460's symbols, 766's vtables), each `up`
+    and anything else that resolves aquamarine printed the same long `skipping the aquamarine in …`
+    line; tests matching a command's whole stderr (`t_cli_up`, `t_desk_home_standin`) failed on it,
+    and agents read it every time. aq_pick's skip lines are said now only where they decide something:
+    `setup --aquamarine` (`install::with_skips_said`) and the suite's probes (`say_skips`); `doctor`
+    and setup's note give the gist (#504's `aq_skipped_build`). Errors are not affected.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
