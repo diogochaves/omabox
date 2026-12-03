@@ -25,6 +25,9 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   `windows --json` has `workspace_id` beside the name (#495, finding 769).
 - **`frames --json -- ACTION`**: the help and the skill now say that the action's output goes to
   stderr, so stdout is the report alone (`2>&1` mixed them; #497, finding 770).
+- **`drag` and `click` at a point a layer draws over**: a layer other than the notifications or the
+  dock is said as one that *may* take the input, no longer as one that does (a frame's edge overlay
+  draws there and leaves the press to the window; #501, finding 771).
 
 ## 1.6.1 — 2026-11-26
 

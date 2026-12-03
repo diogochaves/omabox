@@ -526,6 +526,23 @@ fn layer_words(
             over,
             ": one of its items (a toast, a dock icon) is there, and input there goes to it, not to the window"
         );
+        // (#501: another layer drawn there need not take input there: its input region, which
+        // omabox cannot read, may leave the point to the window, as a frame's edge overlay does;
+        // said as a maybe, and no refusal under --no-raise)
+        if toasts.is_empty() {
+            let said = cat!(
+                "a layer ",
+                spans,
+                ", ",
+                first,
+                " (",
+                rest,
+                "), draws over ",
+                over,
+                ": input there may go to it rather than to the window, if it takes input where it draws; look at what the input did before trusting it either way"
+            );
+            return (false, said, Vec::new());
+        }
         return (true, said, toasts.to_vec());
     }
     let said = cat!(
@@ -605,8 +622,11 @@ pub fn screen_layer_of(snap: &[u8], x: &[u8], y: &[u8], narrow: &Narrow<'_>) -> 
     }
     // (one spanning the screen that only may take it: said for --window, not here, where Omarchy
     // 4.5's idle notifications column and dock would speak at every plain click under them)
+    let drawn = lay.starts_with(b"drawn ");
     match layer_words(&lay, Whose::Screen, x, y, &win_desc(&w)) {
         (true, said, way) => with_way(said, &way),
+        // (#501: a layer drawn there that may not take input there, said as a maybe)
+        (false, said, way) if drawn => with_way(said, &way),
         _ => Vec::new(),
     }
 }

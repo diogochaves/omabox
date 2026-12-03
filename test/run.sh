@@ -24446,6 +24446,10 @@ t_unit_wait_facts() {
   check_eq "...a screen click on the column where it draws: worded so (#431)" \
     'a layer full height at the left edge, "omarchy-notifications" (overlay 465x1080 at 0,0), draws over the screen'"'"'s 100,450, on window 0xa foot "K": one of its items (a toast, a dock icon) is there, and input there goes to it, not to the window (omabox dnd --clear clears the toasts; omabox dnd on keeps new ones off)' \
     "$(probe screen_layer "$sc" "100 450" here)"
+  # #501: another layer drawn there (a frame's edge overlay) need not take input there: a maybe.
+  check_eq "...another namespace drawn there: a maybe, no way out named (#501)" \
+    'a layer full height at the left edge, "t-edge" (overlay 465x1080 at 0,0), draws over the screen'"'"'s 100,450, on window 0xa foot "K": input there may go to it rather than to the window, if it takes input where it draws; look at what the input did before trusting it either way' \
+    "$(probe screen_layer "$(jq -c '.layers["HEADLESS-2"].levels["3"][-1].namespace = "t-edge"' <<<"$sc")" "100 450" here)"
   # A window in real fullscreen (mode 2) covers the top level (#409, finding 561): the bar's strip
   # over its top edge takes none of the click (Hyprland passes top layers by there, and 4.5.0's bar
   # masks itself); an overlay still does, and a maximized window (mode 1) keeps the bar over it.

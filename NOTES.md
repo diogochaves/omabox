@@ -15748,6 +15748,15 @@ from them.
     streams apart stdout is the one JSON document (checked with `lua`, `run echo`, `hyprctl -j` as
     the action, to a file and through `| jq`). Only `2>&1` mixes them, which agents often add. The
     help and the skill's JSON table now say where the action's output goes and to pipe stdout alone.
+771. **A layer drawn at a click's or drag's point was said to take the input** (2026-12-03, #501).
+    `layer_words`' `drawn` case (a layer spanning its output or an edge, drawing at the point) said
+    "input there goes to it, not to the window". For the notifications column and the dock that is
+    true (a toast, an icon takes input where it draws), but a compositor plugin's frame edge overlay
+    draws there and leaves the press to the window under it: its input region, which omabox cannot
+    read, is elsewhere. Every drag of an agent's session warned, and every drag worked. Now only
+    those two namespaces keep the certain words (and `--window --no-raise`'s refusal); any other
+    drawn layer is said as a maybe, on the screen path too, with no refusal.
+    `t_unit_wait_facts` covers it (`probe screen_layer`, a `t-edge` namespace).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
