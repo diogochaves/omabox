@@ -3,17 +3,23 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
-## Unreleased
+## 1.7.0 — 2026-12-03
+
+Omarchy 4.6: boxes run on its release candidate as they ran on 4.5, the whole suite passing on its
+Hyprland and on a rebuilt one. Omarchy changed where it keeps per-monitor workspaces, how its dock
+shows, its stock bar (see-through), its window blur, its shell's crash handling and its aquamarine;
+omabox follows each, and still runs on 4.5. Thanks to @OmarGonD, who found the first of them on the
+rc and fixed it (#503).
 
 ### Fixed
 - **Hyprland built against a downstream-patched aquamarine that adds a virtual method under the same
   soname** (e.g. Omarchy's `aquamarine 0.16.0-1.3` adding `IOutput::showsAdoptedPicture()`): omabox
   now compares exported `Aquamarine::` vtable sizes between its private build and the aquamarine
   Hyprland's own loader resolves, skipping the private build and falling back to Hyprland's instead
-  of segfaulting at start (finding 766).
+  of segfaulting at start (#503, finding 766).
 - **Misleading S1 error when a box dies right after Hyprland comes up**: `seat_check` now checks
   whether the box is still alive before reporting an unreadable `/proc/<pid>/mountinfo`, so a
-  startup crash reports `died while starting` with its logs (finding 766).
+  startup crash reports `died while starting` with its logs (#503, finding 766).
 - **Omarchy 4.6: omabox's own aquamarine fixes again** (keys held, the cursor, monitor windows kept
   off your workspace). `omabox setup --aquamarine` now builds on Omarchy's aquamarine patches when
   your Hyprland is built against them, and `doctor` no longer sends you round `setup --aquamarine`
