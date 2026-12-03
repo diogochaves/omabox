@@ -15766,6 +15766,15 @@ from them.
     check and more went wrong (about 20 checks of the suite on rc3; #505's `t_monitors_window` was
     one). The session seeds both files now; the contract check takes either layout; `diff` counts the
     new folder as noise. Found in the rc3 triage of 2026-12-03.
+773. **A jailed caller's `up` skipped the aquamarine ABI checks** (2026-12-03, #511).
+    `aq_incompatible` (#460's symbols, 766's vtables) returned None whenever `OMABOX_JAIL` was set, as
+    the broker runs nothing a jail hands it. But for a plain `up` the Hyprland checked is the
+    installed one, the host's own, so a jailed agent's box took a private build that Hyprland could
+    not load and died while starting (Hyprland exiting 127 on a missing symbol): 52 checks of
+    `t_jail*` with such a build present, and #503's crash for a jailed agent on Omarchy 4.6 with an
+    old plain build. `aq_resolve_in` now decides: the installed Hyprland is always checked, a build
+    the caller named only outside a jail (read for its RUNPATH there, never run by ldd).
+    `t_unit_aq_runpath` covers the jailed pick.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

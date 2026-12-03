@@ -863,7 +863,8 @@ pub fn aq_resolve_env(ctx: &Ctx, soname: &[u8], env: &[u8]) -> Option<Aq> {
 }
 
 /// Why LIB's private aquamarine cannot back Hyprland BIN, or None when it can (or when BIN is
-/// unknown, missing, jailed, or has no working aquamarine of its own to fall back on). Checks two
+/// unknown, missing, or has no working aquamarine of its own to fall back on). BIN is run by ldd: never
+/// a file a jailed caller named (aq_resolve_in passes none then, #511). Checks two
 /// kinds of ABI mismatch under the same soname (#460 and virtual methods added downstream, such as
 /// Omarchy's `IOutput::showsAdoptedPicture`):
 /// 1. `LD_LIBRARY_PATH=LIB ldd -r` leaves an `Aquamarine::...` symbol undefined.
@@ -871,7 +872,7 @@ pub fn aq_resolve_env(ctx: &Ctx, soname: &[u8], env: &[u8]) -> Option<Aq> {
 ///    in the aquamarine BIN's own loader resolves (virtual dispatch leaves no undefined symbol in
 ///    `ldd -r`, so a shorter vtable only shows up as SIGSEGV at runtime).
 fn aq_incompatible(bin: &[u8], lib: &[u8]) -> Option<Vec<u8>> {
-    if bin.is_empty() || in_jail() || !shell::path(bin).is_file() {
+    if bin.is_empty() || !shell::path(bin).is_file() {
         return None;
     }
     let o = output("ldd", &[b"-r", b"--", bin], &[("LD_LIBRARY_PATH", lib)])?;
@@ -1086,12 +1087,17 @@ pub fn aq_resolve_in(
 ) -> Option<Aq> {
     let main = aq_main_lib(co).unwrap_or_default();
     let dirs = aq_private_dirs(co, root);
-    let bin = if bin.is_empty() {
-        installed_hypr(root)
-    } else {
+    // (#511: the installed Hyprland is the host's own, so its ABI is checked for a jailed caller
+    // too, whose box would otherwise take a private build it cannot load; a build the caller named is
+    // read (its RUNPATH), never run by ldd from here)
+    let named = !bin.is_empty();
+    let bin = if named {
         bin.to_vec()
+    } else {
+        installed_hypr(root)
     };
     let runpath = hypr_runpath_dirs(&bin, root);
+    let checked: &[u8] = if named && in_jail() { b"" } else { &bin };
     let mut aq = aq_pick_env(
         ctx,
         soname,
@@ -1099,7 +1105,7 @@ pub fn aq_resolve_in(
         &dirs,
         env,
         &runpath,
-        &bin,
+        checked,
     )?;
     if aq.kind == b"private" && !main.is_empty() && aq.lib == main {
         aq.main = main.strip_suffix(b"/lib").unwrap_or(&main).to_vec();

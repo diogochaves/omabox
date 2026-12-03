@@ -13966,6 +13966,9 @@ t_unit_aq_runpath() {
   out=$(resolve)
   check_match "a private build with a different Aquamarine vtable size: skipped, naming it" "skipping the aquamarine in $P2: its $vt vtable is .* bytes while Hyprland's aquamarine .* has" "$out"
   check_match "...falls back to Hyprland's aquamarine" $'\n''system\|\|\|' "$out"
+  # #511: for a jailed caller too (the broker's up): the installed Hyprland is the host's own.
+  out=$(OMABOX_JAIL='{"id":"t"}' resolve)
+  check_match "...for a jailed caller too: skipped, the system's used (#511)" "skipping the aquamarine in $P2: its $vt vtable.*"$'\n''system\|\|\|' "$out"
   cp "$d/full/$so" "$P2/$so"
   check_match "...matching vtable size: private build used" "^private\|$P2\|" "$(resolve)"
 }
