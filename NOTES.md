@@ -15743,6 +15743,11 @@ from them.
     both (`notes.day (1)`). `windows --json` has `workspace_id` beside `workspace` (ours, so
     snake_case; the camelCase keys there are Hyprland's own). `scene.rs`'s
     `placement_only_what_differs` covers a named workspace 1.
+770. **`frames --json -- ACTION`'s report looked mixed with the action's output** (2026-12-03, #497).
+    It is not: the action's stdout has gone to stderr since #488 (`dup_hi(2)`), and with the two
+    streams apart stdout is the one JSON document (checked with `lua`, `run echo`, `hyprctl -j` as
+    the action, to a file and through `| jq`). Only `2>&1` mixes them, which agents often add. The
+    help and the skill's JSON table now say where the action's output goes and to pipe stdout alone.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

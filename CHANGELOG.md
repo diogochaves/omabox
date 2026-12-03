@@ -23,6 +23,8 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 - **`scene` on a box with named workspaces** (a desk box's names file) reported every window on a
   named numbered workspace as misplaced and exited 1; a number is matched by id now, and
   `windows --json` has `workspace_id` beside the name (#495, finding 769).
+- **`frames --json -- ACTION`**: the help and the skill now say that the action's output goes to
+  stderr, so stdout is the report alone (`2>&1` mixed them; #497, finding 770).
 
 ## 1.6.1 — 2026-11-26
 

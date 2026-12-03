@@ -118,6 +118,7 @@ omabox: a contained, invisible Hyprland desktop for agents, Omarchy's or plain.
                                                          how the screen ran for DURATION (5s): frame times, late frames
   omabox frames [-b NAME] [--monitor NAME] [--hold 500ms] [--idle 250ms] [--json] -- ACTION...
                                                          the same around one action (an omabox command) and --hold after it
+                                                         (the action's output on stderr: stdout is the report alone; no 2>&1 with --json)
   omabox audio [-b NAME] [DURATION] [--json]             an up --audio box's sound for DURATION (3s): when, how loud
   omabox polkit [-b NAME] ask [--action ID] [--message TEXT] [--icon NAME] [--prompt TEXT] [--accept PASSWORD]
                 [--detail KEY=VALUE]... [--timeout 60s] [--delay DURATION] [--json]
