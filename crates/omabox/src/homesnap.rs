@@ -332,6 +332,9 @@ pub const NOISE: &[&str] = &[
     "*.log.old",
     ".local/state/omarchy/background-intro.*",
     ".local/state/omarchy/clipboard-images",
+    // (Omarchy 4.6's shell: its clipboard history and its local agents' state, written as it runs: #510)
+    ".local/state/omarchy/clipboard-history.json",
+    ".local/state/omarchy/agent-local",
     ".local/state/omarchy/monitor-workspaces*",
     // (Omarchy 4.6 keeps the blocks, and the merged list, in a folder of their own: #505)
     ".local/state/omarchy/monitors",

@@ -15789,6 +15789,13 @@ from them.
     and agents read it every time. aq_pick's skip lines are said now only where they decide something:
     `setup --aquamarine` (`install::with_skips_said`) and the suite's probes (`say_skips`); `doctor`
     and setup's note give the gist (#504's `aq_skipped_build`). Errors are not affected.
+776. **Small drift seen on Omarchy 4.6 rc3** (2026-12-03, #510). `diff` counted the 4.6 shell's
+    `~/.local/state/omarchy/clipboard-history.json` and `agent-local/` as the box's changes: both are
+    noise now (`homesnap.rs`). A Qt app's protocol error is now said with libwayland's own line
+    (`wl_registry#37: error 0: global wl_compositor … is unavailable`), which names the object, ahead
+    of Qt's: `t_proto_error` takes either. `t_desk_copy` found two links in the box's DMS folders:
+    dux-shell, DMS's successor in Arch since 2026-11-29, links `DankMaterialShell` to `dms` itself as
+    it starts; the check leaves those out.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

@@ -8372,8 +8372,9 @@ EOF
     # shellcheck disable=SC2046 # (pkg-config's words)
     if c++ -std=c++17 -fPIC -o "$s/qt" "$s/qt.cpp" $(pkg-config --cflags --libs Qt6Gui wayland-client); then
       err=$(pe_tk env QT_QPA_PLATFORM=wayland LANG=C.UTF-8 "$s/qt")
-      on_gpu check_match "Qt 6: its own fatal-error line, Protocol error: said as a protocol error" \
-        "omabox: its Wayland connection was closed for a protocol error: The Wayland connection experienced a fatal error: Protocol error" "$err"
+      # (#510: newer Qt lets libwayland's own line through first, which names the object: said so)
+      on_gpu check_match "Qt 6: its own fatal-error line, Protocol error, or libwayland's naming the object: said as a protocol error" \
+        "omabox: its Wayland connection was closed for a protocol error: (The Wayland connection experienced a fatal error: Protocol error|wl_registry#[0-9]+: error 0: global wl_compositor)" "$err"
       err=$(pe_tk env QT_QPA_PLATFORM=wayland LANG=C.UTF-8 "$s/qt" lost)
       check_match "...its connection shut down: lost" \
         "omabox: its Wayland connection was lost: The Wayland connection broke\. Did the Wayland compositor die\?" "$err"
@@ -21178,8 +21179,10 @@ t_desk_copy() {
   check_match "...the link to .ssh: where it leads, refused" "^it leads to $(re_q "$fh/.ssh"): it is inside " \
     "$(jq -r '.desk_copy.skipped[] | select(.path == ".config/hypr/ssh") | .why' "$D/box.json")"
   check_eq "OMABOX_DESK_SHELL in the box: the guess" dms "$(dc run -b "$B" -- printenv OMABOX_DESK_SHELL 2>&1)"
+  # (#510: DMS's successor, dux-shell, links its old folder names to dms/ itself as it starts: its own,
+  # not the copy's; the trailing / looks inside them)
   check_eq "the box's .config/hypr: a folder of its own, its files copies (no link)" "$lua|0" \
-    "$(dc run -b "$B" -- sh -c 'echo "$(cat ~/.config/hypr/hyprland.lua)|$(find ~/.config/hypr ~/.local/state/DankMaterialShell ~/.config/DankMaterialShell ~/Pictures -type l | wc -l)"' 2>&1)"
+    "$(dc run -b "$B" -- sh -c 'echo "$(cat ~/.config/hypr/hyprland.lua)|$(find ~/.config/hypr ~/.local/state/DankMaterialShell/ ~/.config/DankMaterialShell/ ~/Pictures -type l ! -lname dms | wc -l)"' 2>&1)"
   check "...DMS's state at the box's XDG_STATE_HOME, its config" dc run -b "$B" -- sh -c 'test -f "$XDG_STATE_HOME/DankMaterialShell/session.json" && test -f ~/.config/DankMaterialShell/settings.json'
   check_eq "...the wallpaper session.json names, at its path" "omabox-321" "$(dc run -b "$B" -- sh -c 'tail -c 10 "$1/Pictures/w.png"' sh "$fh" 2>/dev/null)"
   check_fails "...not the link to .ssh" dc run -b "$B" -- test -e "$fh/.config/hypr/ssh"

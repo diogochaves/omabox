@@ -36,6 +36,8 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   the one the loader takes (#512, finding 774).
 - **"skipping the aquamarine in …" on every command** while a private build does not fit: said by
   `setup --aquamarine` now, explained by `doctor` (#513, finding 775).
+- **`diff` on Omarchy 4.6** listed the shell's clipboard history and agent state as changes; they
+  are noise now (#510, finding 776).
 
 ## 1.6.1 — 2026-11-26
 
