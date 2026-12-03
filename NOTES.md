@@ -15820,6 +15820,15 @@ from them.
     `check` leaves a bar layer's rectangle out of the holes alone (never out of the comparison) when
     the sentinel is more than a third of its pixels (`see_through_bars`). `t_check`, `t_clean` and
     `t_cli_box` pass on rc3.
+779. **Omarchy 4.6's see-through bar and theme fallbacks in the suite** (2026-12-03, #509). The stock
+    bar has no background on 4.6, so `t_theme`'s "the bar in the theme's background" pixel was the
+    wallpaper: on such an Omarchy it checks the theme's accent on Hyprland's active border instead
+    (the theme's own `hyprland.lua` sets it). `t_widget_mark` found the widget's ink against the
+    wallpaper: it makes that box's bar opaque first (`bar.background`, which the shell takes as it
+    runs). 4.6's `omarchy-theme-color` resolves a missing `accent` from another key, so a theme
+    without one is no problem there (omabox reads Omarchy's own fallbacks, so `theme_check` was
+    right): `t_look` drops `red` instead, `t_unit_theme_check` takes either version's line. The
+    contract's `moveBarWidget` line comes from its own stand-in tree; 4.6 still takes 2 arguments.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

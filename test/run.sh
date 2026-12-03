@@ -187,6 +187,8 @@ up_ok() { UP_OUT=$(ob up "$@" 2>&1); }
 # OM: up's --omarchy for OMABOX_TEST_OMARCHY's tree (empty without one), for the box tests whose
 # checks differ between the two, so their 4.0 branch runs on a 4.5 host too.
 omarchy45() { grep -qs centerBegin "${1:-${OMABOX_TEST_OMARCHY:-/usr/share/omarchy}}/shell/plugins/bar/Bar.qml"; }
+# omarchy46_bar (#509): Omarchy's stock bar is see-through (4.6: no background unless shell.json says one).
+omarchy46_bar() { grep -qsF 'config.transparent === false ? "opaque" : "none"' "${1:-${OMABOX_TEST_OMARCHY:-/usr/share/omarchy}}/shell/plugins/bar/Bar.qml"; }
 # omarchy46_dock (#507): the dock is Omarchy 4.6's, on every workspace, tucked or shown by its visibility.
 omarchy46_dock() { grep -qs 'readonly property bool present:' "${1:-${OMABOX_TEST_OMARCHY:-/usr/share/omarchy}}/shell/plugins/dock/DockWindow.qml"; }
 OM=(); [ -z "${OMABOX_TEST_OMARCHY:-}" ] || OM=(--omarchy "$OMABOX_TEST_OMARCHY")
@@ -13907,7 +13909,8 @@ t_unit_theme_check() {
     sed 's/^foreground = .*/foreground = "#2a2a3a"/; s/^green = .*/green = "#abc"/' > "$d/bad/colors.toml"
   magick -size 640x480 xc:'#1e1e2e' "$d/bad/backgrounds/1-flat.png"
   out=$(probe theme_check "$d/bad")
-  check_match "a missing key named" "^colors.toml: no accent, red \(Omarchy's templates use them" "$out"
+  # (#509: Omarchy 4.6 resolves a missing accent from another key; 4.5 did not)
+  check_match "a missing key named" "^colors.toml: no (accent, red \(Omarchy's templates use them|red \(Omarchy's templates use it)" "$out"
   check_match "...a value that is no #rrggbb" $'\n''colors.toml: green = "#abc" is no #rrggbb' "$out"
   check_match "...text that cannot be read, with what stock themes score" $'\n''foreground #2a2a3a on background #1e1e2e: 1\.2:1, under 4\.5:1 \(stock themes: ' "$out"
   check_match "...a background too small for the screen" $'\n''background 1-flat.png: 640x480, small for a 1920x1080 screen' "$out"
@@ -18014,6 +18017,12 @@ t_widget_mark() {
   note "Omarchy at ${o:-/usr/share/omarchy}, fitted bar icons: $fitted"
   up_ok "$B" --net isolated --stock-bar --plugin "$ROOT/plugin" "${om[@]}" || { no "up" "$UP_OUT"; return; }
   local H; H=$(ob path "$B")/home
+  # (#509: a see-through stock bar (4.6) has the wallpaper behind the ink: made opaque, which the
+  # shell takes as it runs, so the ink runs are the widget's alone)
+  if omarchy46_bar "${o:-}"; then
+    jq '.bar.background = "opaque"' "$H/.config/omarchy/shell.json" > "$H/.config/omarchy/shell.json.new" &&
+      mv "$H/.config/omarchy/shell.json.new" "$H/.config/omarchy/shell.json"
+  fi
   printf '#!/bin/sh\ncase "$1" in\n  ls) echo ls >> "$HOME/polls"; cat "$HOME/list.json" ;;\n  config) echo "{}" ;;\nesac\n' > "$H/.local/bin/omabox"
   chmod +x "$H/.local/bin/omabox"
   # shellcheck disable=SC2329 # called through until_ok
@@ -21565,7 +21574,14 @@ t_theme() {
   check "...its templates made (hyprland.lua)" test -s "$H/.local/state/omarchy/current/theme/hyprland.lua"
   check_eq "...its background the first omarchy-theme-set finds" "$(first_bg "$t")" "$(readlink "$H/.local/state/omarchy/current/background")"
   bg=$(sed -n 's/^background *= *"\(#[0-9a-fA-F]\{6\}\)".*/\1/p' "/usr/share/omarchy/themes/$t/colors.toml" | tr 'A-F' 'a-f')
+  if omarchy46_bar; then
+    # (#509: 4.6's stock bar is see-through, the wallpaper under it; the theme's Hyprland colours
+    # show it took: the active border is its accent)
+    local acc; acc=$(sed -n 's/^accent *= *"#\([0-9a-fA-F]\{6\}\)".*/\1/p' "/usr/share/omarchy/themes/$t/colors.toml" | tr 'A-F' 'a-f')
+    check "...the theme's accent on the active border (ff$acc; the stock bar is see-through on this Omarchy)" until_ok 15 bash -c "'$CLI' hyprctl -b '$B' getoption general:col.active_border | grep -q 'ff$acc'"
+  else
   check "...the bar in the theme's background ($bg)" until_ok 15 bash -c "[ \"\$('$CLI' pixel -b '$B' 400 12)\" = '$bg' ]"
+  fi
   check_eq "...ls --json says so" "$t" "$(ob ls --json | jq -r --arg n "$B" '.[] | select(.name == $n) | .theme')"
   check_match "up again with another theme: refused, saying which it has" "already up, without what you asked for: --theme $o \(it started on $t\)" \
     "$(ob up "$B" --theme "$o" 2>&1)"
@@ -25022,11 +25038,12 @@ look_theme_checks() {
   check_match "...a terminal with its palette" $'\n'"terminal: ${shot%.png}-terminal.png"$'\n' "$out"
   check "...written" test -s "${shot%.png}-terminal.png"
   check_match "...no problems" $'\n''problems: none' "$out"
-  mkdir -p "$d/bad/backgrounds"; grep -v '^accent' /usr/share/omarchy/themes/catppuccin/colors.toml > "$d/bad/colors.toml"
+  # (red: no fallback resolves it on 4.5 or 4.6; 4.6 resolves a missing accent, #509)
+  mkdir -p "$d/bad/backgrounds"; grep -v '^red =' /usr/share/omarchy/themes/catppuccin/colors.toml > "$d/bad/colors.toml"
   cp /usr/share/omarchy/themes/catppuccin/backgrounds/* "$d/bad/backgrounds/" 2>/dev/null
   out=$(ob look theme "$d/bad" 2>&1); rc=$?
   check_eq "a theme missing a key: 1" 1 "$rc"
-  check_match "...named" $'\n''  colors.toml: no accent' "$out"
+  check_match "...named" $'\n''  colors.toml: no red' "$out"
   # #478: the folder above a theme: its subfolder named, as the look to run, no box started
   out=$(cd "$d" && ob look theme . 2>&1); rc=$?
   check_eq "the folder above themes: refused, the first subfolder's look named" \
