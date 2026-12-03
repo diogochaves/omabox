@@ -3,6 +3,18 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
+## Unreleased
+
+### Fixed
+- **Hyprland built against a downstream-patched aquamarine that adds a virtual method under the same
+  soname** (e.g. Omarchy's `aquamarine 0.16.0-1.3` adding `IOutput::showsAdoptedPicture()`): omabox
+  now compares exported `Aquamarine::` vtable sizes between its private build and the aquamarine
+  Hyprland's own loader resolves, skipping the private build and falling back to Hyprland's instead
+  of segfaulting at start (finding 766).
+- **Misleading S1 error when a box dies right after Hyprland comes up**: `seat_check` now checks
+  whether the box is still alive before reporting an unreadable `/proc/<pid>/mountinfo`, so a
+  startup crash reports `died while starting` with its logs (finding 766).
+
 ## 1.6.1 — 2026-11-26
 
 ### Fixed

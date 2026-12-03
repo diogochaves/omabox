@@ -13950,6 +13950,22 @@ t_unit_aq_runpath() {
   cp "$d/bare.so" "$P2/$so" 2>/dev/null || cc -shared -fPIC -Wl,-soname,"$so" -o "$P2/$so" "$d/bare.c"
   rm "$d/full/$so"
   check_match "...one lacking it while the loader finds none either: used (nothing better to fall back on)" "^private\|$P2\|" "$(resolve)"
+  # A private build whose Aquamarine:: vtable is a different size from the one Hyprland's loader
+  # resolves (e.g. a virtual method added downstream under the same soname): ldd -r reports no
+  # undefined symbols, yet the vtable mismatch is caught and the private build skipped.
+  local vt=_ZTVN10Aquamarine7IOutputE
+  printf 'int f(void) __asm__("%s"); int f(void) { return 0; }\nlong v[24] __asm__("%s");\n' "$sym" "$vt" > "$d/vt-full.c"
+  printf 'int f(void) __asm__("%s"); int f(void) { return 0; }\nlong v[23] __asm__("%s");\n' "$sym" "$vt" > "$d/vt-priv.c"
+  if ! { cc -shared -fPIC -Wl,-soname,"$so" -o "$d/full/$so" "$d/vt-full.c" &&
+    cc -shared -fPIC -Wl,-soname,"$so" -o "$P2/$so" "$d/vt-priv.c" &&
+    cc -o "$d/root/usr/bin/Hyprland" "$d/h.c" "$d/full/$so" -Wl,--enable-new-dtags,-rpath,"/usr/lib/own/lib:$d/full"; }; then
+    no "the stand-in vtable libraries build" "cc failed"; return
+  fi
+  out=$(resolve)
+  check_match "a private build with a different Aquamarine vtable size: skipped, naming it" "skipping the aquamarine in $P2: its $vt vtable is .* bytes while Hyprland's aquamarine .* has" "$out"
+  check_match "...falls back to Hyprland's aquamarine" $'\n''system\|\|\|' "$out"
+  cp "$d/full/$so" "$P2/$so"
+  check_match "...matching vtable size: private build used" "^private\|$P2\|" "$(resolve)"
 }
 
 # finding 271 (issue #182): a linked worktree with no build/prefix of its own runs its boxes on the main

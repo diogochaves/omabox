@@ -593,16 +593,8 @@ fn aq_pick_env(
             ));
             continue;
         }
-        if there && let Some(sym) = aq_lacks_symbols(bin, d) {
-            say(cat!(
-                "skipping the aquamarine in ",
-                d,
-                ": Hyprland (",
-                bin,
-                ") needs ",
-                sym,
-                ", which it lacks (Hyprland was built against another aquamarine with the same soname)"
-            ));
+        if there && let Some(why) = aq_incompatible(bin, d) {
+            say(cat!("skipping the aquamarine in ", d, ": ", why));
             continue;
         }
         if there {
@@ -813,22 +805,142 @@ pub fn aq_resolve_env(ctx: &Ctx, soname: &[u8], env: &[u8]) -> Option<Aq> {
     aq_resolve_in(ctx, soname, env, &crate::paths::root(), b"/", b"")
 }
 
-/// The first aquamarine symbol (`Aquamarine::...`, mangled) Hyprland BIN leaves undefined with LIB's
-/// libraries first (`LD_LIBRARY_PATH=LIB ldd -r`, as the box's loader would bind them, #460), when the
-/// aquamarine its loader finds without LIB leaves none (it was built against that one): only then is a
-/// private build in the way. None otherwise, or when BIN is unknown, missing or a jailed caller's (the
-/// broker loads nothing a jail hands it).
-fn aq_lacks_symbols(bin: &[u8], lib: &[u8]) -> Option<Vec<u8>> {
+/// Why LIB's private aquamarine cannot back Hyprland BIN, or None when it can (or when BIN is
+/// unknown, missing, jailed, or has no working aquamarine of its own to fall back on). Checks two
+/// kinds of ABI mismatch under the same soname (#460 and virtual methods added downstream, such as
+/// Omarchy's `IOutput::showsAdoptedPicture`):
+/// 1. `LD_LIBRARY_PATH=LIB ldd -r` leaves an `Aquamarine::...` symbol undefined.
+/// 2. An exported `Aquamarine::...` vtable (`_ZTVN10Aquamarine...`) has a different byte size than
+///    in the aquamarine BIN's own loader resolves (virtual dispatch leaves no undefined symbol in
+///    `ldd -r`, so a shorter vtable only shows up as SIGSEGV at runtime).
+fn aq_incompatible(bin: &[u8], lib: &[u8]) -> Option<Vec<u8>> {
     if bin.is_empty() || in_jail() || !shell::path(bin).is_file() {
         return None;
     }
     let o = output("ldd", &[b"-r", b"--", bin], &[("LD_LIBRARY_PATH", lib)])?;
-    let sym = undefined_aq(&o)?;
     let own = output("ldd", &[b"-r", b"--", bin], &[("LD_LIBRARY_PATH", b"")])?;
-    let found = own
-        .split(|&c| c == b'\n')
-        .any(|l| exit_contains(l, b"libaquamarine") && exit_contains(l, b"=> /"));
-    (found && undefined_aq(&own).is_none()).then_some(sym)
+    let own_aq = ldd_aq_path(&own)?;
+    if undefined_aq(&own).is_some() {
+        return None;
+    }
+    if let Some(sym) = undefined_aq(&o) {
+        return Some(cat!(
+            "Hyprland (",
+            bin,
+            ") needs ",
+            sym,
+            ", which it lacks (Hyprland was built against another aquamarine with the same soname)"
+        ));
+    }
+    let priv_aq = ldd_aq_path(&o)?;
+    if crate::repo::readlink_f(&priv_aq) == crate::repo::readlink_f(&own_aq) {
+        return None;
+    }
+    let priv_syms = output(
+        "readelf",
+        &[b"-Ws", b"--dyn-syms", b"--", &priv_aq],
+        &[("LC_ALL", b"C")],
+    )?;
+    let own_syms = output(
+        "readelf",
+        &[b"-Ws", b"--dyn-syms", b"--", &own_aq],
+        &[("LC_ALL", b"C")],
+    )?;
+    let (vt, priv_sz, own_sz) = aq_vtable_diff(&aq_vtables(&priv_syms), &aq_vtables(&own_syms))?;
+    Some(cat!(
+        "its ",
+        vt,
+        " vtable is ",
+        priv_sz.to_string(),
+        " bytes while Hyprland's aquamarine (",
+        own_aq,
+        ") has ",
+        own_sz.to_string(),
+        " (Hyprland was built against another aquamarine with the same soname)"
+    ))
+}
+
+/// The resolved path of `libaquamarine` in `ldd`'s output (`libaquamarine.so.15 => /path (0x...)`).
+fn ldd_aq_path(o: &[u8]) -> Option<Vec<u8>> {
+    o.split(|&c| c == b'\n').find_map(|l| {
+        if !exit_contains(l, b"libaquamarine") {
+            return None;
+        }
+        let at = l.windows(4).position(|w| w == b"=> /")? + 3;
+        let path = l[at..].split(|c| c.is_ascii_whitespace()).next()?;
+        (!path.is_empty()).then(|| path.to_vec())
+    })
+}
+
+/// Parse a `readelf -Ws` symbol size (decimal or `0x`-prefixed hex).
+fn parse_elf_size(tok: &[u8]) -> Option<u64> {
+    let s = std::str::from_utf8(tok).ok()?;
+    if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        u64::from_str_radix(hex, 16).ok()
+    } else {
+        s.parse::<u64>().ok()
+    }
+}
+
+/// Defined `Aquamarine::...` vtables (`_ZTVN10Aquamarine...`) and their byte sizes from
+/// `readelf -Ws --dyn-syms`.
+fn aq_vtables(o: &[u8]) -> std::collections::BTreeMap<Vec<u8>, u64> {
+    let mut out = std::collections::BTreeMap::new();
+    for l in o.split(|&c| c == b'\n') {
+        let mut cols = l
+            .split(|c| c.is_ascii_whitespace())
+            .filter(|w| !w.is_empty());
+        let (
+            Some(num),
+            Some(_val),
+            Some(sz),
+            Some(_ty),
+            Some(_bind),
+            Some(_vis),
+            Some(ndx),
+            Some(name),
+        ) = (
+            cols.next(),
+            cols.next(),
+            cols.next(),
+            cols.next(),
+            cols.next(),
+            cols.next(),
+            cols.next(),
+            cols.next(),
+        )
+        else {
+            continue;
+        };
+        if !num.ends_with(b":") || ndx == b"UND" {
+            continue;
+        }
+        let name = name.split(|&c| c == b'@').next().unwrap_or(name);
+        if !name.starts_with(b"_ZTVN10Aquamarine") {
+            continue;
+        }
+        if let Some(size) = parse_elf_size(sz)
+            && size > 0
+        {
+            out.insert(name.to_vec(), size);
+        }
+    }
+    out
+}
+
+/// First `Aquamarine::...` vtable defined in both libraries whose byte size differs.
+fn aq_vtable_diff(
+    priv_vt: &std::collections::BTreeMap<Vec<u8>, u64>,
+    own_vt: &std::collections::BTreeMap<Vec<u8>, u64>,
+) -> Option<(Vec<u8>, u64, u64)> {
+    for (name, &own_sz) in own_vt {
+        if let Some(&priv_sz) = priv_vt.get(name)
+            && priv_sz != own_sz
+        {
+            return Some((name.clone(), priv_sz, own_sz));
+        }
+    }
+    None
 }
 
 /// The first `undefined symbol: _ZN10Aquamarine...` in ldd -r's output.
@@ -2115,6 +2227,41 @@ mod tests {
             None
         );
         assert_eq!(undefined_aq(b"\tlibc.so.6 => /usr/lib/libc.so.6\n"), None);
+    }
+
+    #[test]
+    fn aquamarine_vtable_mismatch() {
+        let ldd_out = b"\tlinux-vdso.so.1 (0x7f)\n\tlibaquamarine.so.15 => /usr/lib/libaquamarine.so.15 (0x7f)\n";
+        assert_eq!(
+            ldd_aq_path(ldd_out),
+            Some(b"/usr/lib/libaquamarine.so.15".to_vec())
+        );
+        assert_eq!(ldd_aq_path(b"\tlibaquamarine.so.15 => not found\n"), None);
+
+        let own = aq_vtables(
+            b"   726: 0000000000158e08   192 OBJECT  GLOBAL DEFAULT   19 _ZTVN10Aquamarine10CDRMOutputE\n\
+               1399: 00000000001590e0   0xc0 OBJECT  GLOBAL DEFAULT   19 _ZTVN10Aquamarine7IOutputE\n\
+               1400: 00000000001591a0   136 OBJECT  GLOBAL DEFAULT   19 _ZTVN10Aquamarine7IBufferE\n\
+               1401: 0000000000000000     0 OBJECT  GLOBAL DEFAULT  UND _ZTVN10Aquamarine9CExternalE\n",
+        );
+        let priv_old = aq_vtables(
+            b"   749: 0000000000176130   184 OBJECT  WEAK   DEFAULT   21 _ZTVN10Aquamarine10CDRMOutputE\n\
+               1667: 00000000001765a8   184 OBJECT  WEAK   DEFAULT   21 _ZTVN10Aquamarine7IOutputE\n\
+               1668: 0000000000176600   136 OBJECT  WEAK   DEFAULT   21 _ZTVN10Aquamarine7IBufferE\n\
+               1669: 0000000000176700    32 OBJECT  WEAK   DEFAULT   21 _ZTVN10Aquamarine20CDRMBufferAttachmentE\n",
+        );
+        assert_eq!(
+            aq_vtable_diff(&priv_old, &own),
+            Some((b"_ZTVN10Aquamarine10CDRMOutputE".to_vec(), 184, 192))
+        );
+        // Same sizes (even with extra internal vtables only in priv): compatible.
+        let priv_same = aq_vtables(
+            b"   749: 0000000000176130   192 OBJECT  WEAK   DEFAULT   21 _ZTVN10Aquamarine10CDRMOutputE\n\
+               1667: 00000000001765a8   192 OBJECT  WEAK   DEFAULT   21 _ZTVN10Aquamarine7IOutputE\n\
+               1668: 0000000000176600   136 OBJECT  WEAK   DEFAULT   21 _ZTVN10Aquamarine7IBufferE\n\
+               1669: 0000000000176700    32 OBJECT  WEAK   DEFAULT   21 _ZTVN10Aquamarine20CDRMBufferAttachmentE\n",
+        );
+        assert_eq!(aq_vtable_diff(&priv_same, &own), None);
     }
 
     #[test]
