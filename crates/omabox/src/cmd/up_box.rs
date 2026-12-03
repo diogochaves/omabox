@@ -511,7 +511,7 @@ fn wait_up(
     // S1 (#355): the started box's own mounts read back; one of the seat's paths there ends it. Once
     // its Hyprland is up: bwrap names its PID 1 before it makes its mounts, and a root read before
     // that is still the host's (/dev/input there).
-    seat_check(ctx, &pid)?;
+    seat_check(ctx, &pid, &r)?;
     install::hypr_version(ctx);
     install::qs_version(ctx);
     ready::wait_ready(ctx, &mut r, u.shell)?;
@@ -2088,9 +2088,13 @@ fn covers_check(ctx: &Ctx, u: &Up, r: &Ready) -> Res<()> {
 /// none of the seat's paths (a card node that is a device, /dev/input, seatd's socket, the system
 /// bus, the user's runtime dir or anything in it), at their own path or anywhere else. One there ends
 /// the box, said: the bwrap words were wrong somewhere.
-fn seat_check(ctx: &Ctx, pid: &[u8]) -> Res<()> {
+fn seat_check(ctx: &Ctx, pid: &[u8], r: &Ready) -> Res<()> {
     let runtime = shell::env_or_empty("XDG_RUNTIME_DIR");
     if let Some(why) = seat_visible(pid, &runtime, &ctx.d) {
+        // A box whose Hyprland crashed right after wait_hyprland has already lost /proc/<pid>,
+        // so seat_visible sees ENOENT on mountinfo: report the startup death (and its logs) instead
+        // of a misleading S1 mount-read error. A live box still fails closed with the S1 refusal.
+        ready::starting_ok(ctx, r)?;
         return Err(ctx.die(cat!(
             "up: box '",
             ctx.name,

@@ -15690,6 +15690,23 @@ from them.
     crate with a failing test. Both options are paths, kept as `-o` and `--seed` are; and
     `t_unit_rust_ignored` now runs the plain `cargo test` too, so the unit tier fails where a
     package would. 1.6.1 is that fix alone.
+766. **Patched downstream aquamarine adding a virtual method under the same soname segfaulted boxes
+    and misreported as an S1 mountinfo failure** (2026-12-02). Omarchy's `aquamarine 0.16.0-1.3`
+    added virtual `Aquamarine::IOutput::showsAdoptedPicture() const` (enlarging `_ZTVN10Aquamarine7IOutputE`
+    and its subclasses from 184 to 192 bytes) without bumping `libaquamarine.so.15`, and
+    `hyprland 0.57.2-12` was built against that vtable layout. Because virtual dispatch emits no
+    undefined symbol in Hyprland's ELF dynamic table, finding 716's `ldd -r` check passed, `up`
+    loaded omabox's private 184-byte `0.16.0` build, and Hyprland died with SIGSEGV right as
+    `HEADLESS-2` came up. Because the box's PID 1 exited right after `wait_hyprland`, `seat_check`
+    then hit `ENOENT` on `/proc/<pid>/mountinfo` and reported a misleading S1 refusal instead of
+    `died_starting`. Two fixes: (1) `install::aq_incompatible` now also compares defined
+    `_ZTVN10Aquamarine...` vtable sizes in `.dynsym` (`readelf -Ws --dyn-syms`) between the private
+    build and the aquamarine Hyprland's own loader resolves, skipping the private build (naming the
+    vtable and both sizes) when any shared vtable differs; (2) `seat_check` calls
+    `ready::starting_ok` before returning an S1 refusal so a box that already died reports
+    `died_starting` (a live box still fails closed with S1). Covered by `aquamarine_vtable_mismatch`,
+    `t_unit_aq_runpath` (real `cc`-built stand-in libraries with mismatched vtable sizes), and a real
+    box on Omarchy 4.6.0rc3 (`hyprland 0.57.2-12`, `aquamarine 0.16.0-1.3`).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
