@@ -20,6 +20,9 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   when no build of omabox's fits (#504, finding 767).
 - **`record --frames-log` with a relative path** failed with "Invalid argument"; it is the caller's
   folder's now, as `-o` is (#500, finding 768).
+- **`scene` on a box with named workspaces** (a desk box's names file) reported every window on a
+  named numbered workspace as misplaced and exited 1; a number is matched by id now, and
+  `windows --json` has `workspace_id` beside the name (#495, finding 769).
 
 ## 1.6.1 — 2026-11-26
 

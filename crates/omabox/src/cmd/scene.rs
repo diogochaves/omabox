@@ -41,6 +41,16 @@ impl Ws {
             Ws::Special(s) => format!("special:{s}"),
         }
     }
+
+    /// The window C (an element of `hyprctl -j clients`) is on it: a numbered one by its id, as a
+    /// named workspace (a desk's names file: `1` named `notes.day`, #495) is still that number; a
+    /// special one by its name.
+    pub fn holds(&self, c: &Value) -> bool {
+        match self {
+            Ws::Id(n) => c.pointer("/workspace/id").and_then(Value::as_i64) == Some(i64::from(*n)),
+            Ws::Special(_) => ws_name(c) == self.name(),
+        }
+    }
 }
 
 /// One window of a scene.
@@ -321,7 +331,7 @@ pub fn place_lua(e: &Entry, c: &Value, fresh: bool) -> Vec<String> {
         _ => {}
     }
     if let Some(ws) = &e.ws
-        && ws_name(c) != ws.name()
+        && !ws.holds(c)
     {
         l.push(format!(
             "d(hl.dsp.window.move({{ workspace = '{}', follow = false, window = w }}), 'hl.dsp.window.move')",
@@ -363,6 +373,15 @@ fn ws_name(c: &Value) -> String {
         .to_string()
 }
 
+/// The window C's workspace as said: its name, with its number when the name is another (#495).
+fn ws_label(c: &Value) -> String {
+    let name = ws_name(c);
+    match c.pointer("/workspace/id").and_then(Value::as_i64) {
+        Some(id) if id > 0 && id.to_string() != name => format!("{name} ({id})"),
+        _ => name,
+    }
+}
+
 /// What of entry E the window C is not (yet): None when it is as asked.
 pub fn problem(e: &Entry, c: &Value) -> Option<String> {
     let is = |k: &str| c.get(k).and_then(Value::as_bool).unwrap_or(false);
@@ -371,9 +390,13 @@ pub fn problem(e: &Entry, c: &Value) -> Option<String> {
         Some((num(a.first()?)?, num(a.get(1)?)?))
     };
     if let Some(ws) = &e.ws
-        && ws_name(c) != ws.name()
+        && !ws.holds(c)
     {
-        return Some(format!("is on workspace {}, not {}", ws_name(c), ws.name()));
+        return Some(format!(
+            "is on workspace {}, not {}",
+            ws_label(c),
+            ws.name()
+        ));
     }
     if let Some(f) = e.floats()
         && f != is("floating")
@@ -981,6 +1004,21 @@ mod tests {
             problem(&e, &tiled).unwrap(),
             "is on workspace 1, not special:notes"
         );
+        // #495: a numbered workspace with a name of its own (a desk's names file) is still that
+        // number: nothing to move, nothing wrong; another number is.
+        let named: Value = serde_json::from_str(
+            r#"{"address": "0xa", "workspace": {"id": 1, "name": "notes.day"}, "floating": false, "pinned": false, "at": [10, 50], "size": [900, 700]}"#,
+        )
+        .unwrap();
+        let e = entry(r#"{"name": "a", "run": ["x"], "workspace": 1}"#);
+        assert!(place_lua(&e, &named, false).is_empty());
+        assert_eq!(problem(&e, &named), None);
+        let e = entry(r#"{"name": "a", "run": ["x"], "workspace": 2}"#);
+        assert_eq!(
+            problem(&e, &named).unwrap(),
+            "is on workspace notes.day (1), not 2"
+        );
+        assert_eq!(place_lua(&e, &named, false).len(), 1);
         // Floated, sized, placed, in that order; centred only with no place.
         let e = entry(
             r#"{"name": "a", "run": ["x"], "workspace": 2, "size": "600x400", "at": "100,80"}"#,

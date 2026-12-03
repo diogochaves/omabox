@@ -15735,6 +15735,14 @@ from them.
     `dir_of`'s `.` failed. It is made absolute against getcwd's folder first (no link on its way,
     which `resolved` refuses), as `-o`'s is the caller's; a folder that is not there is still refused
     before anything is recorded (#488). `t_record_frames_log`'s stop case names it relative.
+769. **`scene` took a named workspace's name for its number** (2026-12-03, #495). A desk box's
+    `workspace-names.json` names workspace 1 (say `notes.day`), and `scene` compared that name with
+    the file's `"workspace": 1`: every window there was "on workspace notes.day, not 1", exit 1, and
+    `place_lua` would move it to where it already was. `Ws::holds` now matches a numbered workspace by
+    Hyprland's `workspace.id` and only a special one by name; a window on another one is said with
+    both (`notes.day (1)`). `windows --json` has `workspace_id` beside `workspace` (ours, so
+    snake_case; the camelCase keys there are Hyprland's own). `scene.rs`'s
+    `placement_only_what_differs` covers a named workspace 1.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
