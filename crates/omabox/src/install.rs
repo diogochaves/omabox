@@ -17,11 +17,20 @@ use std::process::Stdio;
 /// An aquamarine `omabox setup --aquamarine` builds with omabox's own patches (patches/aquamarine;
 /// finding 247): for a Hyprland that links SONAME, the source at COMMIT with PATCHES (the files whose
 /// names start with these, AQ_PATCH_TAGS' numbers); BUILD is what the build records
-/// (`.omabox-commit`) and `--version` shows after the version: the commit and each patch's tag.
+/// (`.omabox-commit`) and `--version` shows after the version: the commit, the downstream's name and
+/// each patch's tag.
+///
+/// A downstream's source (#504, finding 767) is for a Hyprland built against that downstream's
+/// aquamarine, which changes the ABI under the same soname: DOWNSTREAM names its patches' folder
+/// (patches/aquamarine/DOWNSTREAM, applied in byte order before omabox's), and MARKER is a symbol
+/// only its aquamarine exports. setup builds it when the aquamarine Hyprland's own loader finds
+/// exports MARKER (aq_source_for). A source without one is hyprwm's, the soname's default.
 #[derive(Debug, PartialEq, Eq)]
 pub struct AqSource {
     pub soname: &'static str,
     pub commit: &'static str,
+    pub downstream: &'static str,
+    pub marker: &'static str,
     pub patches: &'static [&'static str],
     pub build: &'static str,
 }
@@ -41,33 +50,81 @@ const AQ_PATCH_TAGS: &[(&str, &str)] = &[
 /// The patches apply to both unchanged, but 0.57's builds leave out 0002 (+layout): Hyprland 0.57
 /// takes a warp as local to the output it names, which 0.56 ignored, so the layout mapping 0002 adds
 /// for 0.56 put the pointer off on 0.57. A soname not here gets no build: boxes use the system's.
+/// Omarchy 4.6's Hyprland is built against its own aquamarine 0.16.0-1.3, whose vtables are larger
+/// (`IOutput::showsAdoptedPicture`, finding 766): its source is v0.16.0 with Omarchy's six patches
+/// under omabox's (#504, finding 767).
 pub const AQ_SOURCES: &[AqSource] = &[
     AqSource {
         soname: "libaquamarine.so.14",
         commit: "7bb8bdf4",
+        downstream: "",
+        marker: "",
         patches: &["0001", "0002", "0003", "0004"],
         build: "7bb8bdf4+keys+layout+cursor+appid",
     },
     AqSource {
         soname: "libaquamarine.so.15",
         commit: "b77d6764",
+        downstream: "",
+        marker: "",
         patches: &["0001", "0003", "0004"],
         build: "b77d6764+keys+cursor+appid",
     },
+    AqSource {
+        soname: "libaquamarine.so.15",
+        commit: "b77d6764",
+        downstream: "omarchy",
+        marker: "_ZNK10Aquamarine7IOutput19showsAdoptedPictureEv",
+        patches: &["0001", "0003", "0004"],
+        build: "b77d6764+omarchy+keys+cursor+appid",
+    },
 ];
 
-/// The source omabox builds for a Hyprland that links SONAME, if any.
+/// The default (hyprwm's) source omabox builds for a Hyprland that links SONAME, if any.
 pub fn aq_source(soname: &[u8]) -> Option<&'static AqSource> {
-    AQ_SOURCES.iter().find(|s| s.soname.as_bytes() == soname)
+    AQ_SOURCES
+        .iter()
+        .find(|s| s.soname.as_bytes() == soname && s.marker.is_empty())
+}
+
+/// The source setup builds for Hyprland BIN, which links SONAME (#504): a downstream's whose marker
+/// the aquamarine BIN's own loader finds exports (defined, in .dynsym), else the soname's default.
+/// Read, never run; BIN empty, unknown or a jailed caller's: the default.
+pub fn aq_source_for(soname: &[u8], bin: &[u8]) -> Option<&'static AqSource> {
+    let own = (!bin.is_empty() && !in_jail() && shell::path(bin).is_file())
+        .then(|| output("ldd", &[b"--", bin], &[("LD_LIBRARY_PATH", b"")]))
+        .flatten()
+        .and_then(|o| ldd_aq_path(&o))
+        .map(|p| dyn_syms(&p))
+        .unwrap_or_default();
+    aq_source_in(soname, &own)
+}
+
+/// aq_source_for, given OWN: `readelf -W --dyn-syms` of the aquamarine Hyprland's loader finds.
+fn aq_source_in(soname: &[u8], own: &[u8]) -> Option<&'static AqSource> {
+    let exports = |sym: &str| {
+        own.split(|&c| c == b'\n').any(|l| {
+            let mut w = l
+                .split(|c| c.is_ascii_whitespace())
+                .filter(|w| !w.is_empty());
+            let ndx = w.nth(6);
+            let name = w
+                .next()
+                .map(|n| n.split(|&c| c == b'@').next().unwrap_or(n));
+            ndx.is_some_and(|n| n != b"UND") && name == Some(sym.as_bytes())
+        })
+    };
+    AQ_SOURCES
+        .iter()
+        .find(|s| s.soname.as_bytes() == soname && !s.marker.is_empty() && exports(s.marker))
+        .or_else(|| aq_source(soname))
 }
 
 /// The sonames omabox builds, for words: `libaquamarine.so.14, libaquamarine.so.15`.
 pub fn aq_sonames() -> String {
-    AQ_SOURCES
-        .iter()
-        .map(|s| s.soname)
-        .collect::<Vec<_>>()
-        .join(", ")
+    let mut v: Vec<&str> = AQ_SOURCES.iter().map(|s| s.soname).collect();
+    v.dedup();
+    v.join(", ")
 }
 
 /// A private build's BUILD (what follows `@` in its version) is one this omabox makes: each source's
@@ -838,12 +895,12 @@ fn aq_incompatible(bin: &[u8], lib: &[u8]) -> Option<Vec<u8>> {
     }
     let priv_syms = output(
         "readelf",
-        &[b"-Ws", b"--dyn-syms", b"--", &priv_aq],
+        &[b"-W", b"--dyn-syms", b"--", &priv_aq],
         &[("LC_ALL", b"C")],
     )?;
     let own_syms = output(
         "readelf",
-        &[b"-Ws", b"--dyn-syms", b"--", &own_aq],
+        &[b"-W", b"--dyn-syms", b"--", &own_aq],
         &[("LC_ALL", b"C")],
     )?;
     let (vt, priv_sz, own_sz) = aq_vtable_diff(&aq_vtables(&priv_syms), &aq_vtables(&own_syms))?;
@@ -872,7 +929,7 @@ fn ldd_aq_path(o: &[u8]) -> Option<Vec<u8>> {
     })
 }
 
-/// Parse a `readelf -Ws` symbol size (decimal or `0x`-prefixed hex).
+/// Parse a `readelf -W --dyn-syms` symbol size (decimal or `0x`-prefixed hex).
 fn parse_elf_size(tok: &[u8]) -> Option<u64> {
     let s = std::str::from_utf8(tok).ok()?;
     if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
@@ -883,7 +940,7 @@ fn parse_elf_size(tok: &[u8]) -> Option<u64> {
 }
 
 /// Defined `Aquamarine::...` vtables (`_ZTVN10Aquamarine...`) and their byte sizes from
-/// `readelf -Ws --dyn-syms`.
+/// `readelf -W --dyn-syms`.
 fn aq_vtables(o: &[u8]) -> std::collections::BTreeMap<Vec<u8>, u64> {
     let mut out = std::collections::BTreeMap::new();
     for l in o.split(|&c| c == b'\n') {
@@ -977,12 +1034,43 @@ fn runpath_usable(v: &[u8]) -> Vec<Vec<u8>> {
 }
 
 /// The installed Hyprland under ROOT: PATH's, at "/"; ROOT's /usr/bin/Hyprland in a stand-in tree.
-fn installed_hypr(root: &[u8]) -> Vec<u8> {
+pub fn installed_hypr(root: &[u8]) -> Vec<u8> {
     if root == b"/" {
         command_v(b"Hyprland").unwrap_or(b"/usr/bin/Hyprland".to_vec())
     } else {
         crate::gpu::at(root, b"/usr/bin/Hyprland")
     }
+}
+
+/// Where aq_resolve_in looks for omabox's private builds, in order: checkout CO's build/prefix, a
+/// worktree's main checkout's (aq_main_lib), the user's data dir, and in a box the box's own.
+fn aq_private_dirs(co: &[u8], root: &[u8]) -> Vec<Vec<u8>> {
+    use crate::gpu::at;
+    let mut dirs = vec![cat!(co, "/build/prefix/lib")];
+    if let Some(main) = aq_main_lib(co) {
+        dirs.push(main);
+    }
+    dirs.push(cat!(crate::paths::aq_user(), "/lib"));
+    if shell::path(&at(root, b"/opt/omabox/share/session.sh")).is_file() {
+        dirs.push(at(root, b"/opt/omabox/lib"));
+    }
+    dirs
+}
+
+/// A private build that boxes skip for not fitting the installed Hyprland (aq_incompatible) while
+/// it is the very build setup --aquamarine would make for it (aq_source_for): its lib dir and
+/// build. setup would only make it again (#504), so the note does not send anyone there.
+pub fn aq_skipped_build(soname: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+    let bin = installed_hypr(b"/");
+    let build = aq_source_for(soname, &bin)?.build.as_bytes();
+    aq_private_dirs(&crate::paths::root(), b"/")
+        .into_iter()
+        .find(|d| {
+            shell::path(&cat!(d, "/", soname)).exists()
+                && read_subst(&cat!(d, "/../.omabox-commit")).as_deref() == Some(build)
+                && aq_incompatible(&bin, d).is_some()
+        })
+        .map(|d| (d, build.to_vec()))
 }
 
 /// aq_resolve_env for a box from checkout CO (bash's ROOT), the system's dirs (AQ_SYSDIR, a box's
@@ -996,16 +1084,8 @@ pub fn aq_resolve_in(
     root: &[u8],
     bin: &[u8],
 ) -> Option<Aq> {
-    use crate::gpu::at;
     let main = aq_main_lib(co).unwrap_or_default();
-    let mut dirs = vec![cat!(co, "/build/prefix/lib")];
-    if !main.is_empty() {
-        dirs.push(main.clone());
-    }
-    dirs.push(cat!(crate::paths::aq_user(), "/lib"));
-    if shell::path(&at(root, b"/opt/omabox/share/session.sh")).is_file() {
-        dirs.push(at(root, b"/opt/omabox/lib"));
-    }
+    let dirs = aq_private_dirs(co, root);
     let bin = if bin.is_empty() {
         installed_hypr(root)
     } else {
@@ -2034,13 +2114,16 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
-    // #48, finding 655: one source per soname, each build naming its commit and omabox's patches.
+    // #48, finding 655: one source per soname (and per downstream, #504), each build naming its
+    // commit, its downstream and omabox's patches.
     #[test]
     fn aq_sources_one_per_soname() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../patches/aquamarine");
         let files: Vec<String> = std::fs::read_dir(dir)
             .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .map(|e| e.unwrap())
+            .filter(|e| e.file_type().unwrap().is_file())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
         for (n, _) in AQ_PATCH_TAGS {
             assert_eq!(files.iter().filter(|f| f.starts_with(n)).count(), 1, "{n}");
@@ -2059,17 +2142,41 @@ mod tests {
                     format!("+{}", t.1)
                 })
                 .collect();
-            assert_eq!(s.build, format!("{}{tags}", s.commit), "{s:?}");
+            let down = if s.downstream.is_empty() {
+                String::new()
+            } else {
+                format!("+{}", s.downstream)
+            };
+            assert_eq!(s.build, format!("{}{down}{tags}", s.commit), "{s:?}");
             assert!(shell::re_match(
                 "^libaquamarine\\.so\\.[0-9]+$",
                 s.soname.as_bytes()
             ));
-            assert_eq!(aq_source(s.soname.as_bytes()), Some(s));
-            assert!(
-                AQ_SOURCES[..i]
-                    .iter()
-                    .all(|o| o.soname != s.soname && o.commit != s.commit)
-            );
+            // A downstream's source names its marker and has its patches; hyprwm's has neither.
+            assert_eq!(s.downstream.is_empty(), s.marker.is_empty(), "{s:?}");
+            if s.downstream.is_empty() {
+                assert_eq!(aq_source(s.soname.as_bytes()), Some(s));
+            } else {
+                let d = format!("{dir}/{}", s.downstream);
+                let n = std::fs::read_dir(&d)
+                    .unwrap()
+                    .filter(|e| {
+                        e.as_ref()
+                            .unwrap()
+                            .file_name()
+                            .to_string_lossy()
+                            .ends_with(".patch")
+                    })
+                    .count();
+                assert!(n > 0, "no patches in {d}");
+                assert!(
+                    aq_source(s.soname.as_bytes()).is_some(),
+                    "{s:?}: no default"
+                );
+            }
+            assert!(AQ_SOURCES[..i].iter().all(|o| o.build != s.build
+                && (o.soname, o.downstream) != (s.soname, s.downstream)
+                && (o.soname == s.soname || o.commit != s.commit)));
             assert!(aq_build_current(s.build.as_bytes()));
             assert_eq!(
                 aq_build_of(format!("0.16.0@{}", s.build).as_bytes()),
@@ -2088,6 +2195,43 @@ mod tests {
         assert!(!aq_build_current(b"7bb8bdf4+keys") && !aq_build_current(b""));
         assert_eq!(aq_sonames(), "libaquamarine.so.14, libaquamarine.so.15");
         assert_eq!(aq_build_of(b"0.15.0"), b"0.15.0");
+    }
+
+    // #504, finding 767: the source for Hyprland's own aquamarine: Omarchy's when that exports
+    // IOutput::showsAdoptedPicture (defined, any version tag), else hyprwm's.
+    #[test]
+    fn aq_source_by_hyprlands_own_aquamarine() {
+        let so = b"libaquamarine.so.15";
+        let line = |ndx: &str, name: &str| {
+            format!("   667: 00000000001238c0     3 FUNC    GLOBAL DEFAULT  {ndx} {name}\n")
+        };
+        let m = "_ZNK10Aquamarine7IOutput19showsAdoptedPictureEv";
+        let build = |o: &str| aq_source_in(so, o.as_bytes()).map(|s| s.build);
+        assert_eq!(
+            build(&line("12", m)),
+            Some("b77d6764+omarchy+keys+cursor+appid")
+        );
+        assert_eq!(
+            build(&line("12", &format!("{m}@@AQ_1"))),
+            Some("b77d6764+omarchy+keys+cursor+appid")
+        );
+        assert_eq!(build(&line("UND", m)), Some("b77d6764+keys+cursor+appid"));
+        assert_eq!(
+            build(&line("12", &format!("{m}x"))),
+            Some("b77d6764+keys+cursor+appid")
+        );
+        assert_eq!(build(""), Some("b77d6764+keys+cursor+appid"));
+        // No downstream source for .so.14: hyprwm's whatever it exports; none for an unknown soname.
+        assert_eq!(
+            aq_source_in(b"libaquamarine.so.14", line("12", m).as_bytes()).map(|s| s.build),
+            Some("7bb8bdf4+keys+layout+cursor+appid")
+        );
+        assert_eq!(
+            aq_source_in(b"libaquamarine.so.16", line("12", m).as_bytes()),
+            None
+        );
+        assert_eq!(aq_source_for(so, b""), aq_source(so));
+        assert_eq!(aq_source_for(so, b"/nonexistent/Hyprland"), aq_source(so));
     }
 
     #[test]

@@ -14,6 +14,10 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 - **Misleading S1 error when a box dies right after Hyprland comes up**: `seat_check` now checks
   whether the box is still alive before reporting an unreadable `/proc/<pid>/mountinfo`, so a
   startup crash reports `died while starting` with its logs (finding 766).
+- **Omarchy 4.6: omabox's own aquamarine fixes again** (keys held, the cursor, monitor windows kept
+  off your workspace). `omabox setup --aquamarine` now builds on Omarchy's aquamarine patches when
+  your Hyprland is built against them, and `doctor` no longer sends you round `setup --aquamarine`
+  when no build of omabox's fits (#504, finding 767).
 
 ## 1.6.1 — 2026-11-26
 

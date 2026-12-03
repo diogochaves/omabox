@@ -15700,13 +15700,35 @@ from them.
     `HEADLESS-2` came up. Because the box's PID 1 exited right after `wait_hyprland`, `seat_check`
     then hit `ENOENT` on `/proc/<pid>/mountinfo` and reported a misleading S1 refusal instead of
     `died_starting`. Two fixes: (1) `install::aq_incompatible` now also compares defined
-    `_ZTVN10Aquamarine...` vtable sizes in `.dynsym` (`readelf -Ws --dyn-syms`) between the private
+    `_ZTVN10Aquamarine...` vtable sizes in `.dynsym` (`readelf -W --dyn-syms`) between the private
     build and the aquamarine Hyprland's own loader resolves, skipping the private build (naming the
     vtable and both sizes) when any shared vtable differs; (2) `seat_check` calls
     `ready::starting_ok` before returning an S1 refusal so a box that already died reports
     `died_starting` (a live box still fails closed with S1). Covered by `aquamarine_vtable_mismatch`,
     `t_unit_aq_runpath` (real `cc`-built stand-in libraries with mismatched vtable sizes), and a real
     box on Omarchy 4.6.0rc3 (`hyprland 0.57.2-12`, `aquamarine 0.16.0-1.3`).
+767. **On Omarchy 4.6, a private aquamarine on Omarchy's patches** (2026-12-03, #504). Since 766 the
+    plain v0.16.0 build is skipped there, so interactive boxes went without omabox's own fixes, and
+    `doctor` still said to run `setup --aquamarine`, which made the same build again: a loop. Now
+    `AQ_SOURCES` has a second `.so.15` source, `b77d6764+omarchy+keys+cursor+appid`: v0.16.0 with
+    Omarchy's six aquamarine patches (`patches/aquamarine/omarchy/`, copied from omarchy-pkgs
+    `43d59acb`, checksums as its PKGBUILD has them) and omabox's 0001/0003/0004 on top. All nine
+    apply cleanly, and the result has Omarchy's 192-byte vtables. `setup --aquamarine` takes that
+    source when the aquamarine Hyprland's own loader finds (no `LD_LIBRARY_PATH`) exports
+    `Aquamarine::IOutput::showsAdoptedPicture()` (`install::aq_source_for`, a defined `.dynsym`
+    entry), else hyprwm's. Omarchy's patches touch only the DRM backend and give `IOutput` a default
+    no-op, so a box (Wayland backend) behaves as on the plain build. `doctor` and setup's note no
+    longer point at `setup --aquamarine` when the skipped build is the one it would make
+    (`install::aq_skipped_build`): they say no omabox build fits (the case of a Hyprland whose own
+    aquamarine is patched further, as a GPU-swapping one with symbols of its own, or a later Omarchy
+    patch set). Checked on Omarchy's own `hyprland 0.57.2-12` (rc repo, signature checked) as
+    `--hyprland`: `setup --aquamarine` built `+omarchy`, `--version` and `up` use it, and
+    `t_held_keys` and `t_up_signals_window` pass on it. `t_up_signals_window` ran its signalled `up`
+    without `HYPR_IN`, so under `OMABOX_HYPRLAND` that box ran the installed Hyprland: fixed.
+    `t_monitors_window`'s "stand-in's focus and workspace unchanged" fails there (the stand-in on
+    workspace 11, or no window focused) while its windows stay on workspace 9 with their own
+    classes: Omarchy's Hyprland or rc3's config, not this build, which changes nothing a nested box
+    uses. Open, under Open.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
@@ -15726,6 +15748,11 @@ of them, nor wayvnc (finding 34). It needs labwc.
 
 Bugs, ideas and pending work live in the GitHub issues; the reasoning stays here. Known gaps:
 
+- Omarchy 4.6 (rc3) and `up --interactive --monitor` (finding 767): in a stand-in running Omarchy's
+  `hyprland 0.57.2-12`, `t_monitors_window` finds the stand-in's focus or workspace moved (workspace
+  11, or nothing focused) after the box's windows are made, though they land on workspace 9 as asked.
+  Not yet known whether the real desktop on 4.6 does the same; no baseline on this machine (the
+  0.57.1 test build no longer loads: libjxl).
 - Desk boxes, step 1 (#321, finding 700), four questions for Diogo, each with step 1's cautious
   default: (1) a jailed agent starting a desk box: refused until step 2's copy of the desktop honours
   what a jail hides; (2) `config desktop desk`: refused until a desk box is complete; (3) a `$HOME`

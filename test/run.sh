@@ -12409,7 +12409,8 @@ t_up_signals_window() {
       i=$((i + 1)) B=usw$i
       bd=$("${in[@]}" path "$B")
       local s=$sig; [ "$how" = alone ] || s=group-$sig
-      rc=0; out=$("$CLI" run -b "$S" -- "${GUARDED[@]}" env RP_DEADLINE=90 RP_WAIT=0.05 bash -c "$(cat "$r/rp-sig")" rp-sig "$s" "$bd/run/omabox.monitors" \
+      # (HYPR_IN as for the checks above: under OMABOX_HYPRLAND the box up starts is that Hyprland's)
+      rc=0; out=$("$CLI" run -b "$S" -- "${HYPR_IN[@]}" "${GUARDED[@]}" env RP_DEADLINE=90 RP_WAIT=0.05 bash -c "$(cat "$r/rp-sig")" rp-sig "$s" "$bd/run/omabox.monitors" \
         env --default-signal=INT,TERM,HUP "$CLI" up "$B" --interactive --no-shell --monitor 800x600 2>&1 >/dev/null) || rc=$?
       if grep -q "box '$B' up (" <<<"$out"; then
         skip "up -i --monitor and $how $sig during its add" "up was done before the signal (load)"; "${in[@]}" down "$B" >/dev/null 2>&1; continue
@@ -14223,18 +14224,29 @@ aq_setup_checks() {
   if command -v cc >/dev/null; then
     local v hb=$d/setup-hypr
     echo 'int aq(void) { return 0; }' > "$d/aqs.c"; echo 'int aq(void); int main(void) { return aq(); }' > "$d/hm.c"
-    for v in 14:7bb8bdf4 15:b77d6764 99:; do
+    # (#504, finding 767: an aquamarine that exports Omarchy's IOutput::showsAdoptedPicture gets the
+    # build on Omarchy's patches: `15o`)
+    printf 'int aq(void) { return 0; }\nint m(void) __asm__("_ZNK10Aquamarine7IOutput19showsAdoptedPictureEv");\nint m(void) { return 0; }\n' > "$d/aqs-o.c"
+    local n b src
+    for v in 14:7bb8bdf4 15:b77d6764 15o:b77d6764+omarchy 99:; do
+      n=${v%:*}; b=${v#*:}; src=$d/aqs.c
+      [ "${n%o}" = "$n" ] || { n=${n%o}; src=$d/aqs-o.c; }
       rm -rf "$data/omabox/aquamarine" "$hb"; mkdir -p "$data/omabox/aquamarine/lib" "$hb"
-      cc -shared -fPIC -Wl,-soname,"libaquamarine.so.${v%:*}" -o "$data/omabox/aquamarine/lib/libaquamarine.so.0.${v%:*}.0" "$d/aqs.c"
-      ln -s "libaquamarine.so.0.${v%:*}.0" "$data/omabox/aquamarine/lib/libaquamarine.so.${v%:*}"
-      ln -s "libaquamarine.so.0.${v%:*}.0" "$data/omabox/aquamarine/lib/libaquamarine.so"
-      cc -o "$hb/Hyprland" "$d/hm.c" -L"$data/omabox/aquamarine/lib" -laquamarine
+      cc -shared -fPIC -Wl,-soname,"libaquamarine.so.$n" -o "$data/omabox/aquamarine/lib/libaquamarine.so.0.$n.0" "$src"
+      ln -s "libaquamarine.so.0.$n.0" "$data/omabox/aquamarine/lib/libaquamarine.so.$n"
+      ln -s "libaquamarine.so.0.$n.0" "$data/omabox/aquamarine/lib/libaquamarine.so"
+      cc -o "$hb/Hyprland" "$d/hm.c" -L"$data/omabox/aquamarine/lib" -laquamarine -Wl,-rpath,"$data/omabox/aquamarine/lib"
       echo 0000000+keys > "$data/omabox/aquamarine/.omabox-commit"
       out=$(: > "$tools/log"; HOME=$d/setup-home XDG_DATA_HOME=$data XDG_CACHE_HOME=$cache PATH=$hb:$tools:$PATH \
         "$fr/build/omabox" setup --aquamarine 2>&1; echo "rc=$?")
       if [ -n "${v#*:}" ]; then
         check_match "setup --aquamarine for a Hyprland linking .so.${v%:*}: builds ${v#*:}, omabox's patches on it" \
-          "building aquamarine ${v#*:}\+keys(\+layout)?\+cursor\+appid .*rc=1$" "$(tr '\n' ' ' <<<"$out" | sed 's/ $//')"
+          "building aquamarine ${b//+/\\+}\+keys(\+layout)?\+cursor\+appid .*rc=1$" "$(tr '\n' ' ' <<<"$out" | sed 's/ $//')"
+        if [ "$src" = "$d/aqs-o.c" ]; then
+          check_match "...on Omarchy's aquamarine patches, said" "\(on omarchy's aquamarine patches, which its Hyprland is built against;" "$out"
+        else
+          check_fails "...no downstream's patches" grep -q "aquamarine patches, which its Hyprland" <<<"$out"
+        fi
       else
         check_match "...linking a soname omabox has no source for: nothing built, said, rc 0" \
           "Hyprland links libaquamarine\.so\.99, and this omabox builds aquamarine only for libaquamarine\.so\.14, libaquamarine\.so\.15 .*nothing to build; boxes use a private build, 0\.99\.0@0000000\+keys .*rc=0$" \

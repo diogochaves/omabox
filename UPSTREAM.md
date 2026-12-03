@@ -129,6 +129,22 @@ workaround, re-run `./install.sh --check`, and move the entry to "Dropped" with 
 - **Then drop:** the patch and `+appid` in `AQ_SOURCES`' builds; `monitor_add_window` names its class through
   the new way instead of the token file.
 
+## Omarchy: its aquamarine changes the ABI under the same soname (no change planned)
+
+- **Needed for:** omabox's own aquamarine fixes on Omarchy 4.6, whose Hyprland is built against
+  Omarchy's `aquamarine 0.16.0-1.3`: six patches on v0.16.0, one of which adds a virtual
+  `IOutput::showsAdoptedPicture` (larger vtables, same `libaquamarine.so.15`). A plain v0.16.0
+  build cannot back that Hyprland (NOTES findings 766, 767).
+- **Waiting for:** an aquamarine release with Omarchy's patches (its PKGBUILD: "None is in a hyprwm
+  release yet: drop each once one carries it"), and Omarchy back on it.
+- **Until then:** `patches/aquamarine/omarchy/` (copied from omarchy-pkgs `43d59acb`, its README),
+  the `.so.15` source in `AQ_SOURCES` marked `omarchy` (`+omarchy`), which `setup --aquamarine`
+  builds when Hyprland's own aquamarine exports that method. When Omarchy changes its patches, copy
+  them again: a build on the old ones that no longer fits is skipped by the vtable check (finding
+  766) and `doctor` says no omabox build fits.
+- **Then drop:** the folder, that source and `+omarchy`, and `aq_source_for`'s marker (with no other
+  downstream, `aq_source` alone).
+
 ## Omarchy: the shell's crash dialog takes focus (not reported yet)
 
 - **Needed for:** driving a box after its shell crashed. Quickshell's crash reporter opens a dialog

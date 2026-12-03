@@ -362,7 +362,8 @@ pub fn run(boxes: Vec<u8>, words: &[Vec<u8>]) -> Res<()> {
             // source's when it has none: what the suite's stand-in builds record).
             b"AQ_BUILD" => {
                 let so = muted(|| crate::install::hypr_aq_soname(&ctx)).unwrap_or_default();
-                let s = crate::install::aq_source(&so).unwrap_or(&AQ_SOURCES[0]);
+                let bin = crate::install::installed_hypr(b"/");
+                let s = crate::install::aq_source_for(&so, &bin).unwrap_or(&AQ_SOURCES[0]);
                 line(s.build.as_bytes())
             }
             _ => Err(usage()),

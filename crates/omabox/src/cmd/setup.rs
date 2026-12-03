@@ -8,8 +8,8 @@ use crate::args::unknown_opt;
 use crate::cat;
 use crate::exit::{Ctx, Exit, Res, muted, out, say};
 use crate::install::{
-    AQ_OWN, Aq, aq_build_current, aq_build_of, aq_resolve, aq_resolve_env, aq_sonames, aq_source,
-    elf_needed, hypr_aq_soname,
+    AQ_OWN, Aq, aq_build_current, aq_build_of, aq_resolve, aq_resolve_env, aq_sonames,
+    aq_source_for, elf_needed, hypr_aq_soname, installed_hypr,
 };
 use crate::shell;
 use std::ffi::OsStr;
@@ -760,14 +760,15 @@ impl Setup {
 
     /// setup --aquamarine (issues #47, #48, #49): the fix built where aq_resolve looks for it, with
     /// omabox's own patches, from the source for the soname the installed Hyprland links
-    /// (AQ_SOURCES). A no-op while boxes use a build this omabox makes, unless --force: a system
+    /// (AQ_SOURCES; a downstream's, with its patches first, when Hyprland's own aquamarine is that
+    /// downstream's: aq_source_for, #504). A no-op while boxes use a build this omabox makes, unless --force: a system
     /// aquamarine with #415 still lacks omabox's patches (#186, finding 247). A soname omabox has no
     /// source for is no failure (finding 655): boxes run on the system's, said with what interactive
     /// boxes go without, and install.sh goes on.
     fn aquamarine(&self, ctx: &Ctx, force: bool) -> Res<()> {
         let want = hypr_aq_soname(ctx)?;
         let aq = aq_resolve_env(ctx, &want, b"").ok_or(Exit(1))?;
-        let Some(source) = aq_source(&want) else {
+        let Some(source) = aq_source_for(&want, &installed_hypr(b"/")) else {
             say(cat!(
                 "Hyprland links ",
                 want,
@@ -827,10 +828,21 @@ impl Setup {
                 )
             };
         let commit = source.commit;
+        let base = if source.downstream.is_empty() {
+            Vec::new()
+        } else {
+            cat!(
+                "on ",
+                source.downstream,
+                "'s aquamarine patches, which its Hyprland is built against; "
+            )
+        };
         say(cat!(
             "building aquamarine ",
             source.build,
-            " (hyprwm/aquamarine#415, keys held when focus leaves, the pointer and cursor in a monitor's window, a class for each monitor's window) into ",
+            " (",
+            base,
+            "hyprwm/aquamarine#415, keys held when focus leaves, the pointer and cursor in a monitor's window, a class for each monitor's window) into ",
             prefix
         ));
         let git = |args: &[&[u8]], err_null: bool| {
@@ -875,15 +887,27 @@ impl Setup {
         {
             return Err(ctx.die(cat!("could not check out aquamarine ", commit, " in ", src)));
         }
-        for patch in shell::glob_ext(&cat!(self.root, "/patches/aquamarine"), b".patch") {
-            let name = patch.rsplit(|&c| c == b'/').next().unwrap_or_default();
-            if !source
-                .patches
-                .iter()
-                .any(|n| name.starts_with(n.as_bytes()))
-            {
-                continue;
+        // A downstream's patches first, all of them in byte order, then omabox's own on top.
+        let downstream = if source.downstream.is_empty() {
+            Vec::new()
+        } else {
+            let d = cat!(self.root, "/patches/aquamarine/", source.downstream);
+            let v = shell::glob_ext(&d, b".patch");
+            if v.is_empty() {
+                return Err(ctx.die(cat!("no patches in ", d, " (an incomplete omabox?)")));
             }
+            v
+        };
+        let own = shell::glob_ext(&cat!(self.root, "/patches/aquamarine"), b".patch")
+            .into_iter()
+            .filter(|patch| {
+                let name = patch.rsplit(|&c| c == b'/').next().unwrap_or_default();
+                source
+                    .patches
+                    .iter()
+                    .any(|n| name.starts_with(n.as_bytes()))
+            });
+        for patch in downstream.into_iter().chain(own) {
             if git(&[b"-C", &src, b"apply", &patch], false) != 0 {
                 return Err(ctx.die(cat!(
                     "could not apply ",
@@ -1013,6 +1037,22 @@ pub fn aq_note_text(aq: &Aq, soname: &[u8]) -> Option<Vec<u8>> {
             ", and this omabox builds aquamarine only for ",
             crate::install::aq_sonames(),
             " (a newer omabox may build it)"
+        ));
+    }
+    // A build of the very kind setup would make, skipped for not fitting the installed Hyprland
+    // (finding 766): setup would only make it again (#504, finding 767).
+    if aq.kind == b"system"
+        && let Some((lib, build)) = crate::install::aq_skipped_build(soname)
+    {
+        let lib = lib.strip_suffix(b"/lib").unwrap_or(&lib);
+        return Some(cat!(
+            "omabox's aquamarine build in ",
+            lib,
+            " (",
+            build,
+            ") does not fit the aquamarine Hyprland was built against (another build under the same soname), and this omabox makes none that does: boxes use the system's, and interactive boxes go without omabox's own fixes (",
+            AQ_OWN,
+            "); a newer omabox may build one"
         ));
     }
     if aq.kind == b"private" {
