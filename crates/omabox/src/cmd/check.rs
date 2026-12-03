@@ -542,6 +542,64 @@ fn check_holes_in(f: &[u8], kind: &str, within: &[u8]) -> Option<Vec<u8>> {
     r.ok().then(|| r.text())
 }
 
+/// The see-through bar's rectangles in the screen's shot SHOT, "X Y W H" as --ignore takes them (#508):
+/// Omarchy 4.6's stock bar has no background, so the sentinel wallpaper shows inside its glyphs and
+/// icons, which are enclosed by them but are no holes. A bar layer is see-through when the sentinel
+/// is more than a third of its pixels in the shot; an opaque or glassy one is checked as before.
+fn see_through_bars(ctx: &Ctx, shot: &[u8]) -> Vec<Vec<u8>> {
+    let (Ok(l), Ok(m)) = (
+        crate::hypr::hypr_json(ctx, &["layers"]),
+        crate::hypr::hypr_json(ctx, &["monitors"]),
+    ) else {
+        return Vec::new();
+    };
+    let rects = Args::new(&["-r", "-n"])
+        .kv("--argjson", "l", strip_nl(&l))
+        .kv("--argjson", "m", strip_nl(&m))
+        .arg(
+            r#"$l | to_entries[] | .key as $mon | ([$m[]? | select(.name == $mon) | .scale] | first // 1) as $s
+            | .value.levels? // {} | .[]? | .[]? | select(.namespace == "omarchy-bar" and .w > 0 and .h > 0)
+            | "\(.x * $s | round) \(.y * $s | round) \(.w * $s | round) \(.h * $s | round)""#,
+        )
+        .run(None, jq::Err::Null);
+    if !rects.ok() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for r in lines(&rects.text()) {
+        let f = shell::read_fields(r, 4);
+        let crop = cat!(f[2], "x", f[3], "+", f[0], "+", f[1]);
+        let mean = magick(&[
+            png_arg(shot),
+            b"-crop".to_vec(),
+            crop,
+            b"+repage".to_vec(),
+            b"-alpha".to_vec(),
+            b"off".to_vec(),
+            b"-fill".to_vec(),
+            b"white".to_vec(),
+            b"-opaque".to_vec(),
+            CLEAN_WALLPAPER.as_bytes().to_vec(),
+            b"-fill".to_vec(),
+            b"black".to_vec(),
+            b"+opaque".to_vec(),
+            b"white".to_vec(),
+            b"-format".to_vec(),
+            b"%[fx:mean]".to_vec(),
+            b"info:".to_vec(),
+        ]);
+        let see_through = mean.ok()
+            && std::str::from_utf8(&strip_nl(&mean.text()))
+                .ok()
+                .and_then(|t| t.trim().parse::<f64>().ok())
+                .is_some_and(|v| v > 1.0 / 3.0);
+        if see_through {
+            out.push(r.to_vec());
+        }
+    }
+    out
+}
+
 /// check_holes_off: why a box's screen cannot show holes, or nothing when it can.
 fn check_holes_off(ctx: &Ctx) -> Vec<u8> {
     check_holes_off_in(ctx, &|| plain_background(ctx))
@@ -1898,6 +1956,8 @@ fn check_point(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     // Holes: a window's own transparent pixels; on the screen, the sentinel wallpaper enclosed by
     // surfaces. A region's are the screen's, shot once more whole.
     let (mut hoff, mut hres) = (Vec::new(), Vec::new());
+    // (#508: a see-through bar's rectangles, left out of the holes only: never an ignore of the point)
+    let mut bars: Vec<Vec<u8>> = Vec::new();
     let unreadable = b"could not read the shot (magick)".to_vec();
     if !sels.is_empty() {
         match check_holes(&png, "window", b"") {
@@ -1911,6 +1971,7 @@ fn check_point(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
                 Some(h) => hres = h,
                 None => hoff = unreadable,
             }
+            bars = see_through_bars(ctx, &png);
         } else if hoff.is_empty() {
             let g = geom_parse(&geom).unwrap_or_default();
             let iws = crate::shots::png_size(&png)
@@ -1941,6 +2002,7 @@ fn check_point(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
                     Some(hh) => hres = hh,
                     None => hoff = unreadable,
                 }
+                bars = see_through_bars(ctx, &sp);
             } else {
                 hoff = b"the screen's shot failed".to_vec();
             }
@@ -1962,7 +2024,7 @@ fn check_point(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
                 .map(|(a, b)| hr[a..b].to_vec())
                 .unwrap_or_default())
         };
-        for m in &masks {
+        for m in masks.iter().chain(&bars) {
             let mf = shell::read_fields(m, 4);
             let (x, y, mw, mh) = (ai(&mf[0]), ai(&mf[1]), ai(&mf[2]), ai(&mf[3]));
             if g(1) >= x && g(2) >= y && g(1) + g(3) <= x + mw && g(2) + g(4) <= y + mh {

@@ -40,6 +40,9 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   are noise now (#510, finding 776).
 - **Omarchy 4.6's dock**: `dock`, `windows` and input checks follow 4.6's rules (on every workspace,
   tucked by its visibility setting) instead of 4.5's floating-only dock (#507, finding 777).
+- **`check` on Omarchy 4.6**: a clean box has blur off and an opaque bar, so holes behind windows
+  are found again, the stock bar's see-through glyphs are no holes, and runs agree (#508,
+  finding 778).
 
 ## 1.6.1 — 2026-11-26
 

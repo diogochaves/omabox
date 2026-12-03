@@ -322,10 +322,13 @@ do
 end
 
 -- `up --clean` (#252, finding 357): animations off unless --keep animations, from omabox.clean; read on
--- every load for the same reason as omabox.pointer.
+-- every load for the same reason as omabox.pointer. Blur off in every clean box (#508): Omarchy 4.6
+-- blurs behind windows, which dims the sentinel wallpaper (#ff00ff to #bf00bf) where a window is
+-- see-through, so no hole there was found.
 do
   local f = io.open((os.getenv("XDG_RUNTIME_DIR") or "") .. "/omabox.clean")
   if f then
+    hl.config({ decoration = { blur = { enabled = false } } })
     for l in f:lines() do
       if l == "animations off" then hl.config({ animations = { enabled = false } }) end
     end

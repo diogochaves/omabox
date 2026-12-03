@@ -57,6 +57,19 @@ const DESK_JQ: &str = r#".idle = {screensaver: 1000000, lock: 1000000}
 /// --clean's frozen clock (#252, finding 357).
 pub const CLEAN_CLOCK_JQ: &str = r#"(.bar.layout[]?[]? | select(.id == "omarchy.clock")) |= (.format = $f | .verticalFormat = $v)"#;
 
+/// --clean's bar opaque (#508): Omarchy 4.6's stock bar has no background and picks each widget's
+/// text colour from the wallpaper under it, again whenever a widget's size changes, so its pixels
+/// differed run to run. Older shells read no `background` and keep theirs.
+pub const CLEAN_BAR_JQ: &str = r#".bar = ((.bar // {}) | objects | .background = "opaque")"#;
+
+/// --clean's bar made opaque in FILE (CLEAN_BAR_JQ). jq's own words on stderr when it cannot.
+pub fn clean_bar(file: &[u8]) -> Ran {
+    Args::new(&[])
+        .arg(CLEAN_BAR_JQ)
+        .arg(file)
+        .run_file(jq::Err::Inherit)
+}
+
 /// place_plugin's.
 const PLACE_JQ: &str = r#"
     def in_bar: [(.bar.layout // {})[]?[]? | if type == "object" then .id else . end] | index($id);

@@ -15807,6 +15807,19 @@ from them.
     on 4.6's terms and gives `visibility` in `--json`. The start-up cover moved to
     `shell/startup-cover.qml`, the same layer; the contract checks follow both. Checked in a box: an
     empty workspace's dock shown, tucked once a window opens (not drawn in the shot), floating or not.
+778. **`check` on Omarchy 4.6: holes in the bar, holes missed in windows, a bar that changed run to
+    run** (2026-12-03, #508). Three causes. (1) 4.6's stock bar has no background
+    (`bar.background` "none" by default), so the sentinel wallpaper showed inside its glyphs and
+    icons, enclosed by them: counted as holes. (2) 4.6 blurs behind windows, and blur's brightness
+    dimmed the sentinel `#ff00ff` to `#bf00bf` where a window is see-through, so a real hole there
+    was not found. (3) The see-through bar picks each widget's text colour from the wallpaper under
+    it, and again whenever a widget's size changes, so two runs' bars differed. A clean box now has
+    blur off (`share/hyprland.lua`, whenever `omabox.clean` is there) and an opaque bar
+    (`shelljson::CLEAN_BAR_JQ`, unless `--keep bar`; older shells ignore the key). For a box whose
+    bar is still see-through (`--keep bar`, or a point taken outside a clean box's defaults),
+    `check` leaves a bar layer's rectangle out of the holes alone (never out of the comparison) when
+    the sentinel is more than a third of its pixels (`see_through_bars`). `t_check`, `t_clean` and
+    `t_cli_box` pass on rc3.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

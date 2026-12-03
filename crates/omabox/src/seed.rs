@@ -2207,6 +2207,16 @@ fn seed_home_look(ctx: &Ctx, plan: &SeedPlan, h: &[u8]) -> Res<Vec<u8>> {
             }
             mv(ctx, &new, &sjf)?;
         }
+        if !plan.clean_has("bar") {
+            let r = shelljson::clean_bar(&sjf);
+            write(ctx, &new, &r.out)?;
+            if !r.ok() {
+                return Err(
+                    ctx.die("up --clean: could not make the bar opaque in the box's shell.json")
+                );
+            }
+            mv(ctx, &new, &sjf)?;
+        }
         if !plan.clean_has("wallpaper") {
             // (a save's link there cleared first, not written through: finding 168; bash wrote
             // through it)
