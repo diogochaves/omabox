@@ -691,29 +691,30 @@ fn aq_pick_env(
             " (built before an aquamarine upgrade; omabox setup --aquamarine makes a new one)"
         ));
     }
+    // (#512: Hyprland's RUNPATH (or RPATH) first, as the loader searches it before the system's
+    // dirs: a rebuild that ships its own aquamarine there under the same soname runs on that one)
     let mut p = cat!(sys, "/", want);
     let mut dir = Vec::new();
-    if !shell::path(&p).exists() {
-        let Some(d) = runpath
-            .iter()
-            .find(|d| shell::path(&cat!(d, "/", want)).exists())
-        else {
-            let also = if runpath.is_empty() {
-                Vec::new()
-            } else {
-                cat!(" nor in Hyprland's RUNPATH (", runpath.join(&b':'), ")")
-            };
-            let _ = ctx.die(cat!(
-                "Hyprland links ",
-                want,
-                ", which is not in ",
-                sys,
-                also
-            ));
-            return None;
-        };
+    if let Some(d) = runpath
+        .iter()
+        .find(|d| shell::path(&cat!(d, "/", want)).exists())
+    {
         p = cat!(d, "/", want);
         dir = d.clone();
+    } else if !shell::path(&p).exists() {
+        let also = if runpath.is_empty() {
+            Vec::new()
+        } else {
+            cat!(" nor in Hyprland's RUNPATH (", runpath.join(&b':'), ")")
+        };
+        let _ = ctx.die(cat!(
+            "Hyprland links ",
+            want,
+            ", which is not in ",
+            sys,
+            also
+        ));
+        return None;
     }
     let f = crate::repo::readlink_f(&p).unwrap_or_default();
     let mut v = after_so(&f);

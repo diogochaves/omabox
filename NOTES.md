@@ -15775,6 +15775,13 @@ from them.
     old plain build. `aq_resolve_in` now decides: the installed Hyprland is always checked, a build
     the caller named only outside a jail (read for its RUNPATH there, never run by ldd).
     `t_unit_aq_runpath` covers the jailed pick.
+774. **aq_pick looked in the system's lib dir before Hyprland's RUNPATH** (2026-12-03, #512). The
+    loader searches a RUNPATH (or RPATH) before the default dirs, so a Hyprland rebuilt with its own
+    aquamarine in `/usr/lib/<name>/lib` under the same soname runs on that one; omabox (#460, finding
+    716) took the RUNPATH only when `/usr/lib` lacked the soname, so `--version`, `fixed`, the ABI
+    checks and `t_hyprland_folder`'s copy described `/usr/lib`'s file, and that test's folder box died.
+    The RUNPATH's copy comes first now; a Hyprland without one (stock) is unchanged.
+    `t_unit_aq_runpath` covers both.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

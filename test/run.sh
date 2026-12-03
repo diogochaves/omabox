@@ -13929,7 +13929,13 @@ t_unit_aq_runpath() {
   check_match "...one under /usr without it: named in the refusal" "which is not in $d/root/usr/lib nor in Hyprland's RUNPATH \($d/root/usr/lib/other/lib\)" "$(resolve)"
   hyp /usr/lib/own/lib
   : > "$d/root/usr/lib/libaquamarine.so.0.15.9"; ln -s libaquamarine.so.0.15.9 "$d/root/usr/lib/$so"
-  check_match "...the system dir has it too: that one first (stock Omarchy unchanged)" "^system\|\|\|the system's, 0\.15\.9\|$" "$(resolve)"
+  # (#512: the RUNPATH's first, as the loader searches it before the system's dirs; a stock Hyprland
+  # has no RUNPATH, so stock Omarchy is unchanged)
+  check_eq "...the system dir has it too: the RUNPATH's first, as the loader takes it (#512)" \
+    "system|||the system's, 0.16.0 (in $d/root/usr/lib/own/lib, Hyprland's RUNPATH)|$d/root/usr/lib/own/lib" "$(resolve)"
+  hyp ''
+  check_match "...with no RUNPATH: the system dir's" "^system\|\|\|the system's, 0\.15\.9\|$" "$(resolve)"
+  hyp /usr/lib/own/lib
   rm -f "$d/root/usr/lib/libaquamarine.so"*
   # A private build with the soname but without a symbol this Hyprland needs (one built against a
   # patched aquamarine) while the one its loader finds has it: skipped, naming it; one with it: used.
