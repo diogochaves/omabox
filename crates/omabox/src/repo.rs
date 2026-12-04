@@ -367,6 +367,24 @@ pub fn refuse_path(p: &[u8], look: bool) -> Option<Vec<u8>> {
     .collect();
     list.push(cat!(data, "/omabox"));
     list.push(cat!(cache, "/omabox"));
+    // Omarchy's state that is the user's own (4.6): the clipboard history and its pictures, the
+    // GitHub dashboard, the AI usage and agents' accounts, the notifications. Not the folder whole:
+    // the current theme and the toggles there are the look seed_home copies.
+    let state = env_or("XDG_STATE_HOME", cat!(h, "/.local/state"));
+    for base in [cat!(h, "/.local/state/omarchy"), cat!(state, "/omarchy")] {
+        for x in [
+            "clipboard-history.json",
+            "clipboard-images",
+            "github",
+            "ai-usage",
+            "agents",
+            "agent-accounts",
+            "agent-local",
+            "notifications",
+        ] {
+            list.push(cat!(base, "/", x));
+        }
+    }
     list.extend(["/.claude", "/.claude.json"].iter().map(|x| cat!(h, x)));
     list.push(shell::env_or_empty("CLAUDE_CONFIG_DIR"));
     list.push(cat!(h, "/.codex"));
@@ -382,16 +400,41 @@ pub fn refuse_path(p: &[u8], look: bool) -> Option<Vec<u8>> {
             "/.cursor",
             "/.config/Cursor",
             "/.mozilla",
-            "/.config/chromium",
-            "/.config/google-chrome",
             "/.config/BraveSoftware",
-            "/.config/vivaldi",
-            "/.config/microsoft-edge",
             "/.pki",
+            // Agents' and editors' stores, a messenger's session, a wallet, the shells' histories
+            // (finding NNN).
+            "/.copilot",
+            "/.config/cursor",
+            "/.config/VSCodium",
+            "/.config/.wrangler",
+            "/.wrangler",
+            "/.local/share/TelegramDesktop",
+            "/.local/share/kwalletd",
+            "/.local/share/pki",
+            "/.bash_history",
+            "/.zsh_history",
+            "/.local/share/fish/fish_history",
         ]
         .iter()
         .map(|x| cat!(h, x)),
     );
+    // Stores moved by their variables, as the agents' above (finding NNN): GnuPG's, pass's and
+    // Docker's folders, cargo's credentials, kubectl's and AWS's files.
+    for v in ["GNUPGHOME", "PASSWORD_STORE_DIR", "DOCKER_CONFIG"] {
+        list.push(shell::env_or_empty(v));
+    }
+    let cargo = shell::env_or_empty("CARGO_HOME");
+    if !cargo.is_empty() {
+        list.push(cat!(cargo, "/credentials"));
+        list.push(cat!(cargo, "/credentials.toml"));
+    }
+    for k in shell::env_or_empty("KUBECONFIG").split(|&c| c == b':') {
+        list.push(k.to_vec());
+    }
+    for v in ["AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE"] {
+        list.push(shell::env_or_empty(v));
+    }
     list.push(env_or(
         "XDG_RUNTIME_DIR",
         format!("/run/user/{uid}").into_bytes(),
@@ -420,6 +463,30 @@ pub fn refuse_path(p: &[u8], look: bool) -> Option<Vec<u8>> {
         }
         if x.starts_with(&s) {
             return Some(cat!("it contains ", x, " (secrets or live sockets)"));
+        }
+    }
+    // By the start of their name, a whole family each (finding NNN): browsers' profiles beside the
+    // stable one (-beta, -unstable, -dev, -for-testing, -headless), the editors of the Code family
+    // ("Code - OSS", "Code - Insiders"), Shopify CLI's stores, Grok's.
+    for (dir, pre) in [
+        ("/.config", "google-chrome"),
+        ("/.config", "chromium"),
+        ("/.config", "microsoft-edge"),
+        ("/.config", "vivaldi"),
+        ("/.config", "opera"),
+        ("/.config", "Code"),
+        ("/.config", "shopify-cli-"),
+        ("", ".grok"),
+    ] {
+        let d = slash(&cat!(h, dir));
+        if d.starts_with(&s) {
+            return Some(cat!("it contains ", d, pre, "* (secrets)"));
+        }
+        if let Some(rest) = s.strip_prefix(d.as_slice())
+            && rest.starts_with(pre.as_bytes())
+        {
+            let name = rest.split(|&c| c == b'/').next().unwrap_or(rest);
+            return Some(cat!("it is inside ", d, name, "/ (secrets)"));
         }
     }
     None
@@ -1295,6 +1362,104 @@ mod tests {
             ".config/walker",
         ] {
             assert_eq!(refuse_path(&cat!(h, "/", x), false), None, "{x}");
+        }
+    }
+
+    // Finding NNN: browsers' profiles beside the stable one, the Code family, agents' and a
+    // messenger's stores, a wallet and the shells' histories are refused, by name or by the start of
+    // it; stores moved by their variables too. Their neighbours are not.
+    #[test]
+    fn store_families_and_variables_refused() {
+        shell::with_env(
+            &[
+                ("HOME", Some("/home/u")),
+                ("GNUPGHOME", Some("/home/u/.local/share/gnupg")),
+                ("PASSWORD_STORE_DIR", Some("/srv/pass")),
+                ("CARGO_HOME", Some("/home/u/.local/share/cargo")),
+                ("DOCKER_CONFIG", Some("/home/u/.config/docker")),
+                ("KUBECONFIG", Some("/home/u/k/a.yaml:/home/u/k/b.yaml")),
+                ("AWS_SHARED_CREDENTIALS_FILE", Some("/home/u/cfg/aws-creds")),
+                ("AWS_CONFIG_FILE", Some("/home/u/cfg/aws-config")),
+            ],
+            || {
+                for x in [
+                    "/home/u/.config/google-chrome-beta",
+                    "/home/u/.config/google-chrome-unstable/Default/Cookies",
+                    "/home/u/.config/google-chrome-for-testing",
+                    "/home/u/.config/chromium-headless",
+                    "/home/u/.config/microsoft-edge-dev",
+                    "/home/u/.config/opera",
+                    "/home/u/.config/vivaldi-snapshot",
+                    "/home/u/.config/Code",
+                    "/home/u/.config/Code - OSS/User",
+                    "/home/u/.config/VSCodium",
+                    "/home/u/.config/cursor",
+                    "/home/u/.config/shopify-cli-kit-nodejs",
+                    "/home/u/.config/.wrangler",
+                    "/home/u/.copilot",
+                    "/home/u/.grok",
+                    "/home/u/.grokbot/x",
+                    "/home/u/.local/share/TelegramDesktop",
+                    "/home/u/.local/share/kwalletd",
+                    "/home/u/.local/share/pki",
+                    "/home/u/.bash_history",
+                    "/home/u/.zsh_history",
+                    "/home/u/.local/share/fish",
+                    "/home/u/.local/share/gnupg/private-keys-v1.d",
+                    "/srv/pass/mail.gpg",
+                    "/srv",
+                    "/home/u/.local/share/cargo/credentials.toml",
+                    "/home/u/.config/docker/config.json",
+                    "/home/u/k/b.yaml",
+                    "/home/u/k",
+                    "/home/u/cfg/aws-creds",
+                    "/home/u/cfg/aws-config",
+                    "/home/u/.config",
+                ] {
+                    assert!(refuse_path(x.as_bytes(), false).is_some(), "{x}");
+                }
+                for x in [
+                    "/home/u/.config/hypr",
+                    "/home/u/.config/google",
+                    "/home/u/.config/kitty",
+                    "/home/u/.local/share/cargo/registry",
+                    "/home/u/k2",
+                    "/home/u/.bash_profile",
+                    "/srv/other",
+                ] {
+                    assert_eq!(refuse_path(x.as_bytes(), false), None, "{x}");
+                }
+            },
+        );
+    }
+
+    // Finding NNN: Omarchy's state folder holds the clipboard history, the GitHub dashboard, the AI
+    // usage, agents' accounts and the notifications: refused, and so is a folder that holds them;
+    // the look beside them (the current theme, the toggles) is not.
+    #[test]
+    fn omarchy_state_refused() {
+        let h = shell::env_or_empty("HOME");
+        for x in [
+            ".local/state/omarchy/clipboard-history.json",
+            ".local/state/omarchy/clipboard-images/a.png",
+            ".local/state/omarchy/github",
+            ".local/state/omarchy/ai-usage/x.json",
+            ".local/state/omarchy/agents",
+            ".local/state/omarchy/agent-accounts",
+            ".local/state/omarchy/agent-local",
+            ".local/state/omarchy/notifications",
+            ".local/state/omarchy",
+            ".local/state",
+        ] {
+            assert!(refuse_path(&cat!(h, "/", x), false).is_some(), "{x}");
+        }
+        for x in [
+            ".local/state/omarchy/current/theme",
+            ".local/state/omarchy/toggles/hypr",
+            ".local/state/omarchy/clipboard-history.json.txt",
+        ] {
+            assert_eq!(refuse_path(&cat!(h, "/", x), false), None, "{x}");
+            assert_eq!(refuse_path(&cat!(h, "/", x), true), None, "{x}");
         }
     }
 

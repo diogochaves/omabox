@@ -1682,6 +1682,15 @@ t_unit_refusals() {
   check_fails "--ro-bind /tmp refused" ob up "$P-r13" --ro-bind /tmp
   check_fails "--ro-bind onto /opt refused" ob up "$P-r14" --ro-bind "$ROOT:/opt"
   check_fails "--ro-bind onto //usr refused" ob up "$P-r15" --ro-bind "$ROOT://usr"
+  # Finding NNN: a --ro-bind below another one, through a link in that one's folder, would land where
+  # the link leads in the box (here over its own /usr/share/doc): refused before the box runs.
+  mkdir -p "$TMP/rf-via"; ln -s /usr "$TMP/rf-via/u"; echo omabox-via > "$TMP/rf-via/f"
+  local rc=0 out; out=$(ob up "$P-r45" --no-shell --net isolated --ro-bind "$TMP/rf-via:/srv/rf-via" --ro-bind "$TMP/rf-via:/srv/rf-via/u/share/doc" 2>&1) || rc=$?
+  check "--ro-bind through a link inside another --ro-bind: up fails" test "$rc" != 0
+  check_match "...saying the link, as refuse_dest's refusals" \
+    "^omabox: up: refusing to mount $(re_q "$TMP/rf-via") at /srv/rf-via/u/share/doc in a box: a link inside another mount is on its way \(/srv/rf-via/u -> /usr\)" "$(tail -n 1 <<<"$out")"
+  check_fails "...no box process left" pgrep -f "$XDG_RUNTIME_DIR/omabox/$P-r45/"
+  ob down "$P-r45" >/dev/null 2>&1
   check_fails "two names refused" ob up "$P-r16" "$P-r17"
   # A fake HOME's real files (finding 228): a path that is not there is refused for that alone.
   local fh=$TMP/rf-home; mkdir -p "$fh/.ssh" "$fh/.config/omarchy/hooks" "$fh/.local/state/omarchy/current/theme"
