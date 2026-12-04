@@ -19235,7 +19235,8 @@ audio_take_on() {
   fi
   sleep 1.5
   out=$(ob record -b "$B" stop 2>&1 >/dev/null)
-  check_match "record stop: with sound, said" "at 30 fps, with sound$" "$out"
+  # (#517: another box on the GPU adds a "shared the GPU" line after it)
+  check_match "record stop: with sound, said" "at 30 fps, with sound$" "$(command grep -v 'shared the GPU' <<<"$out" || true)"
   check_eq "...the MP4 has H.264 and AAC" "h264|aac" "$(ffprobe -v error -show_entries stream=codec_name -of csv=p=0 "$v" 2>&1 | paste -sd '|')"
   flip=$(ob run -b "$B" -- cat /tmp/flip226 2>/dev/null | tr , .)
   read -r m mt < <(awk -F '\t' 'NR == 2 { print $1, $2 }' "${v%.mp4}.marks.tsv" 2>/dev/null)
