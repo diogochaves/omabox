@@ -22273,7 +22273,8 @@ t_window_fullscreen() {
 
 # Hyprland's not-responding dialog (#487, finding 784): a window whose app is stopped (SIGSTOP, so it
 # answers no ping) gets Hyprland's hyprland-dialog after misc:anr_missed_pings pings (lowered to 1 in
-# this box: 1.5 s a ping); wait still, change and window say so instead of being satisfied, shot
+# this box: 1.5 s a ping); wait still, change and window say so instead of being satisfied, an
+# action's own --wait (run -d, keys, click) says it with its answer unchanged, shot
 # warns, look lists it under problems, tree names the dialog. Once the app runs again it is all gone.
 t_anr() {
   local B=$P-anr out rc pid
@@ -22300,6 +22301,22 @@ t_anr() {
   check_match "wait window of the app: 124, there but not responding" "^124 unsatisfied: window title:\^A\\$ but not responding after [0-9.]+s \($hang\)" "$rc $out"
   out=$(ob wait -b "$B" --timeout 2s window class:hyprland-dialog 2>&1); rc=$?
   check_match "...the dialog's own window: there (0)" "^0 satisfied: window class:hyprland-dialog" "$rc $out"
+  # An action's own --wait says it too, its answer and exit code what they were (the hang is not
+  # waited out): run -d of another foot settles (0), keys to the hung one change nothing (124).
+  out=$(ob run -b "$B" -d --wait --timeout 8s -- foot -T B sleep 600 2>&1); rc=$?
+  check_match "run -d --wait: settled (0) as before, the hung app named" "^0 satisfied: .*window foot \"B\" opened.*; but $hang" "$rc $out"
+  out=$(ob keys -b "$B" --window 'title:^A$' --wait --timeout 2s shift 2>&1); rc=$?
+  check_match "keys --wait to the hung app: 124 as before, the app named" "^124 unsatisfied: .*; $hang" "$rc $out"
+  out=$(ob keys -b "$B" --window 'title:^A$' --wait --timeout 2s --json shift 2>/dev/null); rc=$?
+  check_match "...--json: not_responding names it, the same words" "^124 unsatisfied $pid .*$hang" "$rc $(jq -r '"\(.result) \(.not_responding[0].pid) \(.message)"' <<<"$out")"
+  local bxy
+  bxy=$(ob windows -b "$B" --json | jq -r '.[] | select(.title == "B") | "\(.at[0] + 40) \(.at[1] + 40)"')
+  # shellcheck disable=SC2086 # (X Y, two words)
+  out=$(ob click -b "$B" --wait --timeout 3s $bxy 2>&1); rc=$?
+  check_match "click --wait in the other foot: the hung app named, the exit code the line's" "^(0 satisfied|124 unsatisfied): .*$hang" "$rc $out"
+  out=$(ob click -b "$B" --window 'title:^B$' --wait --timeout 3s --json 40 40 2>/dev/null); rc=$?
+  check_match "...--window the other foot: its app answers, none named" "^(0 satisfied|124 unsatisfied) \[\]$" "$rc $(jq -r '"\(.result) \(.not_responding | tojson)"' <<<"$out")"
+  check "...nor in its message" bash -c '! grep -q "not responding" <<<"$1"' _ "$out"
   out=$(ob shot -b "$B" -o "$TMP/anr.png" 2>&1 >/dev/null); rc=$?
   check_match "shot: taken, a warning naming the app" "^0 .*omabox: warning: $hang" "$rc $out"
   out=$(ob look -b "$B" -o "$TMP/anr-look.png" 2>&1); rc=$?
@@ -22313,6 +22330,9 @@ t_anr() {
   check_match "the app answers again: the dialog gone, wait still satisfied" "^0 satisfied: " "$rc $out"
   out=$(ob shot -b "$B" -o "$TMP/anr.png" 2>&1 >/dev/null); rc=$?
   check "...shot warns no more" bash -c '! grep -q "not responding" <<<"$1"' _ "$out"
+  out=$(ob keys -b "$B" --window 'title:^A$' --wait --timeout 2s --json shift 2>/dev/null); rc=$?
+  check_match "...keys --wait --json: none named" "^(0 satisfied|124 unsatisfied) \[\]$" "$rc $(jq -r '"\(.result) \(.not_responding | tojson)"' <<<"$out")"
+  check "...nor in its message" bash -c '! grep -q "not responding" <<<"$1"' _ "$out"
   ob run -b "$B" -- kill -KILL "$pid" 2>/dev/null
   ob down "$B" >/dev/null
 }
