@@ -1257,8 +1257,24 @@ mod tests {
             String::from_utf8(o.stdout).unwrap()
         };
         // (setsid forks when its caller leads a group; its child is the daemon, the pid echoed its parent
-        // or itself.)
-        let got = run();
+        // or itself.) Until setsid's parent has gone and its child has become sleep, the slot has two
+        // processes, or one that is not sleep yet: wait for that to settle (up to 5 s; under load the
+        // read came in between).
+        let settled = |got: &str| {
+            let l: Vec<&str> = got.lines().collect();
+            l.len() == 1
+                && std::fs::read(format!("/proc/{}/cmdline", l[0]))
+                    .unwrap_or_default()
+                    .starts_with(b"sleep\0")
+        };
+        let mut got = run();
+        for _ in 0..100 {
+            if settled(&got) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            got = run();
+        }
         let pids: Vec<&str> = got.lines().collect();
         assert_eq!(pids.len(), 1, "one process of the slot: {got:?}");
         let d = pids[0].to_string();
