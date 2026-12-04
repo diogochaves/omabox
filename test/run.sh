@@ -14959,7 +14959,7 @@ t_home_ram() {
   # (the other process: one in a mount namespace of its own whose /dev/shm holds the box's path,
   # standing in for a process of another box; the link's /proc/HOLDER then names it, as when it takes
   # the holder's pid)
-  unshare -Urm sh -c "mount -t tmpfs none /dev/shm && mkdir -p '$shm/$B5/home' && echo 'Lost connection to Wayland compositor ANOTHERROOT520' > '$shm/$B5/home/$log5' && exec sleep 600" &
+  unshare -Urm --propagation slave sh -c "mount -t tmpfs none /dev/shm && mkdir -p '$shm/$B5/home' && echo 'Lost connection to Wayland compositor ANOTHERROOT520' > '$shm/$B5/home/$log5' && exec sleep 600" &
   sp=$!
   until_ok 5 test -e "/proc/$sp/root$shm/$B5/home/$log5" >/dev/null
   kill -KILL "$holder" 2>/dev/null || true
