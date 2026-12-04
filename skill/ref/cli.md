@@ -57,7 +57,7 @@ the words inside `message` are not part of it. Snake_case everywhere; rectangles
 | `record status --json` | `recording, stopped, monitors, fps, file, audio, started` |
 | `mode --json` | `name, mode, scale` |
 | `window --json` | the window, as an element of `windows --json` |
-| `scene --json` | `ok`, `windows` (the file's order: `name, address, opened` (false: its window was there already), `ok, problem` (null, or what it is instead), `workspace, floating, pinned, at, size`) |
+| `scene --json` | `ok`, `show` (the workspace shown), `focus` (the scene's window focused, or null), `windows` (the file's order: `name, address, opened` (false: its window was there already), `ok, problem` (null, or what it is instead), `workspace, floating, pinned, at, size`) |
 | `dock --json` | `enabled, position, autohide, monitors` (each `name, workspace, layout, fullscreen, maximized` (true or false: a window so on its workspace), `layer` (`at, size`, or null), `state` (shown, tucked, hidden, off, none), `input` (icons, edge, none)) |
 | `monitor list --json` | an array: `name, mode, scale, x, y, workspace` (`dropped` for one `output drop` took) |
 | `gpu --json` | `box, seconds, source, render, percent, engines` and more |

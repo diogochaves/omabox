@@ -125,7 +125,7 @@ pub struct Up {
     pub omarchy_bind: bool,
     pub owner: Vec<u8>,
     /// --scene FILE (#489): the windows the box starts with, read and checked before any box.
-    pub scene: Option<Vec<crate::cmd::scene::Entry>>,
+    pub scene: Option<crate::cmd::scene::Scene>,
     pub agent: Vec<u8>,
     pub stock_bar: bool,
     /// --stock (#265): a new Omarchy user's desktop; --clean sets it too (a stock box with freezes).

@@ -184,13 +184,17 @@ Sections:
     {"name": "calc",   "run": ["foot", "-T", "calc"], "workspace": 3, "size": "600x400", "at": "100,80"},
     {"name": "notes",  "run": ["foot", "-T", "notes"], "workspace": "special:notes"},
     {"name": "clock",  "run": ["foot", "-T", "clock"], "pinned": true, "size": "300x200"}
-  ]}
+  ], "show": 2, "focus": "web"}
   EOF
   ```
   It returns when every window is mapped where the file says (a line each; `--json`), or exit 1
-  naming each that is not. The box stays on the workspace it showed and the window that had the
-  focus keeps it. Run it again and nothing opens twice: a name's window still mapped is only put
-  back in place. `omabox up --scene FILE` starts a box in that state. One window pinned by hand:
+  naming each that is not. `"show"` is the workspace on screen at the end and `"focus"` the window
+  focused then (both optional: without them the box shows the workspace it showed and the window
+  that had the focus keeps it). Windows open in the file's order, each on its workspace beside the
+  one before it there, so dwindle splits them in that order: list a workspace's windows in the
+  split order you want, no `lua` moves after. Run it again and nothing opens twice: a name's window
+  still mapped is only put back in place. `omabox up --scene FILE` starts a box in that state;
+  `{"windows": [], "show": 3}` starts one on workspace 3 with no window. One window pinned by hand:
   `omabox window --window SEL --pin` (a floating one; `--pin off` unpins), `pinned` in `windows
   --json`. All of it: `omabox help scene`.
 - **More monitors** (a bar on each, windows between them, portrait, ultrawide, mixed scale, an

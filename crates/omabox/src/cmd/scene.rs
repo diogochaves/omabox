@@ -6,6 +6,10 @@
 //! A scene's window is known by its entry's name: `<box dir>/scene.json` keeps the address each
 //! name opened, so the same scene applied again opens nothing whose window is still mapped, and
 //! only puts it back where the file says. `up --scene FILE` applies one to the box it starts.
+//!
+//! #496 (finding 785): `"show"` and `"focus"` set the workspace shown and the window focused at
+//! the end; windows open in the file's order on their workspace, each beside the one before it
+//! (the split order under dwindle); `"windows": []` is a scene.
 
 use crate::args::{optarg, unexpected, unknown_opt};
 use crate::boxes::need_box;
@@ -80,7 +84,35 @@ impl Entry {
     }
 }
 
+/// A scene file: its windows (none at all is a scene too, #496), the workspace shown once they are
+/// set and the window focused then.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Scene {
+    pub windows: Vec<Entry>,
+    /// `"show"`: a numbered workspace (a special one shows over it: `focus` a window there).
+    pub show: Option<u32>,
+    /// `"focus"`: an entry's name.
+    pub focus: Option<String>,
+}
+
+impl Scene {
+    /// The workspace to be on screen at the end: `show`, else the `focus` window's (a numbered
+    /// one), else none (the one shown before is shown again).
+    pub fn shown(&self) -> Option<u32> {
+        self.show.or_else(|| match self.focused()?.ws {
+            Some(Ws::Id(n)) => Some(n),
+            _ => None,
+        })
+    }
+
+    fn focused(&self) -> Option<&Entry> {
+        let f = self.focus.as_deref()?;
+        self.windows.iter().find(|e| e.name == f)
+    }
+}
+
 const KEYS: &str = "name, run, workspace, floating, pinned, size, at";
+const TOP_KEYS: &str = "windows, show, focus";
 
 /// `"at"`'s X,Y: whole layout pixels, as `windows` gives a window's place.
 pub fn parse_at(v: &str) -> Option<(i32, i32)> {
@@ -126,21 +158,67 @@ fn name_ok(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
 }
 
-/// A scene file's windows, or what is wrong with it, in words that name the window.
-pub fn parse(text: &[u8]) -> Result<Vec<Entry>, String> {
+/// A scene file, or what is wrong with it, in words that name the window.
+pub fn parse(text: &[u8]) -> Result<Scene, String> {
     let v: Value = serde_json::from_slice(text).map_err(|e| format!("not JSON ({e})"))?;
     let Some(top) = v.as_object() else {
         return Err(r#"a scene is a JSON object, {"windows": [...]}"#.to_string());
     };
-    if let Some(k) = top.keys().find(|k| *k != "windows") {
-        return Err(format!(r#"unknown key "{k}" (a scene has one: "windows")"#));
+    if let Some(k) = top
+        .keys()
+        .find(|k| !TOP_KEYS.split(", ").any(|x| x == k.as_str()))
+    {
+        return Err(format!(r#"unknown key "{k}" (a scene's keys: {TOP_KEYS})"#));
     }
-    let Some(list) = top.get("windows").and_then(Value::as_array) else {
-        return Err(r#""windows" is a list of windows, [{"name": ..., "run": ...}]"#.to_string());
+    let windows = parse_windows(top.get("windows"))?;
+    let show = match top.get("show") {
+        None => None,
+        Some(v) => match parse_ws(v) {
+            Some(Ws::Id(n)) => Some(n),
+            Some(Ws::Special(_)) => {
+                return Err(r#""show" is a numbered workspace: a special one shows over it (focus a window there)"#.to_string());
+            }
+            None => {
+                return Err(
+                    r#""show" is the workspace on screen once the scene is set: a number from 1"#
+                        .to_string(),
+                );
+            }
+        },
     };
-    if list.is_empty() {
-        return Err(r#""windows" lists no window"#.to_string());
-    }
+    let focus = match top.get("focus") {
+        None => None,
+        Some(Value::String(s)) => {
+            let Some(e) = windows.iter().find(|e| &e.name == s) else {
+                return Err(format!(
+                    r#""focus" names no window of the scene ("{s}"; it is a window's "name")"#
+                ));
+            };
+            if let (Some(n), Some(Ws::Id(w))) = (show, &e.ws)
+                && n != *w
+            {
+                return Err(format!(
+                    r#""focus": "{s}" is on workspace {w}, "show" is {n}: the focused window's workspace is the one shown"#
+                ));
+            }
+            Some(s.clone())
+        }
+        Some(_) => return Err(r#""focus" is a window's "name""#.to_string()),
+    };
+    Ok(Scene {
+        windows,
+        show,
+        focus,
+    })
+}
+
+fn parse_windows(list: Option<&Value>) -> Result<Vec<Entry>, String> {
+    let Some(list) = list.and_then(Value::as_array) else {
+        return Err(
+            r#""windows" is a list of windows, [{"name": ..., "run": ...}] ([] for none)"#
+                .to_string(),
+        );
+    };
     if list.len() > 64 {
         return Err(format!(
             r#""windows" lists {} windows: 64 at most"#,
@@ -270,7 +348,7 @@ pub fn parse(text: &[u8]) -> Result<Vec<Entry>, String> {
 /// A scene from FILE, or stdin for `-`: read and checked before any box is looked at. LABEL is
 /// who asks (`scene`, `up: --scene`). A jailed caller's scene comes on stdin only: a path there
 /// would be read on the user's side of the jail.
-pub fn load(ctx: &Ctx, label: &str, file: &[u8]) -> Res<Vec<Entry>> {
+pub fn load(ctx: &Ctx, label: &str, file: &[u8]) -> Res<Scene> {
     let text = if file == b"-" {
         let mut v = Vec::new();
         if std::io::stdin().read_to_end(&mut v).is_err() {
@@ -542,13 +620,15 @@ struct Done {
 /// The scene applied to the box (up, selected): each window opened unless its name's window is
 /// still mapped, then placed; true when every one is as asked. With REPORT, a line a window on
 /// stdout (or one JSON document); what is not as asked is said on stderr either way.
-pub fn apply(ctx: &Ctx, scene: &[Entry], timeout_ms: i64, report: Option<bool>) -> Res<bool> {
+pub fn apply(ctx: &Ctx, sc: &Scene, timeout_ms: i64, report: Option<bool>) -> Res<bool> {
+    let scene = &sc.windows;
     let mut rec = record_load(ctx);
     let before = clients(ctx)?;
     let was_active = crate::win::jq_r(
         crate::jqprog::ACTIVE_ADDR_JQ,
         &hypr_json(ctx, &["activewindow"])?,
     );
+    let was_shown = shown_ws(ctx)?;
     let mut known: HashSet<String> = before.iter().map(|c| addr_of(c).to_string()).collect();
     let mut done: Vec<Done> = Vec::new();
     for e in scene {
@@ -565,6 +645,29 @@ pub fn apply(ctx: &Ctx, scene: &[Entry], timeout_ms: i64, report: Option<bool>) 
         };
         let mut now = kept.as_deref().and_then(|a| find(&before, a)).cloned();
         if kept.is_none() {
+            // The order guarantee (#496): a window of a numbered workspace opens on it, with the
+            // tiled window before it in the file there focused (else the workspace shown), so a
+            // dwindle workspace splits them in the file's order. A pinned or special one opens on
+            // the workspace shown and is moved, as before.
+            if let Some(Ws::Id(n)) = &e.ws {
+                let prev = scene
+                    .iter()
+                    .zip(done.iter())
+                    .rev()
+                    .find(|(p, pd)| {
+                        p.ws == e.ws
+                            && p.floats() != Some(true)
+                            && pd.problem.is_none()
+                            && shell::re_match("^0x[0-9a-f]+$", pd.addr.as_bytes())
+                    })
+                    .map(|(_, pd)| pd.addr.clone());
+                let target = match prev {
+                    Some(a) => format!("window = 'address:{a}'"),
+                    None => format!("workspace = '{n}'"),
+                };
+                // (a focus that did not come is no failure: the window still opens and is moved)
+                let _ = eval(ctx, focus_lua(&target))?;
+            }
             match launch(ctx, e) {
                 Err(why) => d.problem = Some(why),
                 Ok(job) => {
@@ -638,8 +741,66 @@ pub fn apply(ctx: &Ctx, scene: &[Entry], timeout_ms: i64, report: Option<bool>) 
             };
         }
     }
-    refocus(ctx, &was_active, &cs)?;
-    let ok = done.iter().all(|d| d.problem.is_none());
+    // The end (#496): the workspace asked shown (or the one shown before again, as the windows
+    // opened on theirs), then the window asked focused (or the one focused before again).
+    if let Some(n) = sc.shown().or(was_shown)
+        && shown_ws(ctx)? != Some(n)
+    {
+        let _ = eval(ctx, focus_lua(&format!("workspace = '{n}'")))?;
+    }
+    let focus_addr = sc
+        .focus
+        .as_ref()
+        .and_then(|f| done.iter().find(|d| &d.name == f))
+        .filter(|d| d.problem.is_none() && shell::re_match("^0x[0-9a-f]+$", d.addr.as_bytes()))
+        .map(|d| d.addr.clone());
+    match &focus_addr {
+        Some(a) => {
+            let _ = eval(ctx, focus_lua(&format!("window = 'address:{a}'")))?;
+        }
+        // (a focus window that is not there is named with its window's problem)
+        None if sc.focus.is_some() => {}
+        None => refocus(ctx, &was_active, &cs)?,
+    }
+    let mut ends: Vec<String> = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let (shown_now, active_now) = loop {
+        let s = shown_ws(ctx)?;
+        let a = String::from_utf8_lossy(&crate::win::jq_r(
+            crate::jqprog::ACTIVE_ADDR_JQ,
+            &hypr_json(ctx, &["activewindow"])?,
+        ))
+        .into_owned();
+        let as_asked =
+            sc.shown().is_none_or(|n| s == Some(n)) && focus_addr.as_ref().is_none_or(|f| *f == a);
+        if as_asked || Instant::now() >= deadline {
+            break (s, a);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    if let Some(n) = sc.shown()
+        && shown_now != Some(n)
+    {
+        ends.push(format!(
+            "workspace {n} is not shown ({} is)",
+            shown_now.map_or_else(|| "none".to_string(), |s| s.to_string())
+        ));
+    }
+    if let (Some(f), Some(a)) = (&sc.focus, &focus_addr)
+        && *a != active_now
+    {
+        ends.push(format!(
+            "window \"{f}\" ({a}) does not have the focus ({} has)",
+            if active_now.is_empty() {
+                "no window"
+            } else {
+                active_now.as_str()
+            }
+        ));
+    }
+    let ok = done.iter().all(|d| d.problem.is_none()) && ends.is_empty();
+    // (read again for the report: a pinned window is on the workspace shown at the end)
+    let cs = clients(ctx)?;
     if let Some(as_json) = report {
         let rows: Vec<Value> = done
             .iter()
@@ -660,8 +821,17 @@ pub fn apply(ctx: &Ctx, scene: &[Entry], timeout_ms: i64, report: Option<bool>) 
             })
             .collect();
         if as_json {
+            let focused = done
+                .iter()
+                .find(|d| !d.addr.is_empty() && d.addr == active_now)
+                .map(|d| d.name.clone());
             out(cat!(
-                json::compact(&json!({ "ok": ok, "windows": rows })),
+                json::compact(&json!({
+                    "ok": ok,
+                    "show": shown_now,
+                    "focus": focused,
+                    "windows": rows,
+                })),
                 "\n"
             ))?;
         } else {
@@ -699,7 +869,30 @@ pub fn apply(ctx: &Ctx, scene: &[Entry], timeout_ms: i64, report: Option<bool>) 
             say(format!("scene: window \"{}\"{which} {p}", d.name));
         }
     }
+    for p in &ends {
+        say(format!("scene: {p}"));
+    }
     Ok(ok)
+}
+
+/// The numbered workspace the box's screen shows (`hyprctl -j activeworkspace`).
+fn shown_ws(ctx: &Ctx) -> Res<Option<u32>> {
+    let v: Value =
+        serde_json::from_slice(&hypr_json(ctx, &["activeworkspace"])?).unwrap_or(Value::Null);
+    Ok(v.get("id")
+        .and_then(Value::as_i64)
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|&n| n >= 1))
+}
+
+/// A focus dispatch on TARGET (`window = '...'`, `workspace = '...'`), the pointer left where it
+/// is (`cursor.no_warps` held, win_refocus's way).
+fn focus_lua(target: &str) -> Vec<u8> {
+    cat!(
+        "local nw = hl.get_config('cursor.no_warps')\nhl.config({ cursor = { no_warps = true } })\nlocal ok, err = pcall(hl.dispatch, hl.dsp.focus({ ",
+        target,
+        " }))\nhl.config({ cursor = { no_warps = nw } })\nif not ok then error(err, 0) end"
+    )
 }
 
 /// The window that had the focus before has it again, if the scene's windows took it and it is
@@ -732,13 +925,8 @@ fn refocus(ctx: &Ctx, was: &[u8], cs: &[Value]) -> Res<()> {
     if !shown {
         return Ok(());
     }
-    let lua = cat!(
-        "local nw = hl.get_config('cursor.no_warps')\nhl.config({ cursor = { no_warps = true } })\nlocal ok, err = pcall(hl.dispatch, hl.dsp.focus({ window = 'address:",
-        was,
-        "' }))\nhl.config({ cursor = { no_warps = nw } })\nif not ok then error(err, 0) end"
-    );
     // (a focus that did not come back is no failure of the scene: its windows are as asked)
-    let _ = eval(ctx, lua)?;
+    let _ = eval(ctx, focus_lua(&format!("window = 'address:{was_s}'")))?;
     Ok(())
 }
 
@@ -822,7 +1010,7 @@ mod tests {
     use super::*;
 
     fn p(s: &str) -> Result<Vec<Entry>, String> {
-        parse(s.as_bytes())
+        parse(s.as_bytes()).map(|s| s.windows)
     }
 
     #[test]
@@ -860,7 +1048,7 @@ mod tests {
             ("[]", "a scene is a JSON object"),
             (r#"{"window": []}"#, r#"unknown key "window""#),
             (r#"{"windows": {}}"#, r#""windows" is a list"#),
-            (r#"{"windows": []}"#, "lists no window"),
+            (r#"{"show": 2}"#, r#""windows" is a list"#),
         ] {
             let e = p(text).unwrap_err();
             assert!(e.contains(want), "{text}: {e}");
@@ -963,6 +1151,58 @@ mod tests {
             e.contains(r#"window 2 ("a"): two windows are named "a""#),
             "{e}"
         );
+    }
+
+    #[test]
+    fn show_and_focus() {
+        // #496: no window at all is a scene (the workspace shown, nothing else).
+        let s = parse(br#"{"windows": [], "show": 3}"#).unwrap();
+        assert_eq!((s.windows.len(), s.show, s.shown()), (0, Some(3), Some(3)));
+        assert_eq!(parse(br#"{"windows": []}"#).unwrap(), Scene::default());
+        let two = r#"{"name": "a", "run": ["x"], "workspace": 1}, {"name": "b", "run": ["y"], "workspace": 2}, {"name": "n", "run": ["z"], "workspace": "special:n"}, {"name": "c", "run": ["w"], "pinned": true}"#;
+        let sc = |rest: &str| parse(format!(r#"{{"windows": [{two}]{rest}}}"#).as_bytes());
+        let s = sc(r#", "show": "2", "focus": "b""#).unwrap();
+        assert_eq!(
+            (s.show, s.focus.as_deref(), s.shown()),
+            (Some(2), Some("b"), Some(2))
+        );
+        // A focus with no show shows its window's workspace; a special or pinned one shows none
+        // of its own (the one shown before stays).
+        assert_eq!(sc(r#", "focus": "a""#).unwrap().shown(), Some(1));
+        assert_eq!(sc(r#", "focus": "n""#).unwrap().shown(), None);
+        assert_eq!(sc(r#", "focus": "c", "show": 2"#).unwrap().shown(), Some(2));
+        assert_eq!(sc(r#", "focus": "n", "show": 1"#).unwrap().shown(), Some(1));
+        for (rest, want) in [
+            (
+                r#", "show": 0"#,
+                r#""show" is the workspace on screen once the scene is set: a number from 1"#,
+            ),
+            (
+                r#", "show": "name:x""#,
+                r#""show" is the workspace on screen"#,
+            ),
+            (r#", "show": true"#, r#""show" is the workspace on screen"#),
+            (
+                r#", "show": "special:n""#,
+                r#""show" is a numbered workspace: a special one shows over it"#,
+            ),
+            (
+                r#", "focus": "z""#,
+                r#""focus" names no window of the scene ("z""#,
+            ),
+            (r#", "focus": 1"#, r#""focus" is a window's "name""#),
+            (
+                r#", "focus": "a", "show": 2"#,
+                r#""focus": "a" is on workspace 1, "show" is 2"#,
+            ),
+            (
+                r#", "shown": 2"#,
+                r#"unknown key "shown" (a scene's keys: windows, show, focus)"#,
+            ),
+        ] {
+            let e = sc(rest).unwrap_err();
+            assert!(e.contains(want), "{rest}: {e}");
+        }
     }
 
     #[test]

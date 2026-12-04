@@ -475,10 +475,13 @@ The file (or -, on stdin) is JSON; each window opens by its command and goes whe
                {"name": "notes", "run": ["foot"], "workspace": "special:notes", "floating": true},
                {"name": "clock", "run": ["foot"], "pinned": true}]}
 name, run (its words, or a string for bash) and workspace (a number, or special:NAME); optional
-floating, size "WxH", at "X,Y", pinned (no workspace then). It returns when every window is mapped
-as asked, a line each; one that is not is named, exit 1. The box stays on its workspace and the
-focused window keeps the focus. Again, nothing opens twice: a name's window still mapped is only
-put back in place. omabox up --scene FILE starts a box with it.
+floating, size "WxH", at "X,Y", pinned (no workspace then). Beside windows: "show": N (the
+workspace on screen at the end) and "focus": NAME (the window focused then); "windows": [] is a
+scene too. Windows open in the file's order, each on its workspace beside the one before it there
+(dwindle splits them so). It returns when every window is mapped as asked, a line each; one that is
+not is named, exit 1. Without show or focus the box shows its workspace again and the focused
+window keeps the focus. Again, nothing opens twice: a name's window still mapped is only put back
+in place. omabox up --scene FILE starts a box with it.
 @ scene
 `scene FILE` (or `scene -`, the file on stdin) makes the box's desk the one a test needs: several
 workspaces with windows, a special workspace, a floating window, a pinned one. The file is JSON:
@@ -494,20 +497,30 @@ Each window has a name (letters, digits, `.`, `_`, `-`; what the scene knows its
 or `special:NAME`). Optional: `floating` (true or false; left out, the window stays as its app
 made it), `size` ("WxH") and `at` ("X,Y"), in layout pixels as `windows` gives them (a size with no
 place is centred), and `pinned` (true: on every workspace, so it has no `workspace`). A size, a
-place or a pin floats the window. An unknown key, a name used twice or a value of another form is
-exit 2 before any box is asked, naming the window.
+place or a pin floats the window. Beside `windows`, two optional keys: `"show": N`, the numbered
+workspace on screen once the scene is set, and `"focus": NAME`, the scene's window focused then
+(with no show, its workspace is the one shown). `"windows": []` is a scene too: `up --scene` with
+`{"windows": [], "show": 3}` starts a box on workspace 3, focusing nothing. An unknown key, a name
+used twice, a value of another form, a show that is no numbered workspace, a focus that names no
+window of the scene or one on another workspace than show is exit 2 before any box is asked,
+naming what is wrong.
 The windows open one after another, in the file's order, each as a `run -d` job (`jobs`, `stop`,
 `log run`): a window is the first new one after its command starts (its job's own when two come at
-once). It opens on the workspace the screen shows and is moved to its own at once, without
-following it: the box stays on the workspace it was showing, and a special workspace is not
-opened. The window that had the focus has it again at the end (the pointer is not moved); if none
-had, the focus is where Hyprland left it: the last scene window opened on the shown workspace,
-often a pinned one. The command returns once every window is mapped as asked, printing a line
-each, `NAME 0x... opened|kept workspace WS tiled|floating[, pinned] at X,Y WxH` (--json: `ok` and
-`windows`, each `name, address, opened, ok, problem, workspace, floating, pinned, at, size`). A
-window that did not open within --timeout (10s each; 100ms to 10m), that Hyprland refused to place,
-or that is not where or what the file says (a size its app does not take, a window rule) is named
-on stderr with what it is instead, the others still placed: exit 1.
+once). One of a numbered workspace opens on it, with the tiled window before it in the file there
+focused (else that workspace shown): the order is the split order, so under dwindle each window
+splits the one before it (a first window splits what that workspace had focused). A special
+workspace's window and a pinned one open on the workspace shown and are moved at once, without
+following them; a special workspace is not opened. At the end the box shows `show` (or the focus
+window's workspace, or else the workspace it showed before), then focuses `focus` (or else the
+window that had the focus, if it is shown); the pointer is not moved. A window kept from before is
+only put back, not opened again: its split stays as it was. The command returns once every window
+is mapped as asked, printing a line each, `NAME 0x... opened|kept workspace WS
+tiled|floating[, pinned] at X,Y WxH` (--json: `ok`, `show` (the workspace shown), `focus` (the
+scene's window focused, or null) and `windows`, each `name, address, opened, ok, problem,
+workspace, floating, pinned, at, size`). A window that did not open within --timeout (10s each;
+100ms to 10m), that Hyprland refused to place, or that is not where or what the file says (a size
+its app does not take, a window rule) is named on stderr with what it is instead, the others still
+placed: exit 1; so is a show or focus that did not come.
 The same scene again opens nothing twice: the box remembers the window each name opened
 (`<box dir>/scene.json`), and while that window is mapped the name's command is not run, the
 window only put back as the file says (moved by hand, unpinned). A name whose window was closed
