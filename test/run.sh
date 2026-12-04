@@ -7291,6 +7291,9 @@ t_unit_agent_session() {
     "$(se "$P-r-$sid $P-q-$sid" "$repo" env OMABOX_AGENT=a-q "$CLI" windows)"
   check_eq "...an agent with none: no box of a sibling's taken, theirs named as theirs" \
     "omabox: no box 'default-$sid' is up; this agent has none in this session (another agent's: $P-q-$sid (subagent a-q), $P-r-$sid (subagent a-r)): omabox up starts its own, -b NAME uses another's" \
+    "$(se "$P-r-$sid $P-q-$sid" "$TMP" env OMABOX_AGENT=main "$CLI" windows)"
+  # (#521: path, which needs no box, gives the path of the one it would start, as with none)
+  check_eq "...path there: its own name's path, no sibling's" "$sr/omabox/default-$sid" \
     "$(se "$P-r-$sid $P-q-$sid" "$TMP" env OMABOX_AGENT=main "$CLI" path)"
   check_eq "...the main agent's named as such" \
     "omabox: no box '$P-as-$sid' is up; this agent has none in this session (another agent's: $P-r-$sid (the main agent)): omabox up starts its own, -b NAME uses another's" \
@@ -7302,6 +7305,24 @@ t_unit_agent_session() {
   check_eq "...an agent without an id: every box of the session, as before" \
     "omabox: no box '$P-as-$sid' is up; this session's boxes are $P-q-$sid $P-r-$sid (started from other directories): -b NAME" \
     "$(se "$P-r-$sid $P-q-$sid" "$repo" env OMABOX_AGENT= "$CLI" windows)"
+  # #521: run, run -d, path and look decide "no box" per agent too: with only a sibling's box up, a
+  # foreground run starts its throwaway (here up's refusal of --net bogus shows it was asked for),
+  # saying once that the sibling's box exists; run -d and path do what they do with no session box.
+  local nosib="omabox: note: this agent has no box in this session (another agent's: $P-q-$sid (subagent a-q)): this runs in a box of its own; -b NAME uses another's"
+  out=$(se "$P-q-$sid" "$repo" env OMABOX_AGENT=a-x "$CLI" run --net bogus -- true)
+  check_match "only a sibling's box up: a foreground run starts its throwaway (#521)" "--net is connected" "$out"
+  check_eq "...saying once that the sibling's box exists" 1 "$(grep -cxF "$nosib" <<<"$out")"
+  check_eq "...run -d: the up it needs, the sibling's named" \
+    "omabox: run -d needs a box that is up (omabox up $P-as-$sid); another agent's in this session: $P-q-$sid (subagent a-q)" \
+    "$(se "$P-q-$sid" "$repo" env OMABOX_AGENT=a-x "$CLI" run -d -- true)"
+  check_eq "...path: the path of the box it would start" "$sr/omabox/$P-as-$sid" \
+    "$(se "$P-q-$sid" "$repo" env OMABOX_AGENT=a-x "$CLI" path)"
+  check_eq "...its own box up: the hint, as before" \
+    "omabox: no box '$P-as-$sid' is up; this session's box is '$P-q-$sid' (started from another directory): -b $P-q-$sid" \
+    "$(se "$P-q-$sid" "$repo" env OMABOX_AGENT=a-q "$CLI" run -- true)"
+  check_eq "...an agent without an id: the hint, as before" \
+    "omabox: no box '$P-as-$sid' is up; this session's box is '$P-q-$sid' (started from another directory): -b $P-q-$sid" \
+    "$(se "$P-q-$sid" "$repo" env OMABOX_AGENT= "$CLI" run -- true)"
   for ag in r q; do echo '{}' > "$sr/omabox/$P-$ag-$sid/box.json"; done
   check_match "in another repo: the session's box named first" \
     "no box '$P-as-$sid' is up; this session's box is '$P-r-$sid' \(started from another directory\): -b $P-r-$sid" \

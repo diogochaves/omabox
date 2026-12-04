@@ -204,6 +204,14 @@ pub fn session_boxes_by_agent(ctx: &Ctx) -> (Vec<Vec<u8>>, Vec<OtherAgentBox>) {
     (own, others)
 }
 
+/// Whether the caller has a box of this session up under another name (#521): its own, as
+/// session_boxes_by_agent splits them. Another agent's box is not the caller's to use, so `run`,
+/// `run -d`, `path` and `look` do what they do with no session box; without agent ids every box of
+/// the session is the caller's own, as before.
+pub fn own_session_box_up(ctx: &Ctx) -> bool {
+    !session_boxes_by_agent(ctx).0.is_empty()
+}
+
 /// Other agents' boxes as the hints name them: `NAME (subagent ID), NAME (the main agent)`.
 pub fn others_text(others: &[OtherAgentBox]) -> Vec<u8> {
     let mut t = Vec::new();

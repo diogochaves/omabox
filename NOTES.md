@@ -16158,8 +16158,23 @@ from them.
     boxes only (another's in the tail; none of its own: exit 0, as a plain "no box"); `up`'s note
     names its own only. Unchanged: whether `run`, `run -d`, `path` and `look` stop at need_box instead
     of a throwaway or an up still goes by any session box up (another agent's too): such a caller
-    gets the hint, not a throwaway. Test: t_unit_agent_session's #519 checks (two agents with a box
-    each in stand-ins, the main agent's named, down, no id as before; 7 failed on the old code).
+    gets the hint, not a throwaway (now per agent: #521, finding 793). Test: t_unit_agent_session's
+    #519 checks (two agents with a box each in stand-ins, the main agent's named, down, no id as
+    before; 7 failed on the old code).
+793. **run, run -d, path and look: a sibling agent's box is not the caller's** (2026-12-04, #521;
+    follows 792). The four now ask `select::own_session_box_up` (session_boxes_by_agent's own part)
+    where they asked whether any box of the session was up under another name (#296, #327). So with
+    the caller's agent named and every box of the session up naming another agent, a foreground
+    `run` starts its throwaway as with no box, after one note: `note: this agent has no box in this
+    session (another agent's: NAME (subagent ID)): this runs in a box of its own; -b NAME uses
+    another's`; `run -d` says `run -d needs a box that is up (omabox up NAME)` with the #519 tail
+    naming theirs; `path` prints the derived name's path (it needs no box), and `look` starts its
+    `look-PID`. A box with no agent id, or a caller with none, still counts as the caller's own, so
+    the no-id and own-box cases keep the hint (#327). Only session-derived names: `-b`, OMABOX= and
+    a box that was up and died are untouched (#295). The #519 check that ran `path` for an agent
+    with none now runs `windows` (it still gets the hint); `path` there gives its own name's path.
+    Test: t_unit_agent_session's #521 checks (a throwaway shown by up's refusal of `--net bogus`, the
+    note once, run -d, path; own box and no id as before; 4 failed on the old code).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

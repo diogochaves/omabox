@@ -22,7 +22,7 @@ use crate::cat;
 use crate::exit::say;
 use crate::exit::{Ctx, Exit, Res, out};
 use crate::num::ms_duration;
-use crate::select::{env_names_box, select_box, session_boxes};
+use crate::select::{env_names_box, own_session_box_up, select_box};
 use crate::shell::{self, Re};
 use crate::sig::Teardown;
 use serde_json::Value;
@@ -284,7 +284,7 @@ fn pick(ctx: &mut Ctx, a: &mut App, me: u32) -> Res<(Vec<u8>, Option<Teardown>)>
             return Ok((ctx.name.clone(), None));
         }
         if !given.is_empty()
-            || (ctx.name_derived && !session_boxes(ctx).is_empty())
+            || (ctx.name_derived && own_session_box_up(ctx))
             || env_names_box()
             || shell::path(&ctx.d).is_dir()
             || ctx.in_boxes(cat!(".expired-", ctx.name)).is_file()

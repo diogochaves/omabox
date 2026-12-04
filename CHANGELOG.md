@@ -3,6 +3,17 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
+## Unreleased
+
+### Changed
+- **`run`, `run -d`, `path` and `look` decide "no box" per agent**: when the agent is known (the
+  guard's hook, `OMABOX_AGENT`) and the session's only boxes up are another agent's, a foreground
+  `run` starts its throwaway box as with none, with a note naming theirs (`-b NAME` uses one);
+  `run -d` says the `up` it needs and names theirs, and `path` and `look` do what they do with no
+  box, instead of stopping at "this agent has none in this session". Without an agent id, or with a
+  box of the caller's own up, it is as before
+  ([#521](https://github.com/diogochaves/omabox/issues/521)).
+
 ## 1.9.0 — 2026-12-04
 
 Subagents of one Claude Code session are told apart: the guard's new hook names the agent behind

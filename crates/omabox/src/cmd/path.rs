@@ -40,10 +40,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         }
     }
     // This session's box, up under another directory's name: named, not a path of no box (#327).
-    if ctx.name_derived
-        && !shell::path(&ctx.d).is_dir()
-        && !crate::select::session_boxes(ctx).is_empty()
-    {
+    if ctx.name_derived && !shell::path(&ctx.d).is_dir() && crate::select::own_session_box_up(ctx) {
         need_box(ctx)?;
     }
     if kinds != 1 {

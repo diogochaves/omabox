@@ -14,7 +14,9 @@ use crate::jail::in_jail;
 use crate::jobs::{job_ended, job_note, job_record, job_replace, run_mark_begin, run_mark_end};
 use crate::num::ms_duration;
 use crate::repo::{jail_root, norepo_note, refuse_src, repo_top, run_cwd_note, run_link_notes};
-use crate::select::{env_names_box, select_box, session_boxes};
+use crate::select::{
+    env_names_box, others_tail, others_text, own_session_box_up, select_box, session_boxes_by_agent,
+};
 use crate::settle::{Settle, cursor_now, cursor_rect, settle_sent};
 use crate::shell::{self, Re};
 use std::os::unix::ffi::OsStrExt;
@@ -328,13 +330,20 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     if detach {
         // This session's box, up under another directory's name: named, not an `up` that would
         // start a second box (#296).
-        if ctx.name_derived && !session_boxes(ctx).is_empty() {
+        if ctx.name_derived && own_session_box_up(ctx) {
             need_box(ctx)?;
         }
+        // (another agent's box is not this one's to use, #521: named, as need_box does)
+        let others = if ctx.name_derived {
+            session_boxes_by_agent(ctx).1
+        } else {
+            Vec::new()
+        };
         return Err(ctx.die(cat!(
             "run -d needs a box that is up (omabox up ",
             ctx.name,
-            ")"
+            ")",
+            others_tail(&others)
         )));
     }
     for kv in envs {
@@ -345,13 +354,25 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     // under another directory's name, as run -d (#327: the command ran in a throwaway without its
     // plugin).
     if !name.is_empty()
-        || (ctx.name_derived && !session_boxes(ctx).is_empty())
+        || (ctx.name_derived && own_session_box_up(ctx))
         || env_names_box()
         || shell::path(&ctx.d).is_dir()
         || ctx.in_boxes(cat!(".expired-", ctx.name)).is_file()
         || ctx.in_boxes(cat!(".taken-", ctx.name)).is_file()
     {
         need_box(ctx)?;
+    }
+    // Only another agent's box of this session up (#521): not this one's to use, so a throwaway, as
+    // with none; said once, with how to use theirs.
+    if ctx.name_derived {
+        let (_, others) = session_boxes_by_agent(ctx);
+        if !others.is_empty() {
+            say(cat!(
+                "note: this agent has no box in this session (another agent's: ",
+                others_text(&others),
+                "): this runs in a box of its own; -b NAME uses another's"
+            ));
+        }
     }
     throwaway(ctx, up_args, &cmd)
 }
