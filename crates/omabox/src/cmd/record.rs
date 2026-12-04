@@ -905,8 +905,10 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     if o.sfile && s != b"status" {
         return Err(ctx.die("record: --file goes with status"));
     }
-    if o.json && s != b"status" {
-        return Err(ctx.die("record: --json goes with status (record status --json)"));
+    if o.json && !matches!(s, b"status" | b"stop" | b"") {
+        return Err(ctx.die(
+            "record: --json goes with status, stop, -- ACTION or --for (record status --json, record stop --json)",
+        ));
     }
     if !o.tofd.is_empty() && s != b"stop" && s != b"sheet" {
         return Err(ctx.die("record: --to-fd goes with stop or sheet"));
@@ -974,6 +976,12 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         return Err(ctx.die("record: each fd once"));
     }
     // A jailed agent (#224): its omabox resolves -o, opens the files and runs an action itself.
+    if in_jail() && o.json && s != b"status" {
+        ctx.parsed();
+        return Err(ctx.die(
+            "record --json: not for a jailed agent's stop yet (its video is placed by its own omabox, after the broker's stop); what shared the GPU is said on stderr all the same",
+        ));
+    }
     if in_jail() {
         let fail = |ctx: &mut Ctx, m: &str| -> Exit {
             ctx.parsed();
@@ -1144,6 +1152,8 @@ pub struct StopOpts {
     pub mfd: Vec<u8>,
     pub vfd: Vec<u8>,
     pub as_: Vec<u8>,
+    /// --json (#517): the file, the sheet and what shared the GPU, as one object.
+    pub json: bool,
 }
 
 fn o_stop(o: &Opts) -> StopOpts {
@@ -1161,6 +1171,7 @@ fn o_stop(o: &Opts) -> StopOpts {
         mfd: o.mfd.clone(),
         vfd: o.vfd.clone(),
         as_: o.as_.clone(),
+        json: o.json,
     }
 }
 
@@ -1756,6 +1767,7 @@ fn record_start(ctx: &mut Ctx, rec: &mut Rec, file: &[u8], o: &Opts, asname: boo
         "record.glide",
         "record.crf",
         "record.as",
+        "record.share",
     ] {
         rm(&ctx.at(f));
     }
@@ -2016,6 +2028,12 @@ fn record_start(ctx: &mut Ctx, rec: &mut Rec, file: &[u8], o: &Opts, asname: boo
     if let Some(c) = o.crf {
         put("record.crf", format!("{c}\n").into_bytes())?;
     }
+    // What else drew on the GPU while it records (#517): every process's DRM clients now, read
+    // again at stop. (Not written, the stop says nothing of it: the video is what matters.)
+    let _ = std::fs::write(
+        ctx.at("record.share"),
+        crate::gpushare::snap_to_json(&crate::gpushare::snap()),
+    );
     // Still running half a second on: not ended at once (a bad output or codec).
     if sh_quiet(ctx, "/usr/bin/sh", P::ALIVE_SH, &pids)? != 0 {
         for f in [
@@ -2027,6 +2045,7 @@ fn record_start(ctx: &mut Ctx, rec: &mut Rec, file: &[u8], o: &Opts, asname: boo
             "record.glide",
             "record.crf",
             "record.as",
+            "record.share",
         ] {
             rm(&ctx.at(f));
         }

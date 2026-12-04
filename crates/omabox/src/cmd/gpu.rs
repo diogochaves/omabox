@@ -69,6 +69,8 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     // (what else drew on the GPU over the same span, #499: every process's DRM clients, read here
     // and after)
     let share_a = crate::gpushare::snap();
+    // (on NVIDIA, pmon's run covers every process on the card: the other boxes' figures too, #518)
+    let mut pmon_all: Option<Vec<u8>> = None;
     let figures = if gpu_on_nvidia(ctx) {
         if !on_path(b"nvidia-smi") {
             return Err(ctx.die(cat!(
@@ -118,7 +120,9 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         }
         let _ = std::fs::write(shell::path(&at("pids")), &pids);
         let pmon = std::fs::read(shell::path(&at("pmon"))).unwrap_or_default();
-        pmon_figures(&at("pids"), &pmon)
+        let f = pmon_figures(&at("pids"), &pmon);
+        pmon_all = Some(pmon);
+        f
     } else {
         let t0 = crate::settle::mono_ns();
         let a = snap(ctx);
@@ -144,7 +148,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         .out
     };
     let share_b = crate::gpushare::snap();
-    let shared = crate::gpushare::measure(ctx, &share_a, &share_b);
+    let shared = crate::gpushare::measure_with(ctx, &share_a, &share_b, pmon_all.as_deref());
     let _ = std::fs::write(shell::path(&at("r")), &figures);
     let c = cost_context(ctx)?;
     if json {

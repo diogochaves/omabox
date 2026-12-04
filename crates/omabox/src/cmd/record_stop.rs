@@ -532,6 +532,13 @@ fn stop_in(ctx: &mut Ctx, rec: &mut Rec, so: &StopOpts, tmps: &mut Tmps) -> Res<
             so.as_
         )));
     }
+    // What else drew on the box's GPU over the recording (#517, as frames says it over its watch):
+    // the start's snap and one now, the video's end.
+    let shared = std::fs::read(ctx.at("record.share"))
+        .ok()
+        .and_then(|t| crate::gpushare::snap_from_json(&t))
+        .and_then(|a| crate::gpushare::measure(ctx, &a, &crate::gpushare::snap()));
+    rm(&ctx.at("record.share"));
     // A jailed agent's recording stopped from outside the jail: a file in omabox's records folder
     // (in its data dir: never among the box HOMEs, whose sweep took it, #433).
     let in_records = so.tofd.is_empty() && ctx.at("record.as").is_file();
@@ -1185,9 +1192,27 @@ fn stop_in(ctx: &mut Ctx, rec: &mut Rec, so: &StopOpts, tmps: &mut Tmps) -> Res<
             }
         ));
     }
-    out(cat!(rec.file, "\n"))?;
-    if !sp.is_empty() {
-        out(cat!(sp, "\n"))?;
+    if let Some(s) = &shared {
+        for l in crate::gpushare::lines(s).split(|&c| c == b'\n') {
+            if !l.is_empty() {
+                say(cat!("record: ", l));
+            }
+        }
+    }
+    if so.json {
+        // (#517: stop's paths and what shared the GPU, as frames --json says it)
+        let l = |v: &[u8]| String::from_utf8_lossy(v).into_owned();
+        let v = serde_json::json!({
+            "file": l(&rec.file),
+            "sheet": (!sp.is_empty()).then(|| l(&sp)),
+            "shared": shared.as_ref().map_or(serde_json::Value::Null, crate::gpushare::to_json),
+        });
+        out(cat!(crate::json::pretty(&v), "\n"))?;
+    } else {
+        out(cat!(rec.file, "\n"))?;
+        if !sp.is_empty() {
+            out(cat!(sp, "\n"))?;
+        }
     }
     if so.sheet && sp.is_empty() {
         return Err(Exit(1));

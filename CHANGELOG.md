@@ -3,6 +3,21 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
+## Unreleased
+
+### Added
+- **`record` says what else shared the GPU while it recorded**: its stop (and `--for`, `-- ACTION`)
+  ends with the same `shared the GPU ...` line as `frames`, on stderr, over the take from start to
+  stop. `record stop --json` (and with `--for`, `-- ACTION`) prints `{file, sheet, shared}` instead
+  of the paths; not for a jailed agent yet, which gets the line
+  ([#517](https://github.com/diogochaves/omabox/issues/517)).
+- **`gpu` on NVIDIA gives the other boxes a figure**: from the `nvidia-smi pmon` run it already
+  makes, each process told by its pid namespace, as % of the GPU the driver samples each second
+  (SM, encoders, decoders), not engine time. `shared` in `--json` gains `sampled` and `source`
+  (`"drm fdinfo"`, `"nvidia-smi pmon"` or null). `frames` and `record` keep names only on NVIDIA:
+  they run no nvidia-smi beside what they time
+  ([#518](https://github.com/diogochaves/omabox/issues/518)).
+
 ## 1.8.0 — 2026-12-04
 
 For agents that measure and wait: `frames` marks when the action ran and names a steady slower pace

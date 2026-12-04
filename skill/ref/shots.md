@@ -240,8 +240,11 @@ Sections:
   software rendering's numbers are the CPU's (both said under the report). Other boxes on the GPU
   slow the frames: `frames` and `gpu` end with what shared the GPU while they measured (`shared the
   GPU (SLOT) over the 2.0s: box 'x' 12.3%`, and `the desktop is on this GPU too` when your desktop's
-  compositor drives a screen from it; `shared` in `--json`). Write that beside a number you keep;
-  on NVIDIA it names the boxes without their time (its driver keeps no per-process counters).
+  compositor drives a screen from it; `shared` in `--json`); a recording's stop says it too, over
+  the take (`record: shared the GPU ...` on stderr; `record stop --json` has `shared`). Write that
+  beside a number you keep. On NVIDIA (no per-process counters) `gpu` gives each box pmon's sampled %
+  (`"source": "nvidia-smi pmon"`); `frames` and `record` name the boxes without a figure (`percent`
+  null): run `gpu` beside them for the figures.
 - **wgpu apps (eframe's default renderer, iced, Bevy) do not start in a box on NVIDIA**:
   `RequestAdapterError(NotFound { active_backends: VULKAN | GL })`; wgpu does not fall back to GL
   there. Build the app with a GL renderer (eframe's `glow`), or run it in a box on the AMD/Mesa render

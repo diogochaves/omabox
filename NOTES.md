@@ -16023,6 +16023,55 @@ from them.
       every process of the user's: `gpu 1` took 1.08 s here.
     - Tests: `fdinfo_read_as_gpu_reads_it`, `two_boxes_and_the_desktop_on_one_gpu`,
       `alone_on_the_gpu_and_uncounted`; `t_gpu_shared`.
+788. **`record`: what shared the GPU over the take** (2026-12-04, #517, #488's point 2). A video's
+    frame pacing moves with the load on the card as `frames`' figures do, and a recording said
+    nothing of it.
+    - How: `record start` writes a `gpushare` snap (finding 787) to `record.share` in the box dir
+      (JSON, `snap_to_json`) once wf-recorder runs; the stop reads it back, takes a second snap at
+      its own start (the video's end, before the encode: the box's own ffmpeg is its namespace, never
+      counted, but the span would grow by the encode) and says `gpushare::lines` on stderr, each line
+      `record: `-prefixed, after the video's own line. stdout stays the path (and the sheet's), as
+      scripts read it. `--for` and `-- ACTION` stop the same way.
+    - `--json` (new with stop, `--for`, `-- ACTION`): `{file, sheet, shared}` on stdout instead of
+      the paths, `shared` as `frames --json` has it. Not for a jailed agent yet: its stop is the
+      broker's with `--to-fd`, the video placed by the jail's own omabox after it, and with `--sheet`
+      the sheet made by a second call; a jailed agent gets the stderr line (S9 as 787: its jail's
+      boxes only, no desktop, no `elsewhere`). A recording started by an omabox before this has no
+      `record.share`: its stop says nothing of it.
+    - On NVIDIA: names only (as `frames`, finding 789).
+    - Verified in a real box (Hyprland 0.57.2, the AMD iGPU and the RTX): see 789 for the RTX's
+      `record --for 2s --json`; `t_record_shared` on renderD128.
+    - Tests: `snap_kept_for_a_recording`; `t_record_shared`.
+789. **`gpu` on NVIDIA: the other boxes' share from its pmon run** (2026-12-04, #518). Finding 787
+    left NVIDIA's `shared` with names only (its driver publishes no `drm-engine-*`).
+    - How: `gpu` on NVIDIA already runs `nvidia-smi pmon -s u -d 1 -c N+1 -i SLOT` for the box's own
+      rows (finding 295); its samples cover every process on the card. `gpushare::pmon_by_pid` reads
+      them as PMON_AWK does (the header's columns; a new sample when (gpu, pid) does not grow; the
+      first sample, the second before, left out; sm + enc + dec + jpg + ofa, mem left out, `-` as 0),
+      each pid's mean over the samples. Each pid is told by its pid namespace as of either snap (a
+      snap now also keeps every process holding `/dev/dri/*` or `/dev/nvidia*`, pid and namespace, so
+      one gone by the end still counts), else /proc now; another user's process is not counted.
+      `sampled` then gives each listed box its namespace's % (0.0 when pmon saw none of its
+      processes: the samples cover the card), adds a box pmon saw busy that 787's rules did not list,
+      gives the desktop's processes theirs (a desktop line with no compositor when only they were
+      busy there), and the rest is `elsewhere`. Rows of more than one GPU (no `-i`: an interactive
+      box, which has no `render.pci`, on a machine with two NVIDIA cards) cannot be told apart: no
+      figures then. Never over counted figures.
+    - Said as what it is: text `(% of the GPU as NVIDIA's driver samples it each second, nvidia-smi
+      pmon: SM, encoders, decoders; not engine time)`; `--json` `shared.sampled: true`,
+      `shared.source: "nvidia-smi pmon"` (`"drm fdinfo"` when counted, null for names only), each
+      `percent` null where there is no figure.
+    - `frames` (and `record`) keep names only, by choice: a pmon run beside them would take NVIDIA's
+      driver lock once a second on the very card whose frames they time, and samples whole seconds
+      only (frames' spans are often under one). Their line ends `who, not how much; omabox gpu gives
+      NVIDIA's sampled figures`, and the help says so.
+    - Verified on the real card (RTX 5070 Ti on nvidia, renderD129, Hyprland 0.57.2, the system's
+      aquamarine 0.16.0): two headless boxes, the second running the fixture `--animate`; the first's
+      `gpu 3 --json` gave `shared.boxes: [{box: second, percent: 24.7}]`, `source: "nvidia-smi
+      pmon"` (the text, another run: 10.3%); `frames 1s` named the second, `time not counted`;
+      `record --for 2s --json` the same, `percent: null`. `t_gpu_shared_nvidia` there too.
+    - Tests: `pmon_figures_by_process`, `nvidia_sampled_figures`; `t_gpu_shared_nvidia` (skipped
+      when the card is not on nvidia).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
