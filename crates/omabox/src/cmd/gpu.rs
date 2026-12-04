@@ -66,6 +66,9 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     })?;
     let at = |f: &str| cat!(tmp, "/", f);
     let mut via: &str = "drm";
+    // (what else drew on the GPU over the same span, #499: every process's DRM clients, read here
+    // and after)
+    let share_a = crate::gpushare::snap();
     let figures = if gpu_on_nvidia(ctx) {
         if !on_path(b"nvidia-smi") {
             return Err(ctx.die(cat!(
@@ -140,6 +143,8 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         )
         .out
     };
+    let share_b = crate::gpushare::snap();
+    let shared = crate::gpushare::measure(ctx, &share_a, &share_b);
     let _ = std::fs::write(shell::path(&at("r")), &figures);
     let c = cost_context(ctx)?;
     if json {
@@ -153,7 +158,21 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             .kv("--arg", "via", via)
             .arg(crate::jqprog::GPU_JSON_JQ);
         let r = jq::tool("jq", &r_words(r), Some(&figures), jq::Err::Inherit);
-        out(&r.out)?;
+        match serde_json::from_slice::<serde_json::Value>(&r.out) {
+            Ok(serde_json::Value::Object(mut m)) if r.rc == 0 => {
+                m.insert(
+                    "shared".into(),
+                    shared
+                        .as_ref()
+                        .map_or(serde_json::Value::Null, crate::gpushare::to_json),
+                );
+                out(cat!(
+                    crate::json::pretty(&serde_json::Value::Object(m)),
+                    "\n"
+                ))?;
+            }
+            _ => out(&r.out)?,
+        }
         return crate::cmd::hyprctl::code(r.rc);
     }
     let (sn, sm) = crate::cmd::mode::screen_parts(&c.screen);
@@ -183,7 +202,11 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         ))?;
     }
     cost_lines(ctx, &c)?;
-    gpu_rows(&figures)
+    gpu_rows(&figures)?;
+    if let Some(s) = &shared {
+        out(crate::gpushare::lines(s))?;
+    }
+    Ok(())
 }
 
 /// The words of a jq call built with Args (for one fed by a pipe, not a here-string).

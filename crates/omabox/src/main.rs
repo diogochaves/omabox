@@ -22,6 +22,7 @@ mod exec;
 mod exit;
 mod front;
 mod gpu;
+mod gpushare;
 mod grid;
 mod guard;
 mod help;

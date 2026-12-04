@@ -15987,6 +15987,42 @@ from them.
       `cadence_at_its_own_pace`, `cadence_30_with_a_real_stall_counts_it_late`,
       `cadence_jittery_60_is_none_and_late_as_before`, `late_split_at_the_action_return`,
       `report_says_the_pace_and_the_action`; `t_frames`.
+787. **`gpu` and `frames`: what else shared the GPU** (2026-12-04, #499, #488's point 2). A figure
+    taken while other agents' boxes drew on the same card changed sides with the load, and the
+    agents wrote `nvidia-smi pmon` and the load beside each number by hand.
+    - How (`gpushare.rs`): two snapshots of every DRM client this user's processes hold, one before
+      the measurement and one after (`gpu`: around its window; `frames`: before the watcher starts
+      and after it ends), read from `/proc/PID/fd` (links into `/dev/dri/`) and their fdinfo, as
+      `gpu` reads a box's own: `drm-pdev` (the GPU's slot), `drm-client-id` (one client shared by
+      several fds counts once), `drm-engine-*` (ns busy, summed; the capacity lines left out). A
+      client first seen in the second started between them: all its time counts, as in `gpu`'s own
+      figures. Each client is told by its process's pid namespace: the measured box's, another
+      box's of this runtime dir (`list_names`, each one's PID 1 namespace), the caller's own (the
+      desktop's), or none of them (another runtime dir's boxes, a container: one `elsewhere`
+      figure, said only when there is some). Another box is listed when it holds a client on the
+      GPU or its box.json names that GPU (NVIDIA: names, no figure).
+    - The box's GPU: box.json's `render.pci`; an interactive box has none, so the GPU its processes'
+      clients are on (the busiest).
+    - The desktop: a process of the caller's namespace holding a card node (`/dev/dri/cardN`) of
+      that GPU is a compositor driving a screen from it (a box never gets a card node, S1), named
+      by its comm (Hyprland first when several); and the desktop's processes' engine time on the
+      GPU beside it. "On a GPU that also drives the desktop" is that card node, not the render
+      node: here the desktop's Hyprland holds `card1` of the iGPU (0000:7a:00.0).
+    - Nothing asks a session: no hyprctl, no socket, no signal; `/proc` is read, which shows only
+      this user's processes. A jailed caller gets its jail's boxes only (`list_names` as it is),
+      no desktop and no `elsewhere` (S9: nothing of the user's session beyond its jail).
+    - Not counted on NVIDIA: its driver publishes no `drm-engine-*` lines (finding 77), so the
+      figures are null and the line says "who, not how much". `gpu` on NVIDIA has `nvidia-smi pmon`
+      for the box's own processes; the others' could come from the same run, not done (unchecked
+      here: the card is on vfio-pci).
+    - Verified in a real box (Hyprland 0.57.2, the AMD iGPU, 1920x1080@60): two boxes of the run on
+      renderD128, the second animating; the first's `gpu 2 --json` and `frames 1s --json` list the
+      second with its engine time over 0, the text ends with `shared the GPU (0000:7a:00.0) over the
+      2.0s: box '...' N%` and `the desktop is on this GPU too: its compositor (Hyprland) ...`; the
+      second down, it is no longer listed. omabox 1.7.0 had no `shared`. A snapshot reads every fd of
+      every process of the user's: `gpu 1` took 1.08 s here.
+    - Tests: `fdinfo_read_as_gpu_reads_it`, `two_boxes_and_the_desktop_on_one_gpu`,
+      `alone_on_the_gpu_and_uncounted`; `t_gpu_shared`.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

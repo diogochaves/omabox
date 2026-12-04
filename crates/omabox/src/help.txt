@@ -1271,13 +1271,21 @@ rate (`omabox mode`), so set the mode to the monitor you mean. An interactive bo
 compositor lets it: hidden, about 15 frames a second whatever it shows, which is your compositor's
 pace and not the box's cost (said under the report). On software rendering (a box whose apps or
 compositor have no GPU) they are the CPU's times, said too. Other boxes on the same GPU slow the
-frames; the report does not list them. The watcher is one screen-capture client in the box: Hyprland
+frames: the report ends with what shared the GPU over the watch, as `gpu`'s does. The watcher is one screen-capture client in the box: Hyprland
 posts its screencast events once, and it copies 8x8 pixels a frame (the whole output on a scaled or
 turned one, a read-back each frame that costs the compositor some time). It hears of a frame a few
 ms after it was drawn and asks for the next then; a late frame after one it heard of over half a
 refresh late is counted "unsure" (it may have missed a frame between). `frames -- ACTION` is not for
 a jailed agent yet (start the action, then `frames DURATION`).
 @ gpu
+`gpu` and `frames` end with what shared the box's GPU while they measured (#499): the other boxes
+rendering on it, each with its engine time over the same span (% of wall time, all engines; on
+NVIDIA, whose driver keeps no per-process time, their names only), and, when your desktop's
+compositor drives a screen from that GPU (it holds its card node), that it does, with the time the
+desktop's processes took. `shared` in --json (gpu, seconds, counted, boxes, desktop,
+elsewhere_percent: processes of no box of yours nor the desktop, another runtime dir's boxes or a
+container). It is read from /proc, as the box's own figures are: no box and no desktop is asked
+anything. A jailed agent is told its own boxes only.
 `gpu release GPU` (a PCI slot, or nvidia, amd, intel: `omabox config gpu` lists them) takes down every
 headless box rendering on that GPU, naming each, so it can be handed elsewhere (a VM: a box holds its
 render node, and on NVIDIA its /dev/nvidia*). Interactive boxes are left alone (they render on the

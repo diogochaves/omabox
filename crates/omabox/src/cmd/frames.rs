@@ -551,6 +551,8 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     // The tool beside: its lines read as they come (a long watch is more than a pipe holds), its
     // words kept; `ready` said here, so an action starts on a watched screen. --tied: it ends when
     // its stdin closes, which this process's end does too.
+    // (what else drew on the GPU over the watch, #499: read before the watcher starts and after it)
+    let share_a = crate::gpushare::snap();
     let (pr, pw) = pipe().map_err(|_| Exit(1))?;
     let (er, ew) = pipe().map_err(|_| Exit(1))?;
     let (tie_r, tie_w) = pipe().map_err(|_| Exit(1))?;
@@ -636,6 +638,8 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             }
         )));
     }
+    let share_b = crate::gpushare::snap();
+    let shared = crate::gpushare::measure(ctx, &share_a, &share_b);
     let refresh = if w.mhz > 0 { 1e6 / w.mhz as f64 } else { 0.0 };
     let s = stats(&w.frames, refresh, idle as f64, act_at.map(|a| a.1));
     let watched = (w.end.unwrap_or(0) - w.ready.map_or(0, |r| r.1)) as f64 / 1e6;
@@ -695,6 +699,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             "aquamarine": serde_json::from_slice::<Value>(&cost.aq).unwrap_or(Value::Null),
             "render": serde_json::from_slice::<Value>(&cost.rj).unwrap_or(Value::Null),
             "client_render": cr,
+            "shared": shared.as_ref().map_or(Value::Null, crate::gpushare::to_json),
             "times_ms": w.frames.iter().map(|f| r3((f.0 - t0) as f64 / 1e6)).collect::<Vec<f64>>(),
         });
         out(cat!(crate::json::pretty(&v), "\n"))?;
@@ -712,6 +717,9 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             out(cat!(n, "\n"))?;
         }
         cost_lines(ctx, &cost)?;
+        if let Some(s) = &shared {
+            out(crate::gpushare::lines(s))?;
+        }
     }
     if act_rc != 0 {
         say(cat!(

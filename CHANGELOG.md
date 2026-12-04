@@ -15,6 +15,12 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   the clock of `times_ms`, an `action:` line in the text, and the late frames split into those up
   to the action's return and those in the hold (`late.during_action`, `late.during_hold`)
   ([#498](https://github.com/diogochaves/omabox/issues/498)).
+- **`gpu` and `frames` say what else shared the GPU while they measured**: the other boxes rendering
+  on it with their engine time over the same span (% of wall time, all engines; names only on
+  NVIDIA, whose driver keeps no per-process time), and when your desktop's compositor drives a
+  screen from that GPU, that it does, with the desktop's processes' time. `shared` in `--json`.
+  Read from `/proc` as `gpu` reads a box's own figures; nothing is asked of another box or of your
+  desktop ([#499](https://github.com/diogochaves/omabox/issues/499)).
 
 ### Changed
 - **`windows --json`'s `fullscreen` is true only for a really fullscreen window** (the whole screen,
