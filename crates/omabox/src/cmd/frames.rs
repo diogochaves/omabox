@@ -85,7 +85,13 @@ pub struct Stats {
     pub mean: f64,
     /// Their sum: how long the screen drew.
     pub drawing: f64,
+    /// A steady pace slower than every refresh (#498): late is then counted against it.
+    pub cadence: Option<Cadence>,
     pub late: usize,
+    /// Of the late ones, those that came up to the action's return, and after it (the hold): with an
+    /// action only.
+    pub late_action: usize,
+    pub late_hold: usize,
     /// The refreshes the late ones went without a frame.
     pub skipped: u64,
     /// Late ones after a frame the watcher heard of more than half a refresh after it was drawn:
@@ -107,14 +113,78 @@ pub fn percentile(v: &[f64], p: f64) -> f64 {
     v[rank.clamp(1, v.len()) - 1]
 }
 
-/// stats FRAMES REFRESH IDLE: FRAMES as the tool gave them (ns), REFRESH and IDLE in ms.
-pub fn stats(frames: &[(i64, i64)], refresh: f64, idle: f64) -> Stats {
+/// Fewer intervals than this are too few to call a pace steady.
+const STEADY_MIN: usize = 8;
+/// The share of intervals that must sit at the pace for it to be the screen's.
+const STEADY_SHARE: f64 = 0.75;
+/// How far from the pace an interval may be and still keep it (in refreshes).
+const STEADY_SLACK: f64 = 0.3;
+/// How close to a whole number of refreshes the pace must be to be "every Nth refresh".
+const DIVISOR_SLACK: f64 = 0.15;
+
+/// A steady pace (#498, finding 786): a redraw slower than every refresh that keeps to its own time
+/// (a compositor's live previews at 30 Hz on a 60 Hz screen), so that its intervals are not late
+/// frames.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cadence {
+    /// The time between frames it keeps (ms): the intervals' median.
+    pub pace: f64,
+    /// The share of the intervals at it.
+    pub share: f64,
+    /// N when the pace is every Nth refresh (a divisor of the refresh rate).
+    pub every: Option<u32>,
+}
+
+impl Cadence {
+    /// The pace in refreshes: N for every Nth, else as measured.
+    pub fn refreshes(&self, refresh: f64) -> f64 {
+        self.every.map_or(self.pace / refresh, f64::from)
+    }
+}
+
+/// cadence INTERVALS REFRESH (ms): a steady pace slower than the late rule: the intervals' median over
+/// LATE refreshes, with at least STEADY_SHARE of them within STEADY_SLACK refreshes of it; every Nth
+/// refresh when the median is that close to N of them. A screen that keeps up with every refresh,
+/// or keeps no pace, has none.
+pub fn cadence(ivs: &[f64], refresh: f64) -> Option<Cadence> {
+    if refresh <= 0.0 || ivs.len() < STEADY_MIN {
+        return None;
+    }
+    let mut v = ivs.to_vec();
+    v.sort_by(f64::total_cmp);
+    let pace = percentile(&v, 50.0);
+    if pace <= LATE * refresh {
+        return None;
+    }
+    let at = v
+        .iter()
+        .filter(|&&iv| (iv - pace).abs() <= STEADY_SLACK * refresh)
+        .count();
+    let share = at as f64 / v.len() as f64;
+    if share < STEADY_SHARE {
+        return None;
+    }
+    let n = (pace / refresh).round();
+    let every = ((pace / refresh - n).abs() <= DIVISOR_SLACK).then_some(n as u32);
+    Some(Cadence { pace, share, every })
+}
+
+/// The refreshes after the frame before past which a frame is late: LATE, or half a refresh past a
+/// steady pace.
+pub fn late_after(c: Option<&Cadence>, refresh: f64) -> f64 {
+    c.map_or(LATE, |c| c.refreshes(refresh) - 1.0 + LATE)
+}
+
+/// stats FRAMES REFRESH IDLE SPLIT: FRAMES as the tool gave them (ns), REFRESH and IDLE in ms; SPLIT
+/// the action's return (the frames' clock, ns), which late frames are counted before and after.
+pub fn stats(frames: &[(i64, i64)], refresh: f64, idle: f64, split: Option<i64>) -> Stats {
     let mut s = Stats {
         frames: frames.len(),
         ..Stats::default()
     };
     let ms = |ns: i64| ns as f64 / 1e6;
-    let mut ivs: Vec<f64> = Vec::new();
+    // (the interval, the frame that ends it, and whether the watcher heard of the one before late)
+    let mut timed: Vec<(f64, i64, bool)> = Vec::new();
     for (k, &(ts, recv)) in frames.iter().enumerate() {
         s.heard_max = s.heard_max.max(ms(recv - ts));
         if k == 0 {
@@ -128,14 +198,25 @@ pub fn stats(frames: &[(i64, i64)], refresh: f64, idle: f64) -> Stats {
             s.pause_longest = s.pause_longest.max(iv);
             continue;
         }
-        if refresh > 0.0 && iv > LATE * refresh {
+        timed.push((iv, ts, ms(precv - pts) > refresh / 2.0));
+    }
+    let mut ivs: Vec<f64> = timed.iter().map(|t| t.0).collect();
+    s.cadence = cadence(&ivs, refresh);
+    let after = late_after(s.cadence.as_ref(), refresh);
+    let pace = s.cadence.map_or(1.0, |c| c.refreshes(refresh));
+    for &(iv, ts, heard_late) in &timed {
+        if refresh > 0.0 && iv > after * refresh {
             s.late += 1;
-            s.skipped += ((iv / refresh).round() as u64).saturating_sub(1).max(1);
-            if ms(precv - pts) > refresh / 2.0 {
+            s.skipped += ((iv / refresh - pace).round().max(1.0)) as u64;
+            if heard_late {
                 s.unsure += 1;
             }
+            match split {
+                Some(e) if ts <= e => s.late_action += 1,
+                Some(_) => s.late_hold += 1,
+                None => {}
+            }
         }
-        ivs.push(iv);
     }
     s.intervals = ivs.len();
     if ivs.is_empty() {
@@ -159,14 +240,61 @@ fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
-/// The report's own lines (the box's and the GPU's follow): REFRESH, IDLE and WATCHED in ms.
-pub fn report(name: &[u8], w: &Watch, s: &Stats, refresh: f64, idle: f64, watched: f64) -> Vec<u8> {
-    let hz = w.mhz as f64 / 1000.0;
-    let hz = if hz.fract() == 0.0 {
+/// A rate in Hz as the report says it: whole, or to two places.
+fn hz_text(hz: f64) -> String {
+    if hz.fract() == 0.0 {
         format!("{hz:.0}")
     } else {
         format!("{hz:.2}")
-    };
+    }
+}
+
+/// A steady pace as the report says it: "30 Hz (every 2nd refresh)", or "38 Hz (a frame every 1.6
+/// refreshes)" when it is no divisor of the refresh rate (MHZ, the output's in mHz).
+fn pace_words(c: &Cadence, mhz: i64, refresh: f64) -> String {
+    match c.every {
+        Some(n) => format!(
+            "{} Hz (every {} refresh)",
+            hz_text((mhz as f64 / 1000.0 / f64::from(n) * 100.0).round() / 100.0),
+            nth(n)
+        ),
+        None => format!(
+            "{:.0} Hz (a frame every {:.1} refreshes)",
+            1000.0 / c.pace,
+            c.pace / refresh
+        ),
+    }
+}
+
+/// 2nd, 3rd, 4th...
+fn nth(n: u32) -> String {
+    match n {
+        2 => "2nd".into(),
+        3 => "3rd".into(),
+        _ => format!("{n}th"),
+    }
+}
+
+/// When an action ran, in ms from the watch's first frame (the clock of times_ms): it started, it
+/// returned, and the hold after it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Action {
+    pub start: f64,
+    pub end: f64,
+    pub hold: f64,
+}
+
+/// The report's own lines (the box's and the GPU's follow): REFRESH, IDLE and WATCHED in ms.
+pub fn report(
+    name: &[u8],
+    w: &Watch,
+    s: &Stats,
+    refresh: f64,
+    idle: f64,
+    watched: f64,
+    action: Option<Action>,
+) -> Vec<u8> {
+    let hz = hz_text(w.mhz as f64 / 1000.0);
     let mut o = cat!(
         "box '",
         name,
@@ -213,23 +341,40 @@ pub fn report(name: &[u8], w: &Watch, s: &Stats, refresh: f64, idle: f64, watche
             )
             .as_bytes(),
         );
+        let after = late_after(s.cadence.as_ref(), refresh);
+        if let Some(c) = s.cadence {
+            o.extend_from_slice(
+                cat!(
+                    "steady at ",
+                    pace_words(&c, w.mhz, refresh),
+                    format!(" for {:.0}% of the intervals: ", 100.0 * c.share),
+                    if c.every.is_some() {
+                        "a redraw paced at a divisor of the refresh, not late frames; "
+                    } else {
+                        "a redraw at its own pace, not late frames; "
+                    },
+                    "late counted against it\n"
+                )
+                .as_slice(),
+            );
+        }
         if s.late == 0 {
             o.extend_from_slice(
                 format!(
-                    "late: none of {} came over {LATE} refreshes ({} ms) after the frame before\n",
+                    "late: none of {} came over {after:.1} refreshes ({} ms) after the frame before\n",
                     s.intervals,
-                    f1(LATE * refresh)
+                    f1(after * refresh)
                 )
                 .as_bytes(),
             );
         } else {
             o.extend_from_slice(
                 format!(
-                    "late: {} of {} ({:.1}%) came over {LATE} refreshes ({} ms) after the frame before, {} without a frame",
+                    "late: {} of {} ({:.1}%) came over {after:.1} refreshes ({} ms) after the frame before, {} without a frame",
                     s.late,
                     s.intervals,
                     100.0 * s.late as f64 / s.intervals as f64,
-                    f1(LATE * refresh),
+                    f1(after * refresh),
                     plural(s.skipped as usize, "refresh", "refreshes"),
                 )
                 .as_bytes(),
@@ -246,6 +391,20 @@ pub fn report(name: &[u8], w: &Watch, s: &Stats, refresh: f64, idle: f64, watche
             o.push(b'\n');
         }
     }
+    if let Some(a) = action {
+        o.extend_from_slice(
+            format!(
+                "action: from {:.0} ms to {:.0} ms of the watch (it took {:.0} ms), then a hold of {:.0} ms; late: {} up to its return, {} in the hold\n",
+                a.start,
+                a.end,
+                a.end - a.start,
+                a.hold,
+                s.late_action,
+                s.late_hold
+            )
+            .as_bytes(),
+        );
+    }
     if s.pauses > 0 {
         o.extend_from_slice(
             format!(
@@ -259,6 +418,17 @@ pub fn report(name: &[u8], w: &Watch, s: &Stats, refresh: f64, idle: f64, watche
         );
     }
     o
+}
+
+/// CLOCK_MONOTONIC in ns: the clock the watcher gives the frames' times on (the box shares it).
+pub fn monotonic_ns() -> i64 {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: clock_gettime writes the timespec we own.
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
+    ts.tv_sec * 1_000_000_000 + ts.tv_nsec
 }
 
 /// What the numbers are not, for this box: said under the report, and in --json's `notes`.
@@ -417,9 +587,12 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         all
     });
     let mut act_rc = 0;
+    // (when the action started and returned, on the frames' clock: #498)
+    let mut act_at: Option<(i64, i64, i64)> = None;
     // (the first frame: the tool's own deadline is 10 s)
     let ready = rx.recv_timeout(Duration::from_secs(20)).is_ok();
     if let (true, Some(a)) = (ready, &act) {
+        let t_start = monotonic_ns();
         let mut c = crate::sig::omabox_cmd();
         c.arg("-b").arg(std::ffi::OsStr::from_bytes(&ctx.name));
         c.args(a.iter().map(|x| std::ffi::OsStr::from_bytes(x)));
@@ -429,6 +602,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         }
         act_rc = crate::sig::run_status(c).unwrap_or(127);
         let h = hold.unwrap_or(500);
+        act_at = Some((t_start, monotonic_ns(), h));
         crate::trap::sleep(format!("{}.{:03}", h / 1000, h % 1000).as_bytes());
     }
     drop(tie_w);
@@ -463,8 +637,14 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         )));
     }
     let refresh = if w.mhz > 0 { 1e6 / w.mhz as f64 } else { 0.0 };
-    let s = stats(&w.frames, refresh, idle as f64);
+    let s = stats(&w.frames, refresh, idle as f64, act_at.map(|a| a.1));
     let watched = (w.end.unwrap_or(0) - w.ready.map_or(0, |r| r.1)) as f64 / 1e6;
+    let t0 = w.ready.map_or(0, |r| r.0);
+    let action = act_at.map(|(st, en, h)| Action {
+        start: (st - t0) as f64 / 1e6,
+        end: (en - t0) as f64 / 1e6,
+        hold: h as f64,
+    });
     let cost = cost_context(ctx)?;
     let cr: Value = serde_json::from_slice(&cost.cr).unwrap_or(Value::Null);
     let software = (cr["software"] == json!(true)).then(|| {
@@ -475,8 +655,14 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     let notes = notes(interactive, software.as_deref());
     if json {
         let r3 = |v: f64| (v * 1000.0).round() / 1000.0;
-        let t0 = w.ready.map_or(0, |r| r.0);
         let timed = s.intervals > 0;
+        let by_action = |n: usize| {
+            if action.is_some() {
+                json!(n)
+            } else {
+                Value::Null
+            }
+        };
         let v = json!({
             "box": String::from_utf8_lossy(&ctx.name),
             "output": String::from_utf8_lossy(&w.output),
@@ -492,9 +678,15 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             "frame_ms": if timed {
                 json!({"median": r3(s.median), "p95": r3(s.p95), "p99": r3(s.p99), "max": r3(s.max), "mean": r3(s.mean)})
             } else { Value::Null },
-            "late": {"over_ms": r3(LATE * refresh), "count": s.late,
+            "cadence": s.cadence.map_or(Value::Null, |c| json!({
+                "hz": r3(c.every.map_or(1000.0 / c.pace, |n| w.mhz as f64 / 1000.0 / f64::from(n))),
+                "ms": r3(c.pace), "refreshes": r3(c.pace / refresh), "every": c.every, "share": r3(c.share)})),
+            "late": {"over_ms": r3(late_after(s.cadence.as_ref(), refresh) * refresh), "count": s.late,
                 "percent": if timed { json!(r3(100.0 * s.late as f64 / s.intervals as f64)) } else { Value::Null },
-                "refreshes_skipped": s.skipped, "unsure": s.unsure},
+                "refreshes_skipped": s.skipped, "unsure": s.unsure,
+                "during_action": by_action(s.late_action), "during_hold": by_action(s.late_hold)},
+            "action_start_ms": action.map_or(Value::Null, |a| json!(r3(a.start))),
+            "action_end_ms": action.map_or(Value::Null, |a| json!(r3(a.end))),
             "pauses": {"over_ms": idle, "count": s.pauses, "seconds": r3(s.pause_total / 1000.0), "longest_ms": r3(s.pause_longest)},
             "watcher_heard_ms_max": r3(s.heard_max),
             "interactive": interactive,
@@ -507,7 +699,15 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         });
         out(cat!(crate::json::pretty(&v), "\n"))?;
     } else {
-        out(report(&ctx.name, &w, &s, refresh, idle as f64, watched))?;
+        out(report(
+            &ctx.name,
+            &w,
+            &s,
+            refresh,
+            idle as f64,
+            watched,
+            action,
+        ))?;
         for n in &notes {
             out(cat!(n, "\n"))?;
         }
@@ -571,7 +771,7 @@ mod tests {
     #[test]
     fn smooth_has_no_late_frame() {
         let t: Vec<f64> = (0..61).map(|k| f64::from(k) * R).collect();
-        let s = stats(&at(&t, 2.0), R, 250.0);
+        let s = stats(&at(&t, 2.0), R, 250.0, None);
         assert_eq!((s.frames, s.intervals), (61, 60));
         assert_eq!((s.late, s.skipped, s.unsure, s.pauses), (0, 0, 0, 0));
         assert!((s.median - R).abs() < 0.01 && (s.max - R).abs() < 0.01);
@@ -583,13 +783,13 @@ mod tests {
     fn late_frames_and_the_refreshes_they_skipped() {
         // one frame two refreshes after the one before (1 skipped), one four after (3 skipped)
         let t = [0.0, R, 3.0 * R, 4.0 * R, 8.0 * R, 9.0 * R];
-        let s = stats(&at(&t, 1.0), R, 250.0);
+        let s = stats(&at(&t, 1.0), R, 250.0, None);
         assert_eq!((s.frames, s.intervals, s.late, s.skipped), (6, 5, 2, 4));
         assert_eq!(s.unsure, 0);
         assert!((s.max - 4.0 * R).abs() < 0.01);
         assert!((s.median - R).abs() < 0.01);
         // just under the rule: 1.4 refreshes is not late; just over is, and skipped one at least
-        let s = stats(&at(&[0.0, 1.4 * R, 2.95 * R], 1.0), R, 250.0);
+        let s = stats(&at(&[0.0, 1.4 * R, 2.95 * R], 1.0), R, 250.0, None);
         assert_eq!((s.late, s.skipped), (1, 1));
     }
 
@@ -597,7 +797,7 @@ mod tests {
     fn a_late_frame_after_one_heard_late_is_unsure() {
         let mut f = at(&[0.0, R, 3.0 * R, 4.0 * R], 1.0);
         f[1].1 = f[1].0 + (10.0 * 1e6) as i64; // heard 10 ms after: over half a refresh
-        let s = stats(&f, R, 250.0);
+        let s = stats(&f, R, 250.0, None);
         assert_eq!((s.late, s.unsure), (1, 1));
         assert!((s.heard_max - 10.0).abs() < 0.01);
     }
@@ -605,27 +805,27 @@ mod tests {
     #[test]
     fn pauses_are_not_late_frames_nor_in_the_figures() {
         let t = [0.0, R, 2.0 * R, 2.0 * R + 800.0, 3.0 * R + 800.0];
-        let s = stats(&at(&t, 1.0), R, 250.0);
+        let s = stats(&at(&t, 1.0), R, 250.0, None);
         assert_eq!((s.frames, s.intervals, s.late, s.pauses), (5, 3, 0, 1));
         assert!((s.pause_total - 800.0).abs() < 0.01 && (s.pause_longest - 800.0).abs() < 0.01);
         assert!((s.max - R).abs() < 0.01);
         // --idle longer: the same gap is a late frame
-        let s = stats(&at(&t, 1.0), R, 1000.0);
+        let s = stats(&at(&t, 1.0), R, 1000.0, None);
         assert_eq!((s.intervals, s.late, s.pauses, s.skipped), (4, 1, 0, 47));
     }
 
     #[test]
     fn nothing_drawn() {
-        assert_eq!(stats(&[], R, 250.0), Stats::default());
-        let s = stats(&at(&[5.0], 1.0), R, 250.0);
+        assert_eq!(stats(&[], R, 250.0, None), Stats::default());
+        let s = stats(&at(&[5.0], 1.0), R, 250.0, None);
         assert_eq!((s.frames, s.intervals, s.late), (1, 0, 0));
         // two frames a pause apart: none to time
-        let s = stats(&at(&[0.0, 900.0], 1.0), R, 250.0);
+        let s = stats(&at(&[0.0, 900.0], 1.0), R, 250.0, None);
         assert_eq!((s.frames, s.intervals, s.pauses), (2, 0, 1));
     }
 
     fn text(w: &Watch, s: &Stats) -> String {
-        String::from_utf8(report(b"b", w, s, R, 250.0, 5000.0)).unwrap()
+        String::from_utf8(report(b"b", w, s, R, 250.0, 5000.0, None)).unwrap()
     }
 
     #[test]
@@ -642,7 +842,7 @@ mod tests {
         );
         let t: Vec<f64> = (0..61).map(|k| f64::from(k) * R).collect();
         assert_eq!(
-            text(&w, &stats(&at(&t, 2.0), R, 250.0)),
+            text(&w, &stats(&at(&t, 2.0), R, 250.0, None)),
             "box 'b': 1920x1080@60 on HEADLESS-2, watched 5.00s: 61 frames, 60.0 a second while it drew (1.00s)\n\
              frame time: median 16.7 ms, p95 16.7, p99 16.7, max 16.7 (a refresh is 16.7 ms)\n\
              late: none of 60 came over 1.5 refreshes (25.0 ms) after the frame before\n"
@@ -650,7 +850,7 @@ mod tests {
         let mut f = at(&[0.0, R, 3.0 * R, 4.0 * R, 4.0 * R + 800.0], 1.0);
         f[1].1 = f[1].0 + 10_000_000;
         assert_eq!(
-            text(&w, &stats(&f, R, 250.0)),
+            text(&w, &stats(&f, R, 250.0, None)),
             "box 'b': 1920x1080@60 on HEADLESS-2, watched 5.00s: 5 frames, 45.0 a second while it drew (0.07s)\n\
              frame time: median 16.7 ms, p95 33.3, p99 33.3, max 33.3 (a refresh is 16.7 ms)\n\
              late: 1 of 3 (33.3%) came over 1.5 refreshes (25.0 ms) after the frame before, 1 refresh without a frame; 1 of them unsure (the watcher heard of the frame before over half a refresh late, and may have missed one)\n\
@@ -660,9 +860,141 @@ mod tests {
             mhz: 59940,
             ..Watch::default()
         };
-        assert!(text(&w2, &stats(&at(&[0.0, 900.0], 1.0), R, 250.0)).contains(
+        assert!(text(&w2, &stats(&at(&[0.0, 900.0], 1.0), R, 250.0, None)).contains(
             "@59.94 on , watched 5.00s: 2 frames, no two of them close enough to time (frames come only while something changes)\npauses: 1 "
         ));
+    }
+
+    /// Frames at T0 + each of IVS (ms) in turn.
+    fn paced(ivs: &[f64]) -> Vec<f64> {
+        let mut t = vec![0.0];
+        for iv in ivs {
+            t.push(t[t.len() - 1] + iv);
+        }
+        t
+    }
+
+    /// A little jitter, the same each run: +-J ms.
+    fn jitter(k: usize, j: f64) -> f64 {
+        [0.0, 0.6, -0.4, 1.0, -1.0, 0.3, -0.7, 0.8][k % 8] * j
+    }
+
+    #[test]
+    fn cadence_steady_60_is_none() {
+        let ivs: Vec<f64> = (0..120).map(|k| R + jitter(k, 0.5)).collect();
+        assert_eq!(cadence(&ivs, R), None);
+        let s = stats(&at(&paced(&ivs), 1.0), R, 250.0, None);
+        assert_eq!((s.cadence, s.late), (None, 0));
+    }
+
+    #[test]
+    fn cadence_steady_30_is_every_2nd_and_not_late() {
+        // (#498: 521 of 521 late before)
+        let ivs: Vec<f64> = (0..120).map(|k| 2.0 * R + jitter(k, 1.0)).collect();
+        let c = cadence(&ivs, R).unwrap();
+        assert_eq!((c.every, c.share), (Some(2), 1.0));
+        assert!((c.pace - 2.0 * R).abs() < 1.1);
+        let s = stats(&at(&paced(&ivs), 1.0), R, 250.0, None);
+        assert_eq!(
+            (s.cadence.and_then(|c| c.every), s.late, s.skipped),
+            (Some(2), 0, 0)
+        );
+        // 20 Hz: every 3rd
+        let ivs: Vec<f64> = (0..30).map(|_| 3.0 * R).collect();
+        assert_eq!(cadence(&ivs, R).and_then(|c| c.every), Some(3));
+        // too few to call
+        assert_eq!(cadence(&[2.0 * R; 7], R), None);
+    }
+
+    #[test]
+    fn cadence_at_its_own_pace() {
+        // a headless box has no vblank: a client paced at 26 ms is 1.6 refreshes, no divisor
+        let ivs: Vec<f64> = (0..60).map(|k| 26.0 + jitter(k, 1.0)).collect();
+        let c = cadence(&ivs, R).unwrap();
+        assert_eq!(c.every, None);
+        let s = stats(&at(&paced(&ivs), 1.0), R, 250.0, None);
+        assert_eq!(s.late, 0);
+        let w = Watch {
+            mhz: 60000,
+            ..Watch::default()
+        };
+        assert!(text(&w, &s).contains("\nsteady at 38 Hz (a frame every 1.6 refreshes) for 100% of the intervals: a redraw at its own pace, not late frames; late counted against it\nlate: none of 60 came over 2.1 refreshes (34.3 ms)"), "{}", text(&w, &s));
+    }
+
+    #[test]
+    fn cadence_30_with_a_real_stall_counts_it_late() {
+        let mut ivs: Vec<f64> = (0..60).map(|k| 2.0 * R + jitter(k, 1.0)).collect();
+        ivs[20] = 6.0 * R; // 100 ms: two frames of the pace missed
+        ivs[40] = 3.0 * R; // one refresh behind the pace
+        let s = stats(&at(&paced(&ivs), 1.0), R, 250.0, None);
+        assert_eq!(s.cadence.and_then(|c| c.every), Some(2));
+        assert_eq!((s.late, s.skipped), (2, 5));
+        assert!((late_after(s.cadence.as_ref(), R) - 2.5).abs() < 1e-9);
+        assert!((late_after(None, R) - LATE).abs() < 1e-9);
+    }
+
+    #[test]
+    fn cadence_jittery_60_is_none_and_late_as_before() {
+        // mostly every refresh, every fifth one a refresh late: not a pace, late frames
+        let ivs: Vec<f64> = (0..100)
+            .map(|k| {
+                if k % 5 == 0 {
+                    2.0 * R
+                } else {
+                    R + jitter(k, 2.0)
+                }
+            })
+            .collect();
+        assert_eq!(cadence(&ivs, R), None);
+        let s = stats(&at(&paced(&ivs), 1.0), R, 250.0, None);
+        assert_eq!((s.cadence, s.late, s.skipped), (None, 20, 20));
+        // half and half: no pace either
+        let ivs: Vec<f64> = (0..100)
+            .map(|k| if k % 2 == 0 { 2.0 * R } else { R })
+            .collect();
+        assert_eq!(cadence(&ivs, R), None);
+    }
+
+    #[test]
+    fn late_split_at_the_action_return() {
+        // late frames at 3R and 8R; the action returned at 5R: one each side
+        let t = [0.0, R, 3.0 * R, 4.0 * R, 5.0 * R, 6.0 * R, 8.0 * R, 9.0 * R];
+        let split = Some((5.0 * R * 1e6) as i64);
+        let s = stats(&at(&t, 1.0), R, 250.0, split);
+        assert_eq!((s.late, s.late_action, s.late_hold), (2, 1, 1));
+        // a late frame right at the return counts as the action's
+        let s = stats(&at(&t, 1.0), R, 250.0, Some((3.0 * R * 1e6) as i64));
+        assert_eq!((s.late_action, s.late_hold), (1, 1));
+        // no action: neither
+        let s = stats(&at(&t, 1.0), R, 250.0, None);
+        assert_eq!((s.late, s.late_action, s.late_hold), (2, 0, 0));
+    }
+
+    #[test]
+    fn report_says_the_pace_and_the_action() {
+        let w = Watch {
+            output: b"HEADLESS-2".to_vec(),
+            mode: b"1920x1080".to_vec(),
+            mhz: 60000,
+            ..Watch::default()
+        };
+        let ivs: Vec<f64> = (0..30).map(|_| 2.0 * R).collect();
+        let s = stats(
+            &at(&paced(&ivs), 1.0),
+            R,
+            250.0,
+            Some((10.0 * R * 1e6) as i64),
+        );
+        let a = Action {
+            start: 3.2,
+            end: 120.4,
+            hold: 700.0,
+        };
+        let t = String::from_utf8(report(b"b", &w, &s, R, 250.0, 5000.0, Some(a))).unwrap();
+        assert!(t.contains("\nsteady at 30 Hz (every 2nd refresh) for 100% of the intervals: a redraw paced at a divisor of the refresh, not late frames; late counted against it\nlate: none of 30 came over 2.5 refreshes (41.7 ms) after the frame before\n"), "{t}");
+        assert!(t.ends_with("action: from 3 ms to 120 ms of the watch (it took 117 ms), then a hold of 700 ms; late: 0 up to its return, 0 in the hold\n"), "{t}");
+        assert_eq!(nth(4), "4th");
+        assert_eq!(hz_text(59.94 / 2.0), "29.97");
     }
 
     #[test]

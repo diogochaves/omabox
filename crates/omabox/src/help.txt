@@ -1248,10 +1248,16 @@ output (the main screen, or --monitor NAME) for DURATION (5s; 100ms to 10m), or 
 `record -- ACTION` runs it (keys, click, run -d ...; watched from before it starts until --hold,
 500ms, after it ends). It reports the frames, how many a second while it drew, the time between
 frames (median, p95, p99, max) and the late ones: a frame that came more than 1.5 refreshes after
-the one before (25 ms at 60 Hz), with the refreshes that went without a frame. Under it, the GPU
-that drew the box (as `gpu` names it). --json: the same as fields (frame_ms, late, pauses, render,
-notes) and times_ms, each frame's time from the start of the watch. Exit 0 whatever it measured;
-with an action, the action's status.
+the one before (25 ms at 60 Hz), with the refreshes that went without a frame. A screen redrawn at
+a steady pace slower than its refresh (30 Hz on a 60 Hz screen: every interval about two refreshes;
+#498) is said as that pace ("steady at 30 Hz (every 2nd refresh)"), found when three intervals in
+four are within 0.3 refresh of their median, and late is counted against it (over 2.5 refreshes
+there), not against every refresh. Around an action, the action's line says when it started and
+returned (ms from the watch's first frame) and the late frames up to its return and in the hold.
+Under it, the GPU that drew the box (as `gpu` names it). --json: the same as fields (frame_ms,
+late with during_action and during_hold, cadence, action_start_ms and action_end_ms, pauses,
+render, notes) and times_ms, each frame's time from the start of the watch, on the same clock as
+the action's marks. Exit 0 whatever it measured; with an action, the action's status.
 What is measured: the compositor's frames of the whole output, not one client's. A compositor draws
 only when something changed, so the time between two frames is a frame time only while something
 keeps changing (an animation, a video, a drag). A longer one is a frame that came late or a moment

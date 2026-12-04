@@ -229,7 +229,10 @@ Sections:
   500ms` after it); `--json` for the fields (`frame_ms.median/p95/p99/max`, `late.count/percent`,
   `pauses`, `render`, `times_ms`). It times the compositor's frames on the box's screen (`--monitor
   NAME` for another), not one app's. A frame is late when it came over 1.5 refreshes after the one
-  before. A compositor draws only what changes: an idle screen is "no frame", and a gap over
+  before; a steady redraw slower than the refresh (30 Hz on a 60 Hz screen) is said as that pace
+  (`steady at 30 Hz (every 2nd refresh)`, `cadence` in `--json`) and late is counted against it.
+  Around an action, `action_start_ms`/`action_end_ms` (the clock of `times_ms`) mark it, and
+  `late.during_action`/`late.during_hold` split the late ones. A compositor draws only what changes: an idle screen is "no frame", and a gap over
   `--idle` (250ms) is a pause, listed apart, not a late frame; between the two it cannot tell a late
   frame from nothing to draw, so measure one animation at a time, something that changes every
   frame. Compare runs in a headless box at the mode you mean (`--size 2560x1440@144`): an

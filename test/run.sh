@@ -25810,6 +25810,27 @@ t_frames() {
   rc=0; out=$(ob frames -b "$B" --hold 1s --json -- run -d -q -- "$fx" --animate --for 600 --log /tmp/fx3.log 2>/dev/null) || rc=$?
   check_eq "frames -- ACTION: exit 0" 0 "$rc"
   check "...the action's frames, in a watch of its hold or more ($(jq -r '"\(.frames) frames, \(.seconds) s"' <<<"$out" 2>&1))" jq -e '.frames > 10 and .seconds >= 1' <<<"$out"
+  # (#498, finding 786: when the action ran, on times_ms's clock; the late frames before its return and after)
+  check "...its start and return on the frames' clock, frames after it, the late ones split ($(jq -c '[.action_start_ms, .action_end_ms, .late.during_action, .late.during_hold, .times_ms[-1]]' <<<"$out" 2>&1))" \
+    jq -e '.action_end_ms as $e | .action_start_ms >= 0 and $e > .action_start_ms and $e < .times_ms[-1] and ([.times_ms[] | select(. > $e)] | length) > 10 and .late.during_action + .late.during_hold == .late.count' <<<"$out"
+  ob run -b "$B" -- pkill -x omabox-fixture >/dev/null 2>&1
+  rc=0; out=$(ob frames -b "$B" --hold 300ms -- run -d -q -- "$fx" --animate --for 300 --log /tmp/fx4.log 2>/dev/null) || rc=$?
+  check_match "...as text: the action's line" "^0 .*action: from [0-9]+ ms to [0-9]+ ms of the watch \(it took [0-9]+ ms\), then a hold of 300 ms; late: [0-9]+ up to its return, [0-9]+ in the hold" "$rc $(paste -sd ' ' <<<"$out")"
+  check_eq "...a watch of a set time: no action marks" "null null null" "$(ob frames -b "$B" 200ms --json 2>/dev/null | jq -r '"\(.action_start_ms) \(.action_end_ms) \(.late.during_action)"')"
+  ob run -b "$B" -- pkill -x omabox-fixture >/dev/null 2>&1
+  ob wait -b "$B" --timeout 10s window class:omabox-fixture --gone >/dev/null 2>&1
+  # A steady redraw at half the refresh (each frame drawn 25 ms after its callback: 30 Hz at 60) is
+  # that pace, not late frames (#498, finding 786).
+  ob run -b "$B" -d -q -- "$fx" --animate --stall 1:25 --log /tmp/fx5.log >/dev/null 2>&1
+  check "a window drawn at half the refresh" ob wait -b "$B" --timeout 10s window class:omabox-fixture
+  sleep 0.3
+  jt=$(ob frames -b "$B" 2s --json 2>&1)
+  check "...a steady pace of every 2nd refresh, late counted against it ($(jq -c '[.cadence, .late.count, .late.over_ms]' <<<"$jt" 2>&1))" \
+    jq -e '.cadence.every == 2 and .cadence.share >= 0.75 and .late.over_ms > 2 * .refresh_ms and .late.percent < 25' <<<"$jt"
+  out=$(ob frames -b "$B" 1s 2>&1)
+  check_match "...said as text" "steady at [0-9.]+ Hz \(every 2nd refresh\) for [0-9]+% of the intervals" "$out"
+  ob run -b "$B" -- pkill -x omabox-fixture >/dev/null 2>&1
+  ob wait -b "$B" --timeout 10s window class:omabox-fixture --gone >/dev/null 2>&1
   rc=0; out=$(ob frames -b "$B" --hold 100ms -- run -- false 2>&1) || rc=$?
   check_match "...an action that fails: its status, the watch still reported" "^1 .*watched .*frames: the action ended 1" "$rc $(paste -sd ' ' <<<"$out")"
   rc=0; out=$(ob frames -b "$B" --monitor "$P-NOPE" 1s 2>&1) || rc=$?

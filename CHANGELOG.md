@@ -11,6 +11,10 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   order on their workspace, each beside the one before it, so dwindle splits them in that order.
   `"windows": []` is a scene too: `up --scene` can start a box on a workspace with no window
   (#496).
+- **`frames -- ACTION` marks the action**: `action_start_ms` and `action_end_ms` in `--json`, on
+  the clock of `times_ms`, an `action:` line in the text, and the late frames split into those up
+  to the action's return and those in the hold (`late.during_action`, `late.during_hold`)
+  ([#498](https://github.com/diogochaves/omabox/issues/498)).
 
 ### Changed
 - **`windows --json`'s `fullscreen` is true only for a really fullscreen window** (the whole screen,
@@ -29,6 +33,10 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   `config workspace special` stays: on 4.5 it is Omarchy's scratchpad console.
 
 ### Fixed
+- **`frames` counted a steady 30 Hz redraw as all late.** A screen redrawn at a steady pace slower
+  than its refresh is said as that pace (`steady at 30 Hz (every 2nd refresh)`, `cadence` in
+  `--json`) and late is counted against it, not against every refresh
+  ([#498](https://github.com/diogochaves/omabox/issues/498)).
 - **An app Hyprland holds as not responding went unsaid.** While Hyprland's "Application Not
   Responding" dialog is up for an app, `wait still` and `wait change` are no longer satisfied: they
   answer 124 with "APP is not responding (Hyprland's dialog, since 12 s)" (with `--window`, only for

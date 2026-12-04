@@ -15956,6 +15956,37 @@ from them.
       box with `{"windows": [], "show": 3}`, then a, b, c, d (b, c, d on 2) with `show: 2, focus:
       c` under dwindle with `force_split = 2`: b the left half, c over d on the right; a focus
       alone moves the box to its window; a scene with neither leaves the box where it was.
+786. **`frames -- ACTION`: when the action ran; a steady pace is not late frames** (2026-12-04,
+    #498). Measuring a shell's animation around one action, `times_ms` had no mark for the action,
+    and a screen redrawn steadily at 30 Hz on a 60 Hz output (a compositor plugin's live previews)
+    counted 521 of 521 intervals late.
+    - The marks: `frames` takes CLOCK_MONOTONIC just before it starts the action and as it returns;
+      the watcher's frame times are the compositor's CLOCK_MONOTONIC (finding 763) and the box
+      shares the clock, so `action_start_ms`/`action_end_ms` are on `times_ms`'s clock (ms from the
+      watch's first frame). A late frame is the action's when it came up to the action's return,
+      the hold's after it (`late.during_action`, `late.during_hold`; null without an action). The
+      text report has one `action:` line with both marks and the split.
+    - The pace: detected, no `--rate`. The intervals' median, when it is over the late rule's 1.5
+      refreshes and three intervals in four are within 0.3 refresh of it, is a steady pace; late is
+      then counted against it (over the pace plus half a refresh: 2.5 refreshes at every 2nd) and
+      the refreshes without a frame are those past it. A median within 0.15 refresh of N refreshes
+      is "every Nth refresh" (`cadence.every`), else the pace is said as its own rate ("steady at
+      37 Hz (a frame every 1.6 refreshes)"): a headless box has no vblank, so a client that draws
+      25 ms after each frame callback ran at 31.6 ms intervals there, and one at 20 ms at 26.9 ms,
+      neither a multiple of 16.7. Why detection holds: the rule needs a clear majority at one time
+      (a stutter every other frame, `--stall 2:70`, has its median at one refresh and is still all
+      late frames; a jittery 60 with every fifth frame a refresh late has none), and it never
+      applies when the median is within the late rule, so a screen that keeps up with its refresh
+      is counted exactly as before. A `--rate` would ask the agent to know the pace it is
+      measuring, which is what #498's agent had wrong.
+    - Verified in a real box (Hyprland 0.57.2, the AMD iGPU, 1920x1080@60): the fixture's
+      `--animate --stall 1:25` is "steady at 30 Hz (every 2nd refresh)", none late (omabox 1.7.0
+      counted nearly all late and had no `cadence`); `-- run -d ... --animate` gives both marks,
+      the frames of the hold after the return.
+    - Tests: `cadence_steady_60_is_none`, `cadence_steady_30_is_every_2nd_and_not_late`,
+      `cadence_at_its_own_pace`, `cadence_30_with_a_real_stall_counts_it_late`,
+      `cadence_jittery_60_is_none_and_late_as_before`, `late_split_at_the_action_return`,
+      `report_says_the_pace_and_the_action`; `t_frames`.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
