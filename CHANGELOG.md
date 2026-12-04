@@ -3,7 +3,11 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
-## Unreleased
+## 1.10.0 — 2026-12-04
+
+A box's HOME can live in RAM (`up --home-ram SIZE`) for runs that write a lot, `log missing` lists
+what a box's programs tried to run and couldn't find, `run`, `path` and `look` no longer take a
+sibling agent's box for the caller's, and `frames` keeps a steady pace steady on a busy machine.
 
 ### Added
 - **`up --home-ram SIZE`: a box's HOME in RAM, capped at SIZE**, for a run that writes hundreds of
