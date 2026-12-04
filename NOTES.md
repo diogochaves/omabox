@@ -15911,6 +15911,38 @@ from them.
     -j clients` per shot and per settled wait. Verified in a box on the installed 0.57.2 and on
     0.56.2: t_anr SIGSTOPs foot with `anr_missed_pings` lowered to 1 (the dialog in ~3 s) and checks
     each, then SIGCONTs it and checks they are gone.
+785. **`scene`: the workspace shown, the window focused, the split order, no window at all** (2026-12-03,
+    #496). A desk a test needs says more than where windows are, and every runner dispatched the
+    workspace and the focus with `lua` after its scene; under dwindle the split order was not the
+    file's either: each window opened on the shown workspace and was moved silently to its own, and
+    a window moved into a workspace not shown splits that workspace's first window (a, b, c on
+    workspace 2: c went under a, not under b; seen on 0.57.2), so one desk moved a window away and
+    back. And `{"windows": []}` was refused, so a desk with only the shell was a path of its own.
+    - Top-level `"show": N` (a numbered workspace; a special one is refused, it shows over one:
+      focus a window there) and `"focus": NAME` (an entry's name). Checked with the rest, exit 2:
+      a show that is no number from 1, a focus naming no window of the scene, a focus on a numbered
+      workspace other than show. With focus and no show, its window's workspace is the one shown.
+    - The split: an order guarantee, not an `"after"` key (no new key, and `after` would need the
+      same focus step). A window of a numbered workspace that is to be opened now opens on it: the
+      last tiled entry before it on that workspace is focused first (`hl.dsp.focus({ window })`),
+      else the workspace (`hl.dsp.focus({ workspace })`), `cursor.no_warps` held, so its window maps
+      there focused beside the one before it and dwindle (Hyprland's default
+      `use_active_for_splits`) splits that one. A first window splits what the workspace had
+      focused; a special or pinned one still opens on the shown workspace and is moved (its brief
+      split there is undone when it leaves); a window kept from before is only put back, its split
+      as it was.
+    - The end: the box shows `show`, else the focus window's workspace, else the workspace it
+      showed before (the windows opened on theirs meanwhile), then focuses `focus`, else the window
+      that had the focus as before. Both are read back (2 s at most); one not so is said (`scene:
+      workspace 2 is not shown (1 is)`, `... does not have the focus`), exit 1. `--json` gained
+      `show` (the workspace shown) and `focus` (the scene window focused, or null); the report is
+      read after the end, so a pinned window is on the workspace shown then.
+    - All of it in the box's Hyprland, through `hyprctl eval` on the box's socket as the placement
+      always was; nothing reaches the host's.
+    - `t_unit_scene` has the new refusals and an empty scene read through; `t_scene_show` starts a
+      box with `{"windows": [], "show": 3}`, then a, b, c, d (b, c, d on 2) with `show: 2, focus:
+      c` under dwindle with `force_split = 2`: b the left half, c over d on the right; a focus
+      alone moves the box to its window; a scene with neither leaves the box where it was.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

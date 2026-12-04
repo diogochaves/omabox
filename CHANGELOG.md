@@ -5,6 +5,13 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
 ## Unreleased
 
+### Added
+- **`scene` says the workspace shown and the window focused**: `"show": N` and `"focus": NAME`
+  beside `"windows"`, set once the windows are, and said by `--json`. Windows open in the file's
+  order on their workspace, each beside the one before it, so dwindle splits them in that order.
+  `"windows": []` is a scene too: `up --scene` can start a box on a workspace with no window
+  (#496).
+
 ### Changed
 - **`windows --json`'s `fullscreen` is true only for a really fullscreen window** (the whole screen,
   no bar), no longer for a maximized one, which has a new `maximized` bool beside it;
