@@ -76,7 +76,7 @@ struct Guard {
     /// The host's address events (none when the socket cannot be had: then a look every second).
     events: Option<crate::net::AddrEvents>,
     /// The addresses last set in the rule (none yet: the first look sets them, whatever they are).
-    last: Option<(Vec<String>, Vec<String>)>,
+    last: Option<crate::net::HostAddrs>,
     /// A failure said in reap.log, not said again until one works.
     said: bool,
     /// When looks are due (nap).
@@ -331,7 +331,7 @@ fn guard_look(ctx: &Ctx, g: &mut Guard) {
         g.sched.looked(std::time::Instant::now(), true);
         return;
     }
-    let res = guard_set(&ctx.d, &now.0, &now.1);
+    let res = guard_set(&ctx.d, &now);
     g.sched.looked(std::time::Instant::now(), res.is_ok());
     match res {
         Ok(()) => {
@@ -362,9 +362,9 @@ fn guard_look(ctx: &Ctx, g: &mut Guard) {
     }
 }
 
-/// net::protect_sets with V4 and V6, run by nft in pasta's user and network namespaces (where pasta's
+/// net::protect_sets with ADDRS, run by nft in pasta's user and network namespaces (where pasta's
 /// shell set the rule at up). Err: why not, nft's first line when it was nft.
-fn guard_set(d: &[u8], v4: &[String], v6: &[String]) -> Result<(), Vec<u8>> {
+fn guard_set(d: &[u8], addrs: &crate::net::HostAddrs) -> Result<(), Vec<u8>> {
     use std::io::Write;
     let e = crate::enter::Entry::pasta(d).map_err(|w| {
         shell::strip_nl(w.strip_prefix(crate::enter::FAIL.as_bytes()).unwrap_or(&w))
@@ -387,7 +387,7 @@ fn guard_set(d: &[u8], v4: &[String], v6: &[String]) -> Result<(), Vec<u8>> {
         .stderr(std::process::Stdio::piped());
     let mut ch = c.spawn().map_err(|x| x.to_string().into_bytes())?;
     if let Some(mut i) = ch.stdin.take() {
-        let _ = i.write_all(crate::net::protect_sets(v4, v6).as_bytes());
+        let _ = i.write_all(crate::net::protect_sets(addrs).as_bytes());
     }
     // (an nft that hangs is killed: the reaper has its box's polls to keep, its down among them)
     let end = std::time::Instant::now() + NFT_WAIT;

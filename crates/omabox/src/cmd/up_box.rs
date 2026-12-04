@@ -1833,8 +1833,7 @@ fn launch_script(ctx: &Ctx, u: &Up, args: &[Vec<u8>], protect: &net::Ports) -> R
         // same shell: nothing in the box can take it out. Its words are numbers and addresses only.
         // nft by the path up found it at (#439: /usr/sbin on Debian and openSUSE), not by PATH.
         if let Net::Connected { protect } = &netmode {
-            let (v4, v6) = net::host_addrs();
-            if let Some(rules) = net::protect_rules(protect, &v4, &v6) {
+            if let Some(rules) = net::protect_rules(protect, &net::host_addrs()) {
                 let nft = crate::exec::nft().map_err(|why| {
                     ctx.die(cat!(
                         "up: protect-ports needs nft in ",
