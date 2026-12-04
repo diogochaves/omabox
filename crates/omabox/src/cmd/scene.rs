@@ -345,14 +345,47 @@ fn parse_windows(list: Option<&Value>) -> Result<Vec<Entry>, String> {
     Ok(out)
 }
 
+/// The most a scene is read of: 64 windows take a few KiB.
+const SCENE_MAX: u64 = 1 << 20;
+
+/// FILE's text, a scene's: a regular file (a FIFO or a device refused, never waited on), at most
+/// SCENE_MAX bytes. The caller names it, but it may be a box's (`up --scene <box HOME>/desk.json`):
+/// a FIFO there would hang the command, /dev/zero fill the host's memory. Err: why, in words.
+fn read_file(file: &[u8]) -> Result<Vec<u8>, String> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_CLOEXEC)
+        .open(shell::path(file))
+        .map_err(|e| e.kind().to_string())?;
+    if !f.metadata().is_ok_and(|m| m.is_file()) {
+        return Err("it is not a regular file".into());
+    }
+    let mut v = Vec::new();
+    f.take(SCENE_MAX + 1)
+        .read_to_end(&mut v)
+        .map_err(|e| e.kind().to_string())?;
+    if v.len() as u64 > SCENE_MAX {
+        return Err("the scene is more than 1 MiB".into());
+    }
+    Ok(v)
+}
+
 /// A scene from FILE, or stdin for `-`: read and checked before any box is looked at. LABEL is
 /// who asks (`scene`, `up: --scene`). A jailed caller's scene comes on stdin only: a path there
 /// would be read on the user's side of the jail.
 pub fn load(ctx: &Ctx, label: &str, file: &[u8]) -> Res<Scene> {
     let text = if file == b"-" {
         let mut v = Vec::new();
-        if std::io::stdin().read_to_end(&mut v).is_err() {
+        if std::io::stdin()
+            .take(SCENE_MAX + 1)
+            .read_to_end(&mut v)
+            .is_err()
+        {
             return Err(ctx.die(cat!(label, ": cannot read the scene from stdin")));
+        }
+        if v.len() as u64 > SCENE_MAX {
+            return Err(ctx.die(cat!(label, ": the scene on stdin is more than 1 MiB")));
         }
         v
     } else {
@@ -362,17 +395,10 @@ pub fn load(ctx: &Ctx, label: &str, file: &[u8]) -> Res<Scene> {
                 ": a jailed agent's scene comes on stdin (- for the file, the scene piped in), never from a path here"
             )));
         }
-        match std::fs::read(shell::path(file)) {
+        match read_file(file) {
             Ok(t) => t,
-            Err(e) => {
-                return Err(ctx.die(cat!(
-                    label,
-                    ": cannot read ",
-                    file,
-                    " (",
-                    e.kind().to_string(),
-                    ")"
-                )));
+            Err(why) => {
+                return Err(ctx.die(cat!(label, ": cannot read ", file, " (", why, ")")));
             }
         }
     };
@@ -1008,6 +1034,43 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A scene's file: a FIFO refused at once (never waited on), a device and a scene past 1 MiB
+    /// refused, a regular file read.
+    #[test]
+    fn a_scene_file_is_read_bounded() {
+        let d = std::env::temp_dir().join(format!("omabox-scenefile-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let p = |n: &str| shell::bytes(&d.join(n)).to_vec();
+        std::fs::write(d.join("ok.json"), r#"{"windows": []}"#).unwrap();
+        assert_eq!(read_file(&p("ok.json")).unwrap(), br#"{"windows": []}"#);
+        let c = std::ffi::CString::new(p("fifo.json")).unwrap();
+        // SAFETY: a valid C string.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let fifo = p("fifo.json");
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(read_file(&fifo));
+        });
+        assert_eq!(
+            rx.recv_timeout(std::time::Duration::from_secs(5))
+                .expect("waited on a FIFO"),
+            Err("it is not a regular file".to_string())
+        );
+        assert_eq!(
+            read_file(b"/dev/zero"),
+            Err("it is not a regular file".to_string())
+        );
+        let big = std::fs::File::create(d.join("big.json")).unwrap();
+        big.set_len(1 << 40).unwrap();
+        assert_eq!(
+            read_file(&p("big.json")),
+            Err("the scene is more than 1 MiB".to_string())
+        );
+        assert!(read_file(&p("none.json")).is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     fn p(s: &str) -> Result<Vec<Entry>, String> {
         parse(s.as_bytes()).map(|s| s.windows)

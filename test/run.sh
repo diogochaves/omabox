@@ -22728,6 +22728,12 @@ t_unit_scene() {
   check_match "...two files" "^2 omabox: scene: unexpected b.json \(one scene: FILE, or - for stdin\)" "$(sx a.json b.json)"
   check_match "...--timeout it cannot read" "^2 .*--timeout is how long each window may take to open, 100ms to 10m.*got 0" "$(sx --timeout 0 x.json)"
   check_match "...a file that is not there" "^2 omabox: scene: cannot read $d/none.json " "$(sx "$d/none.json")"
+  # A FIFO or a device at the path (a box's HOME may hold one): refused at once; past 1 MiB refused.
+  rm -f "$d/fifo.json"; mkfifo "$d/fifo.json"; truncate -s 2M "$d/big.json"
+  check_match "...a FIFO: refused, never waited on" "^2 omabox: scene: cannot read $d/fifo\.json \(it is not a regular file\)" "$(o=$(timeout 10 "$CLI" scene "$d/fifo.json" 2>&1); echo "$? $o")"
+  check_match ".../dev/zero: refused" "^2 omabox: up: --scene: cannot read /dev/zero \(it is not a regular file\)" "$(o=$(timeout 10 "$CLI" up "$P-scn-none" --scene /dev/zero 2>&1); echo "$? $o")"
+  check_match "...one past 1 MiB: refused" "^2 omabox: scene: cannot read $d/big\.json \(the scene is more than 1 MiB\)" "$(sx "$d/big.json")"
+  check_match "...on stdin past 1 MiB: refused" "^2 omabox: scene: the scene on stdin is more than 1 MiB" "$(head -c 2M /dev/zero | { o=$(ob scene - 2>&1); echo "$? $o"; })"
   printf 'windows:\n' > "$d/yaml.json"
   check_match "...one that is not JSON, named" "^2 omabox: scene: $d/yaml.json: not JSON .*omabox help scene" "$(sx "$d/yaml.json")"
   # #496: no window is a scene (up --scene to show a workspace); show and focus refused as the rest.
