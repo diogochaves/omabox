@@ -15,6 +15,11 @@ host_fd=${WAYLAND_SOCKET:-}
 unset WAYLAND_SOCKET
 without_host_fd() { if [ -n "$host_fd" ]; then "$@" {host_fd}>&-; else "$@"; fi; }
 
+# Bash's not-found hook (#453): a program something in the box tried to run and that isn't installed
+# is a line of ~/missing.log (`omabox log missing`). Before anything starts, so all of it has it.
+# shellcheck source=share/missing.sh
+. /opt/omabox/share/missing.sh "$HOME/missing.log"
+
 # A journal (#234): a box has no journald, and a program that logs only to the journal failed there
 # (dbus-broker-launch exits 1 without /run/systemd/journal/socket, so a bus a program starts with a
 # cleaned environment never came up). share/journal.py takes the native and stdout sockets in the

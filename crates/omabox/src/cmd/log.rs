@@ -435,10 +435,26 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         }
         return commands(ctx, &name, &rd, &n, json, follow, width);
     }
+    // (#453: the programs tried and missing, from the box's not-found hook and its logs, read alone)
+    if srcs.iter().any(|s| s == b"missing") {
+        if srcs.len() > 1
+            || follow
+            || crash
+            || !rd.re.is_empty()
+            || n.as_slice() != b"100"
+            || width != LOG_WIDTH
+        {
+            return Err(ctx.die(
+                "log: missing is read alone, with -b and --json only (omabox log missing [-b NAME] [--json])",
+            ));
+        }
+        return missing(ctx, &name, json);
+    }
     let mut all: Vec<&str> = LOG_NAMES.to_vec();
     all.push("all");
     all.push("commands");
-    let choices = format!("({}, all; commands alone)", LOG_NAMES.join(" "));
+    all.push("missing");
+    let choices = format!("({}, all; commands, missing alone)", LOG_NAMES.join(" "));
     for s in &srcs {
         if !all.iter().any(|c| c.as_bytes() == s.as_slice()) {
             return Err(unknown_word(ctx, "log", "log", s, &choices, &all));
@@ -831,6 +847,62 @@ fn show(
         let _ = g.wait();
     }
     0
+}
+
+/// The logs `log missing` scans besides the hook's: those its programs' output goes to.
+const MISSING_LOGS: [&str; 5] = ["shell", "apps", "autostart", "journal", "systemd"];
+
+/// `log missing` (#453, finding 797): the programs something in box NAME tried to run and that
+/// weren't there (missing.rs), a box up or dead, counted, with who tried.
+fn missing(ctx: &mut Ctx, name: &[u8], json: bool) -> Res<()> {
+    select_box(ctx, name)?;
+    if !ctx.at("box.json").is_file() {
+        need_box(ctx)?;
+    }
+    let rd = Reading {
+        live: live(ctx)?,
+        re: Vec::new(),
+        icase: false,
+    };
+    let read = |ctx: &Ctx, p: &[u8]| -> Res<Vec<u8>> {
+        Ok(if rd.there(ctx, Kind::Box, p)? {
+            rd.cat(ctx, Kind::Box, p)
+        } else {
+            Vec::new()
+        })
+    };
+    let hook = read(ctx, &cat!(crate::boxes::box_home(&ctx.d), "/missing.log"))?;
+    let mut logs: Vec<crate::missing::Scanned> = Vec::new();
+    for l in MISSING_LOGS {
+        if let Some(p) = log_where(ctx, l) {
+            logs.push(crate::missing::Scanned {
+                from: l.as_bytes().to_vec(),
+                command: Vec::new(),
+                text: read(ctx, &p)?,
+            });
+        }
+    }
+    // (each run -d job's, the newest 32: a box that ran hundreds is read in bounded time)
+    let jobs = crate::jobs::jobs_known(ctx);
+    for j in jobs.iter().rev().take(32) {
+        if let Some(p) = j.box_log(&ctx.d) {
+            logs.push(crate::missing::Scanned {
+                from: cat!("run ", j.pid),
+                command: j.words().into_bytes(),
+                text: read(ctx, &p)?,
+            });
+        }
+    }
+    let found = crate::missing::group(&crate::missing::gather(&hook, &logs));
+    if found.is_empty() {
+        say(cat!(
+            "box '",
+            ctx.name,
+            "': nothing tried to run a missing program (that its shells and logs show)"
+        ));
+        return Ok(());
+    }
+    out(crate::missing::show(&found, json))
 }
 
 /// `log commands` (#447): the omabox commands run against box NAME, from the host's log of them

@@ -1124,7 +1124,7 @@ pub fn job_latest(ctx: &Ctx) -> Option<Job> {
 }
 
 /// The box's `run -d` jobs, running or ended (their records, each pid once), oldest first.
-fn jobs_known(ctx: &Ctx) -> Vec<Job> {
+pub fn jobs_known(ctx: &Ctx) -> Vec<Job> {
     let mut out: Vec<Job> = Vec::new();
     for j in job_files(ctx)
         .into_iter()

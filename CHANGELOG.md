@@ -14,6 +14,14 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   work as before); `ls` shows what it holds; `down` frees it and leaves nothing in /dev/shm. `run`
   takes it for a throwaway box; not for an agent inside ai-jail
   ([#520](https://github.com/diogochaves/omabox/issues/520)).
+- **`log missing`: the programs something in a box tried to run that aren't installed**, counted,
+  with who tried (`12x  xmllint  (qs, pid 41: sh -c xmllint ...)`; `--json`). For trying someone's
+  shell or plugin whose README misses a dependency, or an app that shells out to a helper. Every
+  box exports a bash not-found hook (it costs nothing until a command is missing, and prints bash's
+  own message), so any shell's miss is seen, its stderr thrown away or not; the box's logs add
+  Quickshell's Process, Python's subprocess, GLib, Node and Go failures. A compiled program whose
+  failed exec prints nothing is not seen
+  ([#453](https://github.com/diogochaves/omabox/issues/453)).
 
 ### Changed
 - **`run`, `run -d`, `path` and `look` decide "no box" per agent**: when the agent is known (the

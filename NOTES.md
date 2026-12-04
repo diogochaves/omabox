@@ -16297,6 +16297,47 @@ from them.
       pace fails it (`cadence` null, 59 late). Tests: `cadence_30_under_load_is_still_its_pace` (the load watch's 56
       intervals; failed on 0.3), t_frames.
 
+797. **`log missing`: what a box tried to run that isn't there** (2026-12-04, #453). Someone's shell
+    or plugin calls programs its README doesn't name, and a missing one is a silent dead widget.
+    The issue's rule: off by default, no cost to a box until asked, never a privilege. A spike in
+    headless boxes (Hyprland 0.57.2, Omarchy 4.6 rc; a fixture: bash/sh -c, `sh -c 'X 2>/dev/null'`,
+    C execvp with perror, a silent fork+execvp, posix_spawnp, a static binary, system(), Python
+    subprocess raised and caught, a QML Process `["X"]` and `["sh","-c","X"]`,
+    Quickshell.execDetached) measured four unprivileged ways:
+    - Scanning the box's logs: the shells' lines when their stderr reaches a log, Quickshell's
+      `Process failed to start, likely because the binary could not be found. Command: QList("X",
+      ...)`, Python's FileNotFoundError after `_execute_child`. Misses all that is silent or whose
+      stderr goes to a pipe nobody reads (a QML Process's `sh -c`).
+    - Bash's `command_not_found_handle`, exported (an env function reaches `sh`, bash's POSIX mode,
+      too, where BASH_ENV does not): every bash/sh miss, `2>/dev/null` and QML `sh -c` included,
+      with the shell's parent and command line. Cost: 1000 `bash -c true` 843/788/943 us a start
+      with it, 858/768/834 without: noise. Lost by a program that clears its environment (env -i).
+    - A seccomp user-notification filter on execve/execveat (unprivileged with no_new_privs): every
+      exec of compiled code, static too, but nothing from the shells or Qt, which search PATH
+      themselves and never exec a missing name (QProcess then execs `""`). It must be installed at
+      the tree's start (`up`, or a `run` option), cannot see a call's result (the supervisor must
+      resolve the path in the caller's root and drop PATH probes of a program found later: 15
+      probes a miss here), and a spawn of `true` went 188 -> 439 us (~21 us an exec).
+    - An LD_PRELOAD shim on exec*/posix_spawn*: compiled dynamic code and Python, +40 us a process
+      start (228 vs 188), not static/Go binaries, shells or Qt; and LD_PRELOAD is a reserved
+      variable in a box (finding 175).
+    The commonest callers in a shell plugin are a QML Process and `sh -c`; the first two ways catch
+    them at no cost, the last two catch neither. So `log missing` is the scan plus the hook:
+    `share/missing.sh` (sourced by session.sh before anything starts) exports the hook, which
+    appends a line to ~/missing.log (epoch, the shell's pid, its parent's pid and name, the program,
+    its arguments, the shell's command line; tabs as spaces, fields cut at 300 bytes) and prints
+    bash's own message (`NAME: line N: X: command not found`, or the interactive form) and returns
+    127, as without it. `missing.rs` reads it and the shell, apps, autostart, journal and systemd
+    logs and the newest 32 run -d jobs' (capped reads, a dead box's from the host, S7), matches the
+    shapes (also dash, zsh, fish (fish not installed here: its shape untested), GLib's g_spawn,
+    Node's `spawn X ENOENT`, Go's `executable file not found`), drops a shell's line for a program
+    the hook saw (it printed it), and groups by program. Not seen: a compiled program whose failed
+    exec prints nothing, Quickshell.execDetached; seccomp notify as an opt-in at `run` would add the
+    first (not built: it bends "nothing added" and misses what matters most here). Tests:
+    `missing::tests` (shapes and lookalikes, the hook's lines, no double count, plain text), and
+    t_log_missing (a script, `2>/dev/null`, a QML Process and its `sh -c`, a Hyprland exec, a shell
+    with a cleared environment and Python in a job's log; --json; a crashed box).
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.

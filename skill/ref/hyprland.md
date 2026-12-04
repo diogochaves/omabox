@@ -95,6 +95,13 @@ Sections:
   reads marked `read`; after `down` too. When several agents share a box, or it is in a state nobody
   expected, this says who clicked, typed or reloaded what. Typed text (`keys -t`), `--accept`'s
   password and `--env` values are never in it (lengths, names).
+- `omabox log missing [--json]`: the programs something in the box tried to run and that are not
+  installed, the most tried first, with who tried (`12x  xmllint  (qs, pid 41: sh -c xmllint ...)`).
+  Run it after trying someone's shell or plugin, or an app that shells out to helpers: a missing one
+  is otherwise a silent dead widget or button. It sees every miss of a shell (a script, `sh -c`,
+  a QML `Process` through `sh -c`, a Hyprland exec, its stderr thrown away or not: a not-found hook
+  every box has), and the failures the box's logs show (Quickshell's Process, Python's subprocess,
+  GLib, Node, Go). Not seen: a compiled program whose failed exec prints nothing. After a crash too.
 - `omabox events`: Hyprland's event stream (`activewindow>>`, `urgent>>`, `openlayer>>`,
   `workspace>>`, ...) as the box recorded it from its start, one stamped line each (`--json`:
   `{time, event, data}`). Never hand-roll a socat on `.socket2.sock`, and never truncate a log
