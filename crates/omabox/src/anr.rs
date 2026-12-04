@@ -123,8 +123,9 @@ pub fn hangs_in(
                     .filter(|o| !is_dialog(o) && num(o, "pid") == pid)
                     .map(|o| s(o, "address").into_bytes())
                     .collect();
+                // (the class is the app's to choose, as free as its title: plain too, S7)
                 let app = cat!(
-                    s(c, "class"),
+                    crate::term::plain_str(&s(c, "class")),
                     " \"",
                     plain_title(&s(c, "title")),
                     "\" (pid ",
@@ -385,6 +386,32 @@ mod tests {
         );
         assert_eq!(of_windows(h.clone(), Some(&[b"0xb".to_vec()])).len(), 1);
         assert!(of_windows(h, Some(&[b"0xc".to_vec()])).is_empty());
+    }
+
+    /// S7: the class is the app's to choose, as its title is: an escape in it said plain.
+    #[test]
+    fn a_hangs_class_is_plain() {
+        let cs = r#"[
+          {"address":"0xa","class":"c\u001b]52;c;aGk=\u0007","title":"t\u001b[2J","pid":131},
+          {"address":"0xd","class":"hyprland-dialog","title":"","pid":157}
+        ]"#;
+        let h = hangs_in(cs.as_bytes(), |_| {
+            Some((
+                argv(&[
+                    "hyprland-dialog",
+                    "--title",
+                    ANR_TITLE_EN,
+                    "--text",
+                    "An application t\x1b[2J - c\x1b]52;c;aGk=\x07 is not responding.",
+                ]),
+                Some(3),
+            ))
+        });
+        assert_eq!(h.len(), 1);
+        assert_eq!(
+            String::from_utf8_lossy(&h[0].words()),
+            "c?]52;c;aGk=? \"t?[2J\" (pid 131) is not responding (Hyprland's dialog, since 3 s)"
+        );
     }
 
     #[test]

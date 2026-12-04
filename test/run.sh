@@ -22624,8 +22624,9 @@ t_window_fullscreen() {
 # action's own --wait (run -d, keys, click) says it with its answer unchanged, shot
 # warns, look lists it under problems, tree names the dialog. Once the app runs again it is all gone.
 t_anr() {
-  local B=$P-anr out rc pid
-  up_ok "$B" --net isolated || { no "up" "$UP_OUT"; return; }
+  local B=$P-anr out rc pid fx=$ROOT/tools/fixture/omabox-fixture
+  local fxbind=(--ro-bind "${fx%/*}"); [[ $fx != /usr/* ]] || fxbind=()
+  up_ok "$B" --net isolated "${fxbind[@]}" || { no "up" "$UP_OUT"; return; }
   ob run -b "$B" -d -- foot -T A sleep 600 >/dev/null
   until_ok 10 bash -c "'$CLI' windows -b '$B' --json | jq -e 'length == 1'"
   ob lua -b "$B" 'hl.config({ misc = { anr_missed_pings = 1 } })' >/dev/null
@@ -22681,6 +22682,29 @@ t_anr() {
   check_match "...keys --wait --json: none named" "^(0 satisfied|124 unsatisfied) \[\]$" "$rc $(jq -r '"\(.result) \(.not_responding | tojson)"' <<<"$out")"
   check "...nor in its message" bash -c '! grep -q "not responding" <<<"$1"' _ "$out"
   ob run -b "$B" -- kill -KILL "$pid" 2>/dev/null
+  until_ok 20 bash -c "'$CLI' windows -b '$B' --json | jq -e 'all(.[]; .class != \"hyprland-dialog\")'" >/dev/null
+  # S7: an app whose class (its app_id) carries a terminal escape (OSC 52, the clipboard), hung: shot's
+  # warning, the windows table and a selector's refusal say it plain.
+  if [ -x "$fx" ]; then
+    ob run -b "$B" -d -- "$fx" --app-id $'c747\e]52;c;aGk=\a' --title E --for 600000 >/dev/null
+    until_ok 10 bash -c "'$CLI' windows -b '$B' --json | jq -e 'any(.[]; .title == \"E\")'" >/dev/null
+    pid=$(ob windows -b "$B" --json | jq -r '.[] | select(.title == "E") | .pid')
+    out=$(ob windows -b "$B" 2>&1)
+    check_match "windows: a class's escape said plain" 'c747\?\]52;c;aGk=\? +"E"' "$out"
+    check_fails "...no ESC byte reaches the terminal" grep -q $'\e' <<<"$out"
+    out=$(ob click -b "$B" --window 'title:^nomatch747$' 1 1 2>&1); rc=$?
+    check_match "a selector's refusal lists the windows: the class plain (rc $rc)" 'c747\?\]52;c;aGk=\?' "$out"
+    check_fails "...no ESC byte reaches the terminal" grep -q $'\e' <<<"$out"
+    ob run -b "$B" -- kill -STOP "$pid"
+    if until_ok 20 bash -c "'$CLI' windows -b '$B' --json | jq -e 'any(.[]; .class == \"hyprland-dialog\")'" >/dev/null; then
+      out=$(ob shot -b "$B" -o "$TMP/anr.png" 2>&1 >/dev/null); rc=$?
+      check_match "shot: the hung app's class with an escape said plain" "^0 .*omabox: warning: c747\?\]52;c;aGk=\? \"E\" \(pid $pid\) is not responding" "$rc $out"
+      check_fails "...no ESC byte reaches the terminal" grep -q $'\e' <<<"$out"
+    else
+      no "Hyprland's not-responding dialog came up for the app with an escape in its class" "$(ob windows -b "$B" --json 2>&1)"
+    fi
+    ob run -b "$B" -- kill -KILL "$pid" 2>/dev/null
+  fi
   ob down "$B" >/dev/null
 }
 
