@@ -92,18 +92,8 @@ pub fn log_host_path_in(d: &[u8], home: &[u8], uid: u32, p: &[u8]) -> Vec<u8> {
 
 /// log_dead_path: a dead box's log on the host, when it is a regular file inside the box's own dirs.
 pub fn log_dead_path(ctx: &Ctx, p: &[u8]) -> Option<Vec<u8>> {
-    let hp = log_host_path(ctx, p);
-    // A RAM HOME's (#520) cannot be resolved by name on the host (its link leads into the holder's
-    // namespace): a regular file there on the HOME's own tmpfs, which holds nothing but the HOME.
-    let home = cat!(ctx.d, "/home");
-    if crate::homeram::usage(&ctx.name, &ctx.d).is_some()
-        && crate::paths::below(&hp, &home)
-        && !hp.split(|&c| c == b'/').any(|w| w == b"..")
-    {
-        return (shell::path(&hp).is_file() && crate::homeram::same_fs(&hp, &cat!(home, "/")))
-            .then_some(hp);
-    }
-    let r = readlink_e(&hp)?;
+    // (a RAM HOME's, #520: resolved under its holder's root, the holder checked; one gone, none)
+    let r = readlink_e(&log_host_path(ctx, p))?;
     if !shell::path(&r).is_file() {
         return None;
     }

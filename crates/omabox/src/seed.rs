@@ -619,7 +619,18 @@ fn home_links_out(ctx: &Ctx, h: &[u8], d: &Dest) -> Res<()> {
 /// loop leads nowhere and stays. When the walk stops short (homelinks' caps), seed_home says where.
 fn home_links_under(ctx: &Ctx, h: &[u8], rel: &[u8]) -> Res<()> {
     use crate::homelinks::Lead;
-    let Some(view) = crate::homelinks::View::new(h, &shell::env_or_empty("HOME")) else {
+    let user = shell::env_or_empty("HOME");
+    let Some(view) = crate::homelinks::View::new(h, &user) else {
+        // (a box HOME that is there but cannot be resolved, a RAM one whose holder is gone among
+        // them: never left unchecked, #520)
+        let home = crate::bwrap::lexical(&user);
+        if !user.is_empty() && home != b"/" && std::fs::symlink_metadata(shell::path(h)).is_ok() {
+            return Err(ctx.die(cat!(
+                "up: could not resolve the box HOME (",
+                h,
+                ") to check its links out of it"
+            )));
+        }
         return Ok(());
     };
     let (mounts, plugins) = {

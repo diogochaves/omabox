@@ -16185,22 +16185,49 @@ from them.
       box's namespace: the host could not write test data into it, nor read `events.log` and the
       `run-*.log`s after a crash. So a holder, `omabox _homeram DIR SIZE` (setsid'd, one thread,
       dispatched in main before anything), unshares a user and mount namespace (the user's uid and
-      gid mapped to themselves, setgroups denied), mounts `tmpfs size=SIZE,mode=0700,nosuid,nodev`
-      over DIR = `/dev/shm/omabox-UID/NAME` there, makes DIR/home, says `ok PID` and pauses.
-      `launch.sh` starts the whole box (pasta, bwrap) under `nsenter --target=PID --user --mount
-      --preserve-credentials`, so bwrap's `--bind DIR/home /home/sbx` binds the tmpfs: the user's own
-      namespaces, nothing gained but that mount. Checked: bwrap from the host cannot bind it through
+      gid mapped to themselves, setgroups denied), mounts `tmpfs size=SIZE,nr_inodes=SIZE/4KiB,
+      mode=0700,nosuid,nodev` over DIR = `/dev/shm/omabox-UID/NAME` there, makes DIR/home, says
+      `ok PID` and pauses. It writes its own record (DIR/holder: pid and start time, on the host's
+      DIR) before it unshares, so an up killed at any point leaves a holder the next `rm_box` or
+      sweep finds and ends. `launch.sh` starts the whole box (pasta, bwrap) under `omabox
+      _homeram-enter NAME --`, which opens a pidfd on the recorded holder, checks it while held
+      (start time, command line) and setns()es through that pidfd: a pid reused in between is never
+      entered. bwrap's `--bind DIR/home /home/sbx` then binds the tmpfs: the user's own namespaces,
+      nothing gained but that mount. Checked: bwrap from the host cannot bind it through
       `/proc/PID/root/...` (Permission denied: a mount of another namespace); from inside it can.
+    - **Its inodes are capped with it** (review): with no `nr_inodes`, 200,000 empty files took 14
+      MiB of a 64M cap but ~123 MiB of the host's slab (~0.6 KiB of inode and dentry each, outside
+      the size cap). One inode per 4 KiB of SIZE keeps that within ~15% of SIZE (64M: 16,384 files;
+      a box made 15,643 empty files before ENOSPC); files of 4 KiB and more fill the size first.
+    - **At least 64M**: a seeded HOME already holds 15-20 MB (an Omarchy box's look, a desk box's
+      copy of the desktop); less is refused, saying so (Diogo's default).
     - **Seen from the host** through the holder: on the host DIR holds `box-dir` (the record, as a
       disk HOME's), `holder` (pid and start time), `size`, and `home`, a link to
       `/proc/PID/root/DIR/home`, which the kernel follows into the holder's namespace. The box dir's
       `home` links to DIR/home, so `path --home` and every host-side read and write work as before.
-      realpath cannot follow it (it reads `/proc/PID/root` as `/` and lands on the host's DIR, where
-      `home` is that link again: ELOOP), so `log_dead_path` checks a RAM HOME's log by its device
-      (a regular file on the HOME's tmpfs, which holds nothing else) instead; a check that only
-      canonicalises (bwrap's sources) sees the lexical path, which is the box's own. A pid reused
-      after the holder died leads the link to the host's DIR (no `home` there): ENOENT, never a
-      write elsewhere.
+      realpath cannot follow it: it reads `/proc/PID/root` as `/` and lands on the host's DIR, where
+      `home` is that link again (ELOOP), and were it to resolve, `/proc/PID/root/X` read as `/X` is
+      the host's path, not the holder's. The first version (5bb941a) left every host-side resolver
+      of the box HOME failing or skipping on it, as an independent review found: up's pass over
+      links out of the HOME (#448: a `--seed` link into your HOME stayed, S2), `path --home`'s
+      warning, `save` (an empty HOME, "saved"), `snapshot`/`diff`, the shell's crash reports, `shot
+      -o` into it. Now every resolver walks *under* a holder's root as the kernel does, never reading
+      the magic link: `homeram::jump` turns `/`, `proc`, N, `root` into the root `/proc/N/root` only
+      for a checked holder (a pidfd held while its record's start time and its command line
+      `_homeram DIR` are read: homeram::holder_root_dir), `..` never climbs out of it, an absolute
+      link restarts at the host's `/` (as the kernel's does), and the result is the host's own path
+      wherever that is the same (host_form: the holder's mount namespace is the host's but for DIR).
+      repo.rs's `readlink_f` (and `readlink_e`, when realpath fails), homelinks' `resolve_at`, shots'
+      `walk_folder` and `OutDir::open` (that one magic link opened, the holder checked before and
+      after, then component by component with O_NOFOLLOW; a link in a RAM HOME is box_writable's,
+      never followed: S7) do so; `save` and `snapshot` read `/proc/HOLDER/root/DIR/home`
+      (homeram::host_home). A HOME there that cannot be resolved fails up's pass (never skipped) and
+      `path --home` says its look was cut short. A holder gone (killed, the OOM killer): its pid may
+      be any process's later, and the host's link (ELOOP on a free pid) would lead into that
+      process's root. So nothing of omabox follows it without the check: `path --home` refuses
+      ("its holder ended ... omabox down NAME"), `log` reads none of it, `save` refuses, `ls` says
+      the holder is gone. An agent's own tools following the printed path after that is the one
+      thing not guarded.
     - **Gone on down:** `rm_box` (down, an up's undo) kills the holder (a pidfd opened while it is
       the recorded process: its start time, `_homeram DIR` its command line) and removes DIR, and
       the `omabox-UID` folder once empty: nothing is left in /dev/shm; the memory goes once no box
@@ -16209,7 +16236,7 @@ from them.
       HOME's), and one left half made (`.new-PID-NAME`, its process gone); a reboot empties
       /dev/shm. Another runtime dir's box of the name is never taken (its record), and an up of a
       name whose RAM HOME is such a box's is refused, as for a disk HOME (finding 584).
-    - **Refusals:** SIZE is a whole number with K, M, G or T (tmpfs's binary units), more than 0
+    - **Refusals:** SIZE is a whole number with K, M, G or T (tmpfs's binary units), 64M or more
       (2 otherwise); more than MemAvailable now refuses `up` (2 too) before anything is made, naming the
       figure (tmpfs takes pages as they are written, so it is a check at up only). A jailed caller
       is refused (S9): the HOME would be the host's RAM, reached only through the holder's /proc
@@ -16224,9 +16251,13 @@ from them.
     ENOSPC and the host's Shmem rose by those 242 MiB only; a file written through `path --home` was
     read in the box; after the box's Hyprland was SIGKILLed (state dead) `log events` and `log run`
     read; `down` left /dev/shm as before and the holder gone; a box dir removed by hand was swept by
-    the next up with its holder; `--home-ram 512G` refused with MemAvailable's 32.7G. Not run:
-    `--interactive`, `--systemd` (both go through the same launch.sh line). Tests: t_home_ram,
-    t_unit_refusals' and t_unit_jail_policy's `--home-ram` checks (the old code refuses the option).
+    the next up with its holder; `--home-ram 512G` refused with MemAvailable's 32.7G. After the
+    review's fixes, again in real boxes: a `--seed` folder's link to `~/.bashrc` gone from a RAM
+    HOME, a box-planted one named by `path --home`, `save` holding the HOME's files (14M), `shot -o`
+    into a new folder of it working and refused through a planted link, `--systemd` up, findmnt
+    showing `nr_inodes=16384`. Not run: `--interactive` (the same launch.sh line). Tests:
+    t_home_ram (its review checks failed on 5bb941a), t_unit_refusals' and t_unit_jail_policy's
+    `--home-ram` checks.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

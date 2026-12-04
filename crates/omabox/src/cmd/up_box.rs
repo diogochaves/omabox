@@ -1954,14 +1954,13 @@ fn launch_script(ctx: &Ctx, u: &Up, args: &[Vec<u8>], protect: &net::Ports) -> R
         q(b"--core=1:");
     }
     // A RAM HOME (#520): the whole box starts in its holder's user and mount namespaces, where the
-    // capped tmpfs is mounted (the user's own: nothing gained but that mount, the same uid and gid).
-    if let Some(pid) = &ram_holder {
+    // capped tmpfs is mounted (the user's own: nothing gained but that mount, the same uid and gid),
+    // entered through a pidfd checked as the recorded holder (`_homeram-enter`): never a reused pid.
+    if ram_holder.is_some() {
         for w in [
-            b"nsenter".to_vec(),
-            cat!("--target=", pid),
-            b"--user".to_vec(),
-            b"--mount".to_vec(),
-            b"--preserve-credentials".to_vec(),
+            shell::bytes(&crate::root().join("bin/omabox")).to_vec(),
+            b"_homeram-enter".to_vec(),
+            ctx.name.clone(),
             b"--".to_vec(),
         ] {
             q(&w);

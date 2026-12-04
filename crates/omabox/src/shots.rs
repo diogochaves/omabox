@@ -183,6 +183,19 @@ fn rc(r: libc::c_int) -> std::io::Result<libc::c_int> {
     }
 }
 
+/// DIR's start when it is under a RAM HOME's holder's root (#520): (`/proc/N/root`, the rest), the
+/// holder checked (homeram::holder_root_dir).
+fn ram_root(dir: &[u8]) -> Option<(Vec<u8>, &[u8])> {
+    let rest = dir.strip_prefix(b"/proc/")?;
+    let i = rest.iter().position(|&c| c == b'/')?;
+    let after = rest[i..].strip_prefix(b"/root")?;
+    if !(after.is_empty() || after.starts_with(b"/")) {
+        return None;
+    }
+    let r = cat!("/proc/", &rest[..i], "/root");
+    crate::homeram::holder_root_dir(&r).map(|_| (r, after))
+}
+
 impl OutDir {
     /// DIR (absolute, resolved) opened a folder at a time from `/`, none of them a link.
     pub fn open(dir: &[u8]) -> std::io::Result<OutDir> {
@@ -191,11 +204,29 @@ impl OutDir {
             return Err(std::io::Error::from_raw_os_error(libc::EINVAL));
         }
         let fl = libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-        // SAFETY: a constant C string; open only adds a descriptor of ours.
-        let fd = rc(unsafe { libc::open(c"/".as_ptr(), fl) })?;
+        // A RAM HOME's holder's root (`/proc/N/root`, #520): that magic link alone followed, the
+        // holder checked before and after it is opened (alive between: never a reused pid's).
+        let (start, rest): (std::ffi::CString, &[u8]) = match ram_root(dir) {
+            Some((r, rest)) => (
+                std::ffi::CString::new(r)
+                    .map_err(|_| std::io::Error::from_raw_os_error(libc::EINVAL))?,
+                rest,
+            ),
+            None => (c"/".to_owned(), dir),
+        };
+        let first = if start.as_bytes() == b"/" {
+            fl
+        } else {
+            fl & !libc::O_NOFOLLOW
+        };
+        // SAFETY: a C string of ours; open only adds a descriptor of ours.
+        let fd = rc(unsafe { libc::open(start.as_ptr(), first) })?;
         // SAFETY: fd was just opened and is ours alone.
         let mut at = unsafe { OwnedFd::from_raw_fd(fd) };
-        for comp in dir
+        if start.as_bytes() != b"/" && ram_root(dir).is_none() {
+            return Err(std::io::Error::from_raw_os_error(libc::ESRCH));
+        }
+        for comp in rest
             .split(|&c| c == b'/')
             .filter(|c| !c.is_empty() && *c != b".")
         {
@@ -349,6 +380,7 @@ pub fn box_writable(p: &[u8]) -> bool {
     roots
         .iter()
         .any(|(root, sub)| !root.is_empty() && under_box_part(p, root, sub))
+        || crate::homeram::in_ram_home(p)
 }
 
 /// Whether P is ROOT/NAME/SUB or under it.
@@ -392,16 +424,29 @@ pub fn walk_folder(
             cat!(a, "/", b)
         }
     };
+    // (how much of CUR `..` never takes: `/`, or a RAM HOME's holder's root, #520)
+    let mut floor = 1;
     while let Some(c) = todo.pop_front() {
         if c == b".." {
-            if missing.pop().is_none() && cur.len() > 1 {
+            if missing.pop().is_none() && cur.len() > floor {
                 let i = cur.iter().rposition(|&b| b == b'/').unwrap_or(0);
-                cur.truncate(i.max(1));
+                cur.truncate(i.max(floor));
             }
             continue;
         }
         if !missing.is_empty() {
             missing.push(c);
+            continue;
+        }
+        // A RAM HOME's holder's root (`/proc/N/root`, the holder checked): walked under as the
+        // kernel does (its namespace is the host's but for DIR), not read as a link to `/`.
+        if todo.len() >= 2
+            && let Some(j) = crate::homeram::jump(&cur, &c, &todo[0], &todo[1])
+        {
+            todo.pop_front();
+            todo.pop_front();
+            cur = j;
+            floor = cur.len();
             continue;
         }
         let next = join(&cur, &c);
@@ -429,6 +474,7 @@ pub fn walk_folder(
             let t = shell::bytes(&t).to_vec();
             if t.first() == Some(&b'/') {
                 cur = b"/".to_vec();
+                floor = 1;
             }
             for p in t
                 .split(|&b| b == b'/')

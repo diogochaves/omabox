@@ -483,8 +483,11 @@ fn parse(ctx: &mut Ctx, args: &[Vec<u8>], u: &mut Up) -> Res<bool> {
                         "'"
                     ))
                 })?;
-                // never more than the RAM free now (MemAvailable), said before anything is made
-                if let Some(why) = crate::homeram::too_big(u.home_ram) {
+                // at least MIN, and never more than the RAM free now (MemAvailable), said before
+                // anything is made
+                if let Some(why) = crate::homeram::too_small(u.home_ram)
+                    .or_else(|| crate::homeram::too_big(u.home_ram))
+                {
                     return Err(ctx.die(why));
                 }
             }

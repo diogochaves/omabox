@@ -219,7 +219,14 @@ pub fn save(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         signal_all(&h.pids, libc::SIGSTOP);
     }
     // All of the HOME but .cache (rebuilt by the apps) and the logs at its top (the box's, run -d's).
-    let h = cat!(crate::paths::homes(), "/", ctx.name, "/home");
+    // (a RAM HOME, #520: under its holder's root; refused once that is gone, never an empty save)
+    let Some(h) = crate::homeram::host_home(&ctx.name, &ctx.d) else {
+        return Err(ctx.die(cat!(
+            "save: box '",
+            ctx.name,
+            "''s RAM HOME is gone: its holder ended"
+        )));
+    };
     for e in home_entries(&h) {
         let mut c = crate::sig::command("cp");
         c.args(["-a", "--reflink=auto", "--"])

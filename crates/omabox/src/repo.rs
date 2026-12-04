@@ -38,17 +38,22 @@ pub fn realpath_ms(p: &[u8]) -> Option<Vec<u8>> {
     Some(cat!("/", parts.join(&b'/')))
 }
 
-/// `readlink -e -- P`: every link followed, all of it there.
+/// `readlink -e -- P`: every link followed, all of it there. A path into a RAM HOME (#520), which
+/// realpath cannot follow (its link leads through its holder's `/proc/N/root`), as readlink_f walks
+/// it under that root, the holder checked.
 pub fn readlink_e(p: &[u8]) -> Option<Vec<u8>> {
-    std::fs::canonicalize(shell::path(p))
-        .ok()
-        .map(|r| shell::bytes(&r).to_vec())
+    match std::fs::canonicalize(shell::path(p)) {
+        Ok(r) => Some(shell::bytes(&r).to_vec()),
+        Err(_) => readlink_f(p).filter(|r| r.starts_with(b"/proc/") && shell::path(r).exists()),
+    }
 }
 
 /// `readlink -f -- P`, as GNU's (gnulib's canonicalize, all but the last part there): each link
 /// followed, a dangling last one too (to where it points); a last part that is missing is taken
 /// when it is missing and nothing but slashes follows it, any other failure (a parent that cannot
-/// be looked into, a file with more after it, a link loop) is None.
+/// be looked into, a file with more after it, a link loop) is None. A RAM HOME's holder's root
+/// (`/proc/N/root`, checked: homeram::jump, #520) is walked under, not read (`..` stays in it), and
+/// the result is the host's own path wherever that is the same (homeram::host_form).
 pub fn readlink_f(p: &[u8]) -> Option<Vec<u8>> {
     use std::os::unix::fs::MetadataExt;
     if p.is_empty() {
@@ -59,6 +64,7 @@ pub fn readlink_f(p: &[u8]) -> Option<Vec<u8>> {
     } else {
         pwd_physical()?
     };
+    let mut floor = 1;
     let mut rest = p.to_vec();
     let mut pos = 0;
     let mut seen: HashSet<(u64, u64, Vec<u8>)> = HashSet::new();
@@ -80,14 +86,40 @@ pub fn readlink_f(p: &[u8]) -> Option<Vec<u8>> {
             continue;
         }
         let pop = |r: &mut Vec<u8>| {
-            if r.len() > 1 {
+            if r.len() > floor {
                 let i = r.iter().rposition(|&c| c == b'/').unwrap_or(0);
-                r.truncate(i.max(1));
+                r.truncate(i.max(floor));
             }
         };
         if comp == b".." {
             pop(&mut r);
             continue;
+        }
+        // (a RAM HOME's holder's root: walked under, #520)
+        if r == b"/" && comp == b"proc" {
+            let parts: Vec<&[u8]> = after
+                .split(|&c| c == b'/')
+                .filter(|x| !x.is_empty())
+                .take(2)
+                .collect();
+            if parts.len() == 2
+                && let Some(j) = crate::homeram::jump(&r, &comp, parts[0], parts[1])
+            {
+                r = j;
+                floor = r.len();
+                // (past `/N/root` in AFTER, however many slashes)
+                let mut seen_parts = 0;
+                while pos < rest.len() && seen_parts < 2 {
+                    while pos < rest.len() && rest[pos] == b'/' {
+                        pos += 1;
+                    }
+                    while pos < rest.len() && rest[pos] != b'/' {
+                        pos += 1;
+                    }
+                    seen_parts += 1;
+                }
+                continue;
+            }
         }
         if r.last() != Some(&b'/') {
             r.push(b'/');
@@ -113,6 +145,7 @@ pub fn readlink_f(p: &[u8]) -> Option<Vec<u8>> {
             pos = 0;
             if target.first() == Some(&b'/') {
                 r = b"/".to_vec();
+                floor = 1;
             } else {
                 pop(&mut r);
             }
@@ -122,7 +155,7 @@ pub fn readlink_f(p: &[u8]) -> Option<Vec<u8>> {
             return None;
         }
     }
-    Some(r)
+    Some(crate::homeram::host_form(r))
 }
 
 /// `pwd -P`.

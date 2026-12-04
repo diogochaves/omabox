@@ -360,7 +360,7 @@ the bar, theme and locale are stock. Not with --desk-shell.
 --home-ram SIZE (512M, 2G: K, M, G, T): the box's HOME in RAM, a tmpfs of its own capped at SIZE, for
 a run that writes hundreds of MB or more into HOME it needn't keep (big test files, downloads, a
 build or package cache, load made on purpose), so it wears no drive. Never the default: a HOME is
-on disk (~/.cache/omabox/NAME/home), and your agents' boxes' RAM adds up. Refused when SIZE is more
+on disk (~/.cache/omabox/NAME/home), and your agents' boxes' RAM adds up. At least 64M; refused when SIZE is more
 than the RAM free now (MemAvailable). Past SIZE the box gets "no space left", never more of your
 memory. Not faster for ordinary use (the kernel buffers writes anyway); not for a HOME you'd inspect
 after a reboot. On the host it is /dev/shm/omabox-UID/NAME/home, a link into the tmpfs (`path

@@ -5,13 +5,15 @@
 //! A user cannot mount on the host, and a plain folder in /dev/shm has no cap of its own. So a small
 //! holder process (`omabox _homeram DIR SIZE`, detached) makes a user and mount namespace of its own,
 //! mounts the capped tmpfs over DIR (`/dev/shm/omabox-UID/NAME`, 0700) there, and waits; the box is
-//! started inside that namespace (launch.sh's nsenter), so bwrap binds DIR/home as the box's HOME.
+//! started inside that namespace (launch.sh's `_homeram-enter`, through a pidfd), so bwrap binds
+//! DIR/home as the box's HOME.
 //! The host reaches it through the holder: DIR/home on the host is a link to
 //! `/proc/HOLDER/root/DIR/home`, which the kernel follows into the holder's namespace, and the box
 //! dir's `home` links to DIR/home as for a disk HOME. So `path --home`, a host script writing into it,
 //! and the logs after a crash work while the holder lives: until `down` (or the sweep of a gone box)
-//! kills it, which frees the memory, and removes DIR. A path resolved by name on the host (realpath)
-//! cannot follow the holder's link: code that must resolve one checks it by its device instead.
+//! kills it, which frees the memory, and removes DIR. realpath cannot follow the holder's link (it
+//! reads `/proc/N/root` as `/`): omabox's resolvers walk under that root instead (jump, host_form),
+//! only for a holder checked by a pidfd and its recorded start time (holder_root_dir).
 
 use crate::cat;
 use crate::shell;
@@ -92,6 +94,30 @@ pub fn mem_available_in(meminfo: &[u8]) -> Option<u64> {
 
 pub fn mem_available() -> Option<u64> {
     mem_available_in(&std::fs::read("/proc/meminfo").ok()?)
+}
+
+/// The smallest SIZE up takes: a seeded HOME already holds 15-20 MB (an Omarchy box's look, a desk
+/// box's copy of your desktop), so less leaves a run next to nothing.
+pub const MIN: u64 = 64 << 20;
+
+/// too_small SIZE: why up refuses SIZE (below MIN), or None.
+pub fn too_small(size: u64) -> Option<Vec<u8>> {
+    (size < MIN).then(|| {
+        cat!(
+            "up: --home-ram ",
+            human(size),
+            " is less than ",
+            human(MIN),
+            ": a seeded HOME already holds 15-20 MB of it (its look, its config), which would leave a run next to nothing"
+        )
+    })
+}
+
+/// The inodes of a SIZE tmpfs: one per 4 KiB of it. Each costs the kernel ~0.6 KiB of its own memory
+/// (the inode and its dentry, outside the size cap: 200,000 empty files took ~123 MiB), so its
+/// memory stays within ~15% of SIZE; files of 4 KiB and more fill the size first.
+pub fn nr_inodes(size: u64) -> u64 {
+    (size / 4096).max(1024)
 }
 
 /// too_big SIZE: why up refuses SIZE (more than the RAM free now), or None.
@@ -189,15 +215,10 @@ pub fn make(name: &[u8], d: &[u8], size: u64) -> Result<(), Vec<u8>> {
         let _ = std::fs::remove_dir_all(shell::path(&new));
         return Err(cat!("could not make ", dest));
     }
-    let pid = start_holder(&dest, size).inspect_err(|_| {
-        let _ = std::fs::remove_dir_all(shell::path(&dest));
-    })?;
-    let start = crate::procfs::proc_start(&pid).unwrap_or_default();
-    let ok = std::fs::write(
-        shell::path(&cat!(dest, "/", HOLDER)),
-        cat!(pid, " ", start, "\n"),
-    )
-    .is_ok()
+    // (the holder records itself, its pid and start time, before it mounts anything: an up killed
+    // from here on leaves a holder remove() and the sweep find by that record, #520 review)
+    let pid = start_holder(&dest, size).inspect_err(|_| remove(name))?;
+    let ok = holder(name).as_deref() == Some(pid.as_slice())
         && std::os::unix::fs::symlink(
             shell::path(&cat!("/proc/", pid, "/root", dest, "/home")),
             shell::path(&cat!(dest, "/home")),
@@ -205,9 +226,116 @@ pub fn make(name: &[u8], d: &[u8], size: u64) -> Result<(), Vec<u8>> {
         .is_ok();
     if !ok {
         remove(name);
-        return Err(cat!("could not record the holder of ", dest));
+        return Err(cat!("could not link to the holder of ", dest));
     }
     Ok(())
+}
+
+/// holder_root_dir R: DIR, when R is `/proc/N/root` of the holder of DIR's RAM HOME, checked with a
+/// pidfd held on N: DIR's holder record names N with its start time, and N's command line is
+/// `_homeram DIR`. A pid reused, or any other process's root: None.
+pub fn holder_root_dir(r: &[u8]) -> Option<Vec<u8>> {
+    let n = r.strip_prefix(b"/proc/")?.strip_suffix(b"/root")?;
+    if n.is_empty() || !n.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let c = std::fs::read(shell::path(&cat!("/proc/", n, "/cmdline"))).ok()?;
+    let w: Vec<&[u8]> = c.split(|&b| b == 0).collect();
+    if w.len() < 3 || w[1] != b"_homeram" {
+        return None;
+    }
+    let d = w[2].to_vec();
+    let name = d
+        .strip_prefix(cat!(root(), "/").as_slice())
+        .filter(|s| !s.is_empty() && !s.contains(&b'/') && !s.starts_with(b"."))?
+        .to_vec();
+    let fd = crate::pidfd::Pidfd::pin(n, || holder(&name).as_deref() == Some(n))?;
+    fd.alive().then_some(d)
+}
+
+/// home_root NAME D: box NAME's RAM HOME (box dir D's) as the host reaches it,
+/// `/proc/HOLDER/root/DIR/home`, its holder checked (holder_root_dir). None when it has none, or
+/// its holder is gone.
+pub fn home_root(name: &[u8], d: &[u8]) -> Option<Vec<u8>> {
+    if record(name).as_deref() != Some(d) {
+        return None;
+    }
+    let pid = holder(name)?;
+    let r = cat!("/proc/", pid, "/root");
+    let dd = holder_root_dir(&r)?;
+    Some(cat!(r, dd, "/home"))
+}
+
+/// in_ram_home P: P (resolved) is a RAM HOME's folder under its holder's root,
+/// `/proc/N/root/DIR/home`, or under it (the holder checked): a box writes there (shots'
+/// box_writable: a link in it is never followed, S7).
+pub fn in_ram_home(p: &[u8]) -> bool {
+    let Some(rest) = p.strip_prefix(b"/proc/") else {
+        return false;
+    };
+    let Some(i) = rest.iter().position(|&c| c == b'/') else {
+        return false;
+    };
+    let Some(after) = rest[i..].strip_prefix(b"/root/") else {
+        return false;
+    };
+    let after = cat!("/", after);
+    holder_root_dir(&cat!("/proc/", &rest[..i], "/root")).is_some_and(|d| {
+        let h = cat!(d, "/home");
+        after == h || after.starts_with(&cat!(h, "/"))
+    })
+}
+
+/// host_home NAME D: box NAME's HOME folder on the host, by its own folder (not the box dir's
+/// link): HOMES/NAME/home on disk, or a RAM HOME's home_root. None for a RAM HOME whose holder is
+/// gone (nothing to follow its link to).
+pub fn host_home(name: &[u8], d: &[u8]) -> Option<Vec<u8>> {
+    if ram_box(name, d) {
+        home_root(name, d)
+    } else {
+        Some(cat!(crate::paths::homes(), "/", name, "/home"))
+    }
+}
+
+/// ram_box NAME D: whether box NAME (box dir D) has a RAM HOME (its record names D), its holder
+/// there or not.
+pub fn ram_box(name: &[u8], d: &[u8]) -> bool {
+    is_ram(name) && record(name).as_deref() == Some(d)
+}
+
+/// host_form P: P resolved under a holder's root (`/proc/N/root/...`) as the host's own path when
+/// it is not in that holder's tmpfs (its mount namespace is the host's but for DIR); else P.
+pub fn host_form(p: Vec<u8>) -> Vec<u8> {
+    let Some(rest) = p.strip_prefix(b"/proc/") else {
+        return p;
+    };
+    let Some(i) = rest.iter().position(|&c| c == b'/') else {
+        return p;
+    };
+    let Some(after) = rest[i..].strip_prefix(b"/root") else {
+        return p;
+    };
+    if !(after.is_empty() || after.starts_with(b"/")) {
+        return p;
+    }
+    let r = cat!("/proc/", &rest[..i], "/root");
+    match holder_root_dir(&r) {
+        Some(d) if after == d.as_slice() || after.starts_with(&cat!(d, "/")) => p,
+        Some(_) if after.is_empty() => b"/".to_vec(),
+        Some(_) => after.to_vec(),
+        None => p,
+    }
+}
+
+/// jump DONE NEXT...: when DONE is `/` (or empty) and the parts ahead are `proc`, N, `root` for a
+/// checked holder (holder_root_dir), the root it leads to: the resolvers walk on under it rather
+/// than read the magic link (which reads `/`, the host's root, where DIR's `home` is a link back).
+pub fn jump(done: &[u8], a: &[u8], b: &[u8], c: &[u8]) -> Option<Vec<u8>> {
+    if !(done.is_empty() || done == b"/") || a != b"proc" || c != b"root" {
+        return None;
+    }
+    let r = cat!("/proc/", b, "/root");
+    holder_root_dir(&r).map(|_| r)
 }
 
 /// The holder for DIR started (`setsid -f omabox _homeram DIR SIZE`): its pid once its tmpfs is
@@ -359,28 +487,14 @@ pub fn usage(name: &[u8], d: &[u8]) -> Option<(u64, Option<u64>)> {
         .trim()
         .parse()
         .ok()?;
-    let used = holder(name).and_then(|_| {
-        let p = std::ffi::CString::new(home(name)).ok()?;
+    let used = home_root(name, d).and_then(|h| {
+        let p = std::ffi::CString::new(h).ok()?;
         let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
         // SAFETY: a NUL-ended path and a statvfs of ours.
         (unsafe { libc::statvfs(p.as_ptr(), &mut st) } == 0)
             .then(|| (st.f_blocks - st.f_bfree) * st.f_frsize)
     });
     Some((size, used))
-}
-
-/// on_ram_home P Q: whether P (a path on the host into a RAM HOME, through its link) is a file on
-/// the same file system as Q (the HOME): what a realpath check cannot tell (it cannot follow the
-/// holder's link), checked by the device instead.
-pub fn same_fs(p: &[u8], q: &[u8]) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    match (
-        std::fs::metadata(shell::path(p)),
-        std::fs::metadata(shell::path(q)),
-    ) {
-        (Ok(a), Ok(b)) => a.dev() == b.dev(),
-        _ => false,
-    }
 }
 
 /// `omabox _homeram DIR SIZE`: the holder. A user and mount namespace of its own (the user's own
@@ -401,6 +515,21 @@ pub fn holder_main(args: &[OsString]) -> ExitCode {
     if !d.starts_with(b"/") || !shell::path(&d).is_dir() {
         return fail("_homeram: DIR is a folder's absolute path");
     }
+    // Its own record first, on the host's DIR (hidden in its namespace once mounted over): its pid
+    // and start time, so whatever happens to the up that started it, it is found and ended.
+    let me = std::process::id().to_string();
+    let rec = cat!(
+        me,
+        " ",
+        crate::procfs::proc_start(me.as_bytes()).unwrap_or_default(),
+        "\n"
+    );
+    let tmp = cat!(d, "/", HOLDER, ".new");
+    if std::fs::write(shell::path(&tmp), rec).is_err()
+        || std::fs::rename(shell::path(&tmp), shell::path(&cat!(d, "/", HOLDER))).is_err()
+    {
+        return fail("_homeram: could not record itself in DIR");
+    }
     // SAFETY: plain calls with values of ours, in a process with one thread.
     let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
     if unsafe { libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNS) } != 0 {
@@ -419,7 +548,10 @@ pub fn holder_main(args: &[OsString]) -> ExitCode {
         std::ffi::CString::new("omabox-home"),
         std::ffi::CString::new(d.clone()),
         std::ffi::CString::new("tmpfs"),
-        std::ffi::CString::new(format!("size={size},mode=0700")),
+        std::ffi::CString::new(format!(
+            "size={size},nr_inodes={},mode=0700",
+            nr_inodes(size)
+        )),
     ) else {
         return fail("_homeram: a NUL in DIR");
     };
@@ -465,6 +597,72 @@ pub fn holder_main(args: &[OsString]) -> ExitCode {
             libc::pause();
         }
     }
+}
+
+/// `omabox _homeram-enter NAME -- CMD...`: CMD run in the user and mount namespaces of box NAME's
+/// RAM HOME holder (launch.sh's, the box's start). The holder is taken by a pidfd, checked while it
+/// is held (its record's start time, its command line), and entered through that same pidfd
+/// (setns), so a pid reused between the check and the entry is never entered. Run before any
+/// thread is started (setns into a user namespace wants one).
+pub fn enter_main(args: &[OsString]) -> ExitCode {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    use std::os::unix::process::CommandExt;
+    let fail = |why: &[u8]| {
+        eprintln!("omabox: {}", String::from_utf8_lossy(why));
+        ExitCode::from(1)
+    };
+    let (Some(name), Some(sep)) = (args.first(), args.get(1)) else {
+        return fail(b"usage: omabox _homeram-enter NAME -- CMD...");
+    };
+    let name = name.as_bytes().to_vec();
+    if sep != "--" || args.len() < 3 {
+        return fail(b"usage: omabox _homeram-enter NAME -- CMD...");
+    }
+    let Some(pid) = holder(&name) else {
+        return fail(&cat!(
+            "box '",
+            name,
+            "''s RAM HOME has no holder (",
+            dir(&name),
+            ")"
+        ));
+    };
+    let Ok(n) = std::str::from_utf8(&pid)
+        .unwrap_or_default()
+        .parse::<libc::pid_t>()
+    else {
+        return fail(b"_homeram-enter: a bad pid");
+    };
+    // SAFETY: pidfd_open takes a pid and flags; its result is a new fd of ours, or -1.
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, n, 0) };
+    let Ok(fd) = i32::try_from(fd) else {
+        return fail(b"_homeram-enter: pidfd_open failed");
+    };
+    if fd < 0 {
+        return fail(b"_homeram-enter: pidfd_open failed");
+    }
+    // SAFETY: just opened, ours alone.
+    let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+    // (checked once the pidfd holds it: still the recorded holder, so the pidfd is that process)
+    if holder(&name).as_deref() != Some(pid.as_slice()) {
+        return fail(&cat!(
+            "box '",
+            name,
+            "''s RAM HOME holder changed while it was entered"
+        ));
+    }
+    use std::os::fd::AsRawFd;
+    // SAFETY: setns on a pidfd we hold, in a process with one thread.
+    if unsafe { libc::setns(fd.as_raw_fd(), libc::CLONE_NEWUSER | libc::CLONE_NEWNS) } != 0 {
+        return fail(&cat!(
+            "_homeram-enter: setns: ",
+            std::io::Error::last_os_error().to_string()
+        ));
+    }
+    drop(fd);
+    let _ = std::env::set_current_dir("/");
+    let e = std::process::Command::new(&args[2]).args(&args[3..]).exec();
+    fail(&cat!("_homeram-enter: ", e.to_string()))
 }
 
 #[cfg(test)]

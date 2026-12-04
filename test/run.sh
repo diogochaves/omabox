@@ -1801,7 +1801,9 @@ t_unit_run_named_dead() {
 # `_enter`'s own exec, enter::main, which box_pty starts with only its fds), and command closes every fd
 # it is not given whenever the plan takes the box's pid namespace (Plan::pid_ns, CLONE_NEWPID); setns
 # only in enter.rs, and in latemount.rs (#345: plugin add's mount), whose child joins the box's user
-# and mount namespaces only, never its pid one, and runs no command (no CLONE_NEWPID there). As
+# and mount namespaces only, never its pid one, and runs no command (no CLONE_NEWPID there), and in
+# homeram.rs (#520: a box's start enters its RAM HOME holder's user and mount namespaces, never a
+# pid one, from launch.sh, which has closed every fd but 0-2). As
 # FILE:LINE: TEXT, each place that breaks it; then "N calls", the entries (Entry::open) and plans
 # (.plan) it read.
 NS_FDS_RS='
@@ -1821,7 +1823,7 @@ for root, _, files in sorted(os.walk(sys.argv[1])):
             n += len(re.findall(r"Entry::open\(|\.plan\(", t))
             if re.search(r"\.apply\(&mut ", t) and (rel, fn) not in (("exec.rs", "command"), ("enter.rs", "main")):
                 bad.append("%s:%d: %s (an entry applied outside exec::command)" % (rel, i + 1, t))
-            if "libc::setns(" in t and rel not in ("enter.rs", "latemount.rs"):
+            if "libc::setns(" in t and rel not in ("enter.rs", "latemount.rs", "homeram.rs"):
                 bad.append("%s:%d: %s (setns outside enter.rs)" % (rel, i + 1, t))
             if rel == "latemount.rs" and re.search(r"CLONE_NEWPID|\bexecv|Command::new", t):
                 bad.append("%s:%d: %s (latemount.rs enters no pid namespace and runs no command)" % (rel, i + 1, t))
@@ -14805,8 +14807,8 @@ t_home_ram() {
   check "save" sv save "$P-hrs" -b "$B"
   check_eq "...the RAM HOME's files saved" saved "$(cat "$TMP/data/omabox/saves/$P-hrs/home/to-save" 2>&1)"
   sv saves rm "$P-hrs" >/dev/null 2>&1
-  check "snapshot" ob snapshot -b "$B"
-  check_fails "...and diff reads the HOME" bash -c "'$CLI' diff -b '$B' 2>&1 | grep -q 'cannot read'"
+  check "snapshot" ob snapshot hr1 -b "$B"
+  check_fails "...and diff reads the HOME" bash -c "'$CLI' diff hr1 -b '$B' 2>&1 | grep -q 'cannot read'"
   rc=0; out=$(ob run -b "$B" -- dd if=/dev/zero of=/home/sbx/big bs=1M count=100 2>&1) || rc=$?
   check_match "a write past SIZE in the box: no space left" "No space left on device" "$out"
   check "...a failure there" test "$rc" -ne 0

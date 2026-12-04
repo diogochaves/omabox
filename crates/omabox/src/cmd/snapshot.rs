@@ -36,8 +36,9 @@ fn snap_name(ctx: &Ctx, n: &[u8]) -> Res<()> {
 }
 
 /// The box's HOME on the host, by its own folder (HOMES/NAME/home), not the box dir's link to it.
-fn home_of(name: &[u8]) -> Vec<u8> {
-    cat!(crate::paths::homes(), "/", name, "/home")
+fn home_of(name: &[u8], d: &[u8]) -> Vec<u8> {
+    // (a RAM HOME, #520: under its holder's root; none once that is gone)
+    crate::homeram::host_home(name, d).unwrap_or_default()
 }
 
 /// SNAP written as file NAME of box dir D's snapshots folder (made 0700), through a new file renamed
@@ -69,7 +70,7 @@ pub fn write_snap(d: &[u8], name: &str, s: &Snap) -> bool {
 /// `up`'s record of what it seeded (#446): box dir D's HOME walked before the box starts. Best
 /// effort: a box with none says so at `diff --seed`.
 pub fn record_seed(d: &[u8], name: &[u8]) {
-    if let Some(s) = homesnap::walk(&home_of(name)) {
+    if let Some(s) = homesnap::walk(&home_of(name, d)) {
         write_snap(d, SEED, &s);
     }
 }
@@ -157,7 +158,7 @@ fn snap_names(ctx: &Ctx) -> Vec<String> {
 }
 
 fn walk_now(ctx: &Ctx) -> Res<Snap> {
-    homesnap::walk(&home_of(&ctx.name))
+    homesnap::walk(&home_of(&ctx.name, &ctx.d))
         .ok_or_else(|| ctx.die(cat!(ctx.label(), "cannot read box '", ctx.name, "''s HOME")))
 }
 

@@ -124,6 +124,14 @@ fn main() -> ExitCode {
         let rest: Vec<OsString> = std::env::args_os().skip(2).collect();
         return homeram::holder_main(&rest);
     }
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == "_homeram-enter")
+        && std::env::var_os("OMABOX_BROKER_PEER").is_none_or(|p| p.is_empty())
+    {
+        let rest: Vec<OsString> = std::env::args_os().skip(2).collect();
+        return homeram::enter_main(&rest);
+    }
     // The guard's PreToolUse hook for Claude Code (#502): reads the hook's input, prints the command
     // with the calling agent's mark or nothing. First, as it runs before every Bash call. As
     // `_enter`, never for a broker's caller (S9: every internal word is refused there).

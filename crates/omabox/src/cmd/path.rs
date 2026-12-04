@@ -53,6 +53,20 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     // literal path for an agent's own file tools (Read, Write, Edit), where `$(omabox path)/home`
     // inside a command is refused in a worktree.
     if home {
+        // A RAM HOME (#520) whose holder is gone: its link would lead into whatever process has the
+        // holder's pid now. Refused, never handed out.
+        if crate::homeram::ram_box(&ctx.name, &ctx.d)
+            && crate::homeram::home_root(&ctx.name, &ctx.d).is_none()
+        {
+            return Err(ctx.die(cat!(
+                "path: box '",
+                ctx.name,
+                "''s RAM HOME is gone: its holder ended (",
+                crate::homeram::dir(&ctx.name),
+                "); omabox down ",
+                ctx.name
+            )));
+        }
         // (finding 710: a link in it into your real HOME is said, as following it edits your files;
         // every box's since #448, whose seeding leaves none: one there is a save's from before, or
         // planted)
@@ -157,6 +171,16 @@ fn real_home_links(
     plugins: Vec<(Vec<u8>, Vec<u8>)>,
 ) -> Found {
     let Some(view) = crate::homelinks::View::new(dir, user) else {
+        // (a HOME there that cannot be resolved: said as a look cut short, never as none, #520)
+        if std::fs::symlink_metadata(shell::path(dir)).is_ok() && !user.is_empty() {
+            return Found {
+                cut: Some(crate::homelinks::Cut {
+                    rel: Vec::new(),
+                    why: b"it could not be resolved".to_vec(),
+                }),
+                ..Found::default()
+            };
+        }
         return Found::default();
     };
     let view = view.with_mounts(mounts, plugins);

@@ -53,18 +53,38 @@ fn resolve_at(path: &[u8]) -> Option<(Vec<u8>, bool)> {
         path.split(|&c| c == b'/').map(<[u8]>::to_vec).collect();
     let mut hops = 0;
     let mut magic = false;
+    // (how much of DONE `..` never takes: a RAM HOME's holder's root, #520)
+    let mut floor = 0;
     while let Some(c) = rest.pop_front() {
         match c.as_slice() {
             b"" | b"." => continue,
             b".." if !magic => {
                 let cut = done.iter().rposition(|&b| b == b'/').unwrap_or(0);
-                done.truncate(cut);
+                done.truncate(cut.max(floor));
                 continue;
             }
             _ => {}
         }
+        // A RAM HOME's holder's root (`/proc/N/root`, the holder checked): walked under as the
+        // kernel does, never taken for /proc's magic (#520). Its namespace is the host's but for DIR.
+        if !magic {
+            let ahead: Vec<&Vec<u8>> = rest.iter().filter(|p| !p.is_empty()).take(2).collect();
+            if ahead.len() == 2
+                && let Some(j) = crate::homeram::jump(&done, &c, ahead[0], ahead[1])
+            {
+                let mut dropped = 0;
+                while dropped < 2 {
+                    if rest.pop_front().is_some_and(|p| !p.is_empty()) {
+                        dropped += 1;
+                    }
+                }
+                done = j;
+                floor = done.len();
+                continue;
+            }
+        }
         let next = cat!(done, "/", c);
-        if magic || within(&next, b"/proc") {
+        if magic || within(&next[floor..], b"/proc") {
             magic = true;
             done = next;
             continue;
@@ -79,6 +99,7 @@ fn resolve_at(path: &[u8]) -> Option<(Vec<u8>, bool)> {
                 let to = shell::bytes(&to).to_vec();
                 if to.starts_with(b"/") {
                     done.clear();
+                    floor = 0;
                 }
                 for part in to.split(|&b| b == b'/').rev() {
                     rest.push_front(part.to_vec());
@@ -90,6 +111,11 @@ fn resolve_at(path: &[u8]) -> Option<(Vec<u8>, bool)> {
     if done.is_empty() {
         done.push(b'/');
     }
+    let done = if magic {
+        done
+    } else {
+        crate::homeram::host_form(done)
+    };
     Some((done, magic))
 }
 
@@ -166,10 +192,11 @@ impl View {
         if user.is_empty() || home == b"/" {
             return None;
         }
-        let own = std::fs::canonicalize(shell::path(box_home)).ok()?;
+        // (a RAM HOME's, #520: under its holder's root, checked; realpath cannot follow it)
+        let own = crate::repo::readlink_e(box_home)?;
         let home_r = resolve(&home).unwrap_or_else(|| home.clone());
         Some(View {
-            own: shell::bytes(&own).to_vec(),
+            own,
             home,
             home_r,
             mounts: Vec::new(),
