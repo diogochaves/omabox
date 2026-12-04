@@ -12,7 +12,7 @@ use crate::exit::{Ctx, Res, muted, say};
 use crate::jail::{in_jail, jail_id};
 use crate::jq::{self, Args};
 use crate::pidfd::Pidfd;
-use crate::select::{select_box, session_boxes};
+use crate::select::{others_tail, select_box, session_boxes_by_agent};
 use crate::shell;
 use std::time::Duration;
 
@@ -288,13 +288,16 @@ pub fn prune_marks(ctx: &Ctx) {
 /// has boxes up under others, started from other directories (#262), names each and the down that
 /// takes it, and fails: the agent's box is still up.
 fn down_none(ctx: &Ctx) -> bool {
-    let mine = if ctx.name_derived {
-        session_boxes(ctx)
+    // With agents named (#519), only the caller's own get a down -b; another agent's are said to be
+    // theirs.
+    let (mine, others) = if ctx.name_derived {
+        session_boxes_by_agent(ctx)
     } else {
-        Vec::new()
+        (Vec::new(), Vec::new())
     };
+    let tail = others_tail(&others);
     if mine.is_empty() {
-        say(cat!("no box '", ctx.name, "'"));
+        say(cat!("no box '", ctx.name, "'", tail));
         return true;
     }
     let home = shell::env_or_empty("HOME");
@@ -310,7 +313,13 @@ fn down_none(ctx: &Ctx) -> bool {
         }
         has.extend(cat!(": omabox down -b ", n));
     }
-    say(cat!("no box '", ctx.name, "'; this session has ", has));
+    say(cat!(
+        "no box '",
+        ctx.name,
+        "'; this session has ",
+        has,
+        tail
+    ));
     false
 }
 

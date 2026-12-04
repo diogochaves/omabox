@@ -181,6 +181,53 @@ pub fn session_boxes(ctx: &Ctx) -> Vec<Vec<u8>> {
         .collect()
 }
 
+/// Another agent's box: (NAME, AGENT).
+pub type OtherAgentBox = (Vec<u8>, Vec<u8>);
+
+/// session_boxes split by agent (#519): (the caller's own, each other agent's as (NAME, AGENT)). A box
+/// is another agent's when both it and the caller name their agent (#502, box.json `agent_id`) and
+/// the two differ; any other box of the session is the caller's own, as before (no hook, an older
+/// box, an agent that names none).
+pub fn session_boxes_by_agent(ctx: &Ctx) -> (Vec<Vec<u8>>, Vec<OtherAgentBox>) {
+    let all = session_boxes(ctx);
+    let Some(me) = (!all.is_empty()).then(crate::whose::agent).flatten() else {
+        return (all, Vec::new());
+    };
+    let mut own = Vec::new();
+    let mut others = Vec::new();
+    for n in all {
+        match crate::whose::started(&cat!(ctx.boxes, "/", n)).and_then(|c| c.agent) {
+            Some(a) if a != me => others.push((n, a)),
+            _ => own.push(n),
+        }
+    }
+    (own, others)
+}
+
+/// Other agents' boxes as the hints name them: `NAME (subagent ID), NAME (the main agent)`.
+pub fn others_text(others: &[OtherAgentBox]) -> Vec<u8> {
+    let mut t = Vec::new();
+    for (n, a) in others {
+        if !t.is_empty() {
+            t.extend_from_slice(b", ");
+        }
+        if a == b"main" {
+            t.extend(cat!(n, " (the main agent)"));
+        } else {
+            t.extend(cat!(n, " (subagent ", a, ")"));
+        }
+    }
+    t
+}
+
+/// The tail a hint that names the caller's own boxes gives other agents' (#519): empty for none.
+pub fn others_tail(others: &[OtherAgentBox]) -> Vec<u8> {
+    if others.is_empty() {
+        return Vec::new();
+    }
+    cat!("; another agent's in this session: ", others_text(others))
+}
+
 /// A command run outside any repo derives default-SESSION, while the session's box was started in
 /// its repo as REPO-SESSION (issue #136): that box is the one meant, when it is the session's only
 /// box and no box has the derived name. Not for `up` (it says so instead), nor a name given (-b,
@@ -189,7 +236,8 @@ fn session_fallback(ctx: &mut Ctx) {
     if !ctx.name.starts_with(b"default-") || ctx.main_cmd == b"up" || shell::path(&ctx.d).exists() {
         return;
     }
-    let mine = session_boxes(ctx);
+    // (only the caller's own: another agent's box is named, by need_box, never taken; #519)
+    let (mine, _) = session_boxes_by_agent(ctx);
     let [one] = mine.as_slice() else {
         return;
     };

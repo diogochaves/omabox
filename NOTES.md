@@ -16139,6 +16139,20 @@ from them.
       preflight takes `~/Windows -> /` for the user's. Only subordinate ids (newuidmap) would change
       it: a different box. Not run outside a box (the agent's shell is guarded, and these write into
       the real runtime dir); on the host that chain is root's, which is all they check.
+792. **The session's-box hints tell agents apart** (2026-12-04, #519; follows 790, #136, #262).
+    `select::session_boxes_by_agent` splits the session's boxes that are up into the caller's own and
+    another agent's: another's when the caller names its agent (whose::agent) and box.json's
+    `agent_id` names a different one; every other box (no id on either side, a box from before #502)
+    is the caller's own, so without ids nothing changes. need_box names the own ones as before, with
+    `; another agent's in this session: NAME (subagent ID)` (or `(the main agent)`) after; with only
+    another's: `this agent has none in this session (another agent's: ...): omabox up starts its own,
+    -b NAME uses another's`. session_fallback (a command outside any repo) takes only an own box, so a
+    subagent's `path` no longer lands in a sibling's box; `down`'s #262 list gives `down -b` for own
+    boxes only (another's in the tail; none of its own: exit 0, as a plain "no box"); `up`'s note
+    names its own only. Unchanged: whether `run`, `run -d`, `path` and `look` stop at need_box instead
+    of a throwaway or an up still goes by any session box up (another agent's too): such a caller
+    gets the hint, not a throwaway. Test: t_unit_agent_session's #519 checks (two agents with a box
+    each in stand-ins, the main agent's named, down, no id as before; 7 failed on the old code).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

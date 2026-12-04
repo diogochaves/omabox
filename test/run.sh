@@ -7271,6 +7271,38 @@ t_unit_agent_session() {
   check_match "...two of the session's boxes: neither, both named" \
     "no box 'default-$sid' is up; this session's boxes are $P-(r|q)-$sid $P-(r|q)-$sid \(started from other directories\)" \
     "$(se "$P-r-$sid $P-q-$sid" "$TMP" "$CLI" windows)"
+  # #519: two agents of one session (#502's agent_id), each with its own box: each is pointed at
+  # its own, the other's named as another agent's; the fallback takes only the caller's own.
+  local ag
+  for ag in r q; do
+    jq -n --arg s "$sid" --arg a "a-$ag" '{session: $s, agent_id: $a}' > "$sr/omabox/$P-$ag-$sid/box.json"
+  done
+  check_eq "two agents, no repo: each agent's own box is used (#519)" \
+    "omabox: note: no box 'default-$sid' (this directory is in no repo); using this session's box '$P-q-$sid', started from its repo (-b $P-q-$sid names it)"$'\n'"$sr/omabox/$P-q-$sid" \
+    "$(se "$P-r-$sid $P-q-$sid" "$TMP" env OMABOX_AGENT=a-q "$CLI" path)"
+  check_eq "...the other's its own" "$sr/omabox/$P-r-$sid" \
+    "$(se "$P-r-$sid $P-q-$sid" "$TMP" env OMABOX_AGENT=a-r "$CLI" path | tail -1)"
+  rm -f "$sr/omabox/$P-r-$sid/noted-default" "$sr/omabox/$P-q-$sid/noted-default"
+  check_eq "...in another repo: its own box named, the sibling's as another agent's" \
+    "omabox: no box '$P-as-$sid' is up; this session's box is '$P-r-$sid' (started from another directory): -b $P-r-$sid; another agent's in this session: $P-q-$sid (subagent a-q)" \
+    "$(se "$P-r-$sid $P-q-$sid" "$repo" env OMABOX_AGENT=a-r "$CLI" windows)"
+  check_eq "...the other agent the same, the other way" \
+    "omabox: no box '$P-as-$sid' is up; this session's box is '$P-q-$sid' (started from another directory): -b $P-q-$sid; another agent's in this session: $P-r-$sid (subagent a-r)" \
+    "$(se "$P-r-$sid $P-q-$sid" "$repo" env OMABOX_AGENT=a-q "$CLI" windows)"
+  check_eq "...an agent with none: no box of a sibling's taken, theirs named as theirs" \
+    "omabox: no box 'default-$sid' is up; this agent has none in this session (another agent's: $P-q-$sid (subagent a-q), $P-r-$sid (subagent a-r)): omabox up starts its own, -b NAME uses another's" \
+    "$(se "$P-r-$sid $P-q-$sid" "$TMP" env OMABOX_AGENT=main "$CLI" path)"
+  check_eq "...the main agent's named as such" \
+    "omabox: no box '$P-as-$sid' is up; this agent has none in this session (another agent's: $P-r-$sid (the main agent)): omabox up starts its own, -b NAME uses another's" \
+    "$(jq -n --arg s "$sid" '{session: $s, agent_id: "main"}' > "$sr/omabox/$P-r-$sid/box.json"; se "$P-r-$sid" "$repo" env OMABOX_AGENT=a-x "$CLI" windows)"
+  jq -n --arg s "$sid" '{session: $s, agent_id: "a-r"}' > "$sr/omabox/$P-r-$sid/box.json"
+  check_eq "...down there: only its own named with its down -b" \
+    "omabox: no box '$P-as-$sid'; this session has '$P-r-$sid': omabox down -b $P-r-$sid; another agent's in this session: $P-q-$sid (subagent a-q)"$'\n'"rc=1" \
+    "$(se "$P-r-$sid $P-q-$sid" "$repo" env OMABOX_AGENT=a-r sh -c '"$0" down; echo "rc=$?"' "$CLI")"
+  check_eq "...an agent without an id: every box of the session, as before" \
+    "omabox: no box '$P-as-$sid' is up; this session's boxes are $P-q-$sid $P-r-$sid (started from other directories): -b NAME" \
+    "$(se "$P-r-$sid $P-q-$sid" "$repo" env OMABOX_AGENT= "$CLI" windows)"
+  for ag in r q; do echo '{}' > "$sr/omabox/$P-$ag-$sid/box.json"; done
   check_match "in another repo: the session's box named first" \
     "no box '$P-as-$sid' is up; this session's box is '$P-r-$sid' \(started from another directory\): -b $P-r-$sid" \
     "$(se "$P-r-$sid" "$repo" "$CLI" windows)"

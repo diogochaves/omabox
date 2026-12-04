@@ -11,6 +11,12 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   `bar-startup-budget` test on a scratch copy) runs as given and no longer replaces the box's shell
   pid. Omarchy's own `test/shell` now fails 3 of 300 files in a box, all on root-owned directories
   a box cannot have ([#484](https://github.com/diogochaves/omabox/issues/484)).
+- **A subagent is no longer pointed at a sibling's box as its own**: when the agent is known (the
+  guard's hook, `OMABOX_AGENT`), "no box 'X' is up; this session's box is ..." names the caller's own
+  boxes and another agent's as theirs (`another agent's in this session: NAME (subagent ID)`); a
+  command run outside any repo no longer falls back to another agent's box, `down` offers a
+  `down -b` for the caller's own only, and `up`'s note names its own only. Without an agent id it
+  is as before ([#519](https://github.com/diogochaves/omabox/issues/519)).
 
 ### Added
 - **`record` says what else shared the GPU while it recorded**: its stop (and `--for`, `-- ACTION`)

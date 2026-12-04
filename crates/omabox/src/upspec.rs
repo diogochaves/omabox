@@ -1033,7 +1033,8 @@ pub fn up_session_note(ctx: &Ctx) {
     if !ctx.name.starts_with(b"default-") || boxes::box_state(&ctx.d) == "up" {
         return;
     }
-    let mine = crate::select::session_boxes(ctx);
+    // (another agent's box is not this agent's to use: not named, #519)
+    let (mine, _) = crate::select::session_boxes_by_agent(ctx);
     if !mine.is_empty() {
         say(cat!(
             "note: this session already has box ",

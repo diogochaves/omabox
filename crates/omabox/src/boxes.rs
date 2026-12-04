@@ -702,13 +702,24 @@ pub fn need_box(ctx: &Ctx) -> Res<()> {
     }
     // A name derived in another directory than the session's box was started in (issue #136): that
     // box first, by name.
-    let mine = if ctx.name_derived {
-        select::session_boxes(ctx)
+    // With agents named (#519), the caller's own first, another agent's said to be theirs.
+    let (mine, others) = if ctx.name_derived {
+        select::session_boxes_by_agent(ctx)
     } else {
-        Vec::new()
+        (Vec::new(), Vec::new())
     };
+    let tail = select::others_tail(&others);
     match mine.as_slice() {
-        [] => {}
+        [] if others.is_empty() => {}
+        [] => {
+            return Err(ctx.die(cat!(
+                "no box '",
+                ctx.name,
+                "' is up; this agent has none in this session (another agent's: ",
+                select::others_text(&others),
+                "): omabox up starts its own, -b NAME uses another's"
+            )));
+        }
         [one] => {
             return Err(ctx.die(cat!(
                 "no box '",
@@ -716,7 +727,8 @@ pub fn need_box(ctx: &Ctx) -> Res<()> {
                 "' is up; this session's box is '",
                 one,
                 "' (started from another directory): -b ",
-                one
+                one,
+                tail
             )));
         }
         _ => {
@@ -725,7 +737,8 @@ pub fn need_box(ctx: &Ctx) -> Res<()> {
                 ctx.name,
                 "' is up; this session's boxes are ",
                 mine.join(&b' '),
-                " (started from other directories): -b NAME"
+                " (started from other directories): -b NAME",
+                tail
             )));
         }
     }
