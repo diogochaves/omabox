@@ -462,7 +462,8 @@ whole screen, no bar: for a take or a shot of the app alone), --maximize maximiz
 area, the bar kept); each sets the state, never toggles it: again changes nothing, and
 --fullscreen off (--maximize off) takes it out of that state only (a maximized window stays so
 after --fullscreen off). The line says the state after the place: `tiled, fullscreen at 0,0
-1920x1080`; `windows --json` has it as fullscreenMode (none, maximized, fullscreen). The app
+1920x1080`; `windows --json` has it as fullscreen and maximized (true or false; fullscreen is
+the whole screen only, not a maximized window) and fullscreenMode (none, maximized, fullscreen). The app
 redraws at its new size a moment later: `wait still` before a shot of it. --pin pins a floating
 window (it shows on every workspace of its monitor; `windows --json` has `pinned`, the line says
 `floating, pinned`), --pin off unpins it; set, never toggled, as the two above. A tiled,
@@ -1130,7 +1131,8 @@ disabledPlugins, as `omarchy plugin disable omarchy.dock` writes it), its layer 
 only on a floating workspace; elsewhere its layer stays mapped, taking no input. Bare `dock` says,
 per monitor, whether it is shown (its icons take input), tucked away (auto-hide or a maximised
 window: only the strip along its edge, until the pointer reaches it) or hidden (none); --json the
-same as an object. Both refuse a box with no shell; dock one whose Omarchy has none (before 4.5).
+same as an object (per monitor `fullscreen` and `maximized`, true or false: a window in that state on
+its workspace). Both refuse a box with no shell; dock one whose Omarchy has none (before 4.5).
 @ clip
 `clip` hands your clipboard's item (text, else an image by its type) to an interactive box, once;
 --from-box hands the box's back. With no -b: the interactive box whose window has focus, else the only

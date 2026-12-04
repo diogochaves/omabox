@@ -165,7 +165,7 @@ Sections:
   before and one after (~25 ms): `window opened, focused: zenity "Save as"`, `window opened on
   workspace 2: ...` (where a shot shows nothing), `window closed: ...`, `layer omarchy-menu
   opened|closed` (a menu kept mapped at 1x1 is closed), `focus: ...` or `focus: none`, `foot title now
-  "..."`, `workspace now 2`, `... moved to workspace 3`, `... now fullscreen` (or floating, tiled, `out of fullscreen`); 3 at most and
+  "..."`, `workspace now 2`, `... moved to workspace 3`, `... now fullscreen` (or `now maximized`, floating, tiled, `out of fullscreen`, `out of maximized`: maximized is never said as fullscreen); 3 at most and
   ~160 characters, then `+N more (omabox events --since OFFSET)`. Since the input, not caused by it:
   a toast or a clock's retitle at the same moment is said too. Typing into a field changes none of
   these: the line is as before. A window that opened and closed within the wait is not seen.
@@ -180,7 +180,7 @@ Sections:
 - `--json` adds `changes` (every change, up to 50: `window_opened` `{window, focused}`,
   `window_closed`, `layer_opened` `{namespace, at}`, `layer_closed`, `focus` `{from, to}`, `title`
   `{window, from, to}`, `workspace` `{from, to}`, `window_moved` `{window, from, to}`, `window_state`
-  `{window, floating, fullscreen}`; a window is `address, class, title, workspace`; more kinds may
+  `{window, floating, fullscreen, maximized}` (`fullscreen` the whole screen only); a window is `address, class, title, workspace`; more kinds may
   come: ignore unknown ones), `[]` for none, `null` when the desktop could not be read; `target`
   (`kind` window, layer or none, `window`, `namespace`, `at`: what got the input; `certain` false
   when a layer spanning the screen may have taken it instead; on a 124 or with --json); `events_since` (`omabox events --since N`: everything from just before the input). `wait

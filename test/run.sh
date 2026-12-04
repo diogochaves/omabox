@@ -21883,10 +21883,10 @@ t_unit_window_select() {
   check_eq "...nor over another window on its workspace" "toast:overlay" "$(lay "$Wf2" 0xb)"
   Wf1=$(probe win_annotate "$(jq -c 'map(if .address == "0xa" then .fullscreen = 1 else . end)' <<<"$c")" "$m" "$act" "$l")
   check_eq "...a maximized one (1): they count" "bar:top osd:overlay" "$(lay "$Wf1" 0xa)"
-  fsm() { jq -r --arg a "$2" '.[] | select(.address == $a) | "\(.fullscreenMode) \(.fullscreen)"' <<<"$1"; }
-  check_eq "fullscreenMode (#443): 2 is fullscreen" "fullscreen true" "$(fsm "$Wf2" 0xa)"
-  check_eq "...1 maximized" "maximized true" "$(fsm "$Wf1" 0xa)"
-  check_eq "...0 none" "none false" "$(fsm "$Wf1" 0xb)"
+  fsm() { jq -r --arg a "$2" '.[] | select(.address == $a) | "\(.fullscreenMode) \(.fullscreen) \(.maximized)"' <<<"$1"; }
+  check_eq "fullscreenMode (#443): 2 is fullscreen; fullscreen true, maximized false (#474)" "fullscreen true false" "$(fsm "$Wf2" 0xa)"
+  check_eq "...1 maximized: fullscreen false, maximized true (#474)" "maximized false true" "$(fsm "$Wf1" 0xa)"
+  check_eq "...0 none: neither" "none false false" "$(fsm "$Wf1" 0xb)"
   A=$(jq -c '.[] | select(.address == "0xa")' <<<"$Wl")
   check_eq "win_layer: the one over the point" 'certain "osd" overlay 100x100 at 20,500' "$(probe win_layer "$A" 50 550)"
   check_eq "...the bar's" 'certain "bar" top 42x1080 at 0,0' "$(probe win_layer "$A" 10 10)"
@@ -22178,7 +22178,8 @@ t_window_size() {
 
 # window --fullscreen and --maximize (#443, finding 705): each set, set again (nothing changes: a
 # toggle would flip it back) and left, by the box's own Hyprland; windows --json's fullscreenMode
-# says which; a shot of a fullscreen window has no bar, a maximized one keeps it.
+# says which, and fullscreen and maximized as bools (#474); a shot of a fullscreen window has no bar,
+# a maximized one keeps it; --wait's line and dock --json say maximized as maximized.
 t_window_fullscreen() {
   local B=$P-wfs out out2 rc bp bar bg s
   up_ok "$B" --net isolated || { no "up" "$UP_OUT"; return; }
@@ -22187,7 +22188,7 @@ t_window_fullscreen() {
   until_ok 10 bash -c "'$CLI' windows -b '$B' --json | jq -e 'length == 1'"
   ob wait -b "$B" layer "$BAR_NS" >/dev/null 2>&1
   ob wait -b "$B" still >/dev/null
-  win() { ob windows -b "$B" --json | jq -r '.[] | select(.title == "A") | "\(.fullscreenMode) \(.fullscreen) \(.floating) \(.at[0]),\(.at[1]) \(.size[0])x\(.size[1])"'; }
+  win() { ob windows -b "$B" --json | jq -r '.[] | select(.title == "A") | "\(.fullscreenMode) \(.fullscreen) \(.maximized) \(.floating) \(.at[0]),\(.at[1]) \(.size[0])x\(.size[1])"'; }
   fw() { ob window -b "$B" -w 'title:^A$' "$@" 2>&1; }
   # shotpx X Y: the colour at X Y of a fresh shot of the screen (no pointer), #rrggbb.
   shotpx() {
@@ -22198,7 +22199,7 @@ t_window_fullscreen() {
     printf '#%02x%02x%02x' "$r" "$g" "$b"
   }
   local tiled; tiled=$(win)
-  check_match "a tiled window: fullscreenMode none" "^none false false " "$tiled"
+  check_match "a tiled window: fullscreenMode none, fullscreen and maximized false" "^none false false false " "$tiled"
   # The bar's strip: between the screen's edge and the tiled window, on its wider side.
   read -r bx by < <(ob windows -b "$B" --json | jq -r '.[0] | if .at[0] >= .at[1] then "\(.at[0] / 3 | floor) 540" else "960 \(.at[1] / 3 | floor)" end')
   bar=$(shotpx "$bx" "$by"); bg=$(ob pixel -b "$B" -w 'title:^A$' 5 5)
@@ -22211,7 +22212,7 @@ t_window_fullscreen() {
   out=$(fw --fullscreen); rc=$?
   check_match "--fullscreen: exit 0, the line says so" "^0 0x[0-9a-f]+ foot \"A\" tiled, fullscreen at 0,0 [0-9]+x[0-9]+$" "$rc $out"
   s=$(win)
-  check_match "...the box has it so (fullscreenMode, fullscreen, at 0,0)" "^fullscreen true false 0,0 " "$s"
+  check_match "...the box has it so (fullscreenMode, fullscreen true, maximized false, at 0,0)" "^fullscreen true false false 0,0 " "$s"
   ob wait -b "$B" still >/dev/null
   check_eq "...a shot has no bar: the window's own colour where the bar was" "$(ob pixel -b "$B" -w 'title:^A$' "$bx" "$by")" "$(shotpx "$bx" "$by")"
   out2=$(fw --fullscreen on); rc=$?
@@ -22227,7 +22228,7 @@ t_window_fullscreen() {
   out=$(fw --maximize); rc=$?
   check_match "--maximize: exit 0, the line says so" "^0 0x[0-9a-f]+ foot \"A\" tiled, maximized at " "$rc $out"
   s=$(win)
-  check_match "...the box has it so" "^maximized true false " "$s"
+  check_match "...the box has it so: fullscreen false, maximized true (#474)" "^maximized false true false " "$s"
   ob wait -b "$B" still >/dev/null
   check_eq "...the bar kept" "$bar" "$(shotpx "$bx" "$by")"
   out2=$(fw --maximize); rc=$?
@@ -22246,6 +22247,27 @@ t_window_fullscreen() {
   check_eq "...where it was" "$tiled" "$(win)"
   out=$(fw --maximize off --json); rc=$?
   check_eq "--maximize off again, --json: windows --json's object, unchanged" "0 none false" "$rc $(jq -r '"\(.fullscreenMode) \(.floating)"' <<<"$out")"
+  # --wait's line, its window_state change and dock --json for each (#474, finding 783): maximized is
+  # said as maximized, never as fullscreen. Each dispatched by the box's hyprctl from a run -d --wait.
+  # wl MODE ACTION: --wait --json's message and its window_state change, as "MESSAGE|fullscreen maximized".
+  wl() {
+    ob run -b "$B" -d -q --wait --json -- hyprctl dispatch "hl.dsp.window.fullscreen({ mode = '$1', action = '$2' })" 2>/dev/null |
+      jq -r '(.message // "") + "|" + ([.changes[]? | select(.kind == "window_state") | "\(.fullscreen) \(.maximized)"] | join(","))'
+  }
+  dk() { ob dock -b "$B" --json | jq -r '.monitors[0] | "\(.fullscreen) \(.maximized)"'; }
+  check_eq "dock --json, tiled: fullscreen false, maximized false" "false false" "$(dk)"
+  check_match "--wait's line, maximized: now maximized, not fullscreen; its change fullscreen false, maximized true" \
+    '(^|; )foot "A" now maximized(;.*)?\|false true$' "$(wl maximized set)"
+  check_match "...windows --json: fullscreen false, maximized true" "^maximized false true " "$(win)"
+  check_eq "...dock --json: fullscreen false, maximized true" "false true" "$(dk)"
+  check_match "...out of it: out of maximized" '(^|; )foot "A" out of maximized(;.*)?\|false false$' "$(wl maximized unset)"
+  check_match "...windows --json: neither" "^none false false " "$(win)"
+  check_match "--wait's line, fullscreen: now fullscreen; fullscreen true, maximized false" \
+    '(^|; )foot "A" now fullscreen(;.*)?\|true false$' "$(wl fullscreen set)"
+  check_match "...windows --json: fullscreen true, maximized false" "^fullscreen true false " "$(win)"
+  check_eq "...dock --json: fullscreen true, maximized false" "true false" "$(dk)"
+  check_match "...out of it: out of fullscreen" '(^|; )foot "A" out of fullscreen(;.*)?\|false false$' "$(wl fullscreen unset)"
+  check_eq "...where it was" "$tiled" "$(win)"
   ob down "$B" >/dev/null
 }
 
@@ -24370,7 +24392,16 @@ t_unit_wait_facts() {
     "$(wf_line '.clients[0].title = "~/code/app" | .active.title = "~/code/app"')"
   check_eq "the workspace" "workspace now 2" "$(wf_line '.workspace = {id: 2, name: "2"} | .monitors[0].activeWorkspace.id = 2')"
   check_eq "fullscreen" 'foot "K" now fullscreen' "$(wf_line '.clients[0].fullscreen = 2')"
-  check_eq "...and back, floating" 'foot "K" out of fullscreen, now floating' "$(wf_line '.clients[0].floating = true' '.clients[0].fullscreen = 1')"
+  check_eq "...and back, floating" 'foot "K" out of fullscreen, now floating' "$(wf_line '.clients[0].floating = true' '.clients[0].fullscreen = 2')"
+  # Maximized (Hyprland's 1) is not fullscreen (#474): said as itself, in the line and the JSON.
+  check_eq "maximized: now maximized, not fullscreen (#474)" 'foot "K" now maximized' "$(wf_line '.clients[0].fullscreen = 1')"
+  check_eq "...and back, floating" 'foot "K" out of maximized, now floating' "$(wf_line '.clients[0].floating = true' '.clients[0].fullscreen = 1')"
+  check_eq "...maximized to fullscreen" 'foot "K" now fullscreen' "$(wf_line '.clients[0].fullscreen = 2' '.clients[0].fullscreen = 1')"
+  check_eq "...fullscreen to maximized" 'foot "K" now maximized' "$(wf_line '.clients[0].fullscreen = 1' '.clients[0].fullscreen = 2')"
+  check_eq "...its change: fullscreen false, maximized true" '{"kind":"window_state","floating":false,"fullscreen":false,"maximized":true}' \
+    "$(probe desk_facts "$(wf_snap)" "$(wf_snap '.clients[0].fullscreen = 1')" | jq -c '.changes[0] | del(.window)')"
+  check_eq "...fullscreen's: fullscreen true, maximized false" '{"kind":"window_state","floating":false,"fullscreen":true,"maximized":false}' \
+    "$(probe desk_facts "$(wf_snap)" "$(wf_snap '.clients[0].fullscreen = 2')" | jq -c '.changes[0] | del(.window)')"
   check_eq "moved to another workspace" 'foot "K" moved to workspace 3' "$(wf_line '.clients[0].workspace = {id: 3, name: "3"}')"
   check_eq "a tiled window resized because another opened: not a change of its own" 'window opened: zenity "Save as"' \
     "$(wf_line ".clients += [$zen] | .clients[0].size = [960, 1080]" '.clients[0].size = [1920, 1080]')"

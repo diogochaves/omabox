@@ -164,7 +164,8 @@ Sections:
   state (the old `dispatch fullscreen` toggled). `--fullscreen off` / `--maximize off` take it out
   of that state only (a maximized window stays so after `--fullscreen off`). It prints
   `0x... CLASS "TITLE" tiled, fullscreen at 0,0 1920x1080`; `windows` shows `,fullscreen` or
-  `,maximized` in STATE, `windows --json` has `fullscreenMode` (`none`, `maximized`,
+  `,maximized` in STATE, `windows --json` has `fullscreen` and `maximized` (each true or false;
+  `fullscreen` is never true for a maximized window) and `fullscreenMode` (`none`, `maximized`,
   `fullscreen`). A Hyprland whose `hl.dsp.window.fullscreen` takes other arguments is exit 1,
   naming that dispatcher. `wait still` before the shot: the app redraws at the new size.
 - **A desk to test against** (an overview, a workspace list, a window switcher: several

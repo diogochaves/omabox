@@ -5,6 +5,15 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
 ## Unreleased
 
+### Changed
+- **`windows --json`'s `fullscreen` is true only for a really fullscreen window** (the whole screen,
+  no bar), no longer for a maximized one, which has a new `maximized` bool beside it;
+  `fullscreenMode` is unchanged. The old meaning is `fullscreenMode != "none"`. The `window_state`
+  change (`events`, an action's `--wait` line and JSON) follows: a maximized window is `now
+  maximized` / `out of maximized`, never `now fullscreen`, and the change has `maximized` too.
+  `dock --json`'s per-monitor `fullscreen` (it was Hyprland's 0, 1 or 2) is the same two bools
+  (#474, finding 783).
+
 ### Removed
 - **Omarchy 4.0.** An Omarchy box needs Omarchy 4.5 or later, a month after 4.5 reached Omarchy's
   stable channel, as 1.2.0's `deprecated:` line said: `up` refuses an older one (the installed one or

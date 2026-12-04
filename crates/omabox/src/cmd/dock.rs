@@ -29,7 +29,7 @@ const DOCK_JQ: &str = r#"
        | (if $own != "" then $own else $tiled end) as $mode
        | ([$c[]? | select(.mapped != false and .workspace.id == $id) | .fullscreen // 0] | max // 0) as $fs
        | (first($l[$mon.name]?.levels? // {} | .[]? | .[]? | select(.namespace == $ns)) // null) as $lay
-       | {name, workspace: $id, layout: $mode, fullscreen: $fs,
+       | {name, workspace: $id, layout: $mode, fullscreen: ($fs >= 2), maximized: ($fs == 1),
           layer: (if $lay then {at: [$lay.x, $lay.y], size: [$lay.w, $lay.h]} else null end)}
        | ([$c[]? | select(.mapped != false and .workspace.id == $id)] | length > 0) as $occupied
        | .state = (if ($on | not) then "off" elif $lay == null then "none"
@@ -53,7 +53,7 @@ const DOCK_TEXT_JQ: &str = r#"
           (if .state == "hidden" and $vis == "off" then "hidden\($g): its visibility is off (shell.json's dock.visibility); the dock takes no input"
            elif .state == "hidden" then "hidden\($g): a fullscreen window on workspace \(.workspace); the dock takes no input there"
            elif .state == "tucked" then
-             "tucked away\($g) on workspace \(.workspace) (" + (if .fullscreen == 1 then "a maximised window"
+             "tucked away\($g) on workspace \(.workspace) (" + (if .maximized then "a maximised window"
                elif $vis == "hidden" then "visibility hidden" else "visibility first-app, and the workspace has a window" end)
              + "): input only on the strip along the \($p) edge, until the pointer reaches it"
            else "shown along the \($p)\($g) on workspace \(.workspace) (visibility \($vis)): input on its icons, elsewhere to the window" end)

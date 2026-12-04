@@ -13923,7 +13923,7 @@ from them.
     not make (`this Hyprland makes no dispatcher of hl.dsp.window.fullscreen as omabox calls it`)
     instead of dispatching nil, for every act. `windows --json` (and `window --json`) carry
     `fullscreenMode` (`none`, `maximized`, `fullscreen`; `fullscreen` stays the boolean it was, true
-    for both), and the table's STATE adds `,fullscreen` or `,maximized` (its column 27 wide, the
+    for both, until finding 783), and the table's STATE adds `,fullscreen` or `,maximized` (its column 27 wide, the
     title now at the 106th character). --size and --float refuse a maximized window as they did a
     fullscreen one, naming the `window ... --maximize off` (or `--fullscreen off`) that frees it.
     In the box: a fullscreen foot's shot (no pointer) has the window's own colour where the bar's
@@ -15867,6 +15867,27 @@ from them.
     machine). (c) t_unit_aquamarine asked whether boxes have the confirm-close fix under the real HOME
     (whose private build has it) but ran `config --json` under a temporary one (the system's
     aquamarine): now both under the temporary HOME.
+
+783. **`fullscreen: true` for a maximized window** (2026-12-03, #474, the question finding 705 left;
+    *decided* by Diogo: breaking, in 1.8.0 beside finding 781). `windows --json` said `fullscreen:
+    true` for Hyprland's mode 1 (maximized) as for 2 (fullscreen), and the `window_state` change
+    (`events`, an action's `--wait` line and its JSON) said a maximized window was "now fullscreen";
+    an agent reads that as "no bar, the app fills the screen", which a maximized one is not, and
+    omabox's own cover checks already drew the line at 2. Now `fullscreen` is true at 2 and up only,
+    a new `maximized` bool beside it at 1, `fullscreenMode` as it was (the old meaning is
+    `fullscreenMode != "none"`). `window_state` carries both bools; its words go by the mode: `now
+    fullscreen`, `now maximized` (from fullscreen too), `out of fullscreen`, `out of maximized`,
+    and maximized to fullscreen is a change (it was none before). `dock --json`'s per-monitor
+    `fullscreen` was Hyprland's number (0, 1, 2: truthy when maximized); it is the same two bools
+    now. In a box, on the installed 0.57.2 and on 0.56.2 (the same answers): t_window_fullscreen
+    maximizes and fullscreens foot and reads both bools in `windows --json` and `dock --json`, and
+    the `run -d --wait` line and change of a `hyprctl dispatch` doing each. A maximize of the only
+    tiled window can leave the screen as it was (the same work area), so that `--wait` ends 124
+    "nothing changed": its line still says `now maximized`. (Arch's 0.56.2 unpacked no longer starts
+    on an Omarchy 4.6 host as it is: it links hyprgraphics' `.so.4`, libjxl 0.12 and aquamarine's
+    `.so.14`, all gone from the system. A copy of that folder with Arch's hyprgraphics 0.5.1-4 and
+    libjxl 0.12.0-1 (signatures checked) and omabox's 0.15.1 build in its `usr/lib` runs: a folder's
+    own aquamarine makes `up` take its `usr/lib` for the rest too.)
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

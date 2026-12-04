@@ -68,6 +68,7 @@ macro_rules! win_desc_jq { () => { r#"def n: "\(.address) \(.class) \(.title | t
 macro_rules! desk_facts_jq { () => { concat!(ws_key_jq!(), r#"
   def cut: if length > 40 then .[:39] + "…" else . end;
   def win: {address, class, title, workspace: (.workspace.name // null)};
+  def fsm: (.fullscreen // 0) as $f | if $f >= 2 then "fullscreen" elif $f == 1 then "maximized" else "none" end;
   def wins: [.clients[]? | select(.mapped)];
   def lays: [.layers | objects | .[] | .levels? // {} | .[] | .[]
     | select(.w > 1 and .h > 1) | {ns: (if (.namespace // "") == "" then .address else .namespace end), address, at: {x, y, w, h}}];
@@ -109,10 +110,12 @@ macro_rules! desk_facts_jq { () => { concat!(ws_key_jq!(), r#"
              {kind: "window_moved", window: ($w | win), from: ($o.workspace.name // null), to: ($w.workspace.name // null),
               rank: 8, text: "\($w | name) moved to workspace \($w.workspace.name)"}
            else empty end),
-          (if $o.floating != $w.floating or (($o.fullscreen // 0) > 0) != (($w.fullscreen // 0) > 0) then
-             {kind: "window_state", window: ($w | win), floating: $w.floating, fullscreen: (($w.fullscreen // 0) > 0), rank: 9,
+          ($o | fsm) as $om | ($w | fsm) as $wm
+          | (if $o.floating != $w.floating or $om != $wm then
+             {kind: "window_state", window: ($w | win), floating: $w.floating, fullscreen: ($wm == "fullscreen"),
+              maximized: ($wm == "maximized"), rank: 9,
               text: ("\($w | name) " + ([
-                (if (($o.fullscreen // 0) > 0) != (($w.fullscreen // 0) > 0) then (if ($w.fullscreen // 0) > 0 then "now fullscreen" else "out of fullscreen" end) else empty end),
+                (if $om != $wm then (if $wm != "none" then "now \($wm)" else "out of \($om)" end) else empty end),
                 (if $o.floating != $w.floating then (if $w.floating then "now floating" else "now tiled" end) else empty end)] | join(", ")))}
            else empty end)),
       (($b.workspace.name // null) as $wb | ($a.workspace.name // null) as $wa
@@ -161,8 +164,8 @@ pub const WIN_JQ: &str = concat!(
   | [$c | map(select(.mapped)) | to_entries[] | .value + {z: .key}
      | .onscreen = ((.workspace | wsk) as $w | any($shown[]; . == $w) and (.hidden | not))] as $all
   | [$all[] | . as $t | {address, stableId, class, title, initialClass, initialTitle, pid,
-      workspace: .workspace.name, workspace_id: .workspace.id, at, size, floating, pinned: (.pinned // false), fullscreen: (.fullscreen > 0),
-      fullscreenMode: (if .fullscreen >= 2 then "fullscreen" elif .fullscreen == 1 then "maximized" else "none" end), xwayland,
+      workspace: .workspace.name, workspace_id: .workspace.id, at, size, floating, pinned: (.pinned // false), fullscreen: (.fullscreen >= 2),
+      maximized: (.fullscreen == 1), fullscreenMode: (if .fullscreen >= 2 then "fullscreen" elif .fullscreen == 1 then "maximized" else "none" end), xwayland,
       active: (.address == $a.address), onscreen,
       cover: [$all[] | select(.address != $t.address and .onscreen and above(.; $t) and overlaps($t))
               | {address, class, title, pid, at, size}]}
