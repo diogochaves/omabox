@@ -3,7 +3,7 @@
 // or zenity seemed to do (findings 14 and 41 needed WAYLAND_DEBUG for it).
 //
 //   omabox-fixture [--windows N] [--first-frame MS] [--for MS] [--exit CODE] [--title T] [--app-id ID]
-//                  [--size WxH] [--dnd] [--animate [--stall EVERY:MS]] [--log FILE]
+//                  [--size WxH] [--dnd] [--animate [--stall EVERY:MS] [--fps N]] [--log FILE]
 //
 // N xdg toplevels (default 1), window i titled "T i" (just T when there is one; T defaults to
 // omabox-fixture, ID too), each one solid colour of its own (COLOURS[i]) with a corner marker at its
@@ -40,7 +40,10 @@
 // --animate (#488): each window draws again on every frame callback, a white bar 16 px wide moving 8 px
 // a frame under its marker: something for the compositor to draw at each refresh, for as long as it
 // runs. --stall EVERY:MS: every EVERYth of those frames is drawn MS late (a client that stutters: the
-// compositor has nothing new for that long). Only a window's first draw is logged.
+// compositor has nothing new for that long). --fps N: it draws at most N frames a second, each on its
+// own clock's next 1/N s slot after the frame callback (a client that keeps its own pace, as a 30 Hz
+// preview on a 60 Hz screen: its rate holds when a frame comes late, which a delay after each
+// callback would carry into every frame after it). Only a window's first draw is logged.
 //
 // --first-frame MS: each window draws its first frame MS after its first configure (an app slow to
 // show; it maps then). --for MS: ends MS after every window drew its first frame. Otherwise it ends
@@ -125,7 +128,8 @@ struct win {
     int64_t configured_at;   // its first configure; 0 before
     int drawn, ready, dirty;
     long anim_frame;         // --animate: frames drawn since the first
-    int64_t anim_due;        // ...and when the next one may be drawn (a stall)
+    int64_t anim_due;        // ...and when the next one may be drawn (a stall, --fps's next slot)
+    int64_t anim_t0;         // --fps: its clock's start (the first frame callback)
 };
 
 static struct {
@@ -146,7 +150,7 @@ static struct {
     int def_w, def_h;
     int first_frame_ms;
     int dnd;
-    int animate, stall_every, stall_ms;
+    int animate, stall_every, stall_ms, fps;
     struct wl_data_device_manager *ddm;
     uint32_t ddm_version;
     struct wl_data_device *dd;
@@ -173,7 +177,13 @@ static void frame_done(void *data, struct wl_callback *cb, uint32_t t) {
     if (!w->ready) { w->ready = 1; say("ready", ",\"win\":%d", w->i); }
     if (app.animate) {
         w->anim_frame++;
-        w->anim_due = app.stall_every && w->anim_frame % app.stall_every == 0 ? now_ms() + app.stall_ms : 0;
+        int64_t now = now_ms();
+        w->anim_due = app.stall_every && w->anim_frame % app.stall_every == 0 ? now + app.stall_ms : 0;
+        if (app.fps) {   // the next slot of its own clock (ms, rounded down: 33 or 34 ms apart at 30)
+            if (!w->anim_t0) w->anim_t0 = now;
+            int64_t slot = (now - w->anim_t0) * app.fps / 1000 + 1, due = w->anim_t0 + slot * 1000 / app.fps;
+            if (due > w->anim_due) w->anim_due = due;
+        }
         w->dirty = 1;
     }
 }
@@ -590,7 +600,7 @@ static void on_signal(int s) { (void)s; signalled = 1; }
 
 static int usage(void) {
     fprintf(stderr, "usage: omabox-fixture [--windows N] [--first-frame MS] [--for MS] [--exit CODE] [--title T]\n"
-                    "                      [--app-id ID] [--size WxH] [--dnd] [--animate [--stall EVERY:MS]]\n"
+                    "                      [--app-id ID] [--size WxH] [--dnd] [--animate [--stall EVERY:MS] [--fps N]]\n"
                     "                      [--log FILE]\n");
     return 2;
 }
@@ -627,6 +637,7 @@ int main(int argc, char **argv) {
             if (sscanf(v, "%d:%d%c", &app.stall_every, &app.stall_ms, &tail) != 2 || app.stall_every < 1 ||
                 app.stall_every > 100000 || app.stall_ms < 1 || app.stall_ms > 60000) return usage();
         }
+        else if (!strcmp(a, "--fps")) { if ((app.fps = (int)num(v, 1, 1000)) < 0) return usage(); }
         else if (!strcmp(a, "--size")) {
             if (sscanf(v, "%dx%d", &app.def_w, &app.def_h) != 2 || app.def_w < 1 || app.def_h < 1 ||
                 app.def_w > 8192 || app.def_h > 8192) return usage();

@@ -26064,15 +26064,17 @@ t_frames() {
   check_eq "...a watch of a set time: no action marks" "null null null" "$(ob frames -b "$B" 200ms --json 2>/dev/null | jq -r '"\(.action_start_ms) \(.action_end_ms) \(.late.during_action)"')"
   ob run -b "$B" -- pkill -x omabox-fixture >/dev/null 2>&1
   ob wait -b "$B" --timeout 10s window class:omabox-fixture --gone >/dev/null 2>&1
-  # A steady redraw at half the refresh (each frame drawn 25 ms after its callback: 30 Hz at 60) is
-  # that pace, not late frames (#498, finding 786).
-  ob run -b "$B" -d -q -- "$fx" --animate --stall 1:25 --log /tmp/fx5.log >/dev/null 2>&1
+  # A steady redraw at half the refresh is that pace, not late frames (#498, finding 786). The
+  # fixture keeps its own 30 Hz clock (--fps 30): a delay after each callback (--stall 1:25) is no
+  # pace in a box without vblank, its rate is the delay plus the box's latency, which drifts off 2
+  # refreshes under load (#522). Under load the intervals still jitter around the pace (finding 795).
+  ob run -b "$B" -d -q -- "$fx" --animate --fps 30 --log /tmp/fx5.log >/dev/null 2>&1
   check "a window drawn at half the refresh" ob wait -b "$B" --timeout 10s window class:omabox-fixture
   sleep 0.3
   jt=$(ob frames -b "$B" 2s --json 2>&1)
   check "...a steady pace of every 2nd refresh, late counted against it ($(jq -c '[.cadence, .late.count, .late.over_ms]' <<<"$jt" 2>&1))" \
     jq -e '.cadence.every == 2 and .cadence.share >= 0.75 and .late.over_ms > 2 * .refresh_ms and .late.percent < 25' <<<"$jt"
-  out=$(ob frames -b "$B" 1s 2>&1)
+  out=$(ob frames -b "$B" 2s 2>&1)
   check_match "...said as text" "steady at [0-9.]+ Hz \(every 2nd refresh\) for [0-9]+% of the intervals" "$out"
   ob run -b "$B" -- pkill -x omabox-fixture >/dev/null 2>&1
   ob wait -b "$B" --timeout 10s window class:omabox-fixture --gone >/dev/null 2>&1
