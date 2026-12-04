@@ -1,9 +1,13 @@
 //! Who started a box, who used it last and who took it down (#295, finding 599). Claude Code's
-//! subagents share their session's id and its process, so no command can name the agent it runs
-//! for: the agent session (select::agent_session) and the directory a command runs in are what tell
-//! two callers apart, and only as far as they differ. `up` records them in box.json (`session`, by
-//! `dir`), each command that uses the box in its `used` file (`SESSION<TAB>DIR`, `-` for none), and a
-//! `down` in `.taken-NAME` beside the boxes, which the next command of the name reads.
+//! subagents share their session's id and its process, so the environment cannot name the agent a
+//! command runs for: the agent session (select::agent_session) and the directory a command runs in
+//! tell two callers apart, as far as they differ. The agent itself (#502, finding 790) comes from
+//! OMABOX_AGENT, or from the mark the guard's PreToolUse hook (`omabox _agent-hook`) appends to
+//! each Claude Code command that names omabox (`# omabox-agent=ID`, read from the shell that runs
+//! it); with it, two callers of one session differ by agent, not by directory. `up` records them in
+//! box.json (`session`, `agent_id`, by `dir`; its `agent` is the agent's pid), each command that uses the box in its `used` file
+//! (`SESSION<TAB>DIR`, `-` for none, `<TAB>agent=ID` after), and a `down` in `.taken-NAME` beside
+//! the boxes, which the next command of the name reads.
 
 use crate::boxes::{at, touch};
 use crate::cat;
@@ -16,11 +20,13 @@ use std::os::unix::fs::OpenOptionsExt;
 /// A use this recent of a box makes taking it down for another caller worth a warning.
 const RECENT_S: u64 = 600;
 
-/// A caller: its agent session's 8 characters (None outside one) and the directory it ran in.
+/// A caller: its agent session's 8 characters (None outside one), the directory it ran in, and the
+/// agent it ran for when that is known (#502: None without the hook or OMABOX_AGENT).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Caller {
     pub session: Option<Vec<u8>>,
     pub dir: Vec<u8>,
+    pub agent: Option<Vec<u8>>,
 }
 
 /// This command's caller.
@@ -28,20 +34,144 @@ pub fn me() -> Caller {
     Caller {
         session: crate::select::agent_session(),
         dir: shell::pwd(),
+        agent: agent(),
     }
 }
 
+/// Whether A and B are one caller: one agent session and, when both name their agent, one agent
+/// (wherever each ran); else, as before #502, one directory too (a guess: two subagents in one
+/// directory look like one, one agent after a `cd` like two).
+pub fn same(a: &Caller, b: &Caller) -> bool {
+    if a.session != b.session {
+        return false;
+    }
+    match (&a.agent, &b.agent) {
+        (Some(x), Some(y)) => x == y,
+        _ => a.dir == b.dir,
+    }
+}
+
+/// The mark the hook appends to a command (on a line of its own, so the shell reads a comment).
+pub const MARK: &str = "# omabox-agent=";
+
+fn id_char(c: &u8) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')
+}
+
+/// An agent id as omabox takes it: letters, digits, `_` and `-`, 1 to 64 of them (Claude Code's are
+/// hex), else None.
+fn agent_id(v: &[u8]) -> Option<Vec<u8>> {
+    (!v.is_empty() && v.len() <= 64 && v.iter().all(id_char)).then(|| v.to_vec())
+}
+
+/// The id right after the last MARK in TEXT (a shell's command line: what follows it is the quote
+/// that ends Claude Code's `eval '...'`).
+fn marked(text: &[u8]) -> Option<Vec<u8>> {
+    let m = MARK.as_bytes();
+    let i = text.windows(m.len()).rposition(|w| w == m)? + m.len();
+    let rest = &text[i..];
+    let n = rest.iter().position(|c| !id_char(c)).unwrap_or(rest.len());
+    agent_id(&rest[..n])
+}
+
+/// The agent this command runs for (#502): OMABOX_AGENT when set (empty: none), else, in an agent
+/// session, the hook's mark in the command line of the nearest process above this one that has it
+/// (up to the agent's own process, which is not read). None in a jail (its caller goes by the
+/// jail) and without either.
+pub fn agent() -> Option<Vec<u8>> {
+    if in_jail() {
+        return None;
+    }
+    if let Some(v) = shell::env("OMABOX_AGENT") {
+        return agent_id(&v);
+    }
+    crate::select::agent_session()?;
+    let stop = crate::select::agent_proc().map(|(p, _)| p);
+    let mut pid = crate::procfs::proc_ppid(b"self")?;
+    for _ in 0..32 {
+        if stop.as_ref() == Some(&pid) || shell::test_int(&pid).is_none_or(|p| p <= 1) {
+            return None;
+        }
+        if let Some(id) = crate::procfs::read(&pid, "cmdline").and_then(|c| marked(&c)) {
+            return Some(id);
+        }
+        pid = crate::procfs::proc_ppid(&pid)?;
+    }
+    None
+}
+
+/// What the PreToolUse hook prints for Claude Code's hook INPUT (#502): for a Bash command that
+/// names omabox, the same input with MARK and the calling agent's id (`main` for the main agent,
+/// whose calls carry no agent_id) on a line after the command; nothing for any other (the hook
+/// leaves it as it is). No permissionDecision: Claude Code then asks its permission rules about the
+/// command as rewritten, and they read past a comment (checked: `Bash(x:*)` and `Bash(x y)` still
+/// allow `x y` with the mark; an env prefix, `OMABOX_AGENT=ID x y`, made both ask).
+pub fn hook_output(input: &[u8]) -> Option<Vec<u8>> {
+    // (the common case, without parsing)
+    input.windows(6).position(|w| w == b"omabox")?;
+    let j: serde_json::Value = serde_json::from_slice(input).ok()?;
+    if j.get("tool_name")?.as_str()? != "Bash" {
+        return None;
+    }
+    let mut ti = j.get("tool_input")?.as_object()?.clone();
+    let cmd = ti.get("command")?.as_str()?;
+    if !cmd.contains("omabox") || cmd.contains(MARK) {
+        return None;
+    }
+    let id = match j.get("agent_id") {
+        None | Some(serde_json::Value::Null) => b"main".to_vec(),
+        Some(a) => agent_id(a.as_str()?.as_bytes())?,
+    };
+    let cmd = format!("{cmd}\n{MARK}{}", String::from_utf8_lossy(&id));
+    ti.insert("command".into(), cmd.into());
+    let o = serde_json::json!({
+        "hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": ti}
+    });
+    serde_json::to_vec(&o).ok()
+}
+
+/// `omabox _agent-hook`: hook_output for the input on stdin; always exits 0 (a hook that fails only
+/// leaves the command as it was).
+pub fn hook_main() -> std::process::ExitCode {
+    let mut v = Vec::new();
+    let _ = std::io::Read::read_to_end(&mut std::io::Read::take(std::io::stdin(), 1 << 24), &mut v);
+    if let Some(o) = hook_output(&v) {
+        let _ = std::io::stdout().write_all(&o);
+    }
+    std::process::ExitCode::SUCCESS
+}
+
+/// This command's caller as a `used` line has it, without its newline (the probe's `caller`).
+pub fn caller_line() -> Vec<u8> {
+    shell::strip_nl(&line(&me()))
+}
+
 fn line(c: &Caller) -> Vec<u8> {
-    cat!(c.session.as_deref().unwrap_or(b"-"), "\t", c.dir, "\n")
+    let mut l = cat!(c.session.as_deref().unwrap_or(b"-"), "\t", c.dir);
+    if let Some(a) = &c.agent {
+        l.extend(cat!("\tagent=", a));
+    }
+    l.push(b'\n');
+    l
 }
 
 fn parse(l: &[u8]) -> Option<Caller> {
     let l = shell::strip_nl(l);
     let i = l.iter().position(|&c| c == b'\t')?;
     let s = &l[..i];
+    let mut dir = &l[i + 1..];
+    let mut agent = None;
+    let tag = b"\tagent=";
+    if let Some(j) = dir.windows(tag.len()).rposition(|w| w == tag)
+        && let Some(a) = agent_id(&dir[j + tag.len()..])
+    {
+        agent = Some(a);
+        dir = &dir[..j];
+    }
     Some(Caller {
         session: (s != b"-" && !s.is_empty()).then(|| s.to_vec()),
-        dir: l[i + 1..].to_vec(),
+        dir: dir.to_vec(),
+        agent,
     })
 }
 
@@ -90,7 +220,15 @@ pub fn started(d: &[u8]) -> Option<Caller> {
         Some(serde_json::Value::String(s)) => s.as_bytes().to_vec(),
         _ => Vec::new(),
     };
-    Some(Caller { session, dir })
+    let agent = match m.get("agent_id") {
+        Some(serde_json::Value::String(s)) => agent_id(s.as_bytes()),
+        _ => None,
+    };
+    Some(Caller {
+        session,
+        dir,
+        agent,
+    })
 }
 
 /// DIR with $HOME written ~.
@@ -98,13 +236,24 @@ pub fn tilde(dir: &[u8]) -> Vec<u8> {
     crate::paths::home_short(dir, &shell::env_or_empty("HOME"))
 }
 
-/// C as ME reads it: `in ~/a (this agent session)`, `(agent session 0000beef)`, `(no agent session)`.
+/// C as ME reads it: `in ~/a (this agent session)`, `(agent session 0000beef)`, `(no agent session)`;
+/// with C's agent known (#502), `(this agent)` when it is ME's, else `(this agent session, subagent
+/// ID)` or `(..., the main agent)`.
 pub fn describe(c: &Caller, me: &Caller) -> Vec<u8> {
-    let who: Vec<u8> = match &c.session {
-        Some(s) if me.session.as_ref() == Some(s) => b"(this agent session)".to_vec(),
-        Some(s) => cat!("(agent session ", s, ")"),
-        None => b"(no agent session)".to_vec(),
+    let here = c.session.is_some() && c.session == me.session;
+    let mine = here && c.agent.is_some() && c.agent == me.agent;
+    let mut who: Vec<u8> = match &c.session {
+        _ if mine => b"(this agent".to_vec(),
+        Some(_) if here => b"(this agent session".to_vec(),
+        Some(s) => cat!("(agent session ", s),
+        None => b"(no agent session".to_vec(),
     };
+    match &c.agent {
+        Some(a) if !mine && a == b"main" => who.extend_from_slice(b", the main agent"),
+        Some(a) if !mine => who.extend(cat!(", subagent ", a)),
+        _ => {}
+    }
+    who.push(b')');
     if c.dir.is_empty() {
         who
     } else {
@@ -154,7 +303,7 @@ pub fn down_warning(ctx: &Ctx, me: &Caller) -> Option<Vec<u8>> {
         ago_text(ago),
         " ago"
     );
-    if let Some(l) = last.filter(|l| *l != st) {
+    if let Some(l) = last.filter(|l| !same(l, &st)) {
         m.extend(cat!(" ", describe(&l, me)));
     }
     m.extend_from_slice(b"; taking it down (its next command will say who did)");
@@ -162,8 +311,9 @@ pub fn down_warning(ctx: &Ctx, me: &Caller) -> Option<Vec<u8>> {
 }
 
 /// Whether ME is another caller than box dir D's: its starter (box.json) or its last user (`used`) is
-/// another agent session, none, or this one in another directory. Never for a box from before
-/// (no `session`) or a jailed caller's. down_warning's test, and whether a down leaves its note.
+/// another agent session, none, or this one as another caller (same: another agent, or another
+/// directory when either does not name its agent). Never for a box from before (no `session`) or a
+/// jailed caller's. down_warning's test, and whether a down leaves its note.
 pub fn by_another(d: &[u8], me: &Caller) -> bool {
     if in_jail() {
         return false;
@@ -171,7 +321,7 @@ pub fn by_another(d: &[u8], me: &Caller) -> bool {
     let Some(st) = started(d) else {
         return false;
     };
-    st != *me || last_user(d).is_some_and(|l| l != *me)
+    !same(&st, me) || last_user(d).is_some_and(|l| !same(&l, me))
 }
 
 fn taken_file(ctx: &Ctx) -> std::path::PathBuf {
@@ -243,14 +393,20 @@ pub fn look_gone(ctx: &Ctx, me: &Caller) -> Option<Vec<u8>> {
     let v = std::fs::read(&p).ok()?;
     let i = v.iter().position(|&c| c == b'\t')?;
     let (name, by) = (v[..i].to_vec(), parse(&v[i + 1..])?);
-    (by == *me && !name.is_empty() && !ctx.in_boxes(&name).exists()).then_some(name)
+    (same(&by, me) && !name.is_empty() && !ctx.in_boxes(&name).exists()).then_some(name)
 }
 
-/// ls's line under a box: who started it, and who used it last when that is another caller.
+/// ls's line under a box: who started it, and who used it last when that is another caller. A
+/// starter in an agent session that did not name its agent (no hook: another agent, or a session
+/// from before) is told apart by directory, and the line says so (#502).
 pub fn ls_line(d: &[u8], me: &Caller) -> Option<Vec<u8>> {
     let st = started(d)?;
     let mut l = cat!("  started ", describe(&st, me));
-    if let Some(u) = last_user(d).filter(|u| *u != st) {
+    if st.session.is_some() && st.agent.is_none() {
+        l.pop();
+        l.extend_from_slice(b"; which agent is a guess, by directory)");
+    }
+    if let Some(u) = last_user(d).filter(|u| !same(u, &st)) {
         l.extend(cat!("; last used ", describe(&u, me)));
     }
     l.push(b'\n');
@@ -265,7 +421,120 @@ mod tests {
         Caller {
             session: s.map(|s| s.as_bytes().to_vec()),
             dir: d.as_bytes().to_vec(),
+            agent: None,
         }
+    }
+
+    fn ca(s: &str, d: &str, a: &str) -> Caller {
+        Caller {
+            agent: Some(a.as_bytes().to_vec()),
+            ..c(Some(s), d)
+        }
+    }
+
+    /// #502: with both agents named, one session's callers are one agent wherever each ran, and two
+    /// in one directory; without, session + directory as before.
+    #[test]
+    fn callers_told_apart_by_agent_when_named() {
+        let s = "1a2b3c4d";
+        assert!(
+            same(&ca(s, "/a", "x1"), &ca(s, "/b", "x1")),
+            "one agent after a cd"
+        );
+        assert!(
+            !same(&ca(s, "/a", "x1"), &ca(s, "/a", "x2")),
+            "two subagents in one directory"
+        );
+        assert!(
+            !same(&ca(s, "/a", "x1"), &ca("0000beef", "/a", "x1")),
+            "another session"
+        );
+        assert!(
+            same(&ca(s, "/a", "x1"), &c(Some(s), "/a")),
+            "one not named: by directory"
+        );
+        assert!(!same(&ca(s, "/a", "x1"), &c(Some(s), "/b")));
+    }
+
+    #[test]
+    fn a_used_line_with_its_agent_read_back() {
+        let a = ca("1a2b3c4d", "/x/y z", "a04f1707ef12c996c");
+        assert_eq!(line(&a), b"1a2b3c4d\t/x/y z\tagent=a04f1707ef12c996c\n");
+        assert_eq!(parse(&line(&a)), Some(a));
+        assert_eq!(
+            parse(b"1a2b3c4d\t/x\tagent=not one\n").map(|c| c.agent),
+            Some(None),
+            "a tail that is no id stays the directory's"
+        );
+    }
+
+    /// The hook's mark, as the command line of the shell that runs the command has it.
+    #[test]
+    fn the_mark_read_from_a_command_line() {
+        let l = b"/usr/bin/bash\0-c\0... && eval 'omabox up\n# omabox-agent=a04f1707ef12c996c' < /dev/null && pwd -P\0";
+        assert_eq!(marked(l), Some(b"a04f1707ef12c996c".to_vec()));
+        assert_eq!(
+            marked(b"x # omabox-agent=a1\n# omabox-agent=main'"),
+            Some(b"main".to_vec()),
+            "the last one: the hook's comes last"
+        );
+        assert_eq!(marked(b"bash -c 'omabox up'"), None);
+        assert_eq!(marked(b"# omabox-agent='"), None);
+    }
+
+    #[test]
+    fn the_hook_marks_omabox_commands_only() {
+        let run = |v: serde_json::Value| {
+            hook_output(v.to_string().as_bytes())
+                .map(|o| serde_json::from_slice::<serde_json::Value>(&o).unwrap())
+        };
+        let o = run(serde_json::json!({"tool_name": "Bash", "agent_id": "a04f", "agent_type": "general-purpose",
+            "tool_input": {"command": "cd x && omabox up", "description": "d", "timeout": 5}}))
+        .unwrap();
+        let h = &o["hookSpecificOutput"];
+        assert_eq!(h["hookEventName"], "PreToolUse");
+        assert_eq!(
+            h["updatedInput"],
+            serde_json::json!({"command": "cd x && omabox up\n# omabox-agent=a04f", "description": "d", "timeout": 5})
+        );
+        assert!(
+            h.get("permissionDecision").is_none(),
+            "the rules decide, not the hook"
+        );
+        let main =
+            run(serde_json::json!({"tool_name": "Bash", "tool_input": {"command": "omabox ls"}}))
+                .unwrap();
+        assert_eq!(
+            main["hookSpecificOutput"]["updatedInput"]["command"],
+            "omabox ls\n# omabox-agent=main"
+        );
+        assert!(
+            run(serde_json::json!({"tool_name": "Bash", "tool_input": {"command": "ls"}}))
+                .is_none()
+        );
+        assert!(run(serde_json::json!({"tool_name": "Bash", "cwd": "/omabox", "tool_input": {"command": "ls"}})).is_none());
+        assert!(
+            run(serde_json::json!({"tool_name": "Read", "tool_input": {"command": "omabox"}}))
+                .is_none()
+        );
+        assert!(run(serde_json::json!({"tool_name": "Bash", "agent_id": "a b", "tool_input": {"command": "omabox"}})).is_none());
+        assert!(hook_output(b"not json omabox").is_none());
+    }
+
+    #[test]
+    fn named_agents_described() {
+        let me = ca("1a2b3c4d", "/w", "main");
+        let t = |x: &Caller| String::from_utf8(describe(x, &me)).unwrap();
+        assert_eq!(t(&ca("1a2b3c4d", "/a", "main")), "in /a (this agent)");
+        assert_eq!(
+            t(&ca("1a2b3c4d", "/a", "a04f")),
+            "in /a (this agent session, subagent a04f)"
+        );
+        assert_eq!(
+            t(&ca("0000beef", "/a", "main")),
+            "in /a (agent session 0000beef, the main agent)"
+        );
+        assert_eq!(t(&c(Some("1a2b3c4d"), "/a")), "in /a (this agent session)");
     }
 
     fn tmp(tag: &str) -> String {
@@ -485,12 +754,12 @@ mod tests {
         std::fs::write(format!("{d}/used"), line(&c(Some("1a2b3c4d"), "/a"))).unwrap();
         assert_eq!(
             said(ls_line(d.as_bytes(), &me)),
-            "  started in /a (this agent session)\n"
+            "  started in /a (this agent session; which agent is a guess, by directory)\n"
         );
         std::fs::write(format!("{d}/used"), line(&c(None, "/b"))).unwrap();
         assert_eq!(
             said(ls_line(d.as_bytes(), &me)),
-            "  started in /a (this agent session); last used in /b (no agent session)\n"
+            "  started in /a (this agent session; which agent is a guess, by directory); last used in /b (no agent session)\n"
         );
         std::fs::write(format!("{d}/box.json"), r#"{"dir":"/a"}"#).unwrap();
         assert_eq!(

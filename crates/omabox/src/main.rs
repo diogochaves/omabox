@@ -115,6 +115,16 @@ fn main() -> ExitCode {
         let rest: Vec<OsString> = std::env::args_os().skip(2).collect();
         return enter::main(&rest);
     }
+    // The guard's PreToolUse hook for Claude Code (#502): reads the hook's input, prints the command
+    // with the calling agent's mark or nothing. First, as it runs before every Bash call. As
+    // `_enter`, never for a broker's caller (S9: every internal word is refused there).
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == "_agent-hook")
+        && std::env::var_os("OMABOX_BROKER_PEER").is_none_or(|p| p.is_empty())
+    {
+        return whose::hook_main();
+    }
     // A save's watch (#369): resumes the box a save paused if that save dies before it lets go. As
     // `_enter`, never for a broker's caller (the front refuses it there).
     if std::env::args_os()

@@ -145,7 +145,7 @@ fn claude_file() -> Result<Vec<u8>, Vec<u8>> {
 
 fn claude_state(g: &Guard) -> Result<Vec<u8>, Vec<u8>> {
     let file = claude_file()?;
-    let h = hooks_state(&file, &g.hook())?;
+    let h = hooks_state(&file, &g.hook(), &g.agent_hook())?;
     let mut line = cat!("Claude Code (", file, "): ", h);
     // A hook written from a checkout that is gone (a removed worktree) no longer stops xdg-open.
     if line.ends_with(b": outdated") {
@@ -216,24 +216,27 @@ fn hooks_read(file: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
 }
 
 /// guard_hooks FILE HOOK state: off, on or outdated.
-fn hooks_state(file: &[u8], hook: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
+fn hooks_state(file: &[u8], hook: &[u8], pre: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
     let cur = hooks_read(file)?;
     let r = Args::new(&["-r"])
         .kv("--arg", "g", GUARD)
         .kv("--arg", "c", hook)
+        .kv("--arg", "p", pre)
         .arg(cat!(GUARD_JQ, STATE_JQ))
         .run(Some(&cur), jq::Err::Inherit);
     Ok(r.text())
 }
 
-/// guard_hooks FILE HOOK on|off: our SessionStart hook added (in place of an older one) or taken
-/// out, the rest of the file as it was.
-fn hooks_set(file: &[u8], hook: &[u8], act: &str) -> Result<(), Vec<u8>> {
+/// guard_hooks FILE HOOK PRE on|off: our SessionStart hook (and PreToolUse one, PRE, when not empty)
+/// added (in place of older ones) or taken out, the rest of the file as it was.
+fn hooks_set(file: &[u8], hook: &[u8], pre: &[u8], act: &str) -> Result<(), Vec<u8>> {
     let cur = hooks_read(file)?;
     let file = resolved(file.to_vec())?;
     let a = Args::new(&[]).kv("--arg", "g", GUARD);
     let a = if act == "on" {
-        a.kv("--arg", "c", hook).arg(cat!(GUARD_JQ, ON_JQ))
+        a.kv("--arg", "c", hook)
+            .kv("--arg", "p", pre)
+            .arg(cat!(GUARD_JQ, ON_JQ))
     } else {
         a.arg(cat!(GUARD_JQ, OFF_JQ))
     };
@@ -387,7 +390,7 @@ fn copy_p(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
 }
 
 fn claude_set(g: &Guard, act: &str) -> Result<(), Vec<u8>> {
-    hooks_set(&claude_file()?, &g.hook(), act)
+    hooks_set(&claude_file()?, &g.hook(), &g.agent_hook(), act)
 }
 
 fn codex_paths() -> Result<(Vec<u8>, Vec<u8>), Vec<u8>> {
@@ -431,7 +434,7 @@ fn codex_state(g: &Guard) -> Result<Vec<u8>, Vec<u8>> {
     let Some(line) = o.strip_prefix(b"STATE ") else {
         return Ok(Vec::new());
     };
-    let h = hooks_state(&hooks, &g.codex_hook())?;
+    let h = hooks_state(&hooks, &g.codex_hook(), b"")?;
     // The block and the hook: either one alone, or an old one, is an outdated guard.
     let last = line
         .windows(2)
@@ -459,8 +462,8 @@ fn codex_set(g: &Guard, act: &str) -> Result<(), Vec<u8>> {
     } else if let Some(w) = o.strip_prefix(b"WANT\n") {
         write(&file, w.strip_suffix(b".").unwrap_or(w), act)?;
     }
-    let h = hooks_state(&hooks, &g.codex_hook())?;
-    hooks_set(&hooks, &g.codex_hook(), act)?;
+    let h = hooks_state(&hooks, &g.codex_hook(), b"")?;
+    hooks_set(&hooks, &g.codex_hook(), b"", act)?;
     if act != "on" {
         return Ok(());
     }

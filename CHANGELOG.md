@@ -17,6 +17,14 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   (`"drm fdinfo"`, `"nvidia-smi pmon"` or null). `frames` and `record` keep names only on NVIDIA:
   they run no nvidia-smi beside what they time
   ([#518](https://github.com/diogochaves/omabox/issues/518)).
+- **Subagents told apart**: the guard adds a Claude Code `PreToolUse` hook on Bash that marks each
+  command naming omabox with the agent that runs it (a `# omabox-agent=ID` comment line; no
+  permission given, other commands untouched), and `OMABOX_AGENT` names one by hand. With it, a box
+  records the agent that started and used it (box.json `agent_id`, `ls --json`), `ls` names it, and
+  `down` warns of a sibling's box in the same folder and no longer of one's own box from another
+  folder. Without it, the old rule by folder, and `ls` says it is a guess. `omabox guard` reads an
+  older guard as outdated until `omabox guard on` renews it
+  ([#502](https://github.com/diogochaves/omabox/issues/502)).
 
 ## 1.8.0 — 2026-12-04
 

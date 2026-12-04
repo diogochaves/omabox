@@ -1138,6 +1138,10 @@ fn box_json(
         // Who started it (#295): its agent session, none outside one.
         let sid = crate::select::agent_session();
         o.insert("session".into(), sid.map_or(Value::Null, |v| s(&v)));
+        // ...and its agent, when it named it (#502).
+        if let Some(a) = crate::whose::agent() {
+            o.insert("agent_id".into(), s(&a));
+        }
     }
     if !u.from.is_empty() {
         o.insert("from".into(), s(&u.from));

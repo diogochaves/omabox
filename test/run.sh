@@ -52,6 +52,8 @@ set -uo pipefail
 unset CLAUDE_CONFIG_DIR CODEX_HOME
 # An agent running the suite would otherwise give every default-named box its session's suffix.
 unset OMABOX_SESSION CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID CLAUDE_PID OMABOX_AGENT_PID
+# ...and the agent's mark on the command that ran the suite (#502) its every caller's agent: none.
+export OMABOX_AGENT=
 # Shots full size whatever the user's shot-fit setting (#188): the tests of it set their own.
 export OMABOX_SHOT_FIT=off
 
@@ -7310,7 +7312,8 @@ t_unit_agent_session() {
   local tdir; tdir=$(cd "$TMP" && pwd); tdir=${tdir/#"$HOME"/\~}
   jq -n --arg d "$HOME/code/proj" --arg s "$sid" '{dir: $d, session: $s}' > "$sr/omabox/$P-r-$sid/box.json"
   printf '%s\t%s\n' "$sid" "$HOME/code/proj" > "$sr/omabox/$P-r-$sid/used"
-  check_match "ls says who started a box (#295)" $'\n'"  started in ~/code/proj \\(this agent session\\)"$'\n' \
+  check_match "ls says who started a box (#295), its agent a guess when not named (#502)" \
+    $'\n'"  started in ~/code/proj \\(this agent session; which agent is a guess, by directory\\)"$'\n' \
     "$(se "$P-r-$sid" "$TMP" "$CLI" ls)"$'\n'
   # finding 259: `down` with no name lets select_box derive it, so the fallback above applies to it too
   # (it passed the derived name as if given, and `omabox down` outside a repo found no box). Last: it
@@ -7343,6 +7346,42 @@ t_unit_agent_session() {
   check_fails "...no warning" grep -q 'warning' <<<"$out"
   check_fails "...and no note of it left (#295)" test -e "$sr/omabox/.taken-$own"
   check_fails "...so its next command says nothing of a down" grep -q 'was taken down' <<<"$(se "" "$TMP" "$CLI" windows -b "$own")"
+  rm -f "$sr/omabox/.taken-"*
+  # #502 (finding 790): with the agent named (OMABOX_AGENT, or the mark the guard's PreToolUse hook
+  # puts on the command), one session's callers are told apart by agent, not by directory: one agent's
+  # down from another directory is its own, a sibling's in the same directory is another's.
+  # standin: a new stand-in for the box's PID 1 (each down below takes it).
+  standin() {
+    kill "$su" 2>/dev/null; wait "$su" 2>/dev/null
+    unshare -Urpf --mount-proc --propagation slave sleep 300 >/dev/null 2>&1 & su=$!
+    for i in $(seq 100); do
+      sb=$(pgrep -P "$su") && [ "$(readlink "/proc/$sb/ns/pid")" != "$(readlink /proc/self/ns/pid)" ] && break
+      sb=""; sleep 0.1
+    done
+    mkdir -p "$sr/omabox/$own"
+  }
+  standin
+  jq -n --arg d "$HOME/code/proj" --arg s "$sid" '{dir: $d, session: $s, agent_id: "a04f1707ef12c996c"}' > "$sr/omabox/$own/box.json"
+  printf '%s\t%s\tagent=%s\n' "$sid" "$HOME/code/proj" a04f1707ef12c996c > "$sr/omabox/$own/used"
+  check_match "ls names the agent that started a box (#502)" $'\n'"  started in ~/code/proj \\(this agent\\)"$'\n' \
+    "$(se "$own" "$TMP" env OMABOX_AGENT=a04f1707ef12c996c "$CLI" ls)"$'\n'
+  check_match "...from the hook's mark on the command, read from the shell that runs it" $'\n'"  started in ~/code/proj \\(this agent\\)"$'\n' \
+    "$(se "$own" "$TMP" env -u OMABOX_AGENT bash -c '"$0" ls; true'$'\n''# omabox-agent=a04f1707ef12c996c' "$CLI")"$'\n'
+  check_match "...another agent of the session by its id" "  started in ~/code/proj \\(this agent session, subagent a04f1707ef12c996c\\)"$'\n' \
+    "$(se "$own" "$TMP" env OMABOX_AGENT=main "$CLI" ls)"$'\n'
+  out=$(se "$own" "$TMP" env OMABOX_AGENT=a04f1707ef12c996c "$CLI" down -b "$own")
+  check_match "one agent's down of its box from another directory: down" "box '$own' down" "$out"
+  check_fails "...not warned as another agent's (#502)" grep -q 'warning' <<<"$out"
+  check_fails "...and no note left" test -e "$sr/omabox/.taken-$own"
+  standin
+  jq -n --arg d "$treal" --arg s "$sid" '{dir: $d, session: $s, agent_id: "a04f1707ef12c996c"}' > "$sr/omabox/$own/box.json"
+  printf '%s\t%s\tagent=%s\n' "$sid" "$treal" a04f1707ef12c996c > "$sr/omabox/$own/used"
+  out=$(se "$own" "$TMP" env OMABOX_AGENT=main "$CLI" down -b "$own")
+  check_match "a sibling agent's down in the same directory: warned (#502)" \
+    "warning: box '$own' may be another agent's: started in $tdir \\(this agent session, subagent a04f1707ef12c996c\\), used [0-9]+s ago" "$out"
+  check_match "...and its next command says which agent took it" \
+    "was taken down at [0-9:]{8} by an omabox down in $tdir \\(this agent\\);" \
+    "$(se "" "$TMP" env OMABOX_AGENT=main "$CLI" windows -b "$own")"
   rm -f "$sr/omabox/.taken-"*
   kill "$su" 2>/dev/null; wait "$su" 2>/dev/null
   rm -f "$sr/omabox/.down-"*
@@ -19707,11 +19746,35 @@ t_unit_guard_settings() {
   g on >/dev/null
   check_eq "on creates it with our hook" 1 "$(jq '[.hooks.SessionStart[].hooks[] | select(.command | contains("omabox-guard"))] | length' "$s")"
   check_match "the state reads on" ": on$" "$(g | head -1)"
+  # #502 (finding 790): and the PreToolUse hook on Bash that marks a command naming omabox with the
+  # agent that runs it; any other command (or tool) it leaves alone, printing nothing.
+  local pre; pre=$(jq -r '.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[] | .command | select(contains("omabox-guard"))' "$s")
+  check_match "on adds the agent hook on Bash (#502)" "/bin/omabox' _agent-hook " "$pre"
+  hk() { jq -nc --arg c "$1" --arg a "${2:-}" --arg t "${3:-Bash}" \
+    '{tool_name: $t, tool_input: {command: $c, description: "d"}} + (if $a == "" then {} else {agent_id: $a} end)' | sh -c "$pre"; }
+  check_eq "...a subagent's omabox command: marked with its id, the rest of the input kept" \
+    '{"command":"cd x && omabox up | cat\n# omabox-agent=a04f1707ef12c996c","description":"d"}' \
+    "$(hk 'cd x && omabox up | cat' a04f1707ef12c996c | jq -c '.hookSpecificOutput.updatedInput')"
+  check_eq "...the main agent's (no agent_id): main" $'omabox ls\n# omabox-agent=main' \
+    "$(hk 'omabox ls' | jq -r '.hookSpecificOutput.updatedInput.command')"
+  check_eq "...no permission decision: the rules still decide" null "$(hk 'omabox ls' | jq -c '.hookSpecificOutput.permissionDecision')"
+  check_eq "...any other command: nothing" "" "$(hk 'ls -la' a04f)"
+  check_eq "...another tool: nothing" "" "$(hk 'omabox ls' "" Read)"
+  check_eq "...one already marked: nothing" "" "$(hk $'omabox ls\n# omabox-agent=x')"
+  check_eq "...an id that is not one: nothing" "" "$(hk 'omabox ls' "a b'")"
+  check_eq "...with omabox gone: nothing, and no failure" "0:" \
+    "$(echo '{"tool_name":"Bash","tool_input":{"command":"omabox ls"}}' | sh -c "${pre//\/bin\/omabox/\/gone\/omabox}"; echo "$?:")"
+  local cur; cur=$(cat "$s")
+  jq 'del(.hooks.PreToolUse)' <<<"$cur" > "$s"
+  check_match "a guard from before the agent hook reads outdated (#502)" ": outdated$" "$(g | head -1)"
+  g on >/dev/null
+  check_eq "...on adds it back once" "$cur" "$(cat "$s")"
+  rm -f "$s".bak-*
   jq -n '{model: "x", hooks: {SessionStart: [{matcher: "*", hooks: [{type: "command", command: "mine.sh"}]}], Stop: [{hooks: [{type: "command", command: "stop.sh"}]}]}, theme: "dark"}' > "$s"
   chmod 600 "$s"; local orig; orig=$(cat "$s")
   rm -f "$s".bak-*
   g on >/dev/null
-  check_eq "on keeps everything else" "$(jq -S 'del(.hooks.SessionStart[1])' <<<"$orig")" "$(jq -S 'del(.hooks.SessionStart[1])' "$s")"
+  check_eq "on keeps everything else" "$(jq -S 'del(.hooks.SessionStart[1])' <<<"$orig")" "$(jq -S 'del(.hooks.SessionStart[1], .hooks.PreToolUse)' "$s")"
   check_eq "...and backs up the old file" "$orig" "$(cat "$s".bak-*)"
   check_eq "...keeping its mode" 600 "$(stat -c %a "$s")"
   check_match "on again: nothing to do" "already on" "$(g on)"
@@ -19750,22 +19813,25 @@ t_unit_guard_settings() {
   local co=$TMP/guard-co hook chook f=$TMP/envfile
   mkdir -p "$co/bin" "$co/share/guard"
   mkdir -p "$co/build"; cp -L "$CLI" "$co/build/omabox"; ln -s ../build/omabox "$co/bin/omabox"
-  # gh_hooks: the three texts, a line between the last two, after `guard on` and `guard on codex`.
+  # gh_hooks: the four texts, a NUL between each, after `guard on` and `guard on codex`: Claude Code's
+  # SessionStart hook, Codex's, Codex's config block, Claude Code's PreToolUse hook (#502; in the
+  # first stamp with the SessionStart one, so an upgrade that adds it says the hook is outdated).
   gh_hooks() {
     local hh; hh=$(mktemp -d "$TMP/gh.XXXX")
     HOME=$hh XDG_RUNTIME_DIR=$hh "$co/bin/omabox" guard on >/dev/null 2>&1; HOME=$hh XDG_RUNTIME_DIR=$hh "$co/bin/omabox" guard on codex >/dev/null 2>&1
     local q='.hooks.SessionStart[].hooks[] | select(.command | contains("omabox-guard")) | .command'
     jq -r "$q" "$hh/.claude/settings.json"; printf '\0'
     jq -r "$q" "$hh/.codex/hooks.json"; printf '\0'
-    sed -n '/^# >>> omabox guard/,/^# <<< omabox guard/p' "$hh/.codex/config.toml"
+    sed -n '/^# >>> omabox guard/,/^# <<< omabox guard/p' "$hh/.codex/config.toml"; printf '\0'
+    jq -r '.hooks.PreToolUse[].hooks[] | select(.command | contains("omabox-guard")) | .command' "$hh/.claude/settings.json"
   }
   local -a gh
   # Finding 346: share/guard/hook-version is a hash of what `guard on` writes for each agent, its
   # path and stamps left out (here: a copy with no stamps, its ROOT made a placeholder), so a change to
   # the hook that does not bump it fails here.
   mapfile -d '' -t gh < <(gh_hooks)
-  local stamps; stamps=$(for t in "${gh[0]%$'\n'}" "${gh[1]%$'\n'}"$'\n'"${gh[2]%$'\n'}"; do printf %s "${t//"$co"/@ROOT@}" | sha256sum | cut -c1-12; done | paste -sd' ')
-  check_match "...the hooks read from what guard on wrote" "^if .*omabox-guard.*# >>> omabox guard.*# <<< omabox guard$" "$(printf %s "${gh[*]}" | tr '\n' ' ' | sed 's/ $//')"
+  local stamps; stamps=$(for t in "${gh[0]%$'\n'}"$'\n'"${gh[3]%$'\n'}" "${gh[1]%$'\n'}"$'\n'"${gh[2]%$'\n'}"; do printf %s "${t//"$co"/@ROOT@}" | sha256sum | cut -c1-12; done | paste -sd' ')
+  check_match "...the hooks read from what guard on wrote" "^if .*omabox-guard.*# >>> omabox guard.*# <<< omabox guard .*/bin/omabox' _agent-hook .*# omabox-guard: .*$" "$(printf %s "${gh[*]}" | tr '\n' ' ' | sed 's/ $//')"
   check_eq "share/guard/hook-version is the hash of what guard on writes (changed the hook? write [$stamps] there)" \
     "$stamps" "$(cat "$ROOT/share/guard/hook-version")"
   # (writable, as the stamps below are written over it: --installed's tree is read-only, and cp kept

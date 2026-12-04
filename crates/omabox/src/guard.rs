@@ -34,18 +34,25 @@ pub fn theme_set_here() -> &'static str {
 }
 
 /// What `guard on` adds to and takes from a JSON hooks file (Claude Code's settings, Codex's
-/// hooks.json), as bin/omabox's GUARD_JQ; each use appends its own program.
+/// hooks.json), as bin/omabox's GUARD_JQ; each use appends its own program. Ours are the hooks
+/// whose command names the guard: the SessionStart one, and Claude Code's PreToolUse one on Bash
+/// (#502, Guard::agent_hook), each taken out of its event alone.
 pub const GUARD_JQ: &str = r#"def ours: (.command? // "") | contains($g);
-  def strip: if any(.hooks.SessionStart[]?.hooks[]?; ours) then
-      .hooks.SessionStart |= map(if any(.hooks[]?; ours) then (.hooks |= map(select(ours | not))) | select(.hooks != []) else . end)
-      | if .hooks.SessionStart == [] then del(.hooks.SessionStart) else . end
+  def strip1($e): if any(.hooks[$e][]?.hooks[]?; ours) then
+      .hooks[$e] |= map(if any(.hooks[]?; ours) then (.hooks |= map(select(ours | not))) | select(.hooks != []) else . end)
+      | if .hooks[$e] == [] then del(.hooks[$e]) else . end
       | if .hooks == {} then del(.hooks) else . end
-    else . end;"#;
-/// guard_hooks' state, on and off, after GUARD_JQ.
+    else . end;
+  def strip: strip1("SessionStart") | strip1("PreToolUse");"#;
+/// guard_hooks' state, on and off, after GUARD_JQ: on when the SessionStart hook is $c and the
+/// PreToolUse one $p (none when $p is empty: Codex's).
 pub const STATE_JQ: &str = r#"
-        [.hooks.SessionStart[]?.hooks[]? | select(ours)] | if . == [] then "off" elif all(.command == $c) then "on" else "outdated" end"#;
-pub const ON_JQ: &str =
-    r#" strip | .hooks.SessionStart += [{hooks: [{type: "command", command: $c}]}]"#;
+        [.hooks.SessionStart[]?.hooks[]? | select(ours)] as $s | [.hooks.PreToolUse[]?.hooks[]? | select(ours)] as $t
+        | if $s == [] and $t == [] then "off"
+          elif $s != [] and all($s[]; .command == $c) and (if $p == "" then $t == [] else $t != [] and all($t[]; .command == $p) end) then "on"
+          else "outdated" end"#;
+pub const ON_JQ: &str = r#" strip | .hooks.SessionStart += [{hooks: [{type: "command", command: $c}]}]
+        | if $p == "" then . else .hooks.PreToolUse += [{matcher: "Bash", hooks: [{type: "command", command: $p}]}] end"#;
 pub const OFF_JQ: &str = " strip";
 /// guard_claude's: the commands of our hooks, for the guard dirs they name.
 pub const COMMANDS_JQ: &str = ".hooks.SessionStart[]?.hooks[]? | select(ours) | .command";
@@ -165,6 +172,20 @@ impl Guard {
             "'; else echo 'omabox guard: NOT applied (no CLAUDE_ENV_FILE): shell commands here reach the real desktop; do GUI work in omabox anyway'; fi; ",
             self.stale(1),
             "; fi"
+        )
+    }
+
+    /// Claude Code's PreToolUse hook on Bash (#502): `omabox _agent-hook` marks each command that
+    /// names omabox with the agent that runs it (whose::hook_output). Named after the guard in a
+    /// comment, so `guard on|off` finds it; with omabox gone it does nothing (the shell's error and
+    /// failure go nowhere, and a hook that prints nothing leaves the command as it was).
+    pub fn agent_hook(&self) -> Vec<u8> {
+        cat!(
+            "'",
+            self.root,
+            "/bin/omabox' _agent-hook 2>/dev/null || true # ",
+            GUARD,
+            ": tells omabox which agent runs the command"
         )
     }
 

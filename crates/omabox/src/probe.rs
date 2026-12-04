@@ -147,6 +147,8 @@ pub const NAMES: &[(&str, &str)] = &[
     ("cwd_note", "NAME HOW WORD DIR NOREPO"),
     // Processes: an agent's, a run's owner, by pid and start time.
     ("agent_proc", ""),
+    // This command's caller as whose records it (#502): SESSION<TAB>DIR[<TAB>agent=ID].
+    ("caller", ""),
     ("proc_start", "PID"),
     ("proc_stat", "PID FIELD"),
     ("agent_alive", "D"),
@@ -786,6 +788,7 @@ pub fn run(boxes: Vec<u8>, words: &[Vec<u8>]) -> Res<()> {
             ));
             Ok(())
         }
+        (b"caller", []) => line(&crate::whose::caller_line()),
         (b"agent_proc", []) => {
             let (pid, start) = crate::select::agent_proc().ok_or(Exit(1))?;
             line(&cat!(pid, " ", start))

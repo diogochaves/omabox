@@ -11521,7 +11521,8 @@ from them.
     where it said `no box 'X' is up`, says `box 'X' was taken down at 15:54:03 by an omabox down in
     ~/b (this agent session); start it again with: omabox up X` (and `run` gives no throwaway in its
     place). A box from before (no `session`) is not warned of. Limits: two subagents in one
-    directory are one caller (only a per-agent id would tell them apart: none is exported), and one
+    directory are one caller (only a per-agent id would tell them apart: none is exported; since
+    finding 790, #502, the guard's PreToolUse hook gives Claude Code's), and one
     agent that `cd`s to a scratch folder for `up` is warned by its own later `down` from its repo
     ("may be"). Not done (choices for Diogo): refusing without `--force`; the "this session's boxes
     are ..." hints (need_box, #136) still name a sibling's boxes as the session's; `up` of a name up
@@ -16072,6 +16073,47 @@ from them.
       `record --for 2s --json` the same, `percent: null`. `t_gpu_shared_nvidia` there too.
     - Tests: `pmon_figures_by_process`, `nvidia_sampled_figures`; `t_gpu_shared_nvidia` (skipped
       when the card is not on nvidia).
+790. **Subagents told apart: the guard's PreToolUse hook names the agent** (2026-12-04, #502; follows
+    599). Claude Code's hook input carries `agent_id` and `agent_type` for a subagent's tool call (the
+    main agent's omit both), and a PreToolUse hook can rewrite a Bash command (`updatedInput`); no
+    environment variable carries the id (CLAUDE_ENV_FILE is SessionStart's only).
+    - Checked with `claude -p --model haiku` (2.1.335) in a throwaway project, a hook that logged its
+      input: the main agent's calls had no agent_id, two parallel subagents' each its own
+      (`a04f1707ef12c996c`, `general-purpose`), one session_id for all three.
+    - The rewrite's form decides whether the permission rules still allow it: with an allow rule
+      `Bash(x:*)`, `OMABOX_AGENT=main x main` (an env prefix) *asked* (refused in `-p`), while `x
+      main` plus a line `# omabox-agent=main` ran, and so did it under an exact rule `Bash(x main)`
+      (Claude Code reads past a comment). With no rule, the marked command still asked: the hook
+      returns no permissionDecision, so it never makes an asking command run unasked. The comment
+      reaches the shell Claude Code runs (`bash -c '... eval '\''CMD\n# omabox-agent=ID'\'' ...'`), so
+      omabox (whose::agent) reads the last mark in the command line of the nearest process above it
+      that has one, up to the agent's own process (CLAUDE_PID, not read); OMABOX_AGENT, when set, wins
+      (empty: none). One mark covers the whole command: compound commands, pipes, `cd X && omabox
+      up`, a script it runs. Verified for real: `omabox _rust probe caller` (new, read-only) from the
+      main agent said `agent=main`, from two subagents their ids; `cd sub && omabox ... | cat` and
+      `echo hi | omabox ...` ran under `Bash(omabox:*)`, marked `main`.
+    - The hook: `'ROOT/bin/omabox' _agent-hook 2>/dev/null || true # omabox-guard: ...`, a
+      PreToolUse entry with matcher `Bash` that `guard on` writes beside the SessionStart one and
+      `guard off` (and `setup --remove`) takes out; the comment names the guard so GUARD_JQ's `ours`
+      finds it. `_agent-hook` is handled first thing in main (not for a broker's caller, S9); input
+      without the bytes `omabox` is not parsed (~1.3 ms a call with its sh); a Bash command naming
+      omabox, not already marked, gets the line, the rest of tool_input kept; an agent_id that is not
+      1-64 of `[A-Za-z0-9_-]` gets none. With omabox gone it prints nothing and exits 0. Both hooks
+      are in the first stamp of `share/guard/hook-version`, so an older guard says it is outdated at
+      session start and `omabox guard` reads `outdated` until `guard on`.
+    - Recorded: box.json `agent_id` (its `agent` was already the agent's pid), `ls --json`
+      `agent_id`, the `used` line and `.taken-NAME` with `<TAB>agent=ID` after the directory (an older
+      omabox reads it as part of the directory). whose::same: one session and, when both name their
+      agent, one agent wherever each ran; else one directory as before. So one agent's `down` of its
+      box from another worktree is its own (no warning, no note), a sibling's in the same folder is
+      warned of and noted. `ls` says `(this agent)`, `(this agent session, subagent ID)` or `(...,
+      the main agent)`; a starter in a session that named no agent (Codex, OpenCode, pi, no hook)
+      gets `; which agent is a guess, by directory` inside its parentheses.
+    - Not done: the "this session's boxes are ..." hints (#136) still name a sibling's boxes as the
+      session's; Codex has no such hook input. Tests: whose.rs (`callers_told_apart_by_agent_when_named`,
+      `the_hook_marks_omabox_commands_only`, `the_mark_read_from_a_command_line`, the used line,
+      `named_agents_described`); t_unit_agent_session (8 new checks, all failing on the old code);
+      t_unit_guard_settings (the hook written, its answers, an older guard outdated, the stamps).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

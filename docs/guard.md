@@ -63,7 +63,12 @@ would leave an update with its packages upgraded and its later migrations pendin
   run in the session's shell, so they get the guard too: run desktop commands (`omarchy restart
   shell`, `hyprctl reload`, a theme switch) in your own terminal, or ask the agent to use `omabox
   host`. If omabox is gone (deleted without `guard off`), the hook applies nothing
-  and says so in one line.
+  and says so in one line. Beside it, a `PreToolUse` hook on Bash (`omabox _agent-hook`, ~1 ms)
+  tells omabox which agent runs a command: a command that names omabox gets a comment line `#
+  omabox-agent=ID` (the subagent's id, `main` for the main agent), which omabox reads from the shell
+  that runs it, so subagents of one session are told apart (who started a box, whose `down` it was).
+  It sets no permission: Claude Code's rules decide on the command as before (they read past the
+  comment: `Bash(omabox:*)` still allows it). Any other command passes untouched.
 - **Codex**: `[shell_environment_policy.set]` in a marked block of `~/.codex/config.toml`, or, when
   the config has its own `set` table, the guard's keys marked inside it (`guard off` keeps yours; a
   value of your own for one of them, or an inline table, is refused, untouched), and a
