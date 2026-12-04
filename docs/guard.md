@@ -68,7 +68,9 @@ would leave an update with its packages upgraded and its later migrations pendin
   omabox-agent=ID` (the subagent's id, `main` for the main agent), which omabox reads from the shell
   that runs it, so subagents of one session are told apart (who started a box, whose `down` it was).
   It sets no permission: Claude Code's rules decide on the command as before (they read past the
-  comment: `Bash(omabox:*)` still allows it). Any other command passes untouched.
+  comment: `Bash(omabox:*)` still allows it). Any other command passes untouched. In auto mode
+  Claude Code's classifier sees that a hook changed the command and now and then refuses the call
+  once ("a hook had altered the input"); the same command runs when the agent tries it again.
 - **Codex**: `[shell_environment_policy.set]` in a marked block of `~/.codex/config.toml`, or, when
   the config has its own `set` table, the guard's keys marked inside it (`guard off` keeps yours; a
   value of your own for one of them, or an inline table, is refused, untouched), and a

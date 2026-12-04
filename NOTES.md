@@ -16114,6 +16114,13 @@ from them.
       `the_hook_marks_omabox_commands_only`, `the_mark_read_from_a_command_line`, the used line,
       `named_agents_described`); t_unit_agent_session (8 new checks, all failing on the old code);
       t_unit_guard_settings (the hook written, its answers, an older guard outdated, the stamps).
+    - Seen in use (2026-12-04, the hook live in a real session, Claude Code in auto mode): the auto
+      mode classifier refused 2 of 3 first calls of one Haiku subagent's (`shot -b`, `down -b` of a box
+      not up) with "a hook had altered the input"; the identical command ran on the retry. The main
+      agent's marked calls (about a dozen) and another subagent's were never refused. Claude Code's
+      docs say it: with no permission decision, "auto mode can deny the changed call". The hook can't
+      avoid it without deciding (which it must not), so docs/guard.md says it; an agent retries. The
+      "this session's boxes" hint is #519 (finding 792).
 791. **Omarchy's own `test/shell` in a box: 4 of 300 files fail, the same 4 every run; one was
     omabox's** (2026-12-04, #484). Omarchy v4.6.0-rc3 (68a637d, matching the installed 4.6.0rc3-1),
     omarchy-pkgs beside it (606cc0d, the last commit before that tag), `omabox run --overlay TREE
