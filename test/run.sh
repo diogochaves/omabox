@@ -13841,7 +13841,8 @@ t_unit_aquamarine() {
     check_eq "config --json: confirm-close unavailable without the fix" false \
       "$(HOME=$d/home OMABOX_AQUAMARINE=system "$CLI" config --json | jq .confirm_close_available)"
   fi
-  if aq_unfixed "$CLI"; then
+  # (asked under the HOME config --json runs with: the real one's private build is not there, #516)
+  if aq_unfixed env HOME="$d/home" "$CLI"; then
     skip "config --json: confirm-close available with the fix" "boxes use an aquamarine without it"
   else
     check_eq "config --json: confirm-close available with the fix" true "$(HOME=$d/home "$CLI" config --json | jq .confirm_close_available)"
@@ -20598,10 +20599,15 @@ t_clip() {
   out=$("${in[@]}" "$CLI" clip -b ib 2>&1); rc=$?
   check_match "clip: another type refused" "holds application/x-omabox-test : only text and images go into a box" "$out"
   check_eq "...exit 1, the box's clipboard as it was" "1 image/jpeg" "$rc $("${inb[@]}" wl-paste --list-types)"
+  # Omarchy 4.6's clipboard service puts its last item back once the clipboard is empty (persist.sh):
+  # off in the stand-in, whose clipboard is "your clipboard" here, for the two empty ones (#515).
+  local persist=""; [ -f /usr/share/omarchy/shell/plugins/clipboard/persist.sh ] && persist=1
+  [ -z "$persist" ] || check_eq "...the stand-in's clipboard service off" ok "$(ob run -b "$B" -- omarchy-shell shell setPluginEnabled omarchy.clipboard false 2>&1)"
   "${in[@]}" wl-copy --clear
   check_match "clip: an empty clipboard" "your clipboard is empty: nothing handed over" "$("${in[@]}" "$CLI" clip -b ib 2>&1)"
   "${in[@]}" sh -c 'printf "" | wl-copy'
   check_match "clip: an empty item" "the item is empty: nothing handed over" "$("${in[@]}" "$CLI" clip -b ib 2>&1)"
+  [ -z "$persist" ] || check_eq "...the stand-in's clipboard service on again" ok "$(ob run -b "$B" -- omarchy-shell shell setPluginEnabled omarchy.clipboard true 2>&1)"
   # --from-box: the mirror
   "${inb[@]}" sh -c 'printf "from the box" | wl-copy'
   check_eq "clip --from-box: text" "omabox: handed text (text/plain;charset=utf-8, 12 bytes) from box 'ib' to your clipboard" "$("${in[@]}" "$CLI" clip --from-box -b ib 2>&1)"
