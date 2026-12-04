@@ -16276,6 +16276,26 @@ from them.
     showing `nr_inodes=16384`. Not run: `--interactive` (the same launch.sh line). Tests:
     t_home_ram (its review checks failed on 5bb941a), t_unit_refusals' and t_unit_jail_policy's
     `--home-ram` checks.
+795. **`frames`: a steady pace holds under load** (2026-12-04, #522; follows 786). t_frames' 30 Hz
+    case failed in full suites at load 12-17 and passed alone. Two causes, one in `frames`.
+    - `frames` (the real-use one): a client on its own 30 Hz clock (the fixture's new `--fps 30`) in
+      a box at load ~30 kept a median of 33.1-33.5 ms every watch, but its intervals jittered by up
+      to half a refresh (24-41 ms, a few at 44-54), so in some watches under three in four sat
+      within 0.3 refresh of the median and `frames` called 91-98% of the frames late. An interval now
+      keeps the pace within 0.5 refresh (`STEADY_SLACK`), the late rule's own margin past it: the
+      same watch is "every 2nd refresh", share 0.84, 7 of 56 late (the ones over 41.7 ms). What
+      still keeps no pace: the median must be past 1.5 refreshes (a stutter or a jittery 60 is
+      untouched), and frames spread over 1.5-5 refreshes have no 17 ms window holding three in four.
+    - The test: `--stall 1:25` draws 25 ms after each callback, and a box has no vblank (786), so
+      its rate is 25 ms plus the box's latency: 31.6 ms quiet, 35-37 ms at load 30 (2.1-2.2
+      refreshes, `every` null), a true reading of a client that runs slower than 30 Hz. The case
+      now uses `--fps 30` (each frame on the fixture's next 1/30 s slot, so a late frame does not
+      shift the ones after it) and its text check watches 2 s, as the JSON one.
+    - Verified in real boxes (Hyprland 0.57.2, the iGPU, 1920x1080@60): the old case failed 1 of 3
+      runs at load 25-37 (the issue's reading, 2.18 refreshes, `every` null); the new one passed 5
+      of 5 at load 22-32 (six niced busy loops added), share 0.97-1.0; a build that never finds a
+      pace fails it (`cadence` null, 59 late). Tests: `cadence_30_under_load_is_still_its_pace` (the load watch's 56
+      intervals; failed on 0.3), t_frames.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

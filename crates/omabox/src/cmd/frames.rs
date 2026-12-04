@@ -117,8 +117,10 @@ pub fn percentile(v: &[f64], p: f64) -> f64 {
 const STEADY_MIN: usize = 8;
 /// The share of intervals that must sit at the pace for it to be the screen's.
 const STEADY_SHARE: f64 = 0.75;
-/// How far from the pace an interval may be and still keep it (in refreshes).
-const STEADY_SLACK: f64 = 0.3;
+/// How far from the pace an interval may be and still keep it (in refreshes): the late rule's half
+/// refresh, either side (#522, finding 795: 0.3 lost a 30 Hz pace in a box under load, whose
+/// intervals jitter by up to half a refresh, and called nearly every frame late).
+const STEADY_SLACK: f64 = 0.5;
 /// How close to a whole number of refreshes the pace must be to be "every Nth refresh".
 const DIVISOR_SLACK: f64 = 0.15;
 
@@ -939,6 +941,26 @@ mod tests {
         assert_eq!((s.late, s.skipped), (2, 5));
         assert!((late_after(s.cadence.as_ref(), R) - 2.5).abs() < 1e-9);
         assert!((late_after(None, R) - LATE).abs() < 1e-9);
+    }
+
+    #[test]
+    fn cadence_30_under_load_is_still_its_pace() {
+        // (#522, finding 795) a client on its own 30 Hz clock in a box on a machine at load 31: the
+        // intervals jitter by up to half a refresh around the pace, a few frames come late
+        let ivs = [
+            31.5, 34.2, 40.9, 31.9, 31.5, 32.1, 30.2, 34.3, 32.6, 38.4, 36.0, 26.0, 35.5, 30.9,
+            33.9, 36.9, 39.0, 31.5, 24.3, 38.6, 28.2, 31.7, 36.0, 35.0, 33.0, 35.2, 29.9, 34.3,
+            34.4, 34.0, 30.5, 53.0, 44.0, 39.2, 32.3, 37.6, 28.5, 40.3, 47.3, 53.7, 44.2, 31.1,
+            33.5, 41.5, 47.7, 26.0, 44.0, 25.0, 35.7, 30.0, 31.2, 33.2, 33.1, 32.3, 33.2, 32.9,
+        ];
+        let c = cadence(&ivs, R).unwrap();
+        assert_eq!(c.every, Some(2));
+        assert!(c.share >= 0.8, "{c:?}");
+        let s = stats(&at(&paced(&ivs), 1.0), R, 250.0, None);
+        assert_eq!(s.late, 7);
+        // no pace at all, frames anywhere from 1.5 to 5 refreshes apart: none
+        let ivs: Vec<f64> = (0..60).map(|k| 25.0 + (k * 37 % 60) as f64).collect();
+        assert_eq!(cadence(&ivs, R), None);
     }
 
     #[test]

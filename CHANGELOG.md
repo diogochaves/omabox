@@ -24,6 +24,13 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   box of the caller's own up, it is as before
   ([#521](https://github.com/diogochaves/omabox/issues/521)).
 
+### Fixed
+- **`frames` lost a steady pace in a box under load**: a 30 Hz redraw whose intervals jitter by a
+  few ms on a busy machine was called nearly all late frames. An interval now keeps the pace within
+  half a refresh of it, the same margin the late rule gives it, so it is said as `steady at 30 Hz
+  (every 2nd refresh)` with only its truly late frames counted
+  ([#522](https://github.com/diogochaves/omabox/issues/522)).
+
 ## 1.9.0 — 2026-12-04
 
 Subagents of one Claude Code session are told apart: the guard's new hook names the agent behind
