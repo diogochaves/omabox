@@ -44,7 +44,7 @@ pub fn realpath_ms(p: &[u8]) -> Option<Vec<u8>> {
 pub fn readlink_e(p: &[u8]) -> Option<Vec<u8>> {
     match std::fs::canonicalize(shell::path(p)) {
         Ok(r) => Some(shell::bytes(&r).to_vec()),
-        Err(_) => readlink_f(p).filter(|r| r.starts_with(b"/proc/") && shell::path(r).exists()),
+        Err(_) => readlink_f(p).filter(|r| shell::path(r).exists()),
     }
 }
 
@@ -154,6 +154,10 @@ pub fn readlink_f(p: &[u8]) -> Option<Vec<u8>> {
         if !st.is_dir() && !after.is_empty() {
             return None;
         }
+    }
+    // (a holder walked under: still the one checked, or nothing it resolved counts)
+    if !crate::homeram::held() {
+        return None;
     }
     Some(crate::homeram::host_form(r))
 }
@@ -497,11 +501,12 @@ pub fn repo_link_out(top: &[u8], p: &[u8]) -> Option<[Vec<u8>; 3]> {
         if !shell::path(&cur).is_symlink() {
             continue;
         }
-        let r = readlink_e(&cur)?;
+        // (a link that cannot be resolved counts as leading out: never taken for one inside, #520)
+        let r = readlink_e(&cur).unwrap_or_else(|| b"(a path that cannot be resolved)".to_vec());
         if crate::paths::at_or_under(&r, top) {
             continue;
         }
-        let rp = readlink_e(&p)?;
+        let rp = readlink_e(&p).unwrap_or_else(|| b"(a path that cannot be resolved)".to_vec());
         let all = cat!(cur, r, rp);
         if all.contains(&b'\t') || all.contains(&b'\n') {
             return None;

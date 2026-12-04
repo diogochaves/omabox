@@ -857,7 +857,8 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         }
         if !s.out.is_empty() && burst.is_empty() {
             let (o, f, d) = shot_path(ctx, &s.out)?;
-            (s.out, s.file, s.dir) = (o, f, Some(d));
+            // (as said: a RAM HOME's path in its stable DIR/home form, #520; written through D)
+            (s.out, s.file, s.dir) = (crate::homeram::shown(&o), f, Some(d));
         }
     }
     if burst.is_empty()

@@ -289,25 +289,23 @@ fn table(ctx: &mut Ctx, hung: &Hung) -> Res<()> {
         }
         // A RAM HOME (#520), under its line: what it holds of its cap (a HOME on disk says nothing).
         if let Some((size, used)) = crate::homeram::usage(&ctx.name, &ctx.d) {
-            let held = match used {
+            let line = match used {
                 Some(u) => cat!(
+                    "  home: RAM, ",
                     crate::homeram::human(u),
                     " of ",
-                    crate::homeram::human(size)
+                    crate::homeram::human(size),
+                    " used, gone on down (",
+                    crate::homeram::home(&ctx.name),
+                    ")\n"
                 ),
                 None => cat!(
-                    "? of ",
-                    crate::homeram::human(size),
-                    " (its holder is gone)"
+                    "  home: RAM (its holder is gone; omabox down ",
+                    ctx.name,
+                    " clears it)\n"
                 ),
             };
-            out(cat!(
-                "  home: RAM, ",
-                held,
-                " used, gone on down (",
-                crate::homeram::home(&ctx.name),
-                ")\n"
-            ))?;
+            out(line)?;
         }
         // A box whose desktop is not Omarchy's (#247), under its line: an Omarchy box's rows as before.
         let desktop = &m.desktop;

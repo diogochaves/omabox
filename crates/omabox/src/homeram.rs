@@ -141,6 +141,9 @@ pub fn too_big(size: u64) -> Option<Vec<u8>> {
 
 /// record N: the box dir DIR of box N names, None when it has none.
 fn record(n: &[u8]) -> Option<Vec<u8>> {
+    if !root_ok() {
+        return None;
+    }
     let r = std::fs::read(shell::path(&cat!(dir(n), "/", RECORD))).ok()?;
     let r = shell::strip_nl(&r);
     (r.starts_with(b"/") && !r.contains(&b'\n')).then_some(r)
@@ -149,7 +152,7 @@ fn record(n: &[u8]) -> Option<Vec<u8>> {
 /// Whether box NAME has a RAM HOME (its DIR is there).
 pub fn is_ram(name: &[u8]) -> bool {
     let p = shell::path(&dir(name));
-    p.is_dir() && !p.is_symlink()
+    root_ok() && p.is_dir() && !p.is_symlink()
 }
 
 /// taken NAME D: why box NAME (box dir D) may not have DIR: it is another box's, whose box dir (in
@@ -164,6 +167,9 @@ pub fn taken(name: &[u8], d: &[u8]) -> Option<Vec<u8>> {
 
 /// The holder of box NAME's RAM HOME, when it is still the process DIR's holder file names: its pid.
 pub fn holder(name: &[u8]) -> Option<Vec<u8>> {
+    if !root_ok() {
+        return None;
+    }
     let t = std::fs::read(shell::path(&cat!(dir(name), "/", HOLDER))).ok()?;
     let t = shell::strip_nl(&t);
     let mut w = t.split(|&c| c == b' ');
@@ -250,7 +256,57 @@ pub fn holder_root_dir(r: &[u8]) -> Option<Vec<u8>> {
         .filter(|s| !s.is_empty() && !s.contains(&b'/') && !s.starts_with(b"."))?
         .to_vec();
     let fd = crate::pidfd::Pidfd::pin(n, || holder(&name).as_deref() == Some(n))?;
-    fd.alive().then_some(d)
+    if !fd.alive() {
+        return None;
+    }
+    // (kept for the rest of this process: held() then tells that it lived through every use since)
+    let mut p = PINNED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !p.iter().any(|q| q.pid() == n) {
+        p.push(fd);
+    }
+    Some(d)
+}
+
+/// Every holder this process checked (holder_root_dir), each by a pidfd kept open.
+static PINNED: std::sync::Mutex<Vec<crate::pidfd::Pidfd>> = std::sync::Mutex::new(Vec::new());
+
+/// held: every holder this process checked is still alive, so each read or write it made through a
+/// `/proc/N/root` path since reached that holder (a pid cannot be reused while its process lives):
+/// to be asked after a use (a copy, a walk, a file opened), which is then refused when false.
+pub fn held() -> bool {
+    PINNED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .all(crate::pidfd::Pidfd::alive)
+}
+
+/// root_ok: /dev/shm/omabox-UID is a folder of the user's, 0700, not a link: only then is anything
+/// in it read as a RAM HOME's (records, holders), or swept.
+fn root_ok() -> bool {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(shell::path(&root()))
+        .is_ok_and(|m| m.is_dir() && m.uid() == crate::procfs::uid() && m.mode() & 0o077 == 0)
+}
+
+/// shown P: P as a person reads it: under a RAM HOME's holder's root (`/proc/N/root/DIR/...`),
+/// the host's stable DIR/... form (DIR/home is the link into it); else P.
+pub fn shown(p: &[u8]) -> Vec<u8> {
+    let Some(rest) = p.strip_prefix(b"/proc/") else {
+        return p.to_vec();
+    };
+    let Some(i) = rest.iter().position(|&c| c == b'/') else {
+        return p.to_vec();
+    };
+    let Some(after) = rest[i..].strip_prefix(b"/root") else {
+        return p.to_vec();
+    };
+    match holder_root_dir(&cat!("/proc/", &rest[..i], "/root")) {
+        Some(d) if after == d.as_slice() || after.starts_with(&cat!(d, "/")) => after.to_vec(),
+        _ => p.to_vec(),
+    }
 }
 
 /// home_root NAME D: box NAME's RAM HOME (box dir D's) as the host reaches it,
@@ -439,39 +495,79 @@ pub fn sweep() {
         if n.starts_with(b".") || !is_ram(&n) {
             continue;
         }
-        match record(&n) {
-            Some(r) if crate::homeuse::there(&r) => continue,
-            // (no record: being made by an older step? DIR is renamed into place with it: never)
-            _ => {}
+        // (a box dir there with a box.json or bwrap's info.json is a box's, up or listed dead: its
+        // own down takes it; one with neither is an up's that died before box.json, or one being
+        // made, which sweep_one tells apart by the name's lock)
+        if let Some(r) = record(&n)
+            && crate::homeuse::there(&r)
+            && (crate::homeuse::there(&cat!(r, "/box.json"))
+                || crate::homeuse::there(&cat!(r, "/info.json")))
+        {
+            continue;
         }
         sweep_one(&n);
     }
     let _ = std::fs::remove_dir(shell::path(&root));
 }
 
+/// lock_place BOXDIR NAME: where box dir BOXDIR's lock is (its runtime dir's `omabox/.lock-NAME`),
+/// when BOXDIR is a runtime dir's `.../omabox/NAME` and that folder is the user's, 0700-ish (no
+/// write for others), not a link: a record names any path, and no lock is made or removed elsewhere.
+fn lock_place(made_in: &[u8], n: &[u8]) -> Option<Vec<u8>> {
+    use std::os::unix::fs::MetadataExt;
+    let at = made_in.strip_suffix(cat!("/", n).as_slice())?;
+    if !at.ends_with(b"/omabox") {
+        return None;
+    }
+    let m = std::fs::symlink_metadata(shell::path(at)).ok()?;
+    (m.is_dir() && m.uid() == crate::procfs::uid() && m.mode() & 0o022 == 0)
+        .then(|| cat!(at, "/.lock-", n))
+}
+
 /// sweep_one NAME: removed under the name's lock where its box would be made (as homes' sweep_one),
-/// its record looked at again under it; a lock held (an up or down of the name) leaves it alone.
+/// its record looked at again under it; a lock held (an up or down of the name) leaves it alone. A
+/// box dir there with neither box.json nor info.json, its lock free, is an up's that died before
+/// box.json (#520 review): removed with its RAM HOME, as up's own undo would have.
 fn sweep_one(n: &[u8]) {
     let rec = record(n);
     let made_in = rec.clone().unwrap_or_default();
-    let (at, base) = match made_in.iter().rposition(|&c| c == b'/') {
-        Some(i) => (&made_in[..i], &made_in[i + 1..]),
-        None => (&b""[..], &made_in[..]),
-    };
-    let lk = cat!(at, "/.lock-", base);
-    let lock = if !at.is_empty() && shell::path(at).is_dir() {
-        match crate::boxes::lock_file(&shell::path(&lk), std::time::Duration::ZERO) {
+    let runtime_there = made_in
+        .strip_suffix(cat!("/", n).as_slice())
+        .is_some_and(|at| shell::path(at).is_dir());
+    let lk = lock_place(&made_in, n);
+    // (a box dir's runtime dir is there but its lock cannot be placed: not ours to judge)
+    if runtime_there && lk.is_none() {
+        return;
+    }
+    let lock = match &lk {
+        Some(lk) => match crate::boxes::lock_file(&shell::path(lk), std::time::Duration::ZERO) {
             Some(l) => Some(l),
             None => return,
-        }
-    } else {
-        None
+        },
+        None => None,
     };
-    if record(n) == rec && rec.as_ref().is_none_or(|r| !crate::homeuse::there(r)) {
-        remove(n);
+    let failed_up = |r: &Vec<u8>| {
+        crate::homeuse::there(r)
+            && !crate::homeuse::there(&cat!(r, "/box.json"))
+            && !crate::homeuse::there(&cat!(r, "/info.json"))
+    };
+    if record(n) == rec {
+        match &rec {
+            Some(r) if failed_up(r) && lock.is_some() => {
+                remove(n);
+                crate::ready::rm_tree(
+                    &cat!("box '", n, "''s dir, left by an up that died"),
+                    std::slice::from_ref(r),
+                );
+            }
+            Some(r) if crate::homeuse::there(r) => {}
+            _ => remove(n),
+        }
     }
-    if lock.is_some() && !crate::homeuse::there(&made_in) {
-        let _ = std::fs::remove_file(shell::path(&lk));
+    if let Some(lk) = &lk
+        && !crate::homeuse::there(&made_in)
+    {
+        let _ = std::fs::remove_file(shell::path(lk));
     }
     drop(lock);
 }

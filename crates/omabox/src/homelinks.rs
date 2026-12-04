@@ -116,6 +116,9 @@ fn resolve_at(path: &[u8]) -> Option<(Vec<u8>, bool)> {
     } else {
         crate::homeram::host_form(done)
     };
+    if !crate::homeram::held() {
+        return None;
+    }
     Some((done, magic))
 }
 

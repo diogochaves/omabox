@@ -16243,9 +16243,27 @@ from them.
       path, which no jail's policy names. Nothing else conflicts: a desk box's HOME (at your HOME's
       path) works on it, `--from` copies the save in (more than SIZE fails up), `run`'s throwaway
       takes it.
-    - `ls` says `home: RAM, USED of SIZE used, gone on down (DIR/home)` under the box's line, and
-      `ls --json` `home_ram: {size, used, path}` (used null once the holder is gone); `up` again
-      with a different `--home-ram` is said as up's other differences are.
+    - `ls` says `home: RAM, USED of SIZE used, gone on down (DIR/home)` under the box's line
+      (`home: RAM (its holder is gone; omabox down NAME clears it)` once it is), and `ls --json`
+      `home_ram: {size, used, path}` (used null once the holder is gone); `up` again with a
+      different `--home-ram` is said as up's other differences are.
+    - **A second review** (of 95a7163): the holder check closed its pidfd before the path was used,
+      so a holder killed and its pid reused in another mount namespace in between could have had
+      `save` or `snapshot` copy that process's files. Every holder a command checks now keeps its
+      pidfd open for the rest of the process, and `held()` (all still alive: a pid is not reused
+      while its process lives) is asked after each use: the resolvers' result, a file opened for
+      reading (shots' `open_regular`), `save`'s copy, the snapshot walk; a holder gone refuses.
+      `shot -o` says the written path in the stable DIR/home form (homeram::shown), never the
+      holder's `/proc/N/root/...`. `readlink_e`'s fallback keeps whatever readlink_f resolves (a
+      link through a RAM HOME leading out of it is resolved, so counted as out), and
+      `repo_link_out` takes a link it cannot resolve as leading out. Nothing in
+      `/dev/shm/omabox-UID` is read as a RAM HOME's (record, holder) or swept unless that folder is
+      the user's, mode 0700, not a link; a lock is made or removed only at a record's
+      `.../omabox/.lock-NAME` when that runtime folder is the user's and not writable by others.
+      An up killed after DIR was made but before box.json left a live holder that `ls` did not
+      show and the sweep skipped (its box dir was there): the sweep now takes a box dir with
+      neither box.json nor bwrap's info.json whose name's lock is free (an up making it holds it),
+      with its RAM HOME and holder, as up's own undo would have.
     Verified in real boxes (Omarchy's and a desk box, on NVIDIA): `findmnt -T ~` in the box is the
     `omabox-home` tmpfs at `size=262144k`; `dd` of 400 MB into a 256M HOME stopped at 242 MiB with
     ENOSPC and the host's Shmem rose by those 242 MiB only; a file written through `path --home` was

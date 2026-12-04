@@ -148,6 +148,10 @@ pub fn open_regular(p: &[u8]) -> Option<std::fs::File> {
         .open(shell::path(p))
         .ok()?;
     f.metadata().ok().filter(|m| m.is_file())?;
+    // (through a RAM HOME holder's root: still the holder checked once it is open, #520)
+    if !crate::homeram::held() {
+        return None;
+    }
     Some(f)
 }
 
@@ -489,6 +493,13 @@ pub fn walk_folder(
             return Err(cat!("cannot write in ", next, ": it is no folder"));
         }
         cur = next;
+    }
+    if !crate::homeram::held() {
+        return Err(cat!(
+            "cannot resolve ",
+            dir,
+            ": a RAM HOME's holder ended meanwhile"
+        ));
     }
     Ok((cur, missing))
 }

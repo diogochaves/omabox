@@ -70,7 +70,7 @@ pub fn write_snap(d: &[u8], name: &str, s: &Snap) -> bool {
 /// `up`'s record of what it seeded (#446): box dir D's HOME walked before the box starts. Best
 /// effort: a box with none says so at `diff --seed`.
 pub fn record_seed(d: &[u8], name: &[u8]) {
-    if let Some(s) = homesnap::walk(&home_of(name, d)) {
+    if let Some(s) = homesnap::walk(&home_of(name, d)).filter(|_| crate::homeram::held()) {
         write_snap(d, SEED, &s);
     }
 }
@@ -158,7 +158,9 @@ fn snap_names(ctx: &Ctx) -> Vec<String> {
 }
 
 fn walk_now(ctx: &Ctx) -> Res<Snap> {
+    // (a RAM HOME's walk counts only if its holder lived through it, #520)
     homesnap::walk(&home_of(&ctx.name, &ctx.d))
+        .filter(|_| crate::homeram::held())
         .ok_or_else(|| ctx.die(cat!(ctx.label(), "cannot read box '", ctx.name, "''s HOME")))
 }
 

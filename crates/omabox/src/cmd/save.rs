@@ -237,6 +237,12 @@ pub fn save(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             return Err(ctx.die(cat!("save: could not copy ", e)));
         }
     }
+    // (a RAM HOME, #520: its holder still the one checked, or what was copied may be another's)
+    if !crate::homeram::held() {
+        return Err(
+            ctx.die("save: the box's RAM HOME holder ended while it was copied: nothing saved")
+        );
+    }
     if let Ok(mut h) = held.lock() {
         h.let_go();
     }
