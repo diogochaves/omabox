@@ -1624,6 +1624,7 @@ impl Base {
                 .kv("--arg", "exp", "")
                 .kv("--arg", "treed", "")
                 .kv("--arg", "job", "")
+                .kv("--argjson", "nr", "null")
                 .arg(crate::jqprog::SETTLE_JSON_JQ)
                 .run(None, jq::Err::Inherit);
             out(&r.out)?;

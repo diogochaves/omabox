@@ -250,6 +250,85 @@ pub fn words(hs: &[Hang]) -> Vec<u8> {
     o
 }
 
+/// The hangs as `--json` gives them (the `not_responding` field of a wait's answer): per app, its
+/// words, its pid (null: not among the clients), its windows, the dialog's address, since when.
+pub fn json(hs: &[Hang]) -> Value {
+    let st = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    Value::Array(
+        hs.iter()
+            .map(|h| {
+                serde_json::json!({
+                    "app": st(&h.app),
+                    "pid": st(&h.pid).parse::<i64>().ok(),
+                    "windows": h.addrs.iter().map(|a| st(a)).collect::<Vec<_>>(),
+                    "dialog": st(&h.dialog),
+                    "since": h.secs,
+                    "message": st(&h.words()),
+                })
+            })
+            .collect(),
+    )
+}
+
+/// An action's --wait (#487): the hangs in SNAP, the desk snapshot it takes once the screen settled
+/// (its `clients` are `hyprctl -j clients`: no read of its own), else the box's now; with SELS (its
+/// --window), only the app of the windows they pick.
+pub fn of_action(ctx: &Ctx, snap: &[u8], sels: &[Vec<u8>]) -> Vec<Hang> {
+    let snapped = serde_json::from_slice::<Value>(snap).ok();
+    let (hs, clients) = match snapped.as_ref().and_then(|v| v.get("clients")) {
+        Some(c @ Value::Array(_)) => {
+            let b = c.to_string().into_bytes();
+            (hangs_of(ctx, &b), c.clone())
+        }
+        _ => {
+            let hs = hangs(ctx);
+            // (the windows --window picks are read only when a hang is up)
+            if hs.is_empty() || sels.is_empty() {
+                return hs;
+            }
+            let c = crate::win::box_windows(ctx, None).unwrap_or_default();
+            (hs, serde_json::from_slice(&c).unwrap_or(Value::Null))
+        }
+    };
+    let active = snapped
+        .as_ref()
+        .and_then(|v| v.pointer("/active/address"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    of_sels(hs, clients, active.as_deref(), sels)
+}
+
+/// The hangs of the windows SELS (as --window reads them) pick among CLIENTS, ACTIVE the focused
+/// one's address; all of them with no SELS.
+fn of_sels(hs: Vec<Hang>, clients: Value, active: Option<&str>, sels: &[Vec<u8>]) -> Vec<Hang> {
+    if hs.is_empty() || sels.is_empty() {
+        return hs;
+    }
+    let ws: Vec<Value> = match clients {
+        Value::Array(cs) => cs
+            .into_iter()
+            .map(|mut c| {
+                if let (Some(o), Some(a)) = (c.as_object_mut(), active)
+                    && !o.contains_key("active")
+                {
+                    let me = o.get("address").and_then(Value::as_str) == Some(a);
+                    o.insert("active".into(), Value::Bool(me));
+                }
+                c
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    let Ok(hits) = crate::win::win_hits(Value::Array(ws).to_string().as_bytes(), sels) else {
+        return Vec::new();
+    };
+    let addrs: Vec<Vec<u8>> = match serde_json::from_slice::<Value>(&hits) {
+        Ok(Value::Array(h)) => h.iter().map(|w| s(w, "address").into_bytes()).collect(),
+        _ => Vec::new(),
+    };
+    of_windows(hs, Some(&addrs))
+}
+
 /// shot's warning, a line a hang (look's problems).
 pub fn note(ctx: &Ctx) {
     for h in hangs(ctx) {
@@ -343,6 +422,39 @@ mod tests {
         });
         assert_eq!(g[0].app, b"an app");
         assert!(hangs_in(b"not json", |_| None).is_empty());
+    }
+
+    // An action's --wait (#487): with --window, only the app of the windows it picks; --json's field.
+    #[test]
+    fn an_actions_window_and_json() {
+        let hs = hangs_in(CLIENTS.as_bytes(), |_| {
+            Some((
+                argv(&[
+                    "d",
+                    "--text",
+                    "An application shell - foot is not responding.",
+                ]),
+                Some(4),
+            ))
+        });
+        let cs: Value = serde_json::from_str(CLIENTS).unwrap();
+        let w = |sels: &[&str], active: Option<&str>| {
+            of_sels(hs.clone(), cs.clone(), active, &argv(sels)).len()
+        };
+        assert_eq!(w(&[], None), 1, "no --window: every hang");
+        assert_eq!(w(&["title:^other$"], None), 1, "the app's other window");
+        assert_eq!(w(&["class:app"], None), 0, "another app's window");
+        assert_eq!(
+            w(&["active"], Some("0xa")),
+            1,
+            "active: the snapshot's focus"
+        );
+        assert_eq!(w(&["active"], Some("0xc")), 0);
+        assert_eq!(
+            json(&hs).to_string(),
+            r#"[{"app":"foot \"shell\" (pid 131)","pid":131,"windows":["0xa","0xb"],"dialog":"0xd","since":4,"message":"foot \"shell\" (pid 131) is not responding (Hyprland's dialog, since 4 s)"}]"#
+        );
+        assert_eq!(json(&[]).to_string(), "[]");
     }
 
     #[test]

@@ -1022,6 +1022,8 @@ impl Settle {
         // Hyprland's not-responding dialog up (#487, finding 784): a screen held still by an app that
         // answers no ping is not settled, nor is the dialog's coming a change of its own: unsatisfied,
         // said; a 124 says it too.
+        // (the hangs looked for, as --json's not_responding; None: not looked for)
+        let mut nr: Option<Vec<crate::anr::Hang>> = None;
         if res != b"unknown"
             && let Some(addrs) = &self.anr
         {
@@ -1036,6 +1038,7 @@ impl Settle {
                 };
                 res = b"unsatisfied".to_vec();
             }
+            nr = Some(hs);
         }
         // --expect tree TEXT (#319): a screen that settled on something else is a 124 too; read
         // until --timeout (from the watch's start), once at least.
@@ -1103,6 +1106,11 @@ impl Settle {
             if res != b"unknown" && !self.before.is_empty() {
                 let (mut tg, mut tt, mut lw) = (Vec::new(), Vec::new(), Vec::new());
                 let after = sys.desk_snap(ctx);
+                // An app Hyprland holds as not responding (#487, finding 784): said, from the
+                // snapshot's clients; the wait's answer stays what it was (the hang is not waited out).
+                if self.anr.is_none() {
+                    nr = Some(crate::anr::of_action(ctx, &after, &self.expect_sels));
+                }
                 let fx = desk_facts(&self.before, &after);
                 let e = jq::jq(&["-c", ".events"], Some(&self.before), jq::Err::Null);
                 evs = if e.ok() { e.text() } else { b"null".to_vec() };
@@ -1160,9 +1168,28 @@ impl Settle {
                 }
             }
         }
+        // (no snapshot before the input: the box's clients read for it alone)
+        if !self.facts.is_empty() && self.anr.is_none() && nr.is_none() && res != b"unknown" {
+            nr = Some(crate::anr::of_action(ctx, b"", &self.expect_sels));
+        }
+        // (an action's: wait still and change said theirs above, as why they are not satisfied)
+        if self.anr.is_none()
+            && let Some(hs) = nr.as_ref().filter(|h| !h.is_empty())
+        {
+            let w = crate::anr::words(hs);
+            msg = if res == b"satisfied" {
+                cat!(msg, "; but ", w)
+            } else {
+                cat!(msg, "; ", w)
+            };
+        }
         if !tree_part.is_empty() {
             msg = cat!(msg, "; ", tree_part);
         }
+        let nr_js = match &nr {
+            Some(hs) => crate::anr::json(hs).to_string(),
+            None => "null".to_owned(),
+        };
         if json {
             let r = Args::new(&["-nc"])
                 .kv("--arg", "res", &res)
@@ -1184,6 +1211,7 @@ impl Settle {
                 .kv("--argjson", "evs", &evs)
                 .kv("--arg", "exp", &exp)
                 .kv("--arg", "treed", &tree_js)
+                .kv("--argjson", "nr", &nr_js)
                 // (run -d --wait --json: its job's pid, which run -d prints alone otherwise, #429)
                 .kv(
                     "--arg",
@@ -1822,8 +1850,8 @@ mod tests {
         let out = se(yes, "keys", &wf_snap("."), &wf_snap(menu), true);
         assert_eq!(
             jqv(&out, "keys_unsorted | join(\" \")"),
-            "\"result condition message elapsed first_change last_change change late_changes ignored frames blinking changes target events_since\"",
-            "--json: today's fields, then changes, target and events_since"
+            "\"result condition message elapsed first_change last_change change late_changes ignored frames blinking changes target events_since not_responding\"",
+            "--json: today's fields, then changes, target, events_since and not_responding (#487)"
         );
         assert_eq!(
             jqv(
