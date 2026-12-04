@@ -15911,6 +15911,19 @@ from them.
     -j clients` per shot and per settled wait. Verified in a box on the installed 0.57.2 and on
     0.56.2: t_anr SIGSTOPs foot with `anr_missed_pings` lowered to 1 (the dialog in ~3 s) and checks
     each, then SIGCONTs it and checks they are gone.
+    **An action's own `--wait` says it too** (2026-12-04, Diogo's decision on #487): `click`, `keys`,
+    `scroll`, `drag` and `run -d` (the Settle path) end their line with the same words (`; but ...`
+    after a satisfied one), from `anr.rs`'s same detection, so `wait still` and `click --wait` never
+    disagree about one box; with `--window`, only for the app of the windows it picks (`active`, the
+    snapshot's focus). It reports and never waits the hang out: the answer, its timing and the exit
+    code are the screen's as before (a `run -d` that settled with a hang elsewhere is still 0). Read
+    from the desk snapshot the action takes anyway once the screen settled (its `clients` are
+    `hyprctl -j clients`), so no new call; the box's clients only when that snapshot was not taken.
+    `--json` gains `not_responding` (one object a hang: `app, pid, windows, dialog, since, message`;
+    `[]` none), on `wait still` and `change` too. t_anr: `run -d --wait` of a second foot settles (0)
+    naming the stopped one; `keys --wait` to it 124 as before, `--json`'s `not_responding` its pid;
+    `click --wait` in the second foot names it, with `--window` on the second foot not; once it
+    answers again, `[]`.
 785. **`scene`: the workspace shown, the window focused, the split order, no window at all** (2026-12-03,
     #496). A desk a test needs says more than where windows are, and every runner dispatched the
     workspace and the focus with `lua` after its scene; under dwindle the split order was not the

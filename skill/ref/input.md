@@ -177,14 +177,19 @@ Sections:
   only on its toasts; Omarchy 4.5's, mapped with none, is not named then), `no window from pid 1240 yet` (run -d); then `no window, layer or focus changed`, or what did (a window
   opened off screen). When it says both, look (`windows`, `tree`, a shot) before sending again; the
   input was sent. `unknown` (1) adds nothing. The exit code is the screen's, never the desktop's.
+- While Hyprland's "Application Not Responding" dialog is up, the line ends with `APP is not
+  responding (Hyprland's dialog, since N s)` (`; but ...` after a satisfied one), as `wait still`
+  says it; with `--window`, only for that window's app. The wait is not made longer and the exit
+  code stays the screen's: a run -d that settled is still 0. The app is busy or stuck: `wait
+  --timeout 90s window SEL` waits until it answers again.
 - `--json` adds `changes` (every change, up to 50: `window_opened` `{window, focused}`,
   `window_closed`, `layer_opened` `{namespace, at}`, `layer_closed`, `focus` `{from, to}`, `title`
   `{window, from, to}`, `workspace` `{from, to}`, `window_moved` `{window, from, to}`, `window_state`
   `{window, floating, fullscreen, maximized}` (`fullscreen` the whole screen only); a window is `address, class, title, workspace`; more kinds may
   come: ignore unknown ones), `[]` for none, `null` when the desktop could not be read; `target`
   (`kind` window, layer or none, `window`, `namespace`, `at`: what got the input; `certain` false
-  when a layer spanning the screen may have taken it instead; on a 124 or with --json); `events_since` (`omabox events --since N`: everything from just before the input). `wait
-  still|change` has no action and none of these.
+  when a layer spanning the screen may have taken it instead; on a 124 or with --json); `events_since` (`omabox events --since N`: everything from just before the input); `not_responding` (one object a hang: `app, pid, windows, dialog,
+  since, message`; `[]` none). `wait still|change` has no action and none of these but `not_responding`.
 - The screen watched is every monitor of the box. `-g` and `--ignore` are the layout's coordinates,
   as for a plain `click` and `shot -g`; beside `--window`, the window's own (0,0 its top left corner),
   as `click --window` takes X Y (0.9 took the layout's, with a warning). The regions the line names

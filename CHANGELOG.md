@@ -34,7 +34,9 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   answer 124 with "APP is not responding (Hyprland's dialog, since 12 s)" (with `--window`, only for
   that window's app); `wait window` of its windows waits for it to answer again; `shot` warns and
   `look` lists it under problems; `tree` names the dialog as Hyprland's not-responding one instead
-  of giving the AccessKit hint (#487, finding 784).
+  of giving the AccessKit hint. An action's own `--wait` (`click`, `keys`, `scroll`, `drag`, `run
+  -d`) adds the same words to its line, its answer and exit code unchanged (with `--window`, only for
+  that window's app), and `--json` of both gains `not_responding` (#487, finding 784).
 - **A desk box's config error vanished from Hyprland's log.** The `ERR from omabox` line `omabox log
   hyprland` shows for a desk config that fails to load was overwritten by Hyprland's next line (it
   keeps that log open without appending); Hyprland now writes it itself (#514).

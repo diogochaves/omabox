@@ -81,7 +81,7 @@ Sections:
   A shot right after a `click` or `keys` without `--wait` can show the frame before the redraw: `--wait`, or
   `omabox wait still`, first. An app that answers no ping from Hyprland gets its "Application Not
   Responding" dialog: `wait still` and `change` then answer 124 "APP is not responding (Hyprland's
-  dialog, since N s)", and `shot` warns (`look` lists it under problems). The app is busy or stuck,
+  dialog, since N s)", an action's `--wait` adds the same words to its line (its exit code unchanged), and `shot` warns (`look` lists it under problems). The app is busy or stuck,
   not settled: `wait --timeout 90s window SEL` waits until it answers again; never click Terminate
   unless that is the test.
 - An action `--in` a screen shot is refused (exit 1, nothing sent) when what is at its point changed
