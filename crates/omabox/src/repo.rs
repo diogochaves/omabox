@@ -367,6 +367,24 @@ pub fn refuse_path(p: &[u8], look: bool) -> Option<Vec<u8>> {
     .collect();
     list.push(cat!(data, "/omabox"));
     list.push(cat!(cache, "/omabox"));
+    // Omarchy's state that is the user's own (4.6): the clipboard history and its pictures, the
+    // GitHub dashboard, the AI usage and agents' accounts, the notifications. Not the folder whole:
+    // the current theme and the toggles there are the look seed_home copies.
+    let state = env_or("XDG_STATE_HOME", cat!(h, "/.local/state"));
+    for base in [cat!(h, "/.local/state/omarchy"), cat!(state, "/omarchy")] {
+        for x in [
+            "clipboard-history.json",
+            "clipboard-images",
+            "github",
+            "ai-usage",
+            "agents",
+            "agent-accounts",
+            "agent-local",
+            "notifications",
+        ] {
+            list.push(cat!(base, "/", x));
+        }
+    }
     list.extend(["/.claude", "/.claude.json"].iter().map(|x| cat!(h, x)));
     list.push(shell::env_or_empty("CLAUDE_CONFIG_DIR"));
     list.push(cat!(h, "/.codex"));
@@ -1295,6 +1313,36 @@ mod tests {
             ".config/walker",
         ] {
             assert_eq!(refuse_path(&cat!(h, "/", x), false), None, "{x}");
+        }
+    }
+
+    // Finding NNN: Omarchy's state folder holds the clipboard history, the GitHub dashboard, the AI
+    // usage, agents' accounts and the notifications: refused, and so is a folder that holds them;
+    // the look beside them (the current theme, the toggles) is not.
+    #[test]
+    fn omarchy_state_refused() {
+        let h = shell::env_or_empty("HOME");
+        for x in [
+            ".local/state/omarchy/clipboard-history.json",
+            ".local/state/omarchy/clipboard-images/a.png",
+            ".local/state/omarchy/github",
+            ".local/state/omarchy/ai-usage/x.json",
+            ".local/state/omarchy/agents",
+            ".local/state/omarchy/agent-accounts",
+            ".local/state/omarchy/agent-local",
+            ".local/state/omarchy/notifications",
+            ".local/state/omarchy",
+            ".local/state",
+        ] {
+            assert!(refuse_path(&cat!(h, "/", x), false).is_some(), "{x}");
+        }
+        for x in [
+            ".local/state/omarchy/current/theme",
+            ".local/state/omarchy/toggles/hypr",
+            ".local/state/omarchy/clipboard-history.json.txt",
+        ] {
+            assert_eq!(refuse_path(&cat!(h, "/", x), false), None, "{x}");
+            assert_eq!(refuse_path(&cat!(h, "/", x), true), None, "{x}");
         }
     }
 
