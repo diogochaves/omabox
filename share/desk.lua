@@ -32,10 +32,11 @@ local function note(...)
   local f = io.open(home .. "/autostart.log", "a")
   if f then f:write(policy.line(...), "\n"); f:close() end
 end
--- Hyprland's own log, as a config error (hyprland.log, ERR from omabox ]).
+-- Hyprland's own log, as a config error (ERR from omabox ]), written by Hyprland through print: it
+-- holds hyprland.log open without O_APPEND, so a line appended by another writer was overwritten by
+-- its next one (#514).
 local function hypr_err(text)
-  local f = io.open(run .. "/hypr/" .. (os.getenv("HYPRLAND_INSTANCE_SIGNATURE") or "") .. "/hyprland.log", "a")
-  if f then f:write("ERR from omabox ]: " .. text:gsub("%s+", " ") .. "\n"); f:close() end
+  print("ERR from omabox ]: " .. (text:gsub("%s+", " ")))
 end
 
 -- The phase: a load before the start is the first one (omabox.env is written at the end of the

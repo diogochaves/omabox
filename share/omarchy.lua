@@ -21,9 +21,8 @@ for _, m in ipairs({ "hypr.input", "hypr.bindings", "hypr.looknfeel" }) do
   local ok, err = true, nil
   if package.searchpath(m, package.path) then ok, err = pcall(require, m) end
   if not ok then
-    local run = os.getenv("XDG_RUNTIME_DIR") or ""
-    local log = io.open(run .. "/hypr/" .. (os.getenv("HYPRLAND_INSTANCE_SIGNATURE") or "") .. "/hyprland.log", "a")
-    if log then log:write("ERR from omabox ]: require(\"" .. m .. "\"): " .. tostring(err):gsub("%s+", " ") .. "\n"); log:close() end
+    -- (through Hyprland's print: a line appended to hyprland.log by hand is overwritten, #514)
+    print("ERR from omabox ]: require(\"" .. m .. "\"): " .. (tostring(err):gsub("%s+", " ")))
   end
 end
 -- Omarchy's envs.lua puts its own bin first for everything Hyprland starts (the bar, binds,
