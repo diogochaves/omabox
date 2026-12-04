@@ -3,7 +3,14 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
-## Unreleased
+## 1.8.0 — 2026-12-04
+
+For agents that measure and wait: `frames` marks when the action ran and names a steady slower pace
+instead of counting it late, `gpu` and `frames` say what else shared the GPU, and `wait`, `shot`,
+`look`, `tree` and every action's `--wait` say when Hyprland holds an app as not responding. `scene`
+sets the workspace shown and the window focused. One breaking change: `windows --json`'s
+`fullscreen` is true only for a really fullscreen window, with a new `maximized` beside it (#474).
+Omarchy 4.0 is no longer supported for Omarchy boxes (#312).
 
 ### Added
 - **`scene` says the workspace shown and the window focused**: `"show": N` and `"focus": NAME`
