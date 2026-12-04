@@ -16114,6 +16114,31 @@ from them.
       `the_hook_marks_omabox_commands_only`, `the_mark_read_from_a_command_line`, the used line,
       `named_agents_described`); t_unit_agent_session (8 new checks, all failing on the old code);
       t_unit_guard_settings (the hook written, its answers, an older guard outdated, the stamps).
+791. **Omarchy's own `test/shell` in a box: 4 of 300 files fail, the same 4 every run; one was
+    omabox's** (2026-12-04, #484). Omarchy v4.6.0-rc3 (68a637d, matching the installed 4.6.0rc3-1),
+    omarchy-pkgs beside it (606cc0d, the last commit before that tag), `omabox run --overlay TREE
+    --ro-bind PKGS -- ./test/shell` with `OMP_NUM_THREADS=4` (the runner's pools are `nproc` wide).
+    The runner runs its files in parallel pools (non-compositor, then compositor ones in a nested
+    headless Hyprland it starts in the box, then timing files one at a time). The issue's 2026-10
+    set (16-19 files, a different one each run, the background-intro and network-panel fixtures,
+    the portal's "Could not register app ID") does not come back on this tree: two runs, the same 4.
+    - `bar-startup-budget-test.sh` (omabox's): it starts a second shell through Omarchy's launcher
+      on a scratch copy of `shell/` and finds it with `pgrep -f "quickshell -n -p DIR/shell$"`. The
+      box's systemd-cat stand-in took every `-t omarchy-shell` command for the box's own shell: it
+      ran `/usr/bin/quickshell --log-times ...` instead (pgrep never matched, "login reaches a drawn
+      default bar" failed with nothing in the log, the output being in the stand-in's ~/shell.log)
+      and wrote the test's pid into `omabox-shell.pid`, where `restart-shell` and `up` would have
+      followed it. Now the stand-in does that only for `quickshell -n -p TREE/shell` on the box's
+      tree (`${OMABOX_OMARCHY:-/usr/share/omarchy}`, as start-hyprland.sh sets OMARCHY_PATH); any
+      other command keeps its argv and logs to ~/shell.log. The test passes in a box (~300 ms of
+      its 750 ms budget). t_uwsm_app: 2 new checks, both failing on the old stand-in.
+    - `update-lock-test.sh`, `update-stay-awake-security-test.sh`, `windows-vm-compose-test.sh`: the
+      box's limit of finding 624, still: nothing in a box is root's (one uid mapped), so
+      `omarchy-update-stay-awake` refuses a runtime dir whose parents are not root's (update-lock's
+      first `omarchy-update` dies of it, silently in that test's output) and the Windows VM
+      preflight takes `~/Windows -> /` for the user's. Only subordinate ids (newuidmap) would change
+      it: a different box. Not run outside a box (the agent's shell is guarded, and these write into
+      the real runtime dir); on the host that chain is root's, which is all they check.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

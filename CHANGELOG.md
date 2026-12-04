@@ -5,6 +5,13 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
 ## Unreleased
 
+### Fixed
+- **A second Omarchy shell a test starts in a box keeps its command**: the box's `systemd-cat`
+  stand-in treats only the box's own shell config as the box's shell; another one (Omarchy's
+  `bar-startup-budget` test on a scratch copy) runs as given and no longer replaces the box's shell
+  pid. Omarchy's own `test/shell` now fails 3 of 300 files in a box, all on root-owned directories
+  a box cannot have ([#484](https://github.com/diogochaves/omabox/issues/484)).
+
 ### Added
 - **`record` says what else shared the GPU while it recorded**: its stop (and `--for`, `-- ACTION`)
   ends with the same `shared the GPU ...` line as `frames`, on stderr, over the take from start to

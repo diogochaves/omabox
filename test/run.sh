@@ -16491,6 +16491,17 @@ t_uwsm_app() {
   check_eq "systemd-cat -t ID writes to ~/ID.log" "hi" "$(ob run -b "$B" -- sh -c 'echo hi | systemd-cat -t omabox-t; cat ~/omabox-t.log')"
   check_eq "...--level-prefix VALUE spaced: VALUE is not the command (#113)" "lp" \
     "$(ob run -b "$B" -- sh -c 'systemd-cat -t omabox-lp --level-prefix false echo lp; cat ~/omabox-lp.log' 2>&1)"
+  # #484, finding 791: a second Omarchy shell a test starts through the launcher (Omarchy's
+  # bar-startup-budget test, on a scratch copy of shell/) keeps its command as given, and leaves the
+  # box's shell pid alone: the stand-in had made it `/usr/bin/quickshell --log-times ...`, so the
+  # test's `pgrep -f "quickshell -n -p DIR/shell$"` never found it.
+  # shellcheck disable=SC2016 # the box's
+  check_eq "systemd-cat -t omarchy-shell: another config's shell keeps its command (#484)" "-n -p /tmp/t484/shell" \
+    "$(ob run -b "$B" -- bash -c 'mkdir -p /tmp/t484/bin; printf "#!/bin/sh\necho \"\$*\"\n" > /tmp/t484/bin/quickshell
+      chmod +x /tmp/t484/bin/quickshell; : > ~/shell.log; rm -f "$XDG_RUNTIME_DIR/omabox-shell.pid"
+      PATH=/tmp/t484/bin:$PATH systemd-cat -t omarchy-shell -- quickshell -n -p /tmp/t484/shell; cat ~/shell.log' 2>&1)"
+  check_eq "...and writes no box shell pid" absent \
+    "$(ob run -b "$B" -- sh -c '[ -e "$XDG_RUNTIME_DIR/omabox-shell.pid" ] && echo present || echo absent')"
   check_match "systemd-run --shell: not supported, said (#113)" "--shell is not supported in a box" \
     "$(ob run -b "$B" -- systemd-run --user --shell 2>&1)"
   ob run -b "$B" -- sh -c 'printf "[Desktop Entry]\nType=Application\nName=t2\nExec=foot --app-id=omabox.desk2 sleep 60\nActions=x;\n[Desktop Action x]\nName=x\nExec=true\n" > /tmp/t2.desktop'

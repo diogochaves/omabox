@@ -18,9 +18,22 @@ while [ $# -gt 0 ]; do
   shift
 done
 log=$HOME/${tag:-systemd-cat}.log
-if [ "$tag" = omarchy-shell ]; then
+# The box's own shell is `quickshell -n -p TREE/shell` on the box's tree (start-hyprland.sh's
+# OMARCHY_PATH). Another config's under the same tag (#484, finding 791: Omarchy's own tests start a
+# second shell through its launcher, on a scratch copy of shell/, and find it by its command line)
+# is a program like any other: its command as given, its output to ~/shell.log, no box shell pid.
+own_shell() {
+  [ "${1:-}" = quickshell ] && [ "${2:-}" = -n ] && [ "${3:-}" = -p ] && [ $# = 4 ] || return 1
+  local want got
+  want=$(printf '%s' "${OMABOX_OMARCHY:-/usr/share/omarchy}/shell" | tr -s /); want=${want%/}
+  got=$(printf '%s' "$4" | tr -s /); got=${got%/}
+  [ "$got" = "$want" ]
+}
+if [ "$tag" = omarchy-shell ] && ! own_shell "$@"; then
   log=$HOME/shell.log
-  [ $# = 0 ] || echo $$ > "$XDG_RUNTIME_DIR/omabox-shell.pid"
+elif [ "$tag" = omarchy-shell ]; then
+  log=$HOME/shell.log
+  echo $$ > "$XDG_RUNTIME_DIR/omabox-shell.pid"
   # Quickshell's crash handler back on (#506): Omarchy 4.6's launcher turns it off (its desktop reports
   # crashes through systemd-coredump, which a box has not), and a crash then left no report for
   # `up`, `restart-shell` and the next command to name. Its dialog the box's Hyprland closes as it
