@@ -189,8 +189,7 @@ too (omabox -b NAME windows).
 --wait [--start 2s] [--quiet 300ms] [--timeout 10s] [-g GEOM] [--ignore GEOM]... [--strict] [--json]
        [--expect tree TEXT] [--tree] (not run's)
        after it, a change on screen within --start, then still for --quiet; 124 if not by --timeout;
-       the line adds what changed on the desktop (windows, layers, focus), a 124 where the input went,
-       and an app Hyprland holds as not responding (the exit code stays the screen's)
+       the line adds what changed on the desktop (windows, layers, focus, an app not responding), a 124 where the input went
 @short run
 -d (or --detach): the command left running in the box, its pid on stdout (J=$(omabox run -d -- APP)), pid and log said on stderr; --replace: the same one stopped first
 @short shot

@@ -22302,13 +22302,13 @@ t_anr() {
   out=$(ob wait -b "$B" --timeout 2s window class:hyprland-dialog 2>&1); rc=$?
   check_match "...the dialog's own window: there (0)" "^0 satisfied: window class:hyprland-dialog" "$rc $out"
   # An action's own --wait says it too, its answer and exit code what they were (the hang is not
-  # waited out): run -d of another foot settles (0), keys to the hung one change nothing (124).
-  out=$(ob run -b "$B" -d --wait --timeout 8s -- foot -T B sleep 600 2>&1); rc=$?
-  check_match "run -d --wait: settled (0) as before, the hung app named" "^0 satisfied: .*window foot \"B\" opened.*; but $hang" "$rc $out"
+  # waited out): run -d of another foot settles (0), keys to the hung one, focused, change nothing (124).
+  out=$(ob run -b "$B" -d --wait --timeout 8s -- foot -T B sleep 600 2>/dev/null); rc=$?
+  check_match "run -d --wait: settled (0) as before, the hung app named" "^0 satisfied: .*window opened, focused: foot \"B\"; but $hang" "$rc $(tail -n 1 <<<"$out")"
   out=$(ob keys -b "$B" --window 'title:^A$' --wait --timeout 2s shift 2>&1); rc=$?
-  check_match "keys --wait to the hung app: 124 as before, the app named" "^124 unsatisfied: .*; $hang" "$rc $out"
+  check_match "keys --wait to the hung app (focused from the other): the app named, the exit code the line's" "^(0 satisfied|124 unsatisfied): .*; (but )?$hang" "$rc $out"
   out=$(ob keys -b "$B" --window 'title:^A$' --wait --timeout 2s --json shift 2>/dev/null); rc=$?
-  check_match "...--json: not_responding names it, the same words" "^124 unsatisfied $pid .*$hang" "$rc $(jq -r '"\(.result) \(.not_responding[0].pid) \(.message)"' <<<"$out")"
+  check_match "...again, --json: 124 as before (nothing changes), not_responding names it, the same words" "^124 unsatisfied $pid .*$hang" "$rc $(jq -r '"\(.result) \(.not_responding[0].pid) \(.message)"' <<<"$out")"
   local bxy
   bxy=$(ob windows -b "$B" --json | jq -r '.[] | select(.title == "B") | "\(.at[0] + 40) \(.at[1] + 40)"')
   # shellcheck disable=SC2086 # (X Y, two words)
