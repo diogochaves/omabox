@@ -10,6 +10,14 @@ macro_rules! ws_key_jq {
   def wspecial: (.id // 0) < 0 or ((.name // "") | startswith("special:"));"#
     };
 }
+// What a box names (a window's class or title, a workspace, a layer's namespace) as text for a
+// terminal (S7): control characters, C1 too, as `?`, as term::plain says a box's text.
+macro_rules! plain_jq {
+    () => {
+        r#"
+  def plain: if type == "string" then gsub("[\u0000-\u001f\u007f-\u009f]"; "?") else . end;"#
+    };
+}
 macro_rules! layer_span_jq { () => { r#"
   def spans($m; $mon): (first($m[]? | select(.name == $mon)) // null) as $o
     | if $o == null or ($o.width // null) == null then false else
@@ -63,9 +71,10 @@ macro_rules! win_sel_jq { () => { r#"
         or ($loose and any($c | split("-")[]; . == $w)) end;
   def hits($loose): [.[] | select(. as $w | all($ARGS.positional[]; . as $s | $w | m($s; $loose)))];
   hits(false) as $h | if $h | length > 0 then $h else hits(true) end"# }; }
-macro_rules! win_desc_jq { () => { r#"def n: "\(.address) \(.class) \(.title | tojson)";
-  def d: "\(.address) \(.class) \(.title | tojson) at \(.at[0]),\(.at[1]) \(.size[0])x\(.size[1])" + (if .active then ", focused" else "" end);"# }; }
-macro_rules! desk_facts_jq { () => { concat!(ws_key_jq!(), r#"
+macro_rules! win_desc_jq { () => { concat!(plain_jq!(), r#"
+  def n: "\(.address) \(.class) \(.title | tojson)" | plain;
+  def d: "\(.address) \(.class) \(.title | tojson) at \(.at[0]),\(.at[1]) \(.size[0])x\(.size[1])" + (if .active then ", focused" else "" end) | plain;"#) }; }
+macro_rules! desk_facts_jq { () => { concat!(ws_key_jq!(), plain_jq!(), r#"
   def cut: if length > 40 then .[:39] + "…" else . end;
   def win: {address, class, title, workspace: (.workspace.name // null)};
   def fsm: (.fullscreen // 0) as $f | if $f >= 2 then "fullscreen" elif $f == 1 then "maximized" else "none" end;
@@ -127,7 +136,7 @@ macro_rules! desk_facts_jq { () => { concat!(ws_key_jq!(), r#"
        then .shown += [$t] else .open = false end)) as $cap
   | (($texts | length) - ($cap.shown | length)) as $more
   | {changes: ($all_changes[:50] | map(del(.rank, .text))),
-     line: ($cap.shown | join("; ") + (if $more > 0 then "; +\($more) more (omabox events --since \($since // "0"))" else "" end))}"#) }; }
+     line: ($cap.shown | join("; ") + (if $more > 0 then "; +\($more) more (omabox events --since \($since // "0"))" else "" end) | plain)}"#) }; }
 macro_rules! layer_list_jq { () => { r#"[to_entries[] | .key as $m | .value.levels // {} | to_entries[] | (.key | tonumber) as $lv
   | .value[] | {namespace, address, pid, x, y, w, h, monitor: $m,
     level: (["background", "bottom", "top", "overlay"][$lv] // "level \($lv)")}]"# }; }
@@ -189,6 +198,7 @@ pub const DESK_FACTS_JQ: &str = desk_facts_jq!();
 /// a layer spanning its output is worded for what it covers (#431, finding 685).
 pub const DESK_TARGET_JQ: &str = concat!(
     layer_span_jq!(),
+    plain_jq!(),
     r#"
   def cut: if length > 40 then .[:39] + "…" else . end;
   def win: {address, class, title, workspace: ((.workspace | objects | .name) // .workspace)};
@@ -234,7 +244,8 @@ pub const DESK_TARGET_JQ: &str = concat!(
               | .text += ", or possibly on layer \($maybe.ns) (it \($maybe.sp | span_words): if one of its items, a toast, is there)"
             else . end
         end
-    end"#
+    end
+  | .text |= plain"#
 );
 
 /// screen_layer_of: the window at a screen point, from a snapshot, as DESK_TARGET_JQ finds it (the
@@ -268,9 +279,17 @@ pub fn by_name(n: &str) -> Option<&'static str> {
 
 /// Inline programs of bash's omabox's functions, as they were there (#324).
 /// win_lines: a window a line.
-pub const WIN_LINES_JQ: &str = r#"if length == 0 then "  (none)" else .[] | "  \(.address)  \(.class)  \(.title | tojson)  workspace \(.workspace)" end"#;
+pub const WIN_LINES_JQ: &str = concat!(
+    plain_jq!(),
+    r#"
+  if length == 0 then "  (none)" else .[] | "  \(.address)  \(.class)  \(.title | tojson)  workspace \(.workspace)" | plain end"#
+);
 /// win_desc: `0x... class "title"`.
-pub const WIN_DESC_ONE_JQ: &str = r#""\(.address) \(.class) \(.title | tojson)""#;
+pub const WIN_DESC_ONE_JQ: &str = concat!(
+    plain_jq!(),
+    r#"
+  "\(.address) \(.class) \(.title | tojson)" | plain"#
+);
 /// layer_at: where a layer is drawn, a 1x1 one not (finding 146).
 pub const LAYER_AT_JQ: &str = r#"first(.. | objects | select(.namespace? == $n and .w > 1 and .h > 1)
     | "\(.x),\(.y) \(.w)x\(.h)") // empty"#;
@@ -327,12 +346,16 @@ pub const SNAP_JQ: &str = r#"select(length == 5 and (.[0] | type) == "array" and
 pub const WINDOWS_JSON_JQ: &str = r#"def r: . + {x: .at[0], y: .at[1], w: .size[0], h: .size[1]};
       map(r | .cover |= map(r) | if .layers then .layers |= map(r) else . end)"#;
 /// windows_table.
-pub const WINDOWS_TABLE_JQ: &str = r#"def pad($n): tostring | . + (" " * ($n - length) // "");
+pub const WINDOWS_TABLE_JQ: &str = concat!(
+    plain_jq!(),
+    r#"
+  def pad($n): tostring | . + (" " * ($n - length) // "");
     .[] | [(.address | pad(16)), (.pid | pad(8)), (.workspace | pad(10)),
       ((if .onscreen | not then "off-screen" elif .cover != [] then "covered" else "on-screen" end)
         + (if .active then ",active" else "" end)
         + (if (.fullscreenMode // "none") != "none" then ",\(.fullscreenMode)" else "" end) | pad(27)),
-      ("\(.size[0])x\(.size[1]) at \(.at[0]),\(.at[1])" | pad(22)), (.class | pad(16)), (.title | tojson)] | join(" ")"#;
+      ("\(.size[0])x\(.size[1]) at \(.at[0]),\(.at[1])" | pad(22)), (.class | pad(16)), (.title | tojson)] | join(" ") | plain"#
+);
 /// windows_layers: a layer spanning its output worded for what it covers (#431).
 pub const WINDOWS_LAYERS_JQ: &str = concat!(
     layer_span_jq!(),
@@ -888,3 +911,77 @@ pub const AGENT_MARKS: &str = r#"^(CLAUDECODE|CLAUDE_CODE_SESSION_ID|CLAUDE_PID|
 /// layer certainly over it (what else draws there).
 pub const DRAWN_JQ: &str = r#"def r: "\(.at[0] | floor) \(.at[1] | floor) \(.size[0] | floor) \(.size[1] | floor)";
   "\(.stableId // "") \(r)", ((.cover[]?, (.layers[]? | select(.certain != false))) | r)"#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// S7: a window's class, a workspace's name and a cut title reach the terminal plain in the
+    /// windows table, the selector refusals and wait's words (an app sets its app_id to an OSC 52
+    /// sequence); the title, already JSON, unchanged.
+    #[test]
+    fn the_table_is_plain() {
+        let w = r#"{"address":"0x1","pid":7,"class":"c\u001b]52;c;aGk=\u0007\u009b","title":"t\u001b[31m",
+            "workspace":"w\u001b[2J","onscreen":true,"cover":[],"active":true,"size":[1,1],"at":[0,0]}"#;
+        let run = |prog: &str, input: &str| {
+            let r = crate::jq::jq(&["-r", prog], Some(input.as_bytes()), crate::jq::Err::Out);
+            assert!(r.ok(), "{}", String::from_utf8_lossy(&r.out));
+            String::from_utf8(r.text()).unwrap()
+        };
+        let list = format!("[{w}]");
+        let table = run(WINDOWS_TABLE_JQ, &list);
+        assert!(table.contains(r#"c?]52;c;aGk=??"#), "{table}");
+        assert!(table.contains("w?[2J"), "{table}");
+        assert!(table.ends_with(r#""t\u001b[31m""#), "{table}");
+        assert_eq!(
+            run(WIN_LINES_JQ, &list),
+            r#"  0x1  c?]52;c;aGk=??  "t\u001b[31m"  workspace w?[2J"#
+        );
+        assert_eq!(
+            run(WIN_DESC_ONE_JQ, w),
+            r#"0x1 c?]52;c;aGk=?? "t\u001b[31m""#
+        );
+        assert_eq!(
+            run(&format!("{WIN_DESC_JQ} .[] | n, d"), &list),
+            "0x1 c?]52;c;aGk=?? \"t\\u001b[31m\"\n0x1 c?]52;c;aGk=?? \"t\\u001b[31m\" at 0,0 1x1, focused"
+        );
+        assert!(!table.contains('\x1b') && !table.contains('\u{9b}'));
+        // What changed (wait's and click's line) and what got the input (its text): the class, a
+        // workspace's name and the cut title.
+        let win = r#"{"address":"0x1","pid":7,"mapped":true,"class":"c\u001b]52;c;aGk=\u0007","title":"t\u001b[31m",
+            "workspace":{"id":2,"name":"w\u001b[2J"},"floating":false,"fullscreen":0,"at":[0,0],"size":[1,1]}"#;
+        let snap = |clients: &str| {
+            format!(
+                r#"{{"events":null,"clients":[{clients}],"layers":{{}},"active":{{}},"workspace":{{"id":1,"name":"1"}},"monitors":[{{"name":"m","activeWorkspace":{{"id":1,"name":"1"}}}}]}}"#
+            )
+        };
+        let facts = String::from_utf8(crate::desk::desk_facts(
+            snap("").as_bytes(),
+            snap(win).as_bytes(),
+        ))
+        .unwrap();
+        assert!(
+            facts
+                .contains(r#""line":"window opened on workspace w?[2J: c?]52;c;aGk=? \"t?[31m\"""#),
+            "{facts}"
+        );
+        let target = String::from_utf8(crate::desk::desk_target_with(
+            crate::desk::Target::Run(b"7"),
+            snap(win).as_bytes(),
+            Vec::new,
+        ))
+        .unwrap();
+        assert!(
+            target.contains(r#""text":"its window is c?]52;c;aGk=? \"t?[31m\"""#),
+            "{target}"
+        );
+        // (a class that is no string, as Hyprland never sends: said as before, not an error)
+        assert_eq!(
+            run(
+                WIN_DESC_ONE_JQ,
+                r#"{"address":"0x2","class":null,"title":""}"#
+            ),
+            r#"0x2 null """#
+        );
+    }
+}

@@ -12268,6 +12268,15 @@ t_hostile_reads() {
     check_match "record sheet: $v planted by the box: refused, no hang" "^[12] .*record sheet: .*$why" "$rc $(tr '\n' ' ' <<<"$out")"
   done
   check_fails "...nothing of the host's copied into the box" ob run -b "$B" -- sh -c 'grep -rqs HOSTSECRET747 /home/sbx/.cache/omabox-record'
+  # A video of the box HOME's with its marks beside it: they are read, opened in the folder the
+  # video's open held (record_sheet's unit test swaps that folder for a link to a host one).
+  if ffmpeg -loglevel error -f lavfi -i testsrc=size=64x48:rate=5 -t 1 -pix_fmt yuv420p "$H/m755.mp4" 2>/dev/null; then
+    printf 'ms\tkind\ttext\n100\tx\tmark755\n' > "$H/m755.marks.tsv"
+    out=$(timeout 120 "$CLI" record -b "$B" sheet "$H/m755.mp4" --frames 2 2>&1); rc=$?
+    check_match "record sheet: a box HOME video's marks read beside it" "^0 .*the marks under the frame after them" "$rc $(tr '\n' ' ' <<<"$out")"
+  else
+    no "ffmpeg made a test video" "$H/m755.mp4"
+  fi
   # A shot's -o through a folder link the box planted in its HOME: refused, nothing in the host folder.
   local hd=$TMP/$P-hread-dir; rm -rf "$hd"; mkdir -p "$hd"
   ob run -b "$B" -- ln -s "$hd" /home/sbx/out755
@@ -12275,6 +12284,27 @@ t_hostile_reads() {
   check_match "shot -o through a folder link the box planted: refused" "^1 .*$H/out755 is a link in a box's folder" "$rc $(tr '\n' ' ' <<<"$out")"
   check_eq "...nothing in the host folder" "" "$(ls -A "$hd")"
   rm -rf "$hd"
+  # Quickshell crash reports, which nearly every command reads (a crash said): one a link to a host
+  # file, one a FIFO, one a sparse 30 GiB file. Read from the fd, the first 64 KiB: the sparse one
+  # said, the others not read, no hang, no memory taken whole.
+  local csec=$TMP/$P-hread-crash cr=/home/sbx/.cache/quickshell/crashes
+  printf 'Config Path: /tmp/HOSTSECRET747/shell.qml\n' > "$csec"
+  ob windows -b "$B" >/dev/null 2>&1
+  ob run -b "$B" -- sh -c "mkdir -p $cr/l747 $cr/f747 $cr/s747; ln -s '$csec' $cr/l747/report.txt; mkfifo $cr/f747/report.txt
+    printf 'Config Path: /tmp/s747/shell.qml\n' > $cr/s747/report.txt; truncate -s 30G $cr/s747/report.txt"
+  out=$(timeout 60 prlimit --as=$((4 << 30)) "$CLI" windows -b "$B" 2>&1); rc=$?
+  check_match "crash reports: a sparse 30 GiB one read bounded and said, a FIFO and a link skipped (rc $rc)" \
+    "^0 .*a Quickshell in the box crashed since the last command \(not its shell: /tmp/s747/shell\.qml" "$rc $(tr '\n' ' ' <<<"$out")"
+  check_fails "...the host file behind the link not read" grep -q HOSTSECRET747 <<<"$out"
+  # ...and one the box swaps, by rename, between a file, a link to a host file and a FIFO the whole time.
+  ob run -b "$B" -d -q -- sh -c "mkdir -p $cr/w747; cd $cr/w747; while :; do echo 'Config Path: /tmp/w747/shell.qml' > e.t; mv -f e.t report.txt; ln -sf '$csec' e.t; mv -f e.t report.txt; mkfifo e.t; mv -f e.t report.txt; done" >/dev/null 2>&1
+  local i
+  for i in 1 2 3 4 5; do
+    out=$(timeout 30 "$CLI" windows -b "$B" 2>&1); rc=$?
+    check_fails "crash reports: one swapped about ($i): no hang (rc $rc)" test "$rc" = 124
+    check_fails "...the host file behind the link not read ($i)" grep -q HOSTSECRET747 <<<"$out"
+  done
+  rm -f "$csec"
   ob down "$B" >/dev/null 2>&1
   # A throwaway whose up fails: its HOME's logs are copied out from the fd each was opened by. Its shell
   # swaps one, by rename, between a file, a link to a host file and a FIFO the whole time.
@@ -14915,8 +14945,34 @@ t_home_ram() {
   check_fails "...its holder" test -e "/proc/$h4"
   check_fails "...its box dir" test -e "$bd/$B4"
   check "down" ob down "$B3"
+  # A live box whose holder is gone, its pid taken by another process with a root of its own (S7):
+  # a host read of the box's HOME (a run -d job's log, for how its Wayland connection ended) goes
+  # through no root but its holder's, checked. While the holder lives, the read is made.
+  local B5=$P-hr5 sp log5 own=$'echo "Lost connection to Wayland compositor OWN520" >&2; sleep 1; exit 3'
+  check "a box to lose its holder" up_ok "$B5" --no-shell --home-ram 64M
+  ob run -b "$B5" -d -q -- sh -c "$own" >/dev/null 2>&1
+  sleep 3
+  check_match "...its job's log read through its holder" "its Wayland connection was lost: Lost connection to Wayland compositor OWN520" "$(ob windows -b "$B5" 2>&1)"
+  ob run -b "$B5" -d -q -- sh -c 'sleep 4; exit 3' >/dev/null 2>&1
+  log5=$(cat "$bd/$B5/jobs"/* 2>/dev/null | grep -o 'run-[0-9]*\.log' | sort | tail -n 1)
+  holder=$(cut -d' ' -f1 "$shm/$B5/holder")
+  # (the other process: one in a mount namespace of its own whose /dev/shm holds the box's path,
+  # standing in for a process of another box; the link's /proc/HOLDER then names it, as when it takes
+  # the holder's pid)
+  unshare -Urm --propagation slave sh -c "mount -t tmpfs none /dev/shm && mkdir -p '$shm/$B5/home' && echo 'Lost connection to Wayland compositor ANOTHERROOT520' > '$shm/$B5/home/$log5' && exec sleep 600" &
+  sp=$!
+  until_ok 5 test -e "/proc/$sp/root$shm/$B5/home/$log5" >/dev/null
+  kill -KILL "$holder" 2>/dev/null || true
+  check "...its holder gone" until_ok 5 bash -c "! test -e /proc/$holder"
+  ln -sfn "/proc/$sp/root$shm/$B5/home" "$shm/$B5/home"
+  sleep 4
+  out=$(ob windows -b "$B5" 2>&1)
+  check_match "...a job's end still said" "run -d job sh -c sleep 4; exit 3 .*exited with status 3" "$out"
+  check_fails "...its log never read through another process's root" grep -q ANOTHERROOT520 <<<"$out"
+  { kill -KILL "$sp"; wait "$sp"; } 2>/dev/null
+  check "down" ob down "$B5"
   # (what may be left of a failed check's boxes)
-  ob down "$B" >/dev/null 2>&1; ob down "$B2" >/dev/null 2>&1; ob down "$B3" >/dev/null 2>&1
+  ob down "$B" >/dev/null 2>&1; ob down "$B2" >/dev/null 2>&1; ob down "$B3" >/dev/null 2>&1; ob down "$B5" >/dev/null 2>&1
   ps -eo pid=,args= | awk -v d="$shm/$B4" '$3 == "_homeram" && $4 == d {print $1}' | xargs -r kill -KILL 2>/dev/null || true
   rm -rf "${shm:?}/$B4" "${bd:?}/$B4"
 }
@@ -22603,8 +22659,9 @@ t_window_fullscreen() {
 # action's own --wait (run -d, keys, click) says it with its answer unchanged, shot
 # warns, look lists it under problems, tree names the dialog. Once the app runs again it is all gone.
 t_anr() {
-  local B=$P-anr out rc pid
-  up_ok "$B" --net isolated || { no "up" "$UP_OUT"; return; }
+  local B=$P-anr out rc pid fx=$ROOT/tools/fixture/omabox-fixture
+  local fxbind=(--ro-bind "${fx%/*}"); [[ $fx != /usr/* ]] || fxbind=()
+  up_ok "$B" --net isolated "${fxbind[@]}" || { no "up" "$UP_OUT"; return; }
   ob run -b "$B" -d -- foot -T A sleep 600 >/dev/null
   until_ok 10 bash -c "'$CLI' windows -b '$B' --json | jq -e 'length == 1'"
   ob lua -b "$B" 'hl.config({ misc = { anr_missed_pings = 1 } })' >/dev/null
@@ -22660,6 +22717,29 @@ t_anr() {
   check_match "...keys --wait --json: none named" "^(0 satisfied|124 unsatisfied) \[\]$" "$rc $(jq -r '"\(.result) \(.not_responding | tojson)"' <<<"$out")"
   check "...nor in its message" bash -c '! grep -q "not responding" <<<"$1"' _ "$out"
   ob run -b "$B" -- kill -KILL "$pid" 2>/dev/null
+  until_ok 20 bash -c "'$CLI' windows -b '$B' --json | jq -e 'all(.[]; .class != \"hyprland-dialog\")'" >/dev/null
+  # S7: an app whose class (its app_id) carries a terminal escape (OSC 52, the clipboard), hung: shot's
+  # warning, the windows table and a selector's refusal say it plain.
+  if [ -x "$fx" ]; then
+    ob run -b "$B" -d -- "$fx" --app-id $'c747\e]52;c;aGk=\a' --title E --for 600000 >/dev/null
+    until_ok 10 bash -c "'$CLI' windows -b '$B' --json | jq -e 'any(.[]; .title == \"E\")'" >/dev/null
+    pid=$(ob windows -b "$B" --json | jq -r '.[] | select(.title == "E") | .pid')
+    out=$(ob windows -b "$B" 2>&1)
+    check_match "windows: a class's escape said plain" 'c747\?\]52;c;aGk=\? +"E"' "$out"
+    check_fails "...no ESC byte reaches the terminal" grep -q $'\e' <<<"$out"
+    out=$(ob click -b "$B" --window 'title:^nomatch747$' 1 1 2>&1); rc=$?
+    check_match "a selector's refusal lists the windows: the class plain (rc $rc)" 'c747\?\]52;c;aGk=\?' "$out"
+    check_fails "...no ESC byte reaches the terminal" grep -q $'\e' <<<"$out"
+    ob run -b "$B" -- kill -STOP "$pid"
+    if until_ok 20 bash -c "'$CLI' windows -b '$B' --json | jq -e 'any(.[]; .class == \"hyprland-dialog\")'" >/dev/null; then
+      out=$(ob shot -b "$B" -o "$TMP/anr.png" 2>&1 >/dev/null); rc=$?
+      check_match "shot: the hung app's class with an escape said plain" "^0 .*omabox: warning: c747\?\]52;c;aGk=\? \"E\" \(pid $pid\) is not responding" "$rc $out"
+      check_fails "...no ESC byte reaches the terminal" grep -q $'\e' <<<"$out"
+    else
+      no "Hyprland's not-responding dialog came up for the app with an escape in its class" "$(ob windows -b "$B" --json 2>&1)"
+    fi
+    ob run -b "$B" -- kill -KILL "$pid" 2>/dev/null
+  fi
   ob down "$B" >/dev/null
 }
 
@@ -22674,6 +22754,12 @@ t_unit_scene() {
   check_match "...two files" "^2 omabox: scene: unexpected b.json \(one scene: FILE, or - for stdin\)" "$(sx a.json b.json)"
   check_match "...--timeout it cannot read" "^2 .*--timeout is how long each window may take to open, 100ms to 10m.*got 0" "$(sx --timeout 0 x.json)"
   check_match "...a file that is not there" "^2 omabox: scene: cannot read $d/none.json " "$(sx "$d/none.json")"
+  # A FIFO or a device at the path (a box's HOME may hold one): refused at once; past 1 MiB refused.
+  rm -f "$d/fifo.json"; mkfifo "$d/fifo.json"; truncate -s 2M "$d/big.json"
+  check_match "...a FIFO: refused, never waited on" "^2 omabox: scene: cannot read $d/fifo\.json \(it is not a regular file\)" "$(o=$(timeout 10 "$CLI" scene "$d/fifo.json" 2>&1); echo "$? $o")"
+  check_match ".../dev/zero: refused" "^2 omabox: up: --scene: cannot read /dev/zero \(it is not a regular file\)" "$(o=$(timeout 10 "$CLI" up "$P-scn-none" --scene /dev/zero 2>&1); echo "$? $o")"
+  check_match "...one past 1 MiB: refused" "^2 omabox: scene: cannot read $d/big\.json \(the scene is more than 1 MiB\)" "$(sx "$d/big.json")"
+  check_match "...on stdin past 1 MiB: refused" "^2 omabox: scene: the scene on stdin is more than 1 MiB" "$(head -c 2M /dev/zero | { o=$(ob scene - 2>&1); echo "$? $o"; })"
   printf 'windows:\n' > "$d/yaml.json"
   check_match "...one that is not JSON, named" "^2 omabox: scene: $d/yaml.json: not JSON .*omabox help scene" "$(sx "$d/yaml.json")"
   # #496: no window is a scene (up --scene to show a workspace); show and focus refused as the rest.

@@ -40,6 +40,8 @@ fn sheet_file_in(ctx: &mut Ctx, so: &SheetOpts, tmps: &mut Tmps) -> Res<()> {
     let bv = format!("{}/sheet-{}.mp4", rec_dir(&ctx.d), std::process::id()).into_bytes();
     let max = rec_max();
     let (tsv, outp, tmpd, sheet);
+    // (the marks beside a video named by its path: in the folder its open held, MARKS_IN)
+    let mut marks_in: Option<(crate::shots::OutDir, Vec<u8>)> = None;
     let mut size: i64;
     if !so.fromfd.is_empty() {
         size = fd_size(&so.fromfd).unwrap_or(-1);
@@ -101,10 +103,12 @@ fn sheet_file_in(ctx: &mut Ctx, so: &SheetOpts, tmps: &mut Tmps) -> Res<()> {
             so.out.clone()
         };
         sheet = sheet_out(ctx, &outp)?;
-        tsv = cat!(base, ".marks.tsv");
+        tsv = Vec::new();
         // (a regular file, no link at its name or in a box's folder on its way, never a FIFO, and
         // no more of it than its size said, REC_MAX at most: finding 755)
-        let (f, sz) = open_video(&so.video, max).map_err(|m| ctx.die(cat!("record sheet: ", m)))?;
+        let (f, sz, dir) =
+            open_video(&so.video, max).map_err(|m| ctx.die(cat!("record sheet: ", m)))?;
+        marks_in = Some((dir, marks_name(&base)));
         size = sz;
         let ok = copy_in(ctx, &bv, InFrom::Fd(OwnedFd::from(f), sz))? == 0;
         if !ok {
@@ -123,10 +127,14 @@ fn sheet_file_in(ctx: &mut Ctx, so: &SheetOpts, tmps: &mut Tmps) -> Res<()> {
         size = 0;
     }
     FF_SECS.store(REC_FF_FLOOR + size / 10_485_760, Ordering::SeqCst);
+    let marks = match &marks_in {
+        Some((dir, name)) => dir.open_regular(name),
+        None => crate::shots::open_regular(&tsv),
+    };
     let sp = record_sheet(
         ctx,
         Src::Box(&bv),
-        crate::shots::open_regular(&tsv),
+        marks,
         &sheet,
         &so.frames,
         so.every,
@@ -207,9 +215,9 @@ pub fn sheet_file_host(ctx: &mut Ctx, so: &SheetOpts) -> Res<()> {
 }
 
 fn sheet_host_in(ctx: &mut Ctx, so: &SheetOpts, tmpd: &[u8]) -> Res<()> {
-    let (fd, size, tsv, outp, sheet) = if so.fromfd.is_empty() {
+    let (fd, size, marks, outp, sheet) = if so.fromfd.is_empty() {
         let base = so.video.strip_suffix(b".mp4").unwrap_or(&so.video).to_vec();
-        let (f, size) =
+        let (f, size, dir) =
             open_video(&so.video, i64::MAX).map_err(|m| ctx.die(cat!("record sheet: ", m)))?;
         let outp = if so.out.is_empty() {
             cat!(base, ".sheet.png")
@@ -217,13 +225,9 @@ fn sheet_host_in(ctx: &mut Ctx, so: &SheetOpts, tmpd: &[u8]) -> Res<()> {
             so.out.clone()
         };
         let sheet = sheet_out(ctx, &outp)?;
-        (
-            OwnedFd::from(f),
-            size,
-            cat!(base, ".marks.tsv"),
-            outp,
-            sheet,
-        )
+        // (the marks in the folder the video's open held: never resolved again by its path)
+        let marks = dir.open_regular(&marks_name(&base));
+        (OwnedFd::from(f), size, marks, outp, sheet)
     } else {
         // (as the box's way: its marks read in 10 s at most, 1 MiB; the video as the fd is)
         let tsv = cat!(tmpd, "/v.marks.tsv");
@@ -247,7 +251,13 @@ fn sheet_host_in(ctx: &mut Ctx, so: &SheetOpts, tmpd: &[u8]) -> Res<()> {
         let size = fd_size(&so.fromfd).unwrap_or(0);
         let sheet = crate::shots::OutFile::in_dir(tmpd, b"v.sheet.png", true)
             .map_err(|m| ctx.die(cat!("record sheet: ", m)))?;
-        (fd, size, tsv, cat!(tmpd, "/v.sheet.png"), sheet)
+        (
+            fd,
+            size,
+            crate::shots::open_regular(&tsv),
+            cat!(tmpd, "/v.sheet.png"),
+            sheet,
+        )
     };
     // Only the frames' folder goes into the sandbox, not the marks or the sheet beside it.
     let fdir = cat!(tmpd, "/frames");
@@ -270,7 +280,7 @@ fn sheet_host_in(ctx: &mut Ctx, so: &SheetOpts, tmpd: &[u8]) -> Res<()> {
             fd: fd.as_raw_fd(),
             dir: &fdir,
         },
-        crate::shots::open_regular(&tsv),
+        marks,
         &sheet,
         &so.frames,
         so.every,
@@ -304,8 +314,12 @@ enum InFrom {
 /// held as walked from `/` with no link in a box's folder followed (shots::hold_folder: a box HOME's
 /// link to a host folder is refused), then the file in it as the regular file it is (a link at its
 /// name followed only outside a box's folders, a FIFO or a device refused, never waited on), at
-/// most MAX bytes. Err: the words for why.
-pub(crate) fn open_video(v: &[u8], max: i64) -> Result<(std::fs::File, i64), Vec<u8>> {
+/// most MAX bytes; with the folder V names held (the one its name is in, before any link of the
+/// user's is followed), where its marks are opened (marks_name). Err: the words for why.
+pub(crate) fn open_video(
+    v: &[u8],
+    max: i64,
+) -> Result<(std::fs::File, i64, crate::shots::OutDir), Vec<u8>> {
     open_video_in(v, max, &crate::shots::box_writable)
 }
 
@@ -313,16 +327,21 @@ pub(crate) fn open_video_in(
     v: &[u8],
     max: i64,
     guarded: &dyn Fn(&[u8]) -> bool,
-) -> Result<(std::fs::File, i64), Vec<u8>> {
+) -> Result<(std::fs::File, i64, crate::shots::OutDir), Vec<u8>> {
     // (a link at the name is followed only outside a box's folders, as a folder link is: the
     // user's own link to a video is fine, one a box planted is not)
     let mut cur = v.to_vec();
     let mut hops = 0;
+    let mut first: Option<crate::shots::OutDir> = None;
     let f = loop {
         let name = shell::basename(&cur);
         let (folder, held) = crate::shots::hold_folder(&crate::paths::dir_of(&cur), false, guarded)
             .map_err(|m| cat!("cannot read ", v, ": ", m))?;
-        if let Some(f) = held.open_regular(&name) {
+        let got = held.open_regular(&name);
+        if first.is_none() {
+            first = Some(held);
+        }
+        if let Some(f) = got {
             break f;
         }
         let p = if folder == b"/" {
@@ -368,7 +387,13 @@ pub(crate) fn open_video_in(
             ")"
         ));
     }
-    Ok((f, size))
+    let dir = first.ok_or_else(|| cat!("cannot read ", v))?;
+    Ok((f, size, dir))
+}
+
+/// The marks' name beside a video whose path less `.mp4` is BASE (`BASE.marks.tsv`), in its folder.
+fn marks_name(base: &[u8]) -> Vec<u8> {
+    cat!(shell::basename(base), ".marks.tsv")
 }
 
 /// `box_sys /usr/bin/bash -c 'mkdir -p "${1%/*}" && cat > "$1"' omabox-record PATH` fed the video
@@ -1158,7 +1183,7 @@ mod tests {
         let root = shell::bytes(&t.join("homes")).to_vec();
         let g = move |p: &[u8]| crate::shots::under_box_part(p, &root, b"home");
         let p = |r: &str| shell::bytes(&t.join(r)).to_vec();
-        let (f, n) = open_video_in(&p("homes/b/home/take.mp4"), 100, &g).unwrap();
+        let (f, n, _) = open_video_in(&p("homes/b/home/take.mp4"), 100, &g).unwrap();
         assert_eq!(n, 5);
         drop(f);
         assert!(
@@ -1211,6 +1236,41 @@ mod tests {
             rx.recv_timeout(std::time::Duration::from_secs(5))
                 .expect("waited on a FIFO")
         );
+        let _ = std::fs::remove_dir_all(&t);
+    }
+
+    /// The marks beside a video named by its path are opened in the folder its open held: a box
+    /// that swaps that folder for a link to a host folder afterwards gets its own marks read, never
+    /// the host folder's (S7).
+    #[test]
+    fn sheet_marks_open_in_the_held_folder() {
+        use std::os::unix::fs::symlink;
+        let t = std::env::temp_dir().join(format!("omabox-sheetmarks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let clips = t.join("homes/b/home/clips");
+        std::fs::create_dir_all(&clips).unwrap();
+        std::fs::create_dir_all(t.join("host")).unwrap();
+        std::fs::write(clips.join("a.mp4"), "video").unwrap();
+        std::fs::write(clips.join("a.marks.tsv"), "1\tx\tbox\n").unwrap();
+        std::fs::write(t.join("host/a.marks.tsv"), "1\tx\tHOST\n").unwrap();
+        let root = shell::bytes(&t.join("homes")).to_vec();
+        let g = move |p: &[u8]| crate::shots::under_box_part(p, &root, b"home");
+        let v = shell::bytes(&clips.join("a.mp4")).to_vec();
+        let (_f, _, dir) = open_video_in(&v, 100, &g).unwrap();
+        std::fs::rename(&clips, t.join("homes/b/home/clips.old")).unwrap();
+        symlink(t.join("host"), &clips).unwrap();
+        let base = v.strip_suffix(b".mp4").unwrap();
+        let mut m = String::new();
+        std::io::Read::read_to_string(&mut dir.open_regular(&marks_name(base)).unwrap(), &mut m)
+            .unwrap();
+        assert_eq!(m, "1\tx\tbox\n");
+        // The user's own link to a video elsewhere: its marks are those beside the name given.
+        std::fs::write(t.join("host/v.mp4"), "video").unwrap();
+        std::fs::write(t.join("v.marks.tsv"), "2\tx\tmine\n").unwrap();
+        symlink(t.join("host/v.mp4"), t.join("v.mp4")).unwrap();
+        let v = shell::bytes(&t.join("v.mp4")).to_vec();
+        let (_f, _, dir) = open_video_in(&v, 100, &g).unwrap();
+        assert!(dir.open_regular(b"v.marks.tsv").is_some());
         let _ = std::fs::remove_dir_all(&t);
     }
 

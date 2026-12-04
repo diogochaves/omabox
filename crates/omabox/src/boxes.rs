@@ -442,8 +442,18 @@ pub fn box_env(d: &[u8], key: &str) -> Option<Vec<u8>> {
 /// freely: a FIFO there would hang the host's read, a link (at the file or at a folder on its way)
 /// would read a host file, and a look at the path then an open by name lets the box swap it between
 /// the two (findings 159, 747). The HOME is the box folder's (`<box dir>/home`), a desk box's too,
-/// never the path the box sees, which for a desk box is your real HOME.
+/// never the path the box sees, which for a desk box is your real HOME. A RAM HOME (#520) is
+/// opened under its holder's root as homeram::home_root gives it, the holder checked by a pidfd and
+/// its start time, and the file kept only if that holder lived through the open (homeram::held):
+/// its links name `/proc/HOLDER/root`, which once the holder is gone is any process that gets its
+/// pid, another box's included.
 pub fn box_home_file(d: &[u8], file: &str) -> Option<File> {
+    let name = shell::basename(d);
+    if crate::homeram::ram_box(&name, d) {
+        let root = crate::homeram::home_root(&name, d)?;
+        let f = open_beneath(&shell::path(&root), file)?;
+        return crate::homeram::held().then_some(f);
+    }
     open_beneath(&at(d, "home"), file)
 }
 

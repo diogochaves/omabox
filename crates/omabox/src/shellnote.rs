@@ -301,9 +301,14 @@ fn shell_config_dirs(ctx: &Ctx) -> Vec<Vec<u8>> {
 }
 
 /// crash_reports: the box's Quickshell crash reports with their config, oldest first (by time,
-/// then name): no link, under the box HOME, a name on one line. One whose config is not written
-/// yet is none yet (it counts once it is).
+/// then name): a name on one line, in UTF-8, and its `report.txt` a regular file opened under the
+/// box HOME with no link followed on the way (box_home_file), its first REPORT_CAP bytes read and
+/// its time from that fd. The box writes its HOME: a report swapped for a FIFO, a link or a sparse
+/// 30 GiB file between a look and an open would hang the host, read a host file or fill the host's
+/// memory, so there is no look, and at most REPORT_DIRS folders are looked at. One whose config is
+/// not written yet is none yet (it counts once it is).
 pub fn crash_reports(ctx: &Ctx) -> Vec<Report> {
+    use std::io::Read;
     let (Some(dir), Some(home)) = (
         readlink_e(&cat!(ctx.d, "/home/.cache/quickshell/crashes")),
         readlink_e(&cat!(ctx.d, "/home")),
@@ -315,19 +320,21 @@ pub fn crash_reports(ctx: &Ctx) -> Vec<Report> {
     }
     let want = shell_config_dirs(ctx);
     let mut out = Vec::new();
-    for rep in shell::glob(&shell::path(&dir), false) {
-        let d = cat!(dir, "/", rep);
-        let f = cat!(d, "/report.txt");
-        if rep.contains(&b'\n')
-            || shell::path(&d).is_symlink()
-            || shell::path(&f).is_symlink()
-            || !shell::path(&f).is_file()
-        {
-            continue;
-        }
-        let Ok(text) = std::fs::read(shell::path(&f)) else {
+    for rep in report_dirs(&shell::path(&dir)) {
+        let Some(name) = std::str::from_utf8(&rep).ok().filter(|n| !n.contains('\n')) else {
             continue;
         };
+        let Some(f) = box_home_file(
+            &ctx.d,
+            &format!(".cache/quickshell/crashes/{name}/report.txt"),
+        ) else {
+            continue;
+        };
+        let mtime = f.metadata().and_then(|m| m.modified()).ok();
+        let mut text = Vec::new();
+        if f.take(REPORT_CAP).read_to_end(&mut text).is_err() {
+            continue;
+        }
         let first = |lead: &[u8]| {
             text.split(|&c| c == b'\n')
                 .find_map(|l| l.strip_prefix(lead))
@@ -342,7 +349,7 @@ pub fn crash_reports(ctx: &Ctx) -> Vec<Report> {
             None => &config[..],
         };
         out.push(Report {
-            mtime: shell::path(&f).metadata().and_then(|m| m.modified()).ok(),
+            mtime,
             dump: first(b"Crashed process ID: ").unwrap_or_default(),
             shell: want.iter().any(|w| cdir == w.as_slice()),
             config,
@@ -351,6 +358,30 @@ pub fn crash_reports(ctx: &Ctx) -> Vec<Report> {
     }
     out.sort_by(|a, b| (a.mtime, &a.name).cmp(&(b.mtime, &b.name)));
     out
+}
+
+/// What crash_reports reads of one report at most: Quickshell's is a few lines.
+pub const REPORT_CAP: u64 = 64 << 10;
+
+/// How many folders of the crash folder crash_reports looks at, at most: the box can make a
+/// million; past these it only hides crashes of its own.
+pub const REPORT_DIRS: usize = 256;
+
+/// DIR's entries, hidden ones aside, the first REPORT_DIRS the listing gives, in byte order (what
+/// they are is left to the open of each one's report).
+fn report_dirs(dir: &std::path::Path) -> Vec<Vec<u8>> {
+    use std::os::unix::ffi::OsStringExt;
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<Vec<u8>> = rd
+        .flatten()
+        .map(|e| e.file_name().into_vec())
+        .filter(|n| n.first() != Some(&b'.'))
+        .take(REPORT_DIRS)
+        .collect();
+    names.sort();
+    names
 }
 
 /// shell_crash_dirs: the box's Quickshell crash report folders (each a line) of this box's shell:
