@@ -14802,6 +14802,9 @@ t_home_ram() {
     "$(ob shot -b "$B" -o "$h/lnk/x.png" 2>&1)"
   rm -f "$h/planted" "$h/lnk"
   check "shot -o into a new folder of the HOME" ob shot -b "$B" -o "$h/sub/x.png"
+  out=$(ob shot -b "$B" -o "$h/sub/y.png" 2>&1)
+  check_match "...the path it says in the stable form, never the holder's /proc one" "$shm/$B/home/sub/y.png" "$out"
+  check_fails "...no /proc in it" grep -q /proc/ <<<"$out"
   check "...the shot there" test -s "$h/sub/x.png"
   echo saved > "$h/to-save"
   check "save" sv save "$P-hrs" -b "$B"
@@ -14831,6 +14834,7 @@ t_home_ram() {
   kill -KILL "$holder" || true
   check "...the holder gone" until_ok 5 bash -c "! test -e /proc/$holder"
   check_match "path --home then refuses, saying why" "RAM HOME .*holder" "$(ob path -b "$B" --home 2>&1)"
+  check_match "ls: its HOME in RAM, its holder gone, and what clears it" "home: RAM \\(its holder is gone; omabox down $B clears it\\)" "$(ob ls 2>/dev/null)"
   check_fails "...and log reads none of it" bash -c "'$CLI' log -b '$B' events 2>/dev/null | grep -q ."
   check "down" ob down "$B"
   check_fails "...leaves nothing of it in /dev/shm" test -e "$shm/$B"
@@ -14844,12 +14848,25 @@ t_home_ram() {
   # (its reaper too, as a logout ends it; the sweep is what is tested)
   ps -eo pid=,args= | awk -v n="$B2" '$3 == "_reap" && $4 == n {print $1}' | xargs -r kill -KILL 2>/dev/null || true
   rm -rf "${bd:?}/$B2"
+  # An up that died after its RAM HOME was made but before box.json (#520 review): a box dir with
+  # neither box.json nor info.json, its lock free, a live holder. The next up takes all of it.
+  local B4=$P-hr4 h4
+  mkdir -p "$bd/$B4/run"; mkdir -p -m 700 "$shm"; mkdir -m 700 "$shm/$B4"
+  printf '%s\n' "$bd/$B4" > "$shm/$B4/box-dir"; echo $((64 << 20)) > "$shm/$B4/size"
+  setsid "$CLI" _homeram "$shm/$B4" 64M </dev/null >/dev/null 2>&1 &
+  check "an up's leftovers: its holder up" until_ok 5 test -s "$shm/$B4/holder"
+  h4=$(cut -d' ' -f1 "$shm/$B4/holder" 2>/dev/null)
   check "another up" up_ok "$B3" --no-shell
   check_fails "...sweeps the gone box's RAM HOME" test -e "$shm/$B2"
   check_fails "...and kills its holder" test -e "/proc/$holder"
+  check_fails "...and an up's leftovers: its RAM HOME" test -e "$shm/$B4"
+  check_fails "...its holder" test -e "/proc/$h4"
+  check_fails "...its box dir" test -e "$bd/$B4"
   check "down" ob down "$B3"
   # (what may be left of a failed check's boxes)
   ob down "$B" >/dev/null 2>&1; ob down "$B2" >/dev/null 2>&1; ob down "$B3" >/dev/null 2>&1
+  ps -eo pid=,args= | awk -v d="$shm/$B4" '$3 == "_homeram" && $4 == d {print $1}' | xargs -r kill -KILL 2>/dev/null || true
+  rm -rf "${shm:?}/$B4" "${bd:?}/$B4"
 }
 
 # #220: a headless box at --idle 0 with no agent or owner has no reaper. `ls` calls it an orphan once
