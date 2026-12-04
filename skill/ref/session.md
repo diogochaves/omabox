@@ -20,6 +20,21 @@ Sections:
   a desk box; `omabox path --home` on the host). The box's /run/user/$UID is `omabox path --run` on the host; the host's own
   is the real session's: never read app state there. Private session bus and keyring; audio: `up
   --audio`; a polkit agent: `up --polkit`; `/sys`: the host's.
+- **Where the box HOME lives: on disk**, `~/.cache/omabox/NAME/home`. `omabox path` prints a folder
+  under the runtime dir (a tmpfs), but its `home` is a link to that disk folder: what a run writes
+  into HOME is written to the drive. The box's `/tmp` and `/dev/shm` are RAM in every box: filler
+  that only takes room (a disk made to look busy, a big file nothing reads back) goes there.
+  **`up --home-ram SIZE`** (512M, 2G; `run` takes it too) puts the HOME in RAM instead, a tmpfs of
+  its own capped at SIZE (past it: "no space left" in the box), at `/dev/shm/omabox-UID/NAME/home`
+  on the host; `path --home`, writing into it from the host and `log` after a crash work as usual,
+  `ls` shows what it holds, `down` frees it. `up` refuses a SIZE above the RAM free now.
+  - **Use it** when a run will write hundreds of MB or more into HOME and needn't keep it: big test
+    files, downloads, a build or package cache in the box, load made on purpose. Size it to what the
+    run writes, plus a margin.
+  - **Don't** for ordinary use (launching an app, clicking, shots, a plugin check: a few MB, nothing
+    gained; it is no faster, the kernel buffers writes anyway), nor when the HOME must outlive a
+    crash of the machine for inspection, nor when the machine is short of RAM: it costs RAM, and
+    several agents' boxes add up. Not for an agent inside ai-jail (refused).
 - The repo you ran `omabox up` from is visible **read-only** at the same path (from a linked worktree
   or a submodule, the main checkout's `.git` too: git reads work there, writes fail), plus any dirs listed in
   `~/.config/omabox/ro-bind` or passed with `--ro-bind` (`DIR:DEST` for another path, e.g. testing

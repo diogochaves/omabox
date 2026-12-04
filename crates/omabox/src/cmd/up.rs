@@ -45,6 +45,7 @@ const GIVEN: &[&str] = &[
     "allow",
     "addr",
     "from",
+    "home-ram",
     "hyprland",
     "quickshell",
     "omarchy",
@@ -111,6 +112,8 @@ pub struct Up {
     pub idle_s: i64,
     pub from: Vec<u8>,
     pub from_dir: Vec<u8>,
+    /// --home-ram SIZE (#520): the box's HOME a tmpfs of its own, capped at these bytes; 0: on disk.
+    pub home_ram: u64,
     pub hyprland: Vec<u8>,
     /// --hyprland's (or OMABOX_HYPRLAND's): the binary is `hyprland`; a folder's libraries and
     /// hyprctl (#424).
@@ -463,6 +466,27 @@ fn parse(ctx: &mut Ctx, args: &[Vec<u8>], u: &mut Up) -> Res<bool> {
             b"--from" => {
                 optarg(ctx, a, v)?;
                 u.from = val;
+            }
+            b"--home-ram" => {
+                optarg(ctx, a, v)?;
+                // (S9: the HOME would be the host's RAM, reached on the host only through its
+                // holder's /proc path, which no jail's policy names)
+                if jailed {
+                    return Err(ctx.die(
+                        "up: --home-ram is not for an agent inside ai-jail: the HOME would take the host's RAM, outside what the jail was given (leave it out: the box's HOME on disk)",
+                    ));
+                }
+                u.home_ram = crate::homeram::parse_size(&val).ok_or_else(|| {
+                    ctx.usage_die(cat!(
+                        "up: --home-ram takes a size, a whole number with K, M, G or T (512M, 2G): not '",
+                        val,
+                        "'"
+                    ))
+                })?;
+                // never more than the RAM free now (MemAvailable), said before anything is made
+                if let Some(why) = crate::homeram::too_big(u.home_ram) {
+                    return Err(ctx.die(why));
+                }
             }
             b"--hyprland" => {
                 optarg(ctx, a, v)?;
@@ -1981,6 +2005,21 @@ pub fn up_already(ctx: &mut Ctx, u: &Up) -> Res<()> {
             }
         } else if matches!(theirs.as_slice(), b"isolated" | b"host") {
             diff.push(cat!("--net connected (it is ", theirs, ")"));
+        }
+    }
+    if u.has("home-ram") {
+        let theirs = crate::homeram::usage(&ctx.name, &ctx.d).map(|(s, _)| s);
+        if theirs != Some(u.home_ram) {
+            diff.push(cat!(
+                "--home-ram ",
+                crate::homeram::human(u.home_ram),
+                " (its HOME is ",
+                match theirs {
+                    Some(s) => cat!(crate::homeram::human(s), " of RAM"),
+                    None => b"on disk".to_vec(),
+                },
+                ")"
+            ));
         }
     }
     if u.has("allow") {

@@ -16176,6 +16176,58 @@ from them.
     Test: t_unit_agent_session's #521 checks (a throwaway shown by up's refusal of `--net bogus`, the
     note once, run -d, path; own box and no id as before; 4 failed on the old code).
 
+794. **`up --home-ram SIZE`: a box HOME in RAM, capped** (2026-12-04, #520; follows 50). Opt-in only:
+    a HOME stays on disk (finding 50). For a run that writes hundreds of MB into HOME it needn't keep
+    (one project's walks wrote 2 GB a run, again on each rerun). What it is, and why so:
+    - **The cap needs a mount of its own.** A plain folder in /dev/shm has none (its `usrquota` is
+      root's to set), and a user cannot mount on the host. A user can in a user namespace of their
+      own, and `--size` on bwrap's `--tmpfs` would cap one in the box, but that tmpfs dies with the
+      box's namespace: the host could not write test data into it, nor read `events.log` and the
+      `run-*.log`s after a crash. So a holder, `omabox _homeram DIR SIZE` (setsid'd, one thread,
+      dispatched in main before anything), unshares a user and mount namespace (the user's uid and
+      gid mapped to themselves, setgroups denied), mounts `tmpfs size=SIZE,mode=0700,nosuid,nodev`
+      over DIR = `/dev/shm/omabox-UID/NAME` there, makes DIR/home, says `ok PID` and pauses.
+      `launch.sh` starts the whole box (pasta, bwrap) under `nsenter --target=PID --user --mount
+      --preserve-credentials`, so bwrap's `--bind DIR/home /home/sbx` binds the tmpfs: the user's own
+      namespaces, nothing gained but that mount. Checked: bwrap from the host cannot bind it through
+      `/proc/PID/root/...` (Permission denied: a mount of another namespace); from inside it can.
+    - **Seen from the host** through the holder: on the host DIR holds `box-dir` (the record, as a
+      disk HOME's), `holder` (pid and start time), `size`, and `home`, a link to
+      `/proc/PID/root/DIR/home`, which the kernel follows into the holder's namespace. The box dir's
+      `home` links to DIR/home, so `path --home` and every host-side read and write work as before.
+      realpath cannot follow it (it reads `/proc/PID/root` as `/` and lands on the host's DIR, where
+      `home` is that link again: ELOOP), so `log_dead_path` checks a RAM HOME's log by its device
+      (a regular file on the HOME's tmpfs, which holds nothing else) instead; a check that only
+      canonicalises (bwrap's sources) sees the lexical path, which is the box's own. A pid reused
+      after the holder died leads the link to the host's DIR (no `home` there): ENOENT, never a
+      write elsewhere.
+    - **Gone on down:** `rm_box` (down, an up's undo) kills the holder (a pidfd opened while it is
+      the recorded process: its start time, `_homeram DIR` its command line) and removes DIR, and
+      the `omabox-UID` folder once empty: nothing is left in /dev/shm; the memory goes once no box
+      namespace has the mount. A box that crashed keeps its holder until `down`, so its logs stay.
+      `up`'s sweep takes a DIR whose recorded box dir is gone (under that name's lock, as a disk
+      HOME's), and one left half made (`.new-PID-NAME`, its process gone); a reboot empties
+      /dev/shm. Another runtime dir's box of the name is never taken (its record), and an up of a
+      name whose RAM HOME is such a box's is refused, as for a disk HOME (finding 584).
+    - **Refusals:** SIZE is a whole number with K, M, G or T (tmpfs's binary units), more than 0
+      (2 otherwise); more than MemAvailable now refuses `up` (2 too) before anything is made, naming the
+      figure (tmpfs takes pages as they are written, so it is a check at up only). A jailed caller
+      is refused (S9): the HOME would be the host's RAM, reached only through the holder's /proc
+      path, which no jail's policy names. Nothing else conflicts: a desk box's HOME (at your HOME's
+      path) works on it, `--from` copies the save in (more than SIZE fails up), `run`'s throwaway
+      takes it.
+    - `ls` says `home: RAM, USED of SIZE used, gone on down (DIR/home)` under the box's line, and
+      `ls --json` `home_ram: {size, used, path}` (used null once the holder is gone); `up` again
+      with a different `--home-ram` is said as up's other differences are.
+    Verified in real boxes (Omarchy's and a desk box, on NVIDIA): `findmnt -T ~` in the box is the
+    `omabox-home` tmpfs at `size=262144k`; `dd` of 400 MB into a 256M HOME stopped at 242 MiB with
+    ENOSPC and the host's Shmem rose by those 242 MiB only; a file written through `path --home` was
+    read in the box; after the box's Hyprland was SIGKILLed (state dead) `log events` and `log run`
+    read; `down` left /dev/shm as before and the holder gone; a box dir removed by hand was swept by
+    the next up with its holder; `--home-ram 512G` refused with MemAvailable's 32.7G. Not run:
+    `--interactive`, `--systemd` (both go through the same launch.sh line). Tests: t_home_ram,
+    t_unit_refusals' and t_unit_jail_policy's `--home-ram` checks (the old code refuses the option).
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.

@@ -73,7 +73,7 @@ const BOX_JSON_JQ: &str = r#"{name: $name, mode, size, scale: (.scale // 1), cre
       client_render: (.client_render // null),
       monitors: (.monitors // null),
       omarchy_version: (.omarchy_version // null), theme: (if $theme != "" then $theme else null end),
-      starter: (.starter // null)} + (if .desk_shell then {desk_shell} else {} end) + (if .no_seed then {no_seed} else {} end) + (if .desktop == "desk" then {shell_from: (if .shell_cmd then "up --shell" elif $from != "" then $from else null end)} else {} end) + {desk_fonts: (.desk_fonts // [])} + {clean: (.clean // null), stock: (.stock // (.clean != null))} + {state: $state, hung: $hung, peeking: $peeking, keys_to_box: $keys, shell_state: $sh, shell_crashes: $crashes, orphan: $orphan}"#;
+      starter: (.starter // null)} + (if .desk_shell then {desk_shell} else {} end) + (if .no_seed then {no_seed} else {} end) + (if .desktop == "desk" then {shell_from: (if .shell_cmd then "up --shell" elif $from != "" then $from else null end)} else {} end) + {desk_fonts: (.desk_fonts // [])} + {clean: (.clean // null), stock: (.stock // (.clean != null))} + {state: $state, hung: $hung, peeking: $peeking, keys_to_box: $keys, shell_state: $sh, shell_crashes: $crashes, orphan: $orphan} + (if $home_ram != null then {home_ram: $home_ram} else {} end)"#;
 /// box_json's answer for a box.json jq cannot read.
 const BOX_JSON_BARE_JQ: &str = "{name: $name, state: $state, hung: false, plugins: [], peeking: false, keys_to_box: false, orphan: false}";
 
@@ -421,6 +421,8 @@ pub fn rm_box(ctx: &Ctx) {
         paths.push(home);
     }
     rm_tree(&cat!("box '", ctx.name, "'"), &paths);
+    // (its RAM HOME, #520: the holder killed, which frees the memory, and its folder in /dev/shm)
+    crate::homeram::rm_if_free(&ctx.name, &ctx.d);
 }
 
 /// home_taken: why this box's name may not have its HOME (HOMES/NAME), when it is another box's: its
@@ -546,6 +548,7 @@ pub fn sweep_homes(ctx: &Ctx) {
 fn sweep_homes_with(ctx: &Ctx, between: &dyn Fn(&[u8])) {
     let homes = crate::paths::homes();
     sweep_leftovers(&homes);
+    crate::homeram::sweep();
     move_old_records(&homes);
     let mut users: Option<crate::homeuse::Users> = None;
     for n in shell::glob(&shell::path(&homes), true) {
@@ -1854,7 +1857,18 @@ pub fn box_json(ctx: &Ctx, hung: bool, shell_given: &str, gone: &str) -> Vec<u8>
         (Vec::new(), "")
     };
     let tf = |b: bool| if b { "true" } else { "false" };
+    // A RAM HOME (#520): its cap, what it holds (null when its tmpfs cannot be reached) and where.
+    let home_ram = match crate::homeram::usage(&ctx.name, &ctx.d) {
+        Some((size, used)) => serde_json::json!({
+            "size": size,
+            "used": used,
+            "path": String::from_utf8_lossy(&crate::homeram::home(&ctx.name)),
+        })
+        .to_string(),
+        None => "null".to_string(),
+    };
     let j = Args::new(&["-c"])
+        .kv("--argjson", "home_ram", home_ram)
         .kv("--arg", "name", &ctx.name)
         .kv("--arg", "slot", &slot)
         .kv("--arg", "from", from)

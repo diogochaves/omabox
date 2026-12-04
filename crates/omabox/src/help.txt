@@ -7,7 +7,7 @@ omabox: a contained, invisible Hyprland desktop for agents, Omarchy's or plain.
             [--theme-dir DIR]...                         a theme you are editing, live, in the box's themes/
             [--theme NAME]                               start on that theme, not your desktop's current one
             [--monitor WxH[@HZ][,scale=S][,right|below|X,Y]]...     more monitors
-            [--idle DURATION] [--stock-bar] [--systemd] [--xwayland] [--autoreload] [--no-shell] [--from SAVE]
+            [--idle DURATION] [--stock-bar] [--systemd] [--xwayland] [--autoreload] [--no-shell] [--from SAVE] [--home-ram SIZE]
             [--desk-shell]                               your desktop's whole shell: every plugin, shell.json, their files
             [--audio] [--polkit]                         its own PipeWire (a silent mic); a polkit agent can register (polkit ask)
             [--no-pointer] [--dnd] [--no-dock]           no pointer (pointer show); Do Not Disturb on; 4.5's dock off
@@ -356,6 +356,17 @@ are as in any box; --plugin, --theme-dir and the rest work on top (`ls --json`: 
 Your git name and email stay (git config --global user.name and user.email, so a commit in the box
 works): a shot of a git log shows them. Over a --from save, the save's HOME stays as saved (said);
 the bar, theme and locale are stock. Not with --desk-shell.
+@ up run ls path
+--home-ram SIZE (512M, 2G: K, M, G, T): the box's HOME in RAM, a tmpfs of its own capped at SIZE, for
+a run that writes hundreds of MB or more into HOME it needn't keep (big test files, downloads, a
+build or package cache, load made on purpose), so it wears no drive. Never the default: a HOME is
+on disk (~/.cache/omabox/NAME/home), and your agents' boxes' RAM adds up. Refused when SIZE is more
+than the RAM free now (MemAvailable). Past SIZE the box gets "no space left", never more of your
+memory. Not faster for ordinary use (the kernel buffers writes anyway); not for a HOME you'd inspect
+after a reboot. On the host it is /dev/shm/omabox-UID/NAME/home, a link into the tmpfs (`path
+--home`, a script writing into it, `log` after a crash work until `down`, which frees it; `ls` shows
+what it holds). Filler that only takes room can go in the box's /tmp or /dev/shm, RAM in every box.
+Not for an agent inside ai-jail.
 @ up run check
 --clean: --stock plus the run-to-run freezes, a desktop where only what is tested moves, for shots
 compared across runs (`check`): a #ff00ff wallpaper (no theme has it: any of it inside a window or

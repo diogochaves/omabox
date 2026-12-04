@@ -5,6 +5,16 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
 ## Unreleased
 
+### Added
+- **`up --home-ram SIZE`: a box's HOME in RAM, capped at SIZE**, for a run that writes hundreds of
+  MB or more into HOME it needn't keep, so it wears no drive. Opt-in only: a HOME stays on disk by
+  default. A write past SIZE gets "no space left" in the box, never more of your memory; `up`
+  refuses a SIZE above the RAM free now (MemAvailable). On the host it is
+  `/dev/shm/omabox-UID/NAME/home` (`path --home`, a script writing into it and `log` after a crash
+  work as before); `ls` shows what it holds; `down` frees it and leaves nothing in /dev/shm. `run`
+  takes it for a throwaway box; not for an agent inside ai-jail
+  ([#520](https://github.com/diogochaves/omabox/issues/520)).
+
 ### Changed
 - **`run`, `run -d`, `path` and `look` decide "no box" per agent**: when the agent is known (the
   guard's hook, `OMABOX_AGENT`) and the session's only boxes up are another agent's, a foreground

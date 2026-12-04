@@ -67,6 +67,7 @@ const KEEP: &[&str] = &[
     "--grep",
     "--grid",
     "--hold",
+    "--home-ram",
     "--hyprland",
     "--icon",
     "--idle",

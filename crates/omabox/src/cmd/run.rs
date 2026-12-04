@@ -23,7 +23,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::time::Duration;
 
 /// up's options, for a throwaway box: those that take a value, and the flags.
-pub(crate) const UP_VALUED: [&str; 20] = [
+pub(crate) const UP_VALUED: [&str; 21] = [
     "--size",
     "--plugin",
     "--ro-bind",
@@ -38,6 +38,7 @@ pub(crate) const UP_VALUED: [&str; 20] = [
     "--addr",
     "--idle",
     "--from",
+    "--home-ram",
     "--hyprland",
     "--quickshell",
     "--omarchy",

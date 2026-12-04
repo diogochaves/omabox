@@ -13,7 +13,7 @@ pub fn cmd_opts(cmd: &[u8]) -> Option<&'static str> {
         b"up" => Some(concat!(
             "-b= --box= --json --workspace= --new --confirm-close --no-confirm-close --interactive --scene= ",
             "--size= --plugin= --overlay= --ro-bind= --seed= --no-seed= --monitor= --theme-dir= ",
-            "--theme= --net= --allow= --addr= --env= --idle= --from= --hyprland= --quickshell= ",
+            "--theme= --net= --allow= --addr= --env= --idle= --from= --home-ram= --hyprland= --quickshell= ",
             "--omarchy= --keep= --stock-bar --stock --clean --desk-shell --systemd --audio --polkit --xwayland ",
             "--autoreload --no-shell --no-pointer --dnd --no-dock --desktop= --shell="
         )),
@@ -32,7 +32,7 @@ pub fn cmd_opts(cmd: &[u8]) -> Option<&'static str> {
             "-b= --box= -d --detach -q --print-log --replace --pass= --env-file= ",
             "--wait --start= --quiet= --timeout= --strict --json --ignore= -g= ",
             "--size= --plugin= --overlay= --ro-bind= --seed= --no-seed= --monitor= --theme-dir= ",
-            "--theme= --net= --allow= --addr= --env= --idle= --from= --hyprland= --quickshell= ",
+            "--theme= --net= --allow= --addr= --env= --idle= --from= --home-ram= --hyprland= --quickshell= ",
             "--omarchy= --keep= --stock-bar --stock --clean --desk-shell --systemd --audio --polkit --xwayland ",
             "--autoreload --no-shell --no-pointer --dnd --no-dock --desktop= --shell="
         )),
@@ -42,7 +42,7 @@ pub fn cmd_opts(cmd: &[u8]) -> Option<&'static str> {
             "-b= --box= --fresh ",
             "--keys= --type= --after= --timeout= -o= --keep-box --open --hold= --shots= --env= ",
             "--size= --plugin= --overlay= --ro-bind= --seed= --no-seed= --monitor= --theme-dir= ",
-            "--theme= --net= --allow= --addr= --idle= --from= --hyprland= --quickshell= ",
+            "--theme= --net= --allow= --addr= --idle= --from= --home-ram= --hyprland= --quickshell= ",
             "--omarchy= --keep= --stock-bar --stock --clean --desk-shell --systemd --audio --polkit --xwayland ",
             "--autoreload --no-shell --no-pointer --dnd --no-dock --desktop= --shell="
         )),
@@ -106,7 +106,7 @@ pub fn cmd_opts(cmd: &[u8]) -> Option<&'static str> {
         )),
         b"check" => Some(concat!(
             "-b= --box= --approve --runs= --base= -o= --output= --speck= --ignore= --report= --report-scale= --only= -w= --window= --active -g= --expect= --expect-tree= --expect-image= --expect-cmd ",
-            "--timeout= --json --size= --plugin= --overlay= --ro-bind= --seed= --no-seed= --monitor= --theme-dir= --theme= --net= --allow= --addr= --env= --idle= --from= --hyprland= --quickshell= --omarchy= --keep= --stock-bar --stock --clean --desk-shell --systemd --audio --polkit --xwayland --autoreload --no-shell --no-pointer --dnd --no-dock --desktop= --shell="
+            "--timeout= --json --size= --plugin= --overlay= --ro-bind= --seed= --no-seed= --monitor= --theme-dir= --theme= --net= --allow= --addr= --env= --idle= --from= --home-ram= --hyprland= --quickshell= --omarchy= --keep= --stock-bar --stock --clean --desk-shell --systemd --audio --polkit --xwayland --autoreload --no-shell --no-pointer --dnd --no-dock --desktop= --shell="
         )),
         _ => None,
     }
@@ -116,7 +116,7 @@ pub fn cmd_opts(cmd: &[u8]) -> Option<&'static str> {
 /// them as UP OPTIONS).
 pub const UP_BOX_OPTS: &str = concat!(
     "--size= --plugin= --overlay= --ro-bind= --seed= --no-seed= --monitor= --theme-dir= ",
-    "--theme= --net= --allow= --addr= --env= --idle= --from= --hyprland= --quickshell= ",
+    "--theme= --net= --allow= --addr= --env= --idle= --from= --home-ram= --hyprland= --quickshell= ",
     "--omarchy= --keep= --stock-bar --stock --clean --desk-shell --systemd --audio --polkit --xwayland ",
     "--autoreload --no-shell --no-pointer --dnd --no-dock --desktop= --shell="
 );

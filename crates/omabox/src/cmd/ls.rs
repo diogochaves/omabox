@@ -287,6 +287,28 @@ fn table(ctx: &mut Ctx, hung: &Hung) -> Res<()> {
         if ok && !al.is_empty() {
             out(cat!("  addresses: ", al, " (on its loopback)\n"))?;
         }
+        // A RAM HOME (#520), under its line: what it holds of its cap (a HOME on disk says nothing).
+        if let Some((size, used)) = crate::homeram::usage(&ctx.name, &ctx.d) {
+            let held = match used {
+                Some(u) => cat!(
+                    crate::homeram::human(u),
+                    " of ",
+                    crate::homeram::human(size)
+                ),
+                None => cat!(
+                    "? of ",
+                    crate::homeram::human(size),
+                    " (its holder is gone)"
+                ),
+            };
+            out(cat!(
+                "  home: RAM, ",
+                held,
+                " used, gone on down (",
+                crate::homeram::home(&ctx.name),
+                ")\n"
+            ))?;
+        }
         // A box whose desktop is not Omarchy's (#247), under its line: an Omarchy box's rows as before.
         let desktop = &m.desktop;
         if crate::upspec::Desktop::of_box(desktop) != crate::upspec::Desktop::Omarchy {

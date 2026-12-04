@@ -1665,6 +1665,15 @@ t_unit_refusals() {
   check_fails "--env without = refused" ob up "$P-r8" --env FOO
   check_fails "--size junk refused" ob up "$P-r9" --size huge
   check_fails "--idle junk refused" ob up "$P-r10" --idle soon
+  # --home-ram (#520): a size it takes, never more than the RAM free; nothing made when refused.
+  local rc=0 out; out=$(ob up "$P-r44" --home-ram 1.5G 2>&1) || rc=$?
+  check_eq "--home-ram junk refused, a usage error" 2 "$rc"
+  check_match "...saying what it takes" "up: --home-ram takes a size, a whole number with K, M, G or T .*not '1.5G'" "$out"
+  rc=0; out=$(ob up "$P-r44" --home-ram 1000T 2>&1) || rc=$?
+  check_eq "--home-ram past the RAM free refused, as a bad value is" 2 "$rc"
+  check_match "...saying the RAM free and where it read it" "up: --home-ram 1000T is more than the RAM free now \([0-9.]+[KMGT], MemAvailable in /proc/meminfo\)" "$out"
+  check_fails "...nor is the box made" test -e "$XDG_RUNTIME_DIR/omabox/$P-r44"
+  check_fails "...nor its RAM HOME" test -e "/dev/shm/omabox-$(id -u)/$P-r44"
   check_fails "--overlay HOME refused" ob up "$P-r11" --overlay "$HOME"
   check_fails "--ro-bind the runtime dir refused (host session bus)" ob up "$P-r12" --ro-bind "$XDG_RUNTIME_DIR:/mnt/rt"
   check_fails "--ro-bind /tmp refused" ob up "$P-r13" --ro-bind /tmp
@@ -5811,6 +5820,10 @@ print(good, other, flush=True); time.sleep(60)' "$d/proj" > "$mf" &
   # --net host (#313, finding 706): never a jailed agent's, even in a jail with a network (S9).
   check_match "up --net host refused to a jailed agent" "up: --net host .*not for an agent inside ai-jail" \
     "$(OMABOX_JAIL=$(jq -c '.net = true' <<<"$J") "${NOHYPR[@]}" "$CLI" up "$P-jh" --net host --no-shell 2>&1)"
+  # --home-ram (#520): the host's RAM, reached only through its holder's /proc path: never a jail's.
+  check_match "up --home-ram refused to a jailed agent" "up: --home-ram is not for an agent inside ai-jail" \
+    "$(OMABOX_JAIL=$J "${NOHYPR[@]}" "$CLI" up "$P-jr" --home-ram 64M --no-shell 2>&1)"
+  check_fails "...nothing made in /dev/shm" test -e "/dev/shm/omabox-$(id -u)/$P-jr"
   # (ports for a jailed caller, the host side by state only, #93; a port a box outside the jail
   # serves on too reads as taken, finding 237: ports.rs ports_for_a_jailed_caller; #324.)
   # A path ai-jail hides inside a folder (--mask/--deny-path: a mount inside it that is not a sub-root):
@@ -14755,6 +14768,58 @@ t_home_sweep() {
   check_fails "...takes its own HOME" test -e "$c/omabox/$B"
   # (what may be left of a refused or failed check's boxes)
   hs2 down "$B-2" >/dev/null 2>&1; hs2 down "$B-3" >/dev/null 2>&1; hs2 down "$B" >/dev/null 2>&1
+}
+
+# #520 (finding 794): up --home-ram SIZE, the box's HOME a tmpfs of its own capped at SIZE, on the
+# host at /dev/shm/omabox-UID/NAME/home (a link into its holder's namespace). A write past SIZE gets
+# "no space" in the box; the host writes into it, and reads its logs after a crash; down, and the
+# sweep of a box gone without one, leave nothing in /dev/shm.
+t_home_ram() {
+  local B=$P-hr B2=$P-hr2 B3=$P-hr3 bd=$XDG_RUNTIME_DIR/omabox shm out rc h holder
+  shm=/dev/shm/omabox-$(id -u)
+  check "up --home-ram 64M" up_ok "$B" --no-shell --home-ram 64M
+  check_match "...its HOME in the box a tmpfs capped at 64M" "^tmpfs .*size=65536k" \
+    "$(ob run -b "$B" -- findmnt -no FSTYPE,OPTIONS -T /home/sbx 2>&1)"
+  h=$(ob path -b "$B" --home)
+  check_eq "path --home: the box dir's home" "$bd/$B/home" "$h"
+  check_eq "...a link to its folder in /dev/shm" "$shm/$B/home" "$(readlink "$h")"
+  check_eq "...whose folder only the user may look in" 700 "$(stat -c %a "$shm" 2>&1)"
+  rc=0; out=$(ob run -b "$B" -- dd if=/dev/zero of=/home/sbx/big bs=1M count=100 2>&1) || rc=$?
+  check_match "a write past SIZE in the box: no space left" "No space left on device" "$out"
+  check "...a failure there" test "$rc" -ne 0
+  check_eq "ls --json: its cap" "$((64 << 20))" \
+    "$(ob ls --json | jq -r --arg n "$B" '.[] | select(.name == $n) | .home_ram.size')"
+  check_eq "...what it holds: up to its cap, never past it" true \
+    "$(ob ls --json | jq --arg n "$B" '.[] | select(.name == $n) | .home_ram.used <= .home_ram.size and .home_ram.used > 33554432')"
+  check_match "ls: its HOME in RAM, what it holds" "home: RAM, [0-9.]+[KM] of 64M used, gone on down \($shm/$B/home\)" \
+    "$(ob ls 2>/dev/null)"
+  rm -f "$h/big"
+  echo from-host > "$h/from-host"
+  check_eq "a file the host writes into it: the box reads it" from-host "$(ob run -b "$B" -- cat /home/sbx/from-host 2>&1)"
+  # A crash: the box's PID 1 killed. Its HOME and logs stay, read from the host, until down.
+  kill -KILL "$(cat "$bd/$B/pid")" || true
+  check "...the box dead" until_ok 15 bash -c "[ \"\$('$CLI' ls --json | jq -r --arg n '$B' '.[] | select(.name == \$n) | .state')\" = dead ]"
+  check_match "after a crash its events log is read" "[0-9]+\.[0-9]+ [a-z0-9]+>>" "$(ob log -b "$B" events 2>&1)"
+  check_eq "...and its files" from-host "$(cat "$h/from-host" 2>&1)"
+  holder=$(cut -d' ' -f1 "$shm/$B/holder")
+  check "down" ob down "$B"
+  check_fails "...leaves nothing of it in /dev/shm" test -e "$shm/$B"
+  check_fails "...its holder gone, the memory freed" test -e "/proc/$holder"
+  # A box gone without a down (its runtime dir cleared at a logout): the next up sweeps its RAM HOME.
+  check "a second one" up_ok "$B2" --no-shell --home-ram 16M
+  holder=$(cut -d' ' -f1 "$shm/$B2/holder")
+  kill -KILL "$(cat "$bd/$B2/pid")" 2>/dev/null || true
+  if [ -s "$bd/$B2/pasta.pid" ]; then kill -KILL "$(cat "$bd/$B2/pasta.pid")" 2>/dev/null || true; fi
+  check "...its box gone" until_ok 15 bash -c "[ \"\$('$CLI' ls --json | jq -r --arg n '$B2' '.[] | select(.name == \$n) | .state')\" = dead ]"
+  # (its reaper too, as a logout ends it; the sweep is what is tested)
+  ps -eo pid=,args= | awk -v n="$B2" '$3 == "_reap" && $4 == n {print $1}' | xargs -r kill -KILL 2>/dev/null || true
+  rm -rf "${bd:?}/$B2"
+  check "another up" up_ok "$B3" --no-shell
+  check_fails "...sweeps the gone box's RAM HOME" test -e "$shm/$B2"
+  check_fails "...and kills its holder" test -e "/proc/$holder"
+  check "down" ob down "$B3"
+  # (what may be left of a failed check's boxes)
+  ob down "$B" >/dev/null 2>&1; ob down "$B2" >/dev/null 2>&1; ob down "$B3" >/dev/null 2>&1
 }
 
 # #220: a headless box at --idle 0 with no agent or owner has no reaper. `ls` calls it an orphan once
@@ -26118,7 +26183,7 @@ t_gpu_shared_nvidia() {
 
 UNIT=(t_unit_json t_unit_frames t_unit_fd_exposed t_unit_flag_forms t_unit_exit_codes t_unit_cli_contract t_unit_tree_layer t_unit_ns_fds t_unit_rec_ff t_unit_gdb_crashes t_unit_home_secrets t_unit_down_jail_race t_unit_calibrate t_unit_git_dirs t_unit_on_box_kill t_unit_monitors t_unit_agent_session t_unit_orphan t_unit_clip t_unit_keys_to_box t_unit_shot_hidden t_unit_config t_unit_shot_fit t_unit_bar_seed_note t_unit_bar_filter t_unit_wait t_unit_wait_facts t_unit_pixel t_unit_gpu t_unit_cpu t_unit_pointer t_unit_window_select t_unit_guard_exec_host t_unit_guard_omarchy_shell t_unit_guard_theme_set t_unit_layout t_unit_parse_mode t_unit_record t_unit_scene t_unit_duration t_unit_deprecated t_unit_mount_rules t_unit_refusals t_unit_run_named_dead t_unit_cli t_unit_uwsm_guard t_unit_install t_unit_host_session t_unit_guard_settings t_unit_guard_codex_merge t_unit_theme_dir t_unit_plugin_cmd t_unit_plugin_link t_unit_shell_warnings t_unit_xwayland t_unit_desk_shell t_unit_no_seed t_unit_desk_fonts t_unit_version t_unit_skill_tools t_unit_bash_changes t_unit_omarchy_contract t_unit_omarchy45 t_unit_inotifywait t_unit_monitor_add_window t_unit_signal_cleanup t_unit_capture_errors t_unit_jailed_caller t_unit_broker_side t_unit_cli_opts t_unit_rust_ignored t_unit_saves t_unit_host_dispatch t_unit_bench_checks
   t_unit_aquamarine t_unit_aq_runpath t_unit_theme_check t_unit_aq_worktree t_unit_setup t_unit_no_theme t_unit_hyprland t_unit_quickshell t_unit_registry t_unit_leak_scan t_unit_evidence t_unit_jail_policy t_unit_jail_covers t_unit_jail_paths t_unit_relay t_unit_broker_units t_unit_inspect t_unit_parallel t_unit_which t_unit_brief t_unit_run_job t_unit_replace_others t_unit_link_out t_unit_user_unit t_unit_run_cwd_note t_unit_check t_unit_standin_mounts t_unit_doctor t_unit_session_scan t_unit_desk_copy t_unit_autostart t_unit_desk_shell_lua)
-BOX=(t_leak_control t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_dms t_desk_home t_desk_autoreload t_desk_home_standin t_desk_dms t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_cpu t_wait t_replace t_look t_look_box t_jobs t_dbus_user_app t_tree t_wait_tree t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_input t_record_hold t_record_frames_log t_frames t_gpu_shared t_record_shared t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_wait_log t_notifications t_stock_bar t_saves t_save_killed t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
+BOX=(t_leak_control t_home_ram t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_dms t_desk_home t_desk_autoreload t_desk_home_standin t_desk_dms t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_cpu t_wait t_replace t_look t_look_box t_jobs t_dbus_user_app t_tree t_wait_tree t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_input t_record_hold t_record_frames_log t_frames t_gpu_shared t_record_shared t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_wait_log t_notifications t_stock_bar t_saves t_save_killed t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
   t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
 
 # The tests of what only Omarchy has (#247): its shell, bar and widget, plugins, themes, the desk's

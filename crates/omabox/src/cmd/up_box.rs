@@ -83,6 +83,18 @@ pub fn make(ctx: &mut Ctx, mut u: Up) -> Res<()> {
             ": down that box first, or give this one another name"
         )));
     }
+    // A RAM HOME (#520) under this name, likewise.
+    if let Some(why) = crate::homeram::taken(&name, &ctx.d) {
+        return Err(ctx.die(cat!(
+            "up: box '",
+            name,
+            "''s RAM HOME (",
+            crate::homeram::dir(&name),
+            ") ",
+            why,
+            ": down that box first, or give this one another name"
+        )));
+    }
     // From here a box dir exists, and from launch.sh on a box may be running: if up fails, it is
     // killed rather than left running unseen. Once box.json is written the dir stays, so the logs
     // up's refusal points at can be read; before that it goes (finding 163). Whatever ends up:
@@ -157,7 +169,12 @@ fn make_home(ctx: &mut Ctx, u: &mut Up) -> Res<Made> {
     let d = ctx.d.clone();
     let name = ctx.name.clone();
     let homes = paths::homes();
-    let home_dir = cat!(homes, "/", name, "/home");
+    // (a RAM HOME, #520: DIR/home on /dev/shm, a link into its holder's tmpfs)
+    let home_dir = if u.home_ram != 0 {
+        crate::homeram::home(&name)
+    } else {
+        cat!(homes, "/", name, "/home")
+    };
     ready::rm_box(ctx);
     // (from here, a HOME another process removes is named with its remover: #433)
     let since = crate::homeuse::now_ns();
@@ -169,8 +186,17 @@ fn make_home(ctx: &mut Ctx, u: &mut Up) -> Res<Made> {
     crate::whose::clear_taken(ctx);
     // (the box dir, then the HOME, there with its record of it from its first moment: sweep_homes
     // never takes a HOME whose box is being made, from any runtime dir, #433)
-    let made = std::fs::create_dir_all(ctx.at("run")).is_ok()
-        && crate::homeuse::make_home(&homes, &name, &d)
+    if u.home_ram != 0 {
+        if std::fs::create_dir_all(ctx.at("run")).is_err() {
+            return Err(ctx.die(cat!("up: could not make box '", name, "''s dir in ", d)));
+        }
+        if let Err(why) = crate::homeram::make(&name, &d, u.home_ram) {
+            return Err(ctx.die(cat!("up: box '", name, "''s RAM HOME: ", why)));
+        }
+    }
+    let made = (u.home_ram != 0
+        || (std::fs::create_dir_all(ctx.at("run")).is_ok()
+            && crate::homeuse::make_home(&homes, &name, &d)))
         && std::os::unix::fs::symlink(shell::path(&home_dir), ctx.at("home")).is_ok();
     if !made {
         return Err(gone(ctx.die(cat!(
@@ -981,6 +1007,10 @@ fn box_json(
     o.insert("allow".into(), s(&u.allow));
     o.insert("protect".into(), Value::Bool(guarded(u)));
     o.insert("idle".into(), Value::from(u.idle_s));
+    // (#520: the RAM HOME's cap in bytes; none for a HOME on disk)
+    if u.home_ram != 0 {
+        o.insert("home_ram".into(), Value::from(u.home_ram));
+    }
     let bar: &[u8] = if u.stock_bar {
         b"stock"
     } else if u.desk_shell {
@@ -1452,7 +1482,12 @@ fn bwrap_args(
     let d = &ctx.d;
     let run = cat!("/run/user/", procfs::uid().to_string());
     let root = paths::root();
-    let home_dir = cat!(paths::homes(), "/", ctx.name, "/home");
+    // (a RAM HOME, #520: bwrap runs in its holder's namespace, where DIR/home is the tmpfs's folder)
+    let home_dir = if u.home_ram != 0 {
+        crate::homeram::home(&ctx.name)
+    } else {
+        cat!(paths::homes(), "/", ctx.name, "/home")
+    };
     let runtime = shell::env_or_empty("XDG_RUNTIME_DIR");
     let mut own_roots = vec![root.clone()];
     if !u.aq.lib.is_empty() {
@@ -1727,6 +1762,19 @@ fn is_char(p: &[u8]) -> bool {
 /// interactive box, systemd-run's scope for --systemd), then bwrap's.
 fn launch_script(ctx: &Ctx, u: &Up, args: &[Vec<u8>], protect: &net::Ports) -> Res<Vec<u8>> {
     let d = &ctx.d;
+    let ram_holder = if u.home_ram != 0 {
+        Some(crate::homeram::holder(&ctx.name).ok_or_else(|| {
+            ctx.die(cat!(
+                "up: box '",
+                ctx.name,
+                "''s RAM HOME has no holder any more (",
+                crate::homeram::dir(&ctx.name),
+                ")"
+            ))
+        })?)
+    } else {
+        None
+    };
     let mut launch: Vec<Vec<u8>> = vec![b"bwrap".to_vec()];
     if u.interactive {
         let (_, wl) = crate::host::host_session_die(ctx)?;
@@ -1904,6 +1952,20 @@ fn launch_script(ctx: &Ctx, u: &Up, args: &[Vec<u8>], protect: &net::Ports) -> R
     if core_hard_limit() != 0 {
         q(b"prlimit");
         q(b"--core=1:");
+    }
+    // A RAM HOME (#520): the whole box starts in its holder's user and mount namespaces, where the
+    // capped tmpfs is mounted (the user's own: nothing gained but that mount, the same uid and gid).
+    if let Some(pid) = &ram_holder {
+        for w in [
+            b"nsenter".to_vec(),
+            cat!("--target=", pid),
+            b"--user".to_vec(),
+            b"--mount".to_vec(),
+            b"--preserve-credentials".to_vec(),
+            b"--".to_vec(),
+        ] {
+            q(&w);
+        }
     }
     q(b"setsid");
     for w in &launch {
