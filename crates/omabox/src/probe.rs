@@ -743,23 +743,16 @@ pub fn run(boxes: Vec<u8>, words: &[Vec<u8>]) -> Res<()> {
             let have = have.first().copied().unwrap_or(b"");
             line(&crate::upspec::no_seed_spec(list, have).map_err(|()| Exit(1))?)
         }
-        (b"bar_seed_note", [desk, omarchy, keep, notify, pagers, split @ ..])
-            if split.len() <= 1 =>
-        {
-            let split = split.first().is_some_and(|s| *s == b"true");
-            crate::seed::bar_seed_note(desk, omarchy, keep, *notify == b"true", pagers, split);
+        (b"bar_seed_note", [desk, omarchy, keep, notify, pagers]) => {
+            crate::seed::bar_seed_note(desk, omarchy, keep, *notify == b"true", pagers);
             Ok(())
         }
-        (b"shell_json_filter", [keep, notify, pagers, split @ ..]) if split.len() <= 1 => {
-            let split = split.first().is_some_and(|s| *s == b"true");
-            ran(crate::shelljson::shell_json_filter(
-                keep,
-                *notify == b"true",
-                pagers,
-                split,
-                &stdin_all()?,
-            ))
-        }
+        (b"shell_json_filter", [keep, notify, pagers]) => ran(crate::shelljson::shell_json_filter(
+            keep,
+            *notify == b"true",
+            pagers,
+            &stdin_all()?,
+        )),
         (b"place_plugin", [id, sec, kinds, mounted]) => ran(crate::shelljson::place_plugin(
             id,
             sec,
@@ -767,9 +760,7 @@ pub fn run(boxes: Vec<u8>, words: &[Vec<u8>]) -> Res<()> {
             mounted,
             &stdin_all()?,
         )),
-        (b"widget_section", [sec, split]) => {
-            line(&crate::shelljson::widget_section(sec, *split == b"true"))
-        }
+        (b"widget_section", [sec]) => line(&crate::shelljson::widget_section(sec)),
         // The mounted plugins as bash's PLUGINS lines on stdin (ID<TAB>DIR), their dirs read.
         (b"workspace_widgets", []) => {
             let dirs: Vec<Vec<u8>> = stdin_all()?

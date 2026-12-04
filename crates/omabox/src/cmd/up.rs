@@ -810,6 +810,16 @@ fn checks(ctx: &mut Ctx, u: &mut Up) -> Res<bool> {
             "): --desktop plain, or --omarchy DIR for a checkout of it"
         )));
     }
+    // #312: Omarchy before 4.5 (the host's, or --omarchy's tree) runs no Omarchy box since the first
+    // release after 2026-12-04. A desk box on Omarchy's base runs the host's too.
+    if !u.plain_like()
+        && let Some(what) = install::omarchy_before_45(&u.omarchy)
+    {
+        return Err(ctx.die(cat!(
+            "up: ",
+            crate::exit::omarchy_too_old(&what, u.omarchy.is_empty())
+        )));
+    }
     // A desk box's own refusals (#321 step 5), once its HOME and base are known.
     if u.desktop == Desktop::Desk {
         crate::deskguard::checks(ctx, u, jailed)?;

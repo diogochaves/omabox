@@ -15,8 +15,7 @@ Sections:
 
 ## Toasts and dock
 
-Both are the box's own shell's (never your desktop's), on Omarchy 4.0 and 4.5 alike for Do Not
-Disturb; the dock is 4.5's.
+Both are the box's own shell's (never your desktop's).
 
 - **Toasts in the way** (a notification over a window's corner takes the clicks meant for the app):
   `omabox up --dnd` (or `run --dnd`) starts the box with Do Not Disturb on and no toast up; `omabox dnd
@@ -34,7 +33,7 @@ Disturb; the dock is 4.5's.
   reaches it) or hidden; `--json` the same as an object. `omabox up --no-dock` (or `dock off`) disables
   its service in the box's shell.json, its layer gone; `dock on` brings it back. An app's bottom bar
   under a shown dock: `dock off`, or put the workspace back to tiling.
-- A box with no shell (`--no-shell`) refuses both; `dock` and `--no-dock` refuse an Omarchy before 4.5.
+- A box with no shell (`--no-shell`) refuses both.
 - **What an app notified** (a "download finished" notice, an error, its actions): every box records
   what reaches its notification server from `up` on, whatever server that is (the shell's, a plain
   box's `--shell`, a test's own, none yet). `omabox log notifications` prints a line each: `notify

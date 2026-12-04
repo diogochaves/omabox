@@ -47,8 +47,8 @@ them, and `omabox config KEY default` puts one back.
     `~/.config/hypr/bindings.lua` (SUPER+ALT+B is only an example, free in Omarchy 4.5's defaults):
     `o.bind("SUPER + ALT + B", "Box windows", hl.dsp.workspace.toggle_special("omabox"))`.
   - `special:NAME`: another special workspace (bind a key to it yourself).
-  - `special`: Omarchy's scratchpad (SUPER+S shows and hides it). On Omarchy 4.5 it is the Quake
-    console: a half-height panel that starts the default agent when it opens empty, so a lone box
+  - `special`: Omarchy's scratchpad (SUPER+S shows and hides it), its Quake console: a
+    half-height panel that starts the default agent when it opens empty, so a lone box
     window there is boxed into it; `omabox` says so when it is set.
 
   On a workspace in floating mode (Omarchy 4.5: SUPER+L cycles to it), a box's window floats with a

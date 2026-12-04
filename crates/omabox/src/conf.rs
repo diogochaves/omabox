@@ -124,7 +124,7 @@ pub fn check(key: &[u8], v: &[u8]) -> Option<Vec<u8>> {
 pub fn help(key: &[u8]) -> &'static str {
     match key {
         b"workspace" => {
-            "1-99, special (the scratchpad, SUPER+S) or special:NAME (special:omabox: a special workspace of omabox's own)"
+            "1-99, special (Omarchy's scratchpad console, SUPER+S) or special:NAME (special:omabox: a special workspace of omabox's own)"
         }
         b"confirm-close" => "on or off",
         b"bar-icon" => "always (the default) or auto (only while boxes exist)",

@@ -181,12 +181,8 @@ ob() { "$CLI" "$@"; }
 # up_ok ARGS: `ob up ARGS`, its output kept in UP_OUT for the no() of a failed start, which prints its end
 # (#289: a bare "failed" under load named no cause).
 up_ok() { UP_OUT=$(ob up "$@" 2>&1); }
-# The Omarchy under test (#311): OMABOX_TEST_OMARCHY's tree, else the installed one. omarchy45 [DIR]:
-# whether it (or DIR) is Omarchy 4.5 or later, told by the tree as center_split tells it (Bar.qml
-# reads centerBegin), never by a version number. A test's 4.0 branch carries `omarchy<4.5` (#312).
-# OM: up's --omarchy for OMABOX_TEST_OMARCHY's tree (empty without one), for the box tests whose
-# checks differ between the two, so their 4.0 branch runs on a 4.5 host too.
-omarchy45() { grep -qs centerBegin "${1:-${OMABOX_TEST_OMARCHY:-/usr/share/omarchy}}/shell/plugins/bar/Bar.qml"; }
+# The Omarchy under test (#311): OMABOX_TEST_OMARCHY's tree, else the installed one, 4.5 or later (#312).
+# OM: up's --omarchy for OMABOX_TEST_OMARCHY's tree (empty without one), for the box tests that run on it.
 # omarchy46_bar (#509): Omarchy's stock bar is see-through (4.6: no background unless shell.json says one).
 omarchy46_bar() { grep -qsF 'config.transparent === false ? "opaque" : "none"' "${1:-${OMABOX_TEST_OMARCHY:-/usr/share/omarchy}}/shell/plugins/bar/Bar.qml"; }
 # omarchy46_dock (#507): the dock is Omarchy 4.6's, on every workspace, tucked or shown by its visibility.
@@ -1203,7 +1199,6 @@ t_unit_flag_forms() {
 
 # #287: every deprecation warning goes through one helper, `omabox: deprecated: OLD: write NEW
 # (refused in X.Y)`; OMABOX_STRICT=1 refuses the form at once. 1.0 has no live deprecation: called here.
-# (Its sibling deprecated_omarchy, #411, names an Omarchy before 4.5: skipped by the scan too.)
 t_unit_deprecated() {
   # (deprecated itself: one line naming the new form and the release that refuses it, OMABOX_STRICT=1
   # refusing it at once: exit.rs deprecated_as_bash; #324 wave 6-suite.)
@@ -1231,16 +1226,16 @@ for root, _, files in sorted(os.walk(sys.argv[1])):
          awk '/^## Stability$/ {on = 1; next} on && /^## / {exit} on' "$ROOT/README.md" | grep -c OMABOX_STRICT; } | grep -c '^[1-9]')"
   check_eq "...and no claim of semantic versioning anywhere" "" \
     "$(grep -rliE 'semantic versioning|semver' "$ROOT/README.md" "$ROOT/CHANGELOG.md" "$ROOT/skill" "$ROOT/crates" 2>/dev/null)"
-  # #411: Omarchy 4.0's deprecated: line comes once a box is up, after up's own lines; a refusal on a
-  # 4.0 tree stays its one line (the line came first, before the refusal, on a 4.0 host's suite).
-  # omarchy<4.5
+  # #312: an Omarchy before 4.5 runs no Omarchy box: up refuses it before anything is made, naming
+  # the tree, as it refuses an Omarchy box on a machine with none (exit 2).
   local t40=$TMP/dep-t40 out rc=0
   mkdir -p "$t40/bin" "$t40/default/hypr" "$t40/shell/plugins/bar"
   : > "$t40/default/hypr/bootstrap.lua"; : > "$t40/shell/shell.qml"
   echo 'property var center: []' > "$t40/shell/plugins/bar/Bar.qml"
-  out=$(ob up "$P-dep" --omarchy "$t40" --idle 45 2>&1) || rc=$?
-  check_eq "a refused up on an Omarchy 4.0 tree: its one line, no deprecated: before it (#411)" \
-    "2|omabox: --idle 45 is refused since 1.0 (a bare number was minutes there, and is seconds everywhere else): write --idle 45m" "$rc|$out"
+  out=$(ob up "$P-dep" --omarchy "$t40" --net isolated 2>&1) || rc=$?
+  check_eq "up on an Omarchy 4.0 tree: refused, exit 2, the tree named (#312)" \
+    "2|omabox: up: --omarchy $t40 (an Omarchy before 4.5): omabox needs Omarchy 4.5 or later for an Omarchy box (omabox help up)" "$rc|$out"
+  check_fails "...no box made" test -d "$(ob path "$P-dep" 2>/dev/null)/home"
 }
 
 # #273 part B: one meaning per exit code. A usage error (an unknown option or word, a value missing
@@ -2251,11 +2246,10 @@ t_unit_config() {
   local dflt="workspace=9 confirm-close=off bar-icon=always gpu=auto shot-fit=off protect-ports= desktop=auto"
   check_eq "defaults" "$dflt" "$(cfg | tr '\n' ' ' | sed 's/ $//')"
   check_eq "set a workspace" workspace=4 "$(cfg workspace 4)"
-  # Omarchy 4.5's scratchpad is its Quake console (#292, finding 423): `special` still works, saying
-  # so in a line, on a host whose tree has default/hypr/qconsole.lua; not before (omarchy<4.5).
-  local o45=$TMP/conf-o45 o40=$TMP/conf-o40; mkdir -p "$o45/default/hypr" "$o40/default/hypr"; : > "$o45/default/hypr/qconsole.lua"
-  check_eq "special is the scratchpad" workspace=special:scratchpad "$(OMARCHY_PATH=$o40 cfg workspace special)"
-  check_eq "...on 4.5 (a qconsole.lua): one line that it is the Quake console, then the same" \
+  # Omarchy 4.5's scratchpad is its Quake console (#292, finding 423): `special` still works (#312
+  # keeps it), saying so in a line (the tree has default/hypr/qconsole.lua).
+  local o45=$TMP/conf-o45; mkdir -p "$o45/default/hypr"; : > "$o45/default/hypr/qconsole.lua"
+  check_eq "special is the scratchpad, Omarchy's Quake console: one line saying so, then the setting" \
     "omabox: note: on this Omarchy the scratchpad is its Quake console: a half-height panel that starts the default agent when it opens empty; special:omabox gives box windows a special workspace of their own, full size|workspace=special:scratchpad" \
     "$(OMARCHY_PATH=$o45 cfg workspace special | paste -sd '|')"
   check_eq "special:NAME (special:omabox, the widget's own): no note" workspace=special:omabox "$(OMARCHY_PATH=$o45 cfg workspace special:omabox)"
@@ -2781,29 +2775,24 @@ t_unit_bar_filter() {
   local user='{"bar":{"centerAnchor":"x.solari","layout":{"left":[{"id":"omarchy.menu"},{"id":"omarchy.system-update"},{"id":"x.gauge"}],
     "center":[{"id":"x.indicators"},{"id":"x.solari"},{"id":"njpatel.omapager"}],"right":[{"id":"omarchy.tray"},{"id":"x.clock"}]}}}'
   check_eq "no workspace widget at all: after the menu, the rest filtered" \
-    '{"left":[{"id":"omarchy.menu"},{"id":"omarchy.workspaces"},{"id":"omarchy.system-update"}],"center":[],"right":[{"id":"omarchy.tray"}]}' \
+    '{"left":[{"id":"omarchy.menu"},{"id":"omarchy.workspaces"},{"id":"omarchy.system-update"}],"center":[],"right":[{"id":"omarchy.tray"}],"centerBegin":[],"centerEnd":[]}' \
     "$(bar '[]' '[]' "$user")"
   check_eq "...the dropped centre anchor gone" null "$(bar '[]' '[]' "$user" .bar.centerAnchor)"
-  # Omarchy 4.5's split centre (#293, finding 418): with SPLIT, the anchor's flanks move to centerBegin
-  # and centerEnd first, as migration 1791969355 does on a desk, then the filter.
+  # Omarchy 4.5's split centre (#293, finding 418): a shell.json from before it has the anchor's flanks
+  # moved to centerBegin and centerEnd first, as migration 1791969355 does on a desk, then the filter.
   # shellcheck disable=SC2329 # called below
-  bars() { probe shell_json_filter "$1" true '[]' true <<<"$2" | jq -c "${3:-.bar}"; }
+  bars() { probe shell_json_filter "$1" true '[]' <<<"$2" | jq -c "${3:-.bar}"; }
   local anc='{"bar":{"centerAnchor":"omarchy.clock","layout":{"center":["x.a",{"id":"omarchy.indicators"},{"id":"omarchy.clock"},{"id":"omarchy.weather"}],"centerEnd":[{"id":"omarchy.tray"}]}}}'
   check_eq "split: what flanked the anchor in centerBegin and centerEnd, the anchor alone in center, no centerAnchor" \
     '{"layout":{"center":[{"id":"omarchy.clock"}],"centerEnd":[{"id":"omarchy.weather"},{"id":"omarchy.tray"}],"centerBegin":["x.a",{"id":"omarchy.indicators"}],"left":[{"id":"omarchy.workspaces"}]}}' \
     "$(bars '["x.a"]' "$anc")"
   check_eq "...a plugin left out filtered after the split" '[{"id":"omarchy.indicators"}]' "$(bars '[]' "$anc" .bar.layout.centerBegin)"
-  # omarchy<4.5: this check and "before the split" below
-  check_eq "...without SPLIT (an older Omarchy) the anchor stays" '"omarchy.clock"' \
-    "$(probe shell_json_filter '[]' true '[]' <<<"$anc" | jq -c .bar.centerAnchor)"
   check_eq "...a replacement bar's layout left as it was written" '"omarchy.clock"' \
     "$(bars '[]' "$(jq -c '.bar.id = "x.bar"' <<<"$anc")" .bar.centerAnchor)"
   check_eq "...an anchor not in the centre: only dropped" '[{"id":"omarchy.clock"}]' \
     "$(bars '[]' '{"bar":{"centerAnchor":"x.gone","layout":{"center":[{"id":"omarchy.clock"}]}}}' .bar.layout.center)"
-  check_eq "widget_section on a split centre: centre, none and junk to centerEnd, a section kept" "centerEnd centerEnd centerEnd tray left" \
-    "$(for x in center '' bottom tray left; do probe widget_section "$x" true; done | paste -sd ' ')"
-  check_eq "...before the split: the centre unless named" "center center bottom" \
-    "$(for x in '' center bottom; do probe widget_section "$x" false; done | paste -sd ' ')"
+  check_eq "widget_section: centre, none and junk to centerEnd, a section kept" "centerEnd centerEnd centerEnd tray left" \
+    "$(for x in center '' bottom tray left; do probe widget_section "$x"; done | paste -sd ' ')"
   local pager='{"bar":{"layout":{"left":[{"id":"omarchy.menu"}],"center":[{"id":"omarchy.clock"},{"id":"x.pager","n":1},"y.pager",{"id":"x.other"}]}}}'
   check_eq "a left-out plugin's workspace widget: omarchy.workspaces in its place, once" \
     '{"left":[{"id":"omarchy.menu"}],"center":[{"id":"omarchy.clock"},{"id":"omarchy.workspaces"}]}' \
@@ -2813,7 +2802,7 @@ t_unit_bar_filter() {
   check_eq "a mounted one stays, and no omarchy.workspaces" '{"left":[{"id":"omarchy.menu"}],"center":[{"id":"omarchy.clock"},{"id":"x.pager","n":1}]}' \
     "$(bar '["x.pager"]' '["x.pager"]' "$pager")"
   check_eq "...nor for one mounted that the user's bar does not have (it is added where its manifest says)" \
-    '{"left":[{"id":"omarchy.menu"},{"id":"omarchy.system-update"}],"center":[],"right":[{"id":"omarchy.tray"}]}' \
+    '{"left":[{"id":"omarchy.menu"},{"id":"omarchy.system-update"}],"center":[],"right":[{"id":"omarchy.tray"}],"centerBegin":[],"centerEnd":[]}' \
     "$(bar '["z.pager"]' '["z.pager"]' "$user")"
   check_eq "the user's own omarchy.workspaces: left as it is" '{"right":[{"id":"omarchy.workspaces"}],"center":[]}' \
     "$(bar '[]' '["x.pager"]' '{"bar":{"layout":{"right":[{"id":"omarchy.workspaces"}],"center":[{"id":"x.pager"}]}}}')"
@@ -3172,9 +3161,8 @@ omarchy_contract() {
   for e in disabledPlugins:services/PluginRegistry.qml screensaver:plugins/services/idle/Service.qml; do
     oc "shell.json ${e%%:*} (shell_json_filter)" "not read in shell/${e#*:}" oc_has "$s/${e#*:}" "${e%%:*}"
   done
-  # What differs between Omarchy 4.0.x and 4.5 (#311): one list or the other, by what the tree has
-  # (omarchy45: its bar splits the centre, as center_split tells it), never by its version.
-  if omarchy45 "$o"; then omarchy_contract_45 "$o"; else omarchy_contract_40 "$o"; fi   # omarchy<4.5: the else
+  # What came with Omarchy 4.5 (#311; 4.0's list went with #312).
+  omarchy_contract_45 "$o"
   # Do Not Disturb (#309, finding 611: dnd, up --dnd), on 4.0 and 4.5 alike.
   for e in "function setDnd(value: string): string" "function isDnd(): string" "function dismissAll(): string"; do
     oc "the notifications' IPC: $e (omabox dnd)" "not in plugins/notifications/Service.qml" \
@@ -3266,25 +3254,9 @@ omarchy_contract_45() {
     oc_has "$o/bin/omarchy-capture-screenshot" 'exec omasnap '
 }
 
-# Omarchy 4.0.x's items: the paths 1.1 drops (#312). omarchy<4.5
-omarchy_contract_40() {
-  local o=$1 s=$1/shell
-  oc "shell.json centerAnchor (shell_json_filter)" "not read in shell/plugins/bar/Bar.qml" oc_has "$s/plugins/bar/Bar.qml" centerAnchor
-  oc "a widget's defaultSection none or no section: center (widget_section does the same)" \
-    "PluginRegistry.qml's defaultBarWidgetSection says otherwise now" \
-    oc_has "$s/services/PluginRegistry.qml" '["left", "center", "right"].indexOf(section) !== -1 ? section : "center"'
-  oc "the notifications layer covers the screen, up while a toast shows (finding 398, t_click_layer waits it out)" \
-    "not so in plugins/notifications/Service.qml" \
-    oc_has "$s/plugins/notifications/Service.qml" "anchors { top: true; bottom: true; left: true; right: true }"
-  oc "Print's omarchy-capture-screenshot runs slurp (t_cursor_hw_nvidia waits for its layer selection)" "not in bin/omarchy-capture-screenshot" \
-    oc_has "$o/bin/omarchy-capture-screenshot" 'pkill slurp'
-}
-
 t_unit_omarchy_contract() {
   local o=${OMABOX_TEST_OMARCHY:-/usr/share/omarchy} name why
   if [ ! -f "$o/shell/shell.qml" ]; then skip "the Omarchy contract (issue #82)" "no Omarchy at $o (OMABOX_TEST_OMARCHY names a tree)"; return; fi
-  if omarchy45 "$o"; then note "Omarchy at $o: 4.5 or later (its bar splits the centre): the 4.5 list"
-  else note "Omarchy at $o: before 4.5 (its bar does not split the centre): the 4.0 list"; fi   # omarchy<4.5
   while IFS=$'\t' read -r name why; do
     if [ -z "$why" ]; then ok "Omarchy: $name"; else no "Omarchy: $name" "$why (in $o)"; fi
   done < <(omarchy_contract "$o")
@@ -3307,7 +3279,7 @@ t_unit_omarchy_contract() {
   # The bar's surface (#407): checked only where it spans its screen, as rc2's does. A strip-sized one
   # (rc1's) and 4.5.0's mask, which drops the strip under a fullscreen window, hold; a screen-sized one
   # without the strip's mask fails.
-  if omarchy45 "$o" && grep -qF "(screen ? screen.height : thickness)" "$o/shell/plugins/bar/Bar.qml"; then
+  if grep -qF "(screen ? screen.height : thickness)" "$o/shell/plugins/bar/Bar.qml"; then
     local bar="the bar's surface (omarchy-bar)" v out
     for v in rc1 final nomask; do
       case $v in
@@ -10709,18 +10681,11 @@ t_clean() {
   # Finding 400: the shell reads Omarchy's defaults and the user's file each on its own; when the
   # defaults came first under load, the bar was built from them and the frozen format was lost.
   # (As `up` wrote it: Omarchy 4.5's shell writes a widget's settings into the HOME's file once it runs,
-  # omarchy.elsewhen's cities.) Omarchy 4.5's shell no longer loses it (#410): no bind there.
-  if omarchy45; then
-    check_fails "...Omarchy 4.5: no frozen shell defaults (its shell keeps the box's settings, #410)" \
-      test -e "$(ob path -b "$B")/shell-defaults.json"
-    check_eq "...the shell's defaults Omarchy's own" "same" \
-      "$(ob run -b "$B" -- cat /usr/share/omarchy/config/omarchy/shell.json 2>&1 | cmp -s - /usr/share/omarchy/config/omarchy/shell.json && echo same || echo differ)"
-  else # omarchy<4.5
-    check_eq "...and the shell's defaults are the box's shell.json, so either may load first" "same" \
-      "$(ob run -b "$B" -- cat /usr/share/omarchy/config/omarchy/shell.json 2>&1 | cmp -s - "$(ob path -b "$B")/shell-defaults.json" && echo same || echo differ)"
-    check_eq "...which is the box's own (its bar's left side the same)" null \
-      "$(jq -c --slurpfile b "$H/.config/omarchy/shell.json" '.bar.layout.left as $l | if $l == $b[0].bar.layout.left then null else $l end' "$(ob path -b "$B")/shell-defaults.json" 2>&1)"
-  fi
+  # omarchy.elsewhen's cities.) Omarchy 4.5's shell no longer loses it (#410): no bind.
+  check_fails "...no frozen shell defaults (the shell keeps the box's settings, #410)" \
+    test -e "$(ob path -b "$B")/shell-defaults.json"
+  check_eq "...the shell's defaults Omarchy's own" "same" \
+    "$(ob run -b "$B" -- cat /usr/share/omarchy/config/omarchy/shell.json 2>&1 | cmp -s - /usr/share/omarchy/config/omarchy/shell.json && echo same || echo differ)"
   out=$(ob run -b "$B" -- date +%s 2>&1)
   check "...and the box's processes on the real clock (the bar's text alone is frozen)" test "$(( $(date +%s) - ${out:-0} ))" -lt 30
   check_eq "...animations off" false "$(ob lua -b "$B" 'hl.get_config("animations:enabled")' 2>&1)"
@@ -11848,16 +11813,14 @@ t_tree_layer() {
       "$(ob run -b "$B" -- omarchy-shell shell debugBarGeometry | jq -r --argjson x "${x:-0}" --argjson y "${y:-0}" \
         '.[] | select(.id == "t467.tally") | if $x >= .x and $x < .x + .width and $y >= .y and $y < .y + .height then "yes" else "no: \(.)" end')"
     check_eq "...--find matching nothing: exit 1" 1 "$(ob tree -b "$B" --layer "$BAR_NS" --find 'no such words' >/dev/null 2>&1; echo $?)"
-    if omarchy45; then
-      ob click -b "$B" --layer "$BAR_NS" --find 'tally 42' >/dev/null 2>&1
-      if ob wait -b "$B" --timeout 10s layer omarchy-keyboard-panel >/dev/null 2>&1; then
-        out=$(ob tree -b "$B" --layer omarchy-keyboard-panel --find 'panel holds' 2>&1)
-        check_match "...click --find on it opens its panel, whose text is on its own layer" '^text "panel holds 126" @' "$out"
-        ob run -b "$B" -- omarchy-shell shell hide t467.tally >/dev/null 2>&1
-        check "...and closes (shell hide), off the screen the clicks below go to" \
-          ob wait -b "$B" --timeout 10s layer omarchy-keyboard-panel --gone
-      else no "...click --find on it opens its panel" "no omarchy-keyboard-panel layer"; fi
-    fi
+    ob click -b "$B" --layer "$BAR_NS" --find 'tally 42' >/dev/null 2>&1
+    if ob wait -b "$B" --timeout 10s layer omarchy-keyboard-panel >/dev/null 2>&1; then
+      out=$(ob tree -b "$B" --layer omarchy-keyboard-panel --find 'panel holds' 2>&1)
+      check_match "...click --find on it opens its panel, whose text is on its own layer" '^text "panel holds 126" @' "$out"
+      ob run -b "$B" -- omarchy-shell shell hide t467.tally >/dev/null 2>&1
+      check "...and closes (shell hide), off the screen the clicks below go to" \
+        ob wait -b "$B" --timeout 10s layer omarchy-keyboard-panel --gone
+    else no "...click --find on it opens its panel" "no omarchy-keyboard-panel layer"; fi
   else
     out=$(ob tree -b "$B" --layer "$BAR_NS" 2>&1); rc=$?
     check_eq "the shell's bar ($v): exit 1" 1 "$rc"
@@ -11998,13 +11961,9 @@ QML
   if ! omarchy_here; then skip "the launcher (the size of the wallpaper): its tree, and the wallpaper's" "$NO_OMARCHY"
   elif ob keys -b "$B" super+space >/dev/null && ob wait -b "$B" layer omarchy-menu >/dev/null 2>&1; then
     out=$(ob tree -b "$B" --layer omarchy-menu --all 2>&1); rc=$?
-    # 4.5's launcher has a search field first, focused (#311); 4.0's starts with its rows.
-    if omarchy45; then
-      check_match "the launcher (the size of the wallpaper): its frame, the active one, its search field, and its rows" \
-        $'^frame \\[active\\] @0,0 1920x1080\n  text \\[focused editable\\][^\n]*\n  filler @' "$out"
-    else   # omarchy<4.5
-      check_match "the launcher (the size of the wallpaper): its frame, the active one, and its rows" $'^frame \\[active\\] @0,0 1920x1080\n  filler @' "$out"
-    fi
+    # 4.5's launcher has a search field first, focused (#311).
+    check_match "the launcher (the size of the wallpaper): its frame, the active one, its search field, and its rows" \
+      $'^frame \\[active\\] @0,0 1920x1080\n  text \\[focused editable\\][^\n]*\n  filler @' "$out"
     check_eq "...exit 0" 0 "$rc"
     out=$(ob tree -b "$B" --layer omarchy-background 2>&1)
     check_match "...and the wallpaper's frame, not the launcher's (no items; text only its own, #467)" \
@@ -15254,7 +15213,7 @@ t_click_layer() {
   ob run -b "$B" -- notify-send -t 120000 T263 "a toast over the window"
   if ! ob wait -b "$B" layer omarchy-notifications >/dev/null 2>&1; then no "the toast shows" "no omarchy-notifications layer"; ob down "$B" >/dev/null; return; fi
   # 4.5 keeps the layer mapped with no toast: its toasts on screen are in live.json.
-  if omarchy45; then check "the toast shows (live.json)" until_ok 5 jq -e 'length == 1' "$live"; fi
+  check "the toast shows (live.json)" until_ok 5 jq -e 'length == 1' "$live"
   # The toast sits at the screen's top right: window coordinates of a point in it (x y), and of one
   # far below it that the layer still spans (fx fy: 1700,600 on the screen).
   w=$(ob windows -b "$B" --json | jq -c '.[] | select(.title == "L")')
@@ -15262,9 +15221,8 @@ t_click_layer() {
   x=$((1700 - ${at% *})) y=$((40 - ${at#* }))
   fx=$((1700 - ${at% *})) fy=$((600 - ${at#* }))
   out=$(ob windows -b "$B")
-  # 4.5's is a column at the right, worded so; 4.0's covers the screen (#431).
-  span="spans the screen" lspan="spanning the screen"
-  if omarchy45; then span="is full height at the right edge" lspan="full height at the right edge"; fi
+  # 4.5's is a column at the right, worded so (#431).
+  span="is full height at the right edge" lspan="full height at the right edge"
   check_match "windows names the layer as possibly over the window, as $span (#431)" \
     "layer \"omarchy-notifications\" \(overlay [0-9]+x1080 at [0-9]+,0 on [A-Z]+-[0-9]+\) $span, possibly over $(jq -r .address <<<"$w"): input goes to it only where one of its items \(a toast, a dock icon\) is" "$out"
   check_eq "...--json: certain false" false \
@@ -15273,8 +15231,7 @@ t_click_layer() {
   check_eq "--no-raise 560 px below the toast: clicked, nothing said (#283)" "0 " "$rc $out"
   out=$(ob click -b "$B" 1700 600 2>&1); rc=$?
   check_eq "a click at the screen's 1700,600, under the spanning layer only: clicked, nothing said (#361)" "0 " "$rc $out"
-  if omarchy45; then check "...the toast is still up" jq -e 'length == 1' "$live"
-  else check "...the toast is still up" ob wait -b "$B" --timeout 1s layer omarchy-notifications; fi   # omarchy<4.5
+  check "...the toast is still up" jq -e 'length == 1' "$live"
   px=$((fx + ${at% *})) py=$((fy + ${at#* }))
   out=$(ob click -b "$B" --window 'title:^L$' --wait --timeout 1s "$fx" "$fy" 2>&1); rc=$?
   check_eq "click --wait that changes nothing there: 124" 124 "$rc"
@@ -15288,10 +15245,9 @@ t_click_layer() {
   check_eq "--no-raise on the toast: refused, exit 1 (#283)" 1 "$rc"
   check_match "...naming the layer as drawing there, $lspan (#431), and the way out" \
     "a layer $lspan, \"omarchy-notifications\" \(overlay [0-9]+x1080 at [0-9]+,0\), draws over $x,$y of window 0x[0-9a-f]+ foot \"L\": one of its items \(a toast, a dock icon\) is there, and input there goes to it, not to the window \(refused under --no-raise; without it, this is a warning; omabox dnd --clear clears the toasts; omabox dnd on keeps new ones off\)" "$out"
-  if omarchy45; then check "...the toast is still up" jq -e 'length == 1' "$live"
-  else check "...the toast is still up" ob wait -b "$B" --timeout 1s layer omarchy-notifications; fi   # omarchy<4.5
+  check "...the toast is still up" jq -e 'length == 1' "$live"
   # A layer smaller than its output (a panel) over the point: certain, refused under --no-raise, and
-  # it wins over a spanning one above it (4.0's full-screen notifications).
+  # it wins over a spanning one above it.
   cat > "$D/home/t263.qml" <<'QML'
 import QtQuick
 import Quickshell
@@ -15329,21 +15285,17 @@ QML
   out=$(ob click -b "$B" --window 'title:^L$' "$x" "$y" 2>&1); rc=$?
   check_eq "click --window on the toast: clicked (exit 0)" 0 "$rc"
   check_match "...said on stderr: it draws there (#283)" "a layer $lspan, \"omarchy-notifications\" .* draws over $x,$y of window .*: one of its items .* \(omabox dnd --clear clears the toasts; omabox dnd on keeps new ones off\)$" "$out"
-  if omarchy45; then
-    check "...the click went to the toast, which closed (live.json empty; the layer stays)" until_ok 3 jq -e 'length == 0' "$live"
-    check_eq "...windows names the notifications layer no more (#431)" "" "$(ob windows -b "$B" | grep -F '"omarchy-notifications"')"
-    # 4.5's layers stay mapped while idle (finding 421): with no toast, under the column and over
-    # the dock, --no-raise still clicks (it was refused: "input there goes to it").
-    out=$(ob click -b "$B" --window 'title:^L$' --no-raise "$fx" "$fy" 2>&1); rc=$?
-    check_eq "...then --no-raise under the idle column: clicked, nothing said (it draws nothing there, #283)" "0 " "$rc $out"
-    if ob wait -b "$B" --timeout 1s layer omarchy-dock >/dev/null 2>&1; then
-      out=$(ob click -b "$B" --window 'title:^L$' --no-raise $((400 - ${at% *})) $((1000 - ${at#* })) 2>&1); rc=$?
-      # (the box's workspace is not floating: there the dock is hidden and takes no input, #309)
-      check_eq "--no-raise over the hidden dock: clicked, exit 0, nothing said (#309)" "0 " "$rc $out"
-    else skip "--no-raise over the hidden dock" "no omarchy-dock layer in this box"; fi
-  else   # omarchy<4.5: the layer goes with its last toast
-    check "...the click went to the toast, which closed" ob wait -b "$B" --timeout 3s layer omarchy-notifications --gone
-  fi
+  check "...the click went to the toast, which closed (live.json empty; the layer stays)" until_ok 3 jq -e 'length == 0' "$live"
+  check_eq "...windows names the notifications layer no more (#431)" "" "$(ob windows -b "$B" | grep -F '"omarchy-notifications"')"
+  # 4.5's layers stay mapped while idle (finding 421): with no toast, under the column and over
+  # the dock, --no-raise still clicks (it was refused: "input there goes to it").
+  out=$(ob click -b "$B" --window 'title:^L$' --no-raise "$fx" "$fy" 2>&1); rc=$?
+  check_eq "...then --no-raise under the idle column: clicked, nothing said (it draws nothing there, #283)" "0 " "$rc $out"
+  if ob wait -b "$B" --timeout 1s layer omarchy-dock >/dev/null 2>&1; then
+    out=$(ob click -b "$B" --window 'title:^L$' --no-raise $((400 - ${at% *})) $((1000 - ${at#* })) 2>&1); rc=$?
+    # (the box's workspace is not floating: there the dock is hidden and takes no input, #309)
+    check_eq "--no-raise over the hidden dock: clicked, exit 0, nothing said (#309)" "0 " "$rc $out"
+  else skip "--no-raise over the hidden dock" "no omarchy-dock layer in this box"; fi
   out=$(ob click -b "$B" --window 'title:^L$' --no-raise 20 20 2>&1); rc=$?
   check_eq "...then a --no-raise click away from them goes on, nothing said" "0 " "$rc $out"
   ob down "$B" >/dev/null
@@ -15507,30 +15459,16 @@ t_dnd_dock() {
   check_eq "dnd maybe: a usage error, exit 2" 2 "$rc"
   check_match "...naming what it takes" "unknown argument maybe \(on, off" "$out"
   ob run -b "$B" -- notify-send -t 120000 T309a "quiet"
-  if omarchy45; then
-    sleep 1; check "...a toast sent under Do Not Disturb stays off the screen (live.json)" jq -e 'length == 0' "$live"
-  else   # omarchy<4.5
-    check_fails "...a toast sent under Do Not Disturb stays off the screen" ob wait -b "$B" --timeout 1s layer omarchy-notifications
-  fi
+  sleep 1; check "...a toast sent under Do Not Disturb stays off the screen (live.json)" jq -e 'length == 0' "$live"
   out=$(ob dnd -b "$B" off 2>&1); rc=$?
   check_match "dnd off: said, exit 0" "^0 omabox: box '$B': Do Not Disturb off" "$rc $out"
   check_eq "...dnd says off" off "$(ob dnd -b "$B" 2>&1)"
   ob run -b "$B" -- notify-send -t 120000 T309b "loud"
-  if omarchy45; then check "...a toast shows again (live.json)" until_ok 5 jq -e 'length == 1' "$live"
-  else check "...a toast shows again" ob wait -b "$B" layer omarchy-notifications; fi   # omarchy<4.5
+  check "...a toast shows again (live.json)" until_ok 5 jq -e 'length == 1' "$live"
   out=$(ob dnd -b "$B" on --clear 2>&1); rc=$?
   check_match "dnd on --clear: on, and the toast dismissed" "^0 .*Do Not Disturb on: .*(1 toast|its toasts) cleared$" "$rc $(tr '\n' ' ' <<<"$out" | sed 's/ $//')"
-  if omarchy45; then check "...live.json empty" until_ok 3 jq -e 'length == 0' "$live"
-  else check "...its layer gone" ob wait -b "$B" --timeout 3s layer omarchy-notifications --gone; fi   # omarchy<4.5
+  check "...live.json empty" until_ok 3 jq -e 'length == 0' "$live"
   check_eq "...dnd says on" on "$(ob dnd -b "$B" 2>&1)"
-  if ! omarchy45; then   # omarchy<4.5: no dock
-    out=$(ob dock -b "$B" 2>&1); rc=$?
-    check_match "dock on 4.0: refused, exit 1" "^1 omabox: dock: box '$B' runs an Omarchy with no dock .*Omarchy 4.5 brought it" "$rc $out"
-    out=$(ob up "$P-dd-x" --net isolated --no-dock "${OM[@]}" 2>&1); rc=$?
-    check_match "up --no-dock on 4.0: refused before it starts" "^1 omabox: up: --no-dock: the Omarchy at .* has no dock" "$rc $out"
-    ob down "$B" >/dev/null
-    return
-  fi
   ob run -b "$B" -d -q -- foot -T L sh -c 'cat > /dev/null'
   ob wait -b "$B" window 'title:^L$' >/dev/null 2>&1
   if ! ob wait -b "$B" --timeout 5s layer omarchy-dock >/dev/null 2>&1; then
@@ -16689,9 +16627,8 @@ while i < len(words):
         i += 3; continue
     if w == "--ro-bind" and i + 2 < len(words) and words[i + 2] == "/opt/omabox/lib":
         i += 3; continue
-    # (the box its own /etc/omarchy.conf only where the host has one, Omarchy 4.5: #414; a clean
-    # box its shell-defaults only before 4.5, #410, which t_clean checks)
-    if w == "--ro-bind" and i + 2 < len(words) and words[i + 2] in ("/etc/omarchy.conf", "/usr/share/omarchy/config/omarchy/shell.json"):
+    # (the box its own /etc/omarchy.conf only where the host has one, Omarchy 4.5: #414)
+    if w == "--ro-bind" and i + 2 < len(words) and words[i + 2] == "/etc/omarchy.conf":
         i += 3; continue
     if w == "--hostname" or (w in ("--uid", "--gid") and nxt == uid):
         out += [w, "X"]; i += 2; continue
@@ -20223,7 +20160,7 @@ PY
     if [ -s "$d/heard" ]; then
       check_match "control: without the guard's file, $os reaches the shell's socket" ping "$(cat "$d/heard")"
     else
-      skip "control: $os reaching the shell's socket without the guard's file" "it does not recover a display that names no socket (Omarchy before 4.5)"   # omarchy<4.5
+      no "control: without the guard's file, $os reaches the shell's socket" "it did not (Omarchy 4.5's recovers a display that names no socket)"
     fi
     : > "$d/heard"
     "${gx[@]}" timeout 3 "$os" shell ping >/dev/null 2>&1 || true
@@ -21620,7 +21557,7 @@ t_theme() {
       ob events -b "$B4" --since "$P-ts" --until configreloaded --timeout 300ms
     ob down "$B4" >/dev/null 2>&1
   else
-    skip "the start-up cover and intros of Omarchy 4.5 (#291)" "this Omarchy has no intro themes, or no start-up cover"   # omarchy<4.5
+    skip "the start-up cover and intros of Omarchy 4.5 (#291)" "this Omarchy has no intro themes, or no start-up cover"
   fi
   # An omarchy-theme-set that fails in the box ends it, saying why.
   copy_omarchy "$T"
@@ -23929,9 +23866,8 @@ t_no_pointer_nvidia() {
 # update. use_cpu_buffer = 0 draws them on the GPU; the box lives through both.
 t_cursor_hw_nvidia() {
   local n; n=$(nvidia_ready) || { skip "hardware cursors on NVIDIA" "$n"; return; }
-  local B=$P-curnv out sel=selection
-  # Print's region selection: 4.5's Omasnap (#311), 4.0's slurp.
-  omarchy45 && sel=omasnap   # omarchy<4.5: slurp's layer, selection
+  local B=$P-curnv out sel=omasnap
+  # Print's region selection: Omasnap's layer (#311).
   out=$(env OMABOX_RENDER_NODE="$n" "$CLI" up "$B" --size 1280x720 --net isolated "${OM[@]}" 2>&1) || { no "up for hardware cursors on NVIDIA" "failed: $out"; return; }
   check_eq "cursor:use_cpu_buffer is 0" 0 "$(ob hyprctl -b "$B" -j getoption cursor:use_cpu_buffer | jq .int)"
   ob lua -b "$B" 'hl.config({cursor = {no_hardware_cursors = 0}})' >/dev/null 2>&1
@@ -24842,15 +24778,13 @@ look_plugin_checks() {
   # too, /usr/bin/omabox, so the widget shows its icon there: no text either way)
   check_match "...its text: none (an icon, or hidden while no box is up)" $'\n''text: none'$'\n' "$out"
   # #467 (finding 727): what a widget shows, worked out at run time, and its panel's, as text.
-  if omarchy45; then
-    t467_plugin "$TMP/$P-lookp-t467"
-    out=$(ob look plugin "$TMP/$P-lookp-t467" --stock-bar --open 2>&1); rc=$?
-    check_eq "look plugin on a widget with a count and a panel: 0 ($out)" 0 "$rc"
-    check_match "...the widget's text, worked out at run time" $'\n''text: tally 42'$'\n' "$out"
-    check_match "...--open: its panel's" $'\n''panel text: panel holds 126'$'\n' "$out"
-    out=$(ob look plugin "$TMP/$P-lookp-t467" --stock-bar 2>&1)
-    check_match "...without --open: the widget's text, no panel text" $'\n''text: tally 42'$'\n''problems: none' "$out"
-  else skip "look plugin: a widget's text and its panel's" "the panel's layer is Omarchy 4.5's"; fi
+  t467_plugin "$TMP/$P-lookp-t467"
+  out=$(ob look plugin "$TMP/$P-lookp-t467" --stock-bar --open 2>&1); rc=$?
+  check_eq "look plugin on a widget with a count and a panel: 0 ($out)" 0 "$rc"
+  check_match "...the widget's text, worked out at run time" $'\n''text: tally 42'$'\n' "$out"
+  check_match "...--open: its panel's" $'\n''panel text: panel holds 126'$'\n' "$out"
+  out=$(ob look plugin "$TMP/$P-lookp-t467" --stock-bar 2>&1)
+  check_match "...without --open: the widget's text, no panel text" $'\n''text: tally 42'$'\n''problems: none' "$out"
   rm -rf "$bad"; cp -r "$ROOT/plugin" "$bad"
   sed -i '0,/^\(\s*\)id: /s//\1property var boom: undefinedThing.name\n&/' "$bad/Panel.qml"
   out=$(ob look plugin "$bad" --stock-bar 2>&1); rc=$?
@@ -24864,25 +24798,23 @@ look_plugin_checks() {
     "2 omabox: look plugin: . has no manifest.json with an id: not a plugin's folder; its subfolder widget is one: omabox look plugin ./widget --open (omabox help look)" "$rc $out"
   check_match "...no folder: refused" "look plugin: its folder" "$(ob look plugin 2>&1)"
   # #478: --open on a widget that is no panel (no open(), close(), opened): what summon's line means
-  if omarchy45; then
-    local npd=$TMP/$P-lookp-nopanel
-    t467_plugin "$npd"
-    cat > "$npd/Widget.qml" <<'QML'
+  local npd=$TMP/$P-lookp-nopanel
+  t467_plugin "$npd"
+  cat > "$npd/Widget.qml" <<'QML'
 import QtQuick
 import qs.Ui
 Item {
-  id: root
-  property var bar
-  implicitWidth: button.implicitWidth
-  implicitHeight: button.implicitHeight
-  WidgetButton { id: button; bar: root.bar; text: "plain 7" }
+id: root
+property var bar
+implicitWidth: button.implicitWidth
+implicitHeight: button.implicitHeight
+WidgetButton { id: button; bar: root.bar; text: "plain 7" }
 }
 QML
-    out=$(ob look plugin "$npd" --stock-bar --open 2>&1); rc=$?
-    check_eq "look plugin --open on a widget with no panel: 1 ($out)" 1 "$rc"
-    check_match "...its text read" $'\n''text: plain 7'$'\n' "$out"
-    check_match "...summon's line, said what it means" $'\n''  summon: no live bar widget for: t467\.tally \(the widget is on the bar but is no panel: it lacks open\(\), close\(\) and opened, which qs\.Ui.s Panel has; --open shows nothing\)$' "$out"
-  else skip "look plugin --open on a widget with no panel" "the fixture's widget is Omarchy 4.5's"; fi
+  out=$(ob look plugin "$npd" --stock-bar --open 2>&1); rc=$?
+  check_eq "look plugin --open on a widget with no panel: 1 ($out)" 1 "$rc"
+  check_match "...its text read" $'\n''text: plain 7'$'\n' "$out"
+  check_match "...summon's line, said what it means" $'\n''  summon: no live bar widget for: t467\.tally \(the widget is on the bar but is no panel: it lacks open\(\), close\(\) and opened, which qs\.Ui.s Panel has; --open shows nothing\)$' "$out"
   left=$(ob ls --json | jq -r '.[].name' | grep -c '^look-' || true)
   check_eq "no look box left" 0 "$left"
 }
@@ -24922,24 +24854,22 @@ t_look_box() {
   check_eq "...the look after: not repeated, 0" "0 new problems: none" "$rc $(grep '^new problems' <<<"$out")"
   check_match "look with an unknown option: refused" "look" "$(ob look -b "$B" --nope 2>&1 >/dev/null)"
   # A plugin: put in, then the shell again at each look.
-  if omarchy45; then
-    rm -rf "$d"; t467_plugin "$d"
-    out=$(ob look plugin "$d" -b "$B" 2>&1); rc=$?
-    check_eq "look plugin in a box without it: put in, 0 ($out)" 0 "$rc"
-    check_match "...loaded, its text" $'\n''plugin: t467.tally loaded .*'$'\n''text: tally 42'$'\n'"box: $B" "$out"
-    sed -i 's/\[6, 7\]/[6, 8]/' "$d/Widget.qml"
-    out=$(ob look plugin "$d" -b "$B" 2>&1)
-    check_match "...edited: the look after shows it (the shell again)" $'\n''text: tally 48'$'\n' "$out"
-    sed -i 's/^  id: root/  property var boom: undefinedThing.name\n  id: root/' "$d/Widget.qml"
-    out=$(ob look plugin "$d" -b "$B" 2>&1); rc=$?
-    check_eq "...broken: 1" 1 "$rc"
-    check_match "...its error named" $'\n''problems:'$'\n''  .*t467\.tally/Widget\.qml\[[0-9]+:.*undefinedThing is not defined' "$out"
-    sed -i '/undefinedThing/d' "$d/Widget.qml"
-    out=$(ob look plugin "$d" -b "$B" 2>&1); rc=$?
-    check_eq "...mended: 0, the old warning not carried over ($out)" 0 "$rc"
-    out=$(ob look -b "$B" 2>&1)
-    check_match "look, no kind: the box's plugins" $'\n''plugins: t467.tally loaded'$'\n' "$out"
-  else skip "look plugin in a box that is up" "the fixture's widget is Omarchy 4.5's"; fi
+  rm -rf "$d"; t467_plugin "$d"
+  out=$(ob look plugin "$d" -b "$B" 2>&1); rc=$?
+  check_eq "look plugin in a box without it: put in, 0 ($out)" 0 "$rc"
+  check_match "...loaded, its text" $'\n''plugin: t467.tally loaded .*'$'\n''text: tally 42'$'\n'"box: $B" "$out"
+  sed -i 's/\[6, 7\]/[6, 8]/' "$d/Widget.qml"
+  out=$(ob look plugin "$d" -b "$B" 2>&1)
+  check_match "...edited: the look after shows it (the shell again)" $'\n''text: tally 48'$'\n' "$out"
+  sed -i 's/^  id: root/  property var boom: undefinedThing.name\n  id: root/' "$d/Widget.qml"
+  out=$(ob look plugin "$d" -b "$B" 2>&1); rc=$?
+  check_eq "...broken: 1" 1 "$rc"
+  check_match "...its error named" $'\n''problems:'$'\n''  .*t467\.tally/Widget\.qml\[[0-9]+:.*undefinedThing is not defined' "$out"
+  sed -i '/undefinedThing/d' "$d/Widget.qml"
+  out=$(ob look plugin "$d" -b "$B" 2>&1); rc=$?
+  check_eq "...mended: 0, the old warning not carried over ($out)" 0 "$rc"
+  out=$(ob look -b "$B" 2>&1)
+  check_match "look, no kind: the box's plugins" $'\n''plugins: t467.tally loaded'$'\n' "$out"
   # A theme: set there, said; a folder the box was not started with, and a file it lacks, refused.
   out=$(ob look theme nord -b "$B" 2>&1); rc=$?
   check_eq "look theme NAME in a box that is up: 0 ($out)" 0 "$rc"

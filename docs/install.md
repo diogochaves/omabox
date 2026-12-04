@@ -7,10 +7,10 @@ What a machine needs, what `install.sh` does, updating and removing. Back to the
 
 - **Hyprland 0.56 or later**, with its Lua config. 0.56.2 and 0.57.1 are tested; a box runs the
   installed one, or another version from a folder (`up --hyprland DIR`, `OMABOX_HYPRLAND`).
-- **Omarchy 4.5** on Arch: boxes are Omarchy's desktop. Omarchy 4.0 still works but is deprecated
-  (`up` and `setup` say so on a `deprecated:` line): omabox drops it in its first release after
-  2026-12-04, a month after 4.5 reached Omarchy's stable channel
-  ([#312](https://github.com/diogochaves/omabox/issues/312)). `omarchy update` brings 4.5.
+- **Omarchy 4.5 or later** on Arch: boxes are Omarchy's desktop. Omarchy 4.0 runs no Omarchy box
+  since 1.8.0, a month after 4.5 reached Omarchy's stable channel
+  ([#312](https://github.com/diogochaves/omabox/issues/312)): `up` refuses it and `setup` says so;
+  `omarchy update` brings 4.5, and plain boxes (`--desktop plain`) still run there.
 - **Or another Linux with Hyprland 0.56+** ([#247](https://github.com/diogochaves/omabox/issues/247)):
   Arch without Omarchy, Fedora 45, Debian sid and openSUSE Tumbleweed are tested (`install.sh` and
   real boxes, each in a VM and a container, [below](#checking-other-distributions); plain Arch also

@@ -86,9 +86,10 @@ does not block for that is in [docs/trying-a-shell.md](docs/trying-a-shell.md).
 You need **Hyprland 0.56 or later** with its Lua config (0.56.2 and 0.57.1 are tested) and a GPU
 render node: AMD and Intel iGPUs and NVIDIA RTX cards are tested. Where it runs:
 
-- **Omarchy 4.5**: boxes are Omarchy's desktop. Omarchy 4.0 still works but is deprecated: omabox
-  drops it in its first release after 2026-12-04, a month after 4.5 reached Omarchy's stable channel
-  ([#312](https://github.com/diogochaves/omabox/issues/312)). `omarchy update` brings 4.5.
+- **Omarchy 4.5 or later** (4.6's release candidate is tested): boxes are Omarchy's desktop. Omarchy
+  4.0 runs no Omarchy box since 1.8.0, a month after 4.5 reached Omarchy's stable channel
+  ([#312](https://github.com/diogochaves/omabox/issues/312)): `up` says so, and `omarchy update`
+  brings 4.5; plain boxes (`--desktop plain`) still run there.
 - **Arch without Omarchy, Fedora 45, Debian sid, openSUSE Tumbleweed**: boxes are plain. Each is
   tested in a VM of its own, `install.sh` through to real boxes, and plain Arch runs the whole test
   suite, on a virtual GPU and on a real NVIDIA card handed to the VM ([#247](https://github.com/diogochaves/omabox/issues/247)). Fedora has Hyprland only from a

@@ -53,10 +53,10 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         s.feedback(ctx, fb)
     } else {
         s.user(ctx)?;
-        // #411: an Omarchy before 4.5 is deprecated (dropped in the first release after 2026-12-04,
-        // #312), said after setup's own lines, once it is done. omarchy<4.5
+        // #312: an Omarchy before 4.5 has no Omarchy boxes (up refuses them), said after setup's own
+        // lines, once it is done.
         if let Some(what) = crate::install::omarchy_before_45(b"") {
-            ctx.deprecated_omarchy(&what, true);
+            say(crate::exit::omarchy_too_old(&what, true));
         }
         Ok(())
     }

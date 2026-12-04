@@ -15840,6 +15840,21 @@ from them.
     shell (tag `omarchy-shell`): the box's shell crashes as on 4.5, with its report, its dialog closed
     as it opens (finding 183). A real 4.6 desktop differs only in that dialog, which a box never
     shows. The shell tests (`t_shell_*`, `t_omarchy_restart`, `t_output` and the rest) pass on rc3.
+781. **Omarchy 4.0 dropped** (2026-12-03, #312; *decided* by Diogo: landed on main the day before the
+    date, released after it). 4.5 reached the stable channel on 2026-11-04, so 4.0 went in the first
+    release after 2026-12-04, as README's rule says. Every `omarchy<4.5` spot is gone: the clean box's
+    shell-defaults bind (finding 400, #410; finding 628 found 4.5's shell keeps the frozen clock without
+    it), the bar's unsplit centre (`shell_json_filter`, `desk_shell_json` and `widget_section` always
+    split: Omarchy's migration 1791969355 still runs on a shell.json from before 4.5), the centerAnchor
+    clean-ups after it, #411's `deprecated:` line, and the suite's 4.0 branches (`omarchy45`,
+    `omarchy_contract_40`, t_click_layer, t_tree_layer, t_cursor_hw_nvidia, t_dnd's dock refusal). What
+    told 4.0 apart (`install::omarchy_before_45`, by the tree) now refuses: `up` on an Omarchy box
+    (the host's, an `--omarchy` tree's, or a desk box on Omarchy's base) exits 2 with
+    `exit::omarchy_too_old`'s line and up's help, before anything is made, as the refusal of an Omarchy
+    box on a machine with no Omarchy beside it does; `setup` says the same line once done.
+    Plain boxes still run on a 4.0 host. `config workspace special` stays (Diogo): a one-line alias to
+    `special:scratchpad`, Omarchy's console on 4.5, with its note; only its 4.0 wording went. Hyprland
+    0.56 stays: 4.5 on stable still ships 0.56.2.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
@@ -15879,8 +15894,7 @@ Bugs, ideas and pending work live in the GitHub issues; the reasoning stays here
 - Omarchy 4.5 on the host (#292, findings 415-423): the default stays workspace 9 (the first
   monitor's); `special:omabox` is offered for a place of omabox's own (finding 423). Boxes run no OWE
   daemon: no video wallpapers or intros (an opt-in `up --owe` for footage would be #309).
-- 1.0.1 runs on Omarchy 4.0.x and 4.5 (finding 422); 1.1 drops 4.0 (#312): every 4.0-only spot
-  carries `omarchy<4.5` (`grep -rn 'omarchy<4.5'`).
+- 1.0.1 to 1.7 ran on Omarchy 4.0.x and 4.5 (finding 422); 1.8.0 drops 4.0 (#312, finding 781).
 
 - Visual checks (findings 357-363, #252): a checkpoint's speck comes from its --approve runs (3):
   noise past twice what they saw (16 px at least; 8 where they agreed) reads as a change; only the

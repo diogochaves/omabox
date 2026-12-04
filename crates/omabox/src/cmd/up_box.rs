@@ -228,27 +228,6 @@ fn make_home(ctx: &mut Ctx, u: &mut Up) -> Res<Made> {
         crate::seed::seed_copy_in(ctx, &h, &crate::seed::Src::asked(src.clone()), &dest)
             .map_err(gone)?;
     }
-    // A clean box's shell.json is also the defaults its shell reads (finding 400), on an Omarchy
-    // whose shell can lose it: omarchy<4.5. 4.5's shell no longer remakes a widget when its
-    // settings change (omacom/omarchy#15517, the commit that split the bar's centre, which is how
-    // center_split tells it), so there the box's shell.json alone keeps the frozen clock (#410).
-    let defaults = cat!(d, "/shell-defaults.json");
-    let _ = std::fs::remove_file(shell::path(&defaults));
-    if u.clean
-        && u.desktop == Desktop::Omarchy
-        && !u.clean_has("clock")
-        && !crate::shelljson::center_split(&u.omarchy)
-        && shell::path(&cat!(u.tree(), "/config/omarchy/shell.json")).is_file()
-        && std::fs::copy(
-            shell::path(&cat!(d, "/home/.config/omarchy/shell.json")),
-            shell::path(&defaults),
-        )
-        .is_err()
-    {
-        say(
-            "up --clean: could not copy the box's shell.json as its shell's defaults: its clock may show the real time",
-        );
-    }
     // (after the seeds: one into its folder keeps the box's own)
     let desk_fonts = crate::seed::seed_fonts(ctx, &plan, &h).map_err(gone)?;
     // What up seeded, recorded before anything in the box runs: `diff --seed` starts from it (#446).
@@ -734,14 +713,6 @@ fn up_said(ctx: &mut Ctx, u: &mut Up, end: UpEnd) -> Res<()> {
                 " in the box, not at its own path"
             ));
         }
-    }
-    // #411: an Omarchy before 4.5 is deprecated (dropped in the first release after 2026-12-04,
-    // #312), said once the box is up, after up's own lines: a refusal stays the one line it is.
-    // omarchy<4.5
-    if !u.plain_like()
-        && let Some(what) = crate::install::omarchy_before_45(&u.omarchy)
-    {
-        ctx.deprecated_omarchy(&what, u.omarchy.is_empty());
     }
     if u.json {
         out(ready::box_json(ctx, false, "", ""))?;
@@ -1647,13 +1618,6 @@ fn bwrap_args(
     }
     for p in &u.overlays {
         b.tmp_overlay(p).map_err(refused)?;
-    }
-    // A clean box's shell.json as its shell's defaults too (finding 400; after the overlays; only
-    // made before Omarchy 4.5, #410).
-    let defaults = cat!(d, "/shell-defaults.json");
-    if shell::path(&defaults).is_file() {
-        b.own_ro(&defaults, &cat!(u.tree(), "/config/omarchy/shell.json"))
-            .map_err(refused)?;
     }
     // Last, so nothing is mounted over them: what a jailed caller's jail hides (#210), with the box's
     // PID 1 held on fd 4 (the go pipe) until jail_verify has seen them made.

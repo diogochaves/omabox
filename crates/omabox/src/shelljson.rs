@@ -27,7 +27,7 @@ const FILTER_JQ: &str = r#"
       def keep: wid as $i | ($i | startswith("omarchy.")) or ($keep | index($i));
       def pager: wid as $i | $pagers | index($i);
       def ws: {id: "omarchy.workspaces"};
-      if $split then center_split else . end
+      center_split
       | if $notify and .disabledPlugins then .disabledPlugins -= ["omarchy.notifications"] else . end
       | .idle = {screensaver: 1000000, lock: 1000000}
       | if (.bar.layout? | type) == "object"
@@ -40,19 +40,13 @@ const FILTER_JQ: &str = r#"
               | if $m then $l[:$m + 1] + [ws] + $l[$m + 1:] else [ws] + $l end) end
         else . end
       | if (.bar.layout? | type) == "object" then .bar.layout |= map_values(map(select(keep))) else . end
-      | if .plugins then .plugins |= map(select(keep)) else . end
-      # omarchy<4.5: a bar.centerAnchor naming a widget left out of the box (none after center_split)
-      | (.bar.centerAnchor? // "") as $a
-      | if $a != "" and (($a | startswith("omarchy.")) or ($keep | index($a)) | not)
-        then del(.bar.centerAnchor) else . end"#;
+      | if .plugins then .plugins |= map(select(keep)) else . end"#;
 
 /// --desk-shell's (#206): the desk's shell.json as it is, idle held off, omabox's own widget out.
 const DESK_JQ: &str = r#".idle = {screensaver: 1000000, lock: 1000000}
-      | if $split then center_split else . end
+      | center_split
       | if $keep | index("chaves.omabox") then . else
-          walk(if type == "array" then map(select((if type == "object" then .id else . end) != "chaves.omabox")) else . end)
-          # omarchy<4.5: an anchor (none after center_split)
-          | if .bar.centerAnchor? == "chaves.omabox" then del(.bar.centerAnchor) else . end end"#;
+          walk(if type == "array" then map(select((if type == "object" then .id else . end) != "chaves.omabox")) else . end) end"#;
 
 /// --clean's frozen clock (#252, finding 357).
 pub const CLEAN_CLOCK_JQ: &str = r#"(.bar.layout[]?[]? | select(.id == "omarchy.clock")) |= (.format = $f | .verticalFormat = $v)"#;
@@ -98,30 +92,22 @@ fn jq_in(words: Vec<Vec<u8>>, input: &[u8]) -> Ran {
 /// only built-in widgets and the mounted plugins (KEEP, a JSON array of ids), the built-in
 /// notifications back on unless a mounted plugin serves them, idle held off, a bar left with no
 /// workspace numbers given omarchy.workspaces (#21) unless a mounted plugin is one (PAGERS), and on
-/// a split centre (SPLIT, 4.5) Omarchy's migration of an anchor first.
-pub fn shell_json_filter(
-    keep: &[u8],
-    notify: bool,
-    pagers: &[u8],
-    split: bool,
-    input: &[u8],
-) -> Ran {
+/// first Omarchy's migration of an anchor (a shell.json from before 4.5 splits its centre).
+pub fn shell_json_filter(keep: &[u8], notify: bool, pagers: &[u8], input: &[u8]) -> Ran {
     let w = Args::new(&[])
         .kv("--argjson", "keep", keep)
         .kv("--argjson", "notify", tf(notify))
         .kv("--argjson", "pagers", pagers)
-        .kv("--argjson", "split", tf(split))
         .arg(cat!(center_split_jq!(), FILTER_JQ))
         .into_words();
     jq_in(w, input)
 }
 
-/// --desk-shell's shell.json (#206): FILE as it is, idle held off, Omarchy's centre split when the
-/// box's Omarchy has it, omabox's own widget out of every list unless KEEP has it.
-pub fn desk_shell_json(keep: &[u8], split: bool, file: &[u8]) -> Ran {
+/// --desk-shell's shell.json (#206): FILE as it is, idle held off, Omarchy's centre split, omabox's
+/// own widget out of every list unless KEEP has it.
+pub fn desk_shell_json(keep: &[u8], file: &[u8]) -> Ran {
     Args::new(&[])
         .kv("--argjson", "keep", keep)
-        .kv("--argjson", "split", tf(split))
         .arg(cat!(center_split_jq!(), DESK_JQ))
         .arg(file)
         .run_file(jq::Err::Null)
@@ -152,23 +138,17 @@ pub fn place_plugin(id: &[u8], sec: &[u8], kinds: &[u8], mounted: &[u8], input: 
     jq::tool("jq", &w, Some(input), jq::Err::Inherit)
 }
 
-/// widget_section SECTION SPLIT: where a mounted widget whose manifest names SECTION (or none) goes.
-/// On a split centre one naming the centre, none or no section goes beside the clock, in centerEnd
-/// (finding 418); before 4.5, the centre.
-pub fn widget_section(sec: &[u8], split: bool) -> Vec<u8> {
-    if split {
-        match sec {
-            b"left" | b"centerBegin" | b"centerEnd" | b"right" | b"tray" => sec.to_vec(),
-            _ => b"centerEnd".to_vec(),
-        }
-    } else if sec.is_empty() {
-        b"center".to_vec()
-    } else {
-        sec.to_vec()
+/// widget_section SECTION: where a mounted widget whose manifest names SECTION (or none) goes. One
+/// naming the centre, none or no section goes beside the clock, in centerEnd (finding 418).
+pub fn widget_section(sec: &[u8]) -> Vec<u8> {
+    match sec {
+        b"left" | b"centerBegin" | b"centerEnd" | b"right" | b"tray" => sec.to_vec(),
+        _ => b"centerEnd".to_vec(),
     }
 }
 
-/// center_split: whether the box's Omarchy (OMARCHY, else the installed one) splits the bar's centre.
+/// center_split: whether the box's Omarchy (OMARCHY, else the installed one) splits the bar's centre:
+/// 4.5 or later, told by its tree (install::omarchy_before_45).
 pub fn center_split(omarchy: &[u8]) -> bool {
     let o: &[u8] = if omarchy.is_empty() {
         b"/usr/share/omarchy"
@@ -214,11 +194,9 @@ mod tests {
 
     #[test]
     fn sections() {
-        assert_eq!(widget_section(b"", true), b"centerEnd");
-        assert_eq!(widget_section(b"center", true), b"centerEnd");
-        assert_eq!(widget_section(b"right", true), b"right");
-        assert_eq!(widget_section(b"", false), b"center");
-        assert_eq!(widget_section(b"right", false), b"right");
+        assert_eq!(widget_section(b""), b"centerEnd");
+        assert_eq!(widget_section(b"center"), b"centerEnd");
+        assert_eq!(widget_section(b"right"), b"right");
     }
 
     #[test]
@@ -227,7 +205,6 @@ mod tests {
             b"[\"x.y\"]",
             true,
             b"[]",
-            false,
             br#"{"bar":{"layout":{"left":[{"id":"omarchy.menu"},"a.b","x.y"]}},"disabledPlugins":["omarchy.notifications"]}"#,
         );
         assert!(r.ok());

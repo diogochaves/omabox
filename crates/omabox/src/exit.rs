@@ -205,26 +205,6 @@ impl Ctx {
         Ok(())
     }
 
-    /// deprecated_omarchy WHAT INSTALLED (#411): deprecated's line for the Omarchy a box runs (WHAT,
-    /// as install::omarchy_before_45 names it), whose support ends in omabox's first release after
-    /// 2026-12-04, a month after Omarchy 4.5 reached its stable channel (#312); for the
-    /// installed one (not an --omarchy tree), how to update it. Not a form
-    /// the caller wrote, so OMABOX_STRICT=1 does not refuse it: nothing in the call can change it.
-    /// omarchy<4.5: removed with the 4.0 paths.
-    pub fn deprecated_omarchy(&self, what: &[u8], installed: bool) {
-        let how: &[u8] = if installed {
-            b" (omarchy update brings it)"
-        } else {
-            b""
-        };
-        say(crate::cat!(
-            "deprecated: ",
-            what,
-            ": omabox's first release after 2026-12-04 needs Omarchy 4.5 or later",
-            how
-        ));
-    }
-
     /// Exit as die would, for a refusal a helper has said already.
     pub fn refused(&self) -> Exit {
         match self.die_rc {
@@ -248,6 +228,22 @@ impl Ctx {
     pub fn in_boxes(&self, rel: impl AsRef<[u8]>) -> std::path::PathBuf {
         crate::shell::path(&cat!(self.boxes, "/", rel))
     }
+}
+
+/// omarchy_too_old WHAT INSTALLED (#312): why an Omarchy box cannot run on WHAT (as
+/// install::omarchy_before_45 names it): omabox needs Omarchy 4.5 or later since the first release
+/// after 2026-12-04, a month after 4.5 reached Omarchy's stable channel; for the installed one (not
+/// an --omarchy tree), how to update it. up refuses with it, setup says it.
+pub fn omarchy_too_old(what: &[u8], installed: bool) -> Vec<u8> {
+    crate::cat!(
+        what,
+        ": omabox needs Omarchy 4.5 or later for an Omarchy box",
+        if installed {
+            " (omarchy update brings it; --desktop plain runs without it)"
+        } else {
+            ""
+        }
+    )
 }
 
 pub fn contains(hay: &[u8], needle: &[u8]) -> bool {
@@ -337,29 +333,17 @@ mod tests {
         );
     }
 
-    // #411: an Omarchy before 4.5 named on one deprecated: line, never refused (not the caller's form);
-    // the installed one with how to update it, an --omarchy tree without.
+    // #312: an Omarchy before 4.5 named, the installed one with how to update it or go plain, an
+    // --omarchy tree without.
     #[test]
-    fn deprecated_omarchy_line() {
-        let ctx = Ctx::new(b"up", Vec::new());
-        for strict in [None, Some("1")] {
-            let ((), said) = heard(|| {
-                crate::shell::with_env(&[("OMABOX_STRICT", strict)], || {
-                    ctx.deprecated_omarchy(b"Omarchy 4.0.6-1", true)
-                })
-            });
-            assert_eq!(
-                said,
-                "omabox: deprecated: Omarchy 4.0.6-1: omabox's first release after 2026-12-04 needs Omarchy 4.5 or later (omarchy update brings it)\n",
-                "one line, the same under OMABOX_STRICT={strict:?}"
-            );
-        }
-        let ((), said) =
-            heard(|| ctx.deprecated_omarchy(b"--omarchy /t (an Omarchy before 4.5)", false));
+    fn omarchy_too_old_line() {
         assert_eq!(
-            said,
-            "omabox: deprecated: --omarchy /t (an Omarchy before 4.5): omabox's first release after 2026-12-04 needs Omarchy 4.5 or later\n",
-            "...a tree: no update hint"
+            omarchy_too_old(b"Omarchy 4.0.6-1", true),
+            b"Omarchy 4.0.6-1: omabox needs Omarchy 4.5 or later for an Omarchy box (omarchy update brings it; --desktop plain runs without it)"
+        );
+        assert_eq!(
+            omarchy_too_old(b"--omarchy /t (an Omarchy before 4.5)", false),
+            b"--omarchy /t (an Omarchy before 4.5): omabox needs Omarchy 4.5 or later for an Omarchy box"
         );
     }
 }

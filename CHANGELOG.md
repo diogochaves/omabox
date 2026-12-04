@@ -3,6 +3,15 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
+## Unreleased
+
+### Removed
+- **Omarchy 4.0.** An Omarchy box needs Omarchy 4.5 or later, a month after 4.5 reached Omarchy's
+  stable channel, as 1.2.0's `deprecated:` line said: `up` refuses an older one (the installed one or
+  an `--omarchy` tree) on one line, and `setup` says so once done. Plain boxes still run there. The
+  4.0 paths went with it: the clean box's shell-defaults bind (#410) and the bar's unsplit centre (#312).
+  `config workspace special` stays: on 4.5 it is Omarchy's scratchpad console.
+
 ## 1.7.0 — 2026-12-03
 
 Omarchy 4.6: boxes run on its release candidate as they ran on 4.5, the whole suite passing on its

@@ -1370,18 +1370,11 @@ fn text_lines(t: &[u8]) -> Vec<&[u8]> {
     v
 }
 
-/// bar_seed_note DESK KEEP NOTIFY PAGERS SPLIT (#250): what up says when the box's bar is the desk's
+/// bar_seed_note DESK KEEP NOTIFY PAGERS (#250): what up says when the box's bar is the desk's
 /// and not --stock-bar's: its layout, when the desk's shell.json made fit has another `bar` than
 /// Omarchy's made fit the same way, and its shell.toml, when that sets anything, by its tables.
 /// Names only, never a value.
-pub fn bar_seed_note(
-    desk: &[u8],
-    omarchy: &[u8],
-    keep: &[u8],
-    notify: bool,
-    pagers: &[u8],
-    split: bool,
-) {
+pub fn bar_seed_note(desk: &[u8], omarchy: &[u8], keep: &[u8], notify: bool, pagers: &[u8]) {
     let stock = cat!(omarchy_or(omarchy), "/config/omarchy/shell.json");
     let mut what: Vec<Vec<u8>> = Vec::new();
     let dj = cat!(desk, "/shell.json");
@@ -1390,7 +1383,7 @@ pub fn bar_seed_note(
             let Ok(input) = std::fs::read(p(f)) else {
                 return Vec::new();
             };
-            let r = shelljson::shell_json_filter(keep, notify, pagers, split, &input);
+            let r = shelljson::shell_json_filter(keep, notify, pagers, &input);
             if !r.ok() {
                 return Vec::new();
             }
@@ -2140,11 +2133,10 @@ fn seed_home_look(ctx: &Ctx, plan: &SeedPlan, h: &[u8]) -> Res<Vec<u8>> {
     let dirs: Vec<Vec<u8>> = plan.plugins.iter().map(|(_, d)| d.clone()).collect();
     let pw = shelljson::workspace_widgets(&dirs);
     let pagers = if pw.ok() { pw.out } else { b"[]".to_vec() };
-    let split = shelljson::center_split(&plan.omarchy);
     let sjf = cat!(oc, "/shell.json");
     if plan.desk_shell {
         // (--desk-shell, #206: the desk's as it is, every plugin of it where the desk has it)
-        let r = shelljson::desk_shell_json(&ids, split, &cat!(plan.desk, "/shell.json"));
+        let r = shelljson::desk_shell_json(&ids, &cat!(plan.desk, "/shell.json"));
         write(ctx, &sjf, &r.out)?;
         if !r.ok() {
             say(cat!(
@@ -2158,7 +2150,7 @@ fn seed_home_look(ctx: &Ctx, plan: &SeedPlan, h: &[u8]) -> Res<Vec<u8>> {
         // (one not there: bash said its redirection's own error, the Rust half nothing)
         match shell_json.and_then(|s| std::fs::read(p(s.path())).ok()) {
             Some(i) => {
-                let r = shelljson::shell_json_filter(&ids, notify, &pagers, split, &i);
+                let r = shelljson::shell_json_filter(&ids, notify, &pagers, &i);
                 write(ctx, &sjf, &r.out)?;
                 if !r.ok() {
                     write(ctx, &sjf, EMPTY_SHELL)?;
@@ -2167,7 +2159,7 @@ fn seed_home_look(ctx: &Ctx, plan: &SeedPlan, h: &[u8]) -> Res<Vec<u8>> {
             None => write(ctx, &sjf, EMPTY_SHELL)?,
         }
         if !plan.stock_bar {
-            bar_seed_note(&desk_dir(), &plan.omarchy, &ids, notify, &pagers, split);
+            bar_seed_note(&desk_dir(), &plan.omarchy, &ids, notify, &pagers);
         }
     }
     let new = cat!(oc, "/shell.json.new");
@@ -2186,7 +2178,7 @@ fn seed_home_look(ctx: &Ctx, plan: &SeedPlan, h: &[u8]) -> Res<Vec<u8>> {
             .arg(&m)
             .run_file(crate::jq::Err::Inherit)
             .text();
-        let section = shelljson::widget_section(&sec, split);
+        let section = shelljson::widget_section(&sec);
         let cur = std::fs::read(p(&sjf)).map_err(|e| failed(ctx, &cat!("read ", sjf), &e))?;
         let r = shelljson::place_plugin(id, &section, &k.text(), &ids, &cur);
         write(ctx, &new, &r.out)?;
