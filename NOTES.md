@@ -16337,6 +16337,12 @@ from them.
     `missing::tests` (shapes and lookalikes, the hook's lines, no double count, plain text), and
     t_log_missing (a script, `2>/dev/null`, a QML Process and its `sh -c`, a Hyprland exec, a shell
     with a cleared environment and Python in a job's log; --json; a crashed box).
+    - The exported hook broke `--systemd` boxes (found by the full suite: t_systemd's "manager has
+      the session environment" and #336's leak check): `BASH_FUNC_command_not_found_handle%%` is no
+      valid name for systemd, which refused the whole `dbus-update-activation-environment --systemd
+      --all` ("Invalid environment assignments"), so units got no WAYLAND_DISPLAY. share/session-env.sh
+      unsets the function before both imports: units and D-Bus-activated services don't carry the hook
+      (they start no shells that matter here), the box's own processes still do.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

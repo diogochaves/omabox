@@ -5,6 +5,9 @@
 # hyprland.lua itself in a box with no shell (`up --no-shell`, a plain box without --shell), which got
 # none before (finding 663). Launched by Hyprland, so it has the session env.
 set -uo pipefail
+# Not the exported not-found hook (#453, share/missing.sh): `BASH_FUNC_...%%` is no valid name for
+# systemd, which then refuses the whole import ("Invalid environment assignments"), WAYLAND_DISPLAY too.
+unset -f command_not_found_handle
 dbus-update-activation-environment --all
 # A unit bus-activated before this (the portal, in an interactive box) failed without it and may have
 # hit its start limit: clear that, so the next request starts it with the session's environment.
