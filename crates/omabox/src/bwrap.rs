@@ -198,6 +198,9 @@ pub struct Bwrap {
     /// The destinations of the binds made so far inside the box's HOME (not omabox's own box-dir
     /// files), each with whether it is a same-path bind (finding 710: nested_in_home).
     home_dests: Vec<(Vec<u8>, bool)>,
+    /// Every bind and overlay so far, (its source as it resolves, its destination): what a later
+    /// destination below one is reached through (link_through_mount).
+    mounted: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
 /// The fixed system binds (S3's list of its own): read-only, at their own path.
@@ -227,6 +230,7 @@ impl Bwrap {
             user_home,
             home: None,
             home_dests: Vec::new(),
+            mounted: Vec::new(),
         })
     }
 
@@ -281,6 +285,67 @@ impl Bwrap {
             .iter()
             .find(|(o, same)| below(&d, o) && !(*same && same_ok()))
             .map(|(o, _)| o.clone())
+    }
+
+    /// Why DEST, a user's destination, would be reached through a link (finding NNN): bwrap makes a
+    /// mount point by its path in the box, so a link inside an earlier mount's folder on the way (or
+    /// at DEST itself) takes the mount where that link leads in the box (`l -> /usr`: over the box's own /usr/share),
+    /// past refuse_dest, which reads DEST as written. The way is read in the source of the innermost
+    /// earlier mount DEST is below (the last of equal ones: it is on top), on the host; a part that
+    /// is not there ends it (bwrap makes the rest as folders, or fails). The box HOME's own folder is
+    /// link_in_way's. Returns the link's path in the box and where it leads.
+    fn link_through_mount(&self, dest: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+        let d = lexical(dest);
+        let home_inside = self.home.as_ref().map(|(_, i)| lexical(i));
+        let (src, at) = self
+            .mounted
+            .iter()
+            .filter(|(_, md)| below(&d, md) && home_inside.as_ref() != Some(md))
+            .max_by_key(|(_, md)| md.len())?;
+        let rel = under(&d, at)?;
+        let (mut host, mut inbox) = (src.clone(), at.clone());
+        for part in rel.split(|&c| c == b'/').filter(|p| !p.is_empty()) {
+            host = cat!(host, "/", part);
+            inbox = cat!(inbox, "/", part);
+            match std::fs::symlink_metadata(crate::shell::path(&host)) {
+                Ok(m) if m.file_type().is_symlink() => {
+                    let t = std::fs::read_link(crate::shell::path(&host))
+                        .map(|t| crate::shell::bytes(&t).to_vec())
+                        .unwrap_or_default();
+                    return Some((inbox, t));
+                }
+                Ok(_) => {}
+                Err(_) => return None,
+            }
+        }
+        None
+    }
+
+    /// A user's DEST (for SRC) refused when a link inside an earlier mount is on its way
+    /// (link_through_mount), worded as refuse_dest's.
+    fn check_user_dest(&self, src: &[u8], dest: &[u8]) -> Result<(), Refused> {
+        let Some((link, to)) = self.link_through_mount(dest) else {
+            return Ok(());
+        };
+        Err(Refused(cat!(
+            "refusing to mount ",
+            src,
+            " at ",
+            dest,
+            " in a box: a link inside another mount is on its way (",
+            link,
+            " -> ",
+            to,
+            "): the mount would land where it leads in the box, past what refuse_dest refuses (mount it at a path with no link on the way)"
+        )))
+    }
+
+    /// The source and destination of a bind or overlay just added, for link_through_mount.
+    fn note_mounted(&mut self, src: &[u8], dest: &[u8]) {
+        let s = std::fs::canonicalize(crate::shell::path(src))
+            .map(|c| crate::shell::bytes(&c).to_vec())
+            .unwrap_or_else(|_| lexical(src));
+        self.mounted.push((s, lexical(dest)));
     }
 
     /// DEST, mounted for SRC: kept when it is inside the box's HOME and SRC is not the box dir's.
@@ -377,6 +442,7 @@ impl Bwrap {
     fn push_bind(&mut self, how: &[u8], src: &[u8], dest: &[u8]) -> Result<(), Refused> {
         self.check_bind(src, dest)?;
         self.note_home_dest(src, dest);
+        self.note_mounted(src, dest);
         self.args.push(how.to_vec());
         self.args.push(src.to_vec());
         self.args.push(dest.to_vec());
@@ -427,6 +493,8 @@ impl Bwrap {
                 why
             )));
         }
+        self.check_bind(src, dest)?;
+        self.check_user_dest(src, dest)?;
         self.push_bind(b"--ro-bind", src, dest)
     }
 
@@ -526,7 +594,9 @@ impl Bwrap {
             return Err(Refused(cat!("refusing to overlay ", p, " in a box: ", why)));
         }
         self.check_bind(p, p)?;
+        self.check_user_dest(p, p)?;
         self.note_home_dest(p, p);
+        self.note_mounted(p, p);
         for w in [b"--overlay-src".as_slice(), p, b"--tmp-overlay", p] {
             self.args.push(w.to_vec());
         }
@@ -924,6 +994,55 @@ mod tests {
         assert!(b.user_ro(b"/usr/share", b"/srv/a").is_ok());
         assert!(b.user_ro(b"/usr/share/fonts", b"/srv/a/b").is_ok());
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    // Finding NNN: a user's destination below an earlier mount is read through that mount's source
+    // on the host; a link on the way or at it (`l -> /usr`, which bwrap would follow in the box, over
+    // its own /usr/share) is refused, worded as refuse_dest's; a real folder or a missing part on the way is
+    // fine; the innermost (last) mount is the one read; an overlay is checked as a bind.
+    #[test]
+    fn no_bind_through_a_link_in_another_mount() {
+        let base = std::env::temp_dir().join(format!("omabox-bwrap-via-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("p/sub")).unwrap();
+        std::fs::create_dir_all(base.join("q")).unwrap();
+        std::os::unix::fs::symlink("/usr", base.join("p/l")).unwrap();
+        std::os::unix::fs::symlink("../../usr", base.join("q/up")).unwrap();
+        std::os::unix::fs::symlink(base.join("p"), base.join("pl")).unwrap();
+        let at = |r: &str| crate::shell::bytes(&base.join(r)).to_vec();
+        let mut b = bw();
+        b.user_ro(&at("pl"), b"/srv/a").unwrap();
+        let e = b.user_ro(&at("q"), b"/srv/a/l/share").unwrap_err();
+        assert_eq!(
+            e.0,
+            cat!(
+                "refusing to mount ",
+                at("q"),
+                " at /srv/a/l/share in a box: a link inside another mount is on its way (/srv/a/l -> /usr): the mount would land where it leads in the box, past what refuse_dest refuses (mount it at a path with no link on the way)"
+            )
+        );
+        assert!(
+            b.user_ro(&at("q"), b"/srv/a/l").is_err(),
+            "at the link itself: bwrap would mount where it leads"
+        );
+        assert!(
+            b.user_ro(&at("q"), b"/srv/a/sub/x").is_ok(),
+            "a real folder on the way"
+        );
+        assert!(
+            b.user_ro(&at("q"), b"/srv/a/none/x").is_ok(),
+            "a missing part on the way"
+        );
+        assert!(
+            b.user_ro(&at("q"), b"/srv/b/l/x").is_ok(),
+            "not below a mount"
+        );
+        // (/srv/a/sub is q now, the last mount there: its own link is the one on the way)
+        b.user_ro(&at("q"), b"/srv/a/sub").unwrap();
+        assert!(b.user_ro(&at("p"), b"/srv/a/sub/up/bin").is_err());
+        assert!(b.user_ro(&at("p"), b"/srv/a/sub/l2/x").is_ok());
+        assert!(b.tmp_overlay(b"/srv/a/sub/up/share").is_err());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     // Finding 607: a box dir whose by-path exemption would cover the seat, HOME or the runtime dir

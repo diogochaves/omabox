@@ -618,6 +618,7 @@ pub fn refuse_dest(p: &[u8], home: &[u8]) -> Option<Vec<u8>> {
             "/sys/",
             "/run/",
             "/bin/",
+            "/sbin/",
             "/lib/",
             "/lib64/",
             "/tmp/.X11-unix/",
@@ -1367,7 +1368,7 @@ mod tests {
         #[test]
         fn dest_refused(top in prop_oneof![
                 Just("/usr"), Just("/etc"), Just("/proc"), Just("/dev"), Just("/sys"), Just("/run"),
-                Just("/bin"), Just("/lib"), Just("/lib64"), Just("/opt/omabox"), Just("/home/sbx"),
+                Just("/bin"), Just("/sbin"), Just("/lib"), Just("/lib64"), Just("/opt/omabox"), Just("/home/sbx"),
                 Just("/tmp/.X11-unix"), Just("/tmp/.ICE-unix")],
             rest in proptest::collection::vec("[a-zA-Z0-9._-]{1,8}", 0..4), slash in any::<bool>(),
             home in prop_oneof![Just(SBX), Just(DESK), Just(DESK_TMP)]) {
