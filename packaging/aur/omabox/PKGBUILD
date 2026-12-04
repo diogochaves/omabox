@@ -10,7 +10,7 @@
 # anyone's HOME.
 
 pkgname=omabox
-pkgver=1.7.0
+pkgver=1.8.0
 pkgrel=1
 pkgdesc='Contained, invisible Hyprland desktops where agents run, drive and screenshot apps'
 arch=('x86_64')
@@ -43,7 +43,7 @@ optdepends=("quickshell: a shell in a box (Omarchy's bar in Omarchy boxes; plain
             'nftables: protect-ports (host ports no connected box reaches)')
 install=omabox.install
 source=("$url/releases/download/v$pkgver/$pkgname-$pkgver.tar.gz")
-sha256sums=('f9726259d6c9ac93d5e6923eaf7ab8e28e7a546aa2261b136f7d699598f335da')
+sha256sums=('8c0bae7409ac84450993c10be6f3bfa2262ad4c246072527e479d080ca75be8a')
 
 _tools=(pointer keyboard wlfd peek still relay events burst tree notices polkit fixture idlehold qtext)
 
