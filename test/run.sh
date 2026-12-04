@@ -1669,6 +1669,9 @@ t_unit_refusals() {
   local rc=0 out; out=$(ob up "$P-r44" --home-ram 1.5G 2>&1) || rc=$?
   check_eq "--home-ram junk refused, a usage error" 2 "$rc"
   check_match "...saying what it takes" "up: --home-ram takes a size, a whole number with K, M, G or T .*not '1.5G'" "$out"
+  rc=0; out=$(ob up "$P-r44" --home-ram 32M 2>&1) || rc=$?
+  check_eq "--home-ram below 64M refused" 2 "$rc"
+  check_match "...saying why: a seeded HOME takes some of it" "up: --home-ram 32M is less than 64M: a seeded HOME" "$out"
   rc=0; out=$(ob up "$P-r44" --home-ram 1000T 2>&1) || rc=$?
   check_eq "--home-ram past the RAM free refused, as a bad value is" 2 "$rc"
   check_match "...saying the RAM free and where it read it" "up: --home-ram 1000T is more than the RAM free now \([0-9.]+[KMGT], MemAvailable in /proc/meminfo\)" "$out"
@@ -14777,13 +14780,33 @@ t_home_sweep() {
 t_home_ram() {
   local B=$P-hr B2=$P-hr2 B3=$P-hr3 bd=$XDG_RUNTIME_DIR/omabox shm out rc h holder
   shm=/dev/shm/omabox-$(id -u)
-  check "up --home-ram 64M" up_ok "$B" --no-shell --home-ram 64M
-  check_match "...its HOME in the box a tmpfs capped at 64M" "^tmpfs .*size=65536k" \
-    "$(ob run -b "$B" -- findmnt -no FSTYPE,OPTIONS -T /home/sbx 2>&1)"
+  # (a --seed folder holding a link into your HOME: up's pass takes it out of a RAM HOME as of a disk one, #448)
+  local sd=$TMP/hr-seed; mkdir -p "$sd"; echo f > "$sd/f"; ln -sfn "$HOME/.bashrc" "$sd/out"
+  check "up --home-ram 64M" up_ok "$B" --no-shell --home-ram 64M --seed "$sd:seeded"
+  out=$(ob run -b "$B" -- findmnt -no FSTYPE,OPTIONS -T /home/sbx 2>&1)
+  check_match "...its HOME in the box a tmpfs capped at 64M" "^tmpfs .*size=65536k" "$out"
+  check_match "...its inodes capped with it, one per 4 KiB" "nr_inodes=16384" "$out"
   h=$(ob path -b "$B" --home)
   check_eq "path --home: the box dir's home" "$bd/$B/home" "$h"
   check_eq "...a link to its folder in /dev/shm" "$shm/$B/home" "$(readlink "$h")"
   check_eq "...whose folder only the user may look in" 700 "$(stat -c %a "$shm" 2>&1)"
+  check_eq "the seeded folder's file is there" f "$(cat "$h/seeded/f" 2>&1)"
+  check_fails "...its link into your HOME is not (up's pass, S2)" test -L "$h/seeded/out"
+  ob run -b "$B" -- ln -s "$HOME/.bashrc" /home/sbx/planted >/dev/null 2>&1
+  check_match "path --home warns of a box-planted link out" "HOME holds 1 link out of it" \
+    "$(ob path -b "$B" --home 2>&1 >/dev/null)"
+  ob run -b "$B" -- ln -s /tmp /home/sbx/lnk >/dev/null 2>&1
+  check_match "shot -o through a box-planted link: refused" "is a link in a box's folder" \
+    "$(ob shot -b "$B" -o "$h/lnk/x.png" 2>&1)"
+  rm -f "$h/planted" "$h/lnk"
+  check "shot -o into a new folder of the HOME" ob shot -b "$B" -o "$h/sub/x.png"
+  check "...the shot there" test -s "$h/sub/x.png"
+  echo saved > "$h/to-save"
+  check "save" sv save "$P-hrs" -b "$B"
+  check_eq "...the RAM HOME's files saved" saved "$(cat "$TMP/data/omabox/saves/$P-hrs/home/to-save" 2>&1)"
+  sv saves rm "$P-hrs" >/dev/null 2>&1
+  check "snapshot" ob snapshot -b "$B"
+  check_fails "...and diff reads the HOME" bash -c "'$CLI' diff -b '$B' 2>&1 | grep -q 'cannot read'"
   rc=0; out=$(ob run -b "$B" -- dd if=/dev/zero of=/home/sbx/big bs=1M count=100 2>&1) || rc=$?
   check_match "a write past SIZE in the box: no space left" "No space left on device" "$out"
   check "...a failure there" test "$rc" -ne 0
@@ -14801,12 +14824,17 @@ t_home_ram() {
   check "...the box dead" until_ok 15 bash -c "[ \"\$('$CLI' ls --json | jq -r --arg n '$B' '.[] | select(.name == \$n) | .state')\" = dead ]"
   check_match "after a crash its events log is read" "[0-9]+\.[0-9]+ [a-z0-9]+>>" "$(ob log -b "$B" events 2>&1)"
   check_eq "...and its files" from-host "$(cat "$h/from-host" 2>&1)"
-  holder=$(cut -d' ' -f1 "$shm/$B/holder")
+  holder=$(cut -d" " -f1 "$shm/$B/holder")
+  # Its holder gone (killed), its pid free for any process: nothing follows its link any more.
+  kill -KILL "$holder" || true
+  check "...the holder gone" until_ok 5 bash -c "! test -e /proc/$holder"
+  check_match "path --home then refuses, saying why" "RAM HOME .*holder" "$(ob path -b "$B" --home 2>&1)"
+  check_fails "...and log reads none of it" bash -c "'$CLI' log -b '$B' events 2>/dev/null | grep -q ."
   check "down" ob down "$B"
   check_fails "...leaves nothing of it in /dev/shm" test -e "$shm/$B"
   check_fails "...its holder gone, the memory freed" test -e "/proc/$holder"
   # A box gone without a down (its runtime dir cleared at a logout): the next up sweeps its RAM HOME.
-  check "a second one" up_ok "$B2" --no-shell --home-ram 16M
+  check "a second one" up_ok "$B2" --no-shell --home-ram 64M
   holder=$(cut -d' ' -f1 "$shm/$B2/holder")
   kill -KILL "$(cat "$bd/$B2/pid")" 2>/dev/null || true
   if [ -s "$bd/$B2/pasta.pid" ]; then kill -KILL "$(cat "$bd/$B2/pasta.pid")" 2>/dev/null || true; fi
