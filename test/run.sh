@@ -12268,6 +12268,15 @@ t_hostile_reads() {
     check_match "record sheet: $v planted by the box: refused, no hang" "^[12] .*record sheet: .*$why" "$rc $(tr '\n' ' ' <<<"$out")"
   done
   check_fails "...nothing of the host's copied into the box" ob run -b "$B" -- sh -c 'grep -rqs HOSTSECRET747 /home/sbx/.cache/omabox-record'
+  # A video of the box HOME's with its marks beside it: they are read, opened in the folder the
+  # video's open held (record_sheet's unit test swaps that folder for a link to a host one).
+  if ffmpeg -loglevel error -f lavfi -i testsrc=size=64x48:rate=5 -t 1 -pix_fmt yuv420p "$H/m755.mp4" 2>/dev/null; then
+    printf 'ms\tkind\ttext\n100\tx\tmark755\n' > "$H/m755.marks.tsv"
+    out=$(timeout 120 "$CLI" record -b "$B" sheet "$H/m755.mp4" --frames 2 2>&1); rc=$?
+    check_match "record sheet: a box HOME video's marks read beside it" "^0 .*the marks under the frame after them" "$rc $(tr '\n' ' ' <<<"$out")"
+  else
+    no "ffmpeg made a test video" "$H/m755.mp4"
+  fi
   # A shot's -o through a folder link the box planted in its HOME: refused, nothing in the host folder.
   local hd=$TMP/$P-hread-dir; rm -rf "$hd"; mkdir -p "$hd"
   ob run -b "$B" -- ln -s "$hd" /home/sbx/out755
