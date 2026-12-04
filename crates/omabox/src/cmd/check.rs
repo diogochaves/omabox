@@ -4972,9 +4972,16 @@ mod tests {
             "out/run1/p2",
             "out/run1/p3",
         ] {
-            write(&d.join(f).with_extension("point"), "of screen\n");
+            // Once each, in this order: a run lists its checkpoints by when they were taken (the
+            // .point's mtime), so rewriting p2 after p3 put it last whenever the writes crossed a
+            // timestamp tick (under load).
+            let point = if f == "out/run1/p2" {
+                "of screen\nsettled no\n"
+            } else {
+                "of screen\n"
+            };
+            write(&d.join(f).with_extension("point"), point);
         }
-        write(&d.join("out/run1/p2.point"), "of screen\nsettled no\n");
         let ctx = check_ctx();
         let (rc, out) = exit::heard_all(|| {
             check_compare_json(
