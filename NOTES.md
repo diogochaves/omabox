@@ -15855,6 +15855,18 @@ from them.
     Plain boxes still run on a 4.0 host. `config workspace special` stays (Diogo): a one-line alias to
     `special:scratchpad`, Omarchy's console on 4.5, with its note; only its 4.0 wording went. Hyprland
     0.56 stays: 4.5 on stable still ships 0.56.2.
+782. **Three tests the 1.7.0 VM run caught** (2026-12-03, #514, #515, #516). (a) `share/desk.lua`'s and
+    `share/omarchy.lua`'s `ERR from omabox ]:` line was appended to the box's hyprland.log by hand, but
+    Hyprland 0.57.2 holds that file open without O_APPEND (fd flags `02100001`): its next write landed
+    at its own offset over the line, so `omabox log hyprland` lost it (t_desk_lua failed 5 of 9 alone in
+    the 4.6 guest). Both now `print` it, so Hyprland writes it (`[Lua]` before it). t_desk_lua 5/5 here;
+    omarchy.lua's path (a failed `require` of the user's modules) has no test. (b) Omarchy 4.6's
+    clipboard service re-offers its last item once the clipboard is empty (`persist.sh`): t_clip turns it
+    off in its stand-in (`shell setPluginEnabled omarchy.clipboard false`) around the two empty-clipboard
+    checks only, since the history check after them needs it; 4/4 here (the race never showed on this
+    machine). (c) t_unit_aquamarine asked whether boxes have the confirm-close fix under the real HOME
+    (whose private build has it) but ran `config --json` under a temporary one (the system's
+    aquamarine): now both under the temporary HOME.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

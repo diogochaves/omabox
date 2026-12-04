@@ -12,6 +12,11 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   4.0 paths went with it: the clean box's shell-defaults bind (#410) and the bar's unsplit centre (#312).
   `config workspace special` stays: on 4.5 it is Omarchy's scratchpad console.
 
+### Fixed
+- **A desk box's config error vanished from Hyprland's log.** The `ERR from omabox` line `omabox log
+  hyprland` shows for a desk config that fails to load was overwritten by Hyprland's next line (it
+  keeps that log open without appending); Hyprland now writes it itself (#514).
+
 ## 1.7.0 — 2026-12-03
 
 Omarchy 4.6: boxes run on its release candidate as they ran on 4.5, the whole suite passing on its
