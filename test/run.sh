@@ -14945,8 +14945,34 @@ t_home_ram() {
   check_fails "...its holder" test -e "/proc/$h4"
   check_fails "...its box dir" test -e "$bd/$B4"
   check "down" ob down "$B3"
+  # A live box whose holder is gone, its pid taken by another process with a root of its own (S7):
+  # a host read of the box's HOME (a run -d job's log, for how its Wayland connection ended) goes
+  # through no root but its holder's, checked. While the holder lives, the read is made.
+  local B5=$P-hr5 sp log5 own=$'echo "Lost connection to Wayland compositor OWN520" >&2; sleep 1; exit 3'
+  check "a box to lose its holder" up_ok "$B5" --no-shell --home-ram 64M
+  ob run -b "$B5" -d -q -- sh -c "$own" >/dev/null 2>&1
+  sleep 3
+  check_match "...its job's log read through its holder" "its Wayland connection was lost: Lost connection to Wayland compositor OWN520" "$(ob windows -b "$B5" 2>&1)"
+  ob run -b "$B5" -d -q -- sh -c 'sleep 4; exit 3' >/dev/null 2>&1
+  log5=$(cat "$bd/$B5/jobs"/* 2>/dev/null | grep -o 'run-[0-9]*\.log' | sort | tail -n 1)
+  holder=$(cut -d' ' -f1 "$shm/$B5/holder")
+  # (the other process: one in a mount namespace of its own whose /dev/shm holds the box's path,
+  # standing in for a process of another box; the link's /proc/HOLDER then names it, as when it takes
+  # the holder's pid)
+  unshare -Urm sh -c "mount -t tmpfs none /dev/shm && mkdir -p '$shm/$B5/home' && echo 'Lost connection to Wayland compositor ANOTHERROOT520' > '$shm/$B5/home/$log5' && exec sleep 600" &
+  sp=$!
+  until_ok 5 test -e "/proc/$sp/root$shm/$B5/home/$log5" >/dev/null
+  kill -KILL "$holder" 2>/dev/null || true
+  check "...its holder gone" until_ok 5 bash -c "! test -e /proc/$holder"
+  ln -sfn "/proc/$sp/root$shm/$B5/home" "$shm/$B5/home"
+  sleep 4
+  out=$(ob windows -b "$B5" 2>&1)
+  check_match "...a job's end still said" "run -d job sh -c sleep 4; exit 3 .*exited with status 3" "$out"
+  check_fails "...its log never read through another process's root" grep -q ANOTHERROOT520 <<<"$out"
+  { kill -KILL "$sp"; wait "$sp"; } 2>/dev/null
+  check "down" ob down "$B5"
   # (what may be left of a failed check's boxes)
-  ob down "$B" >/dev/null 2>&1; ob down "$B2" >/dev/null 2>&1; ob down "$B3" >/dev/null 2>&1
+  ob down "$B" >/dev/null 2>&1; ob down "$B2" >/dev/null 2>&1; ob down "$B3" >/dev/null 2>&1; ob down "$B5" >/dev/null 2>&1
   ps -eo pid=,args= | awk -v d="$shm/$B4" '$3 == "_homeram" && $4 == d {print $1}' | xargs -r kill -KILL 2>/dev/null || true
   rm -rf "${shm:?}/$B4" "${bd:?}/$B4"
 }
