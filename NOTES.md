@@ -15888,6 +15888,29 @@ from them.
     `.so.14`, all gone from the system. A copy of that folder with Arch's hyprgraphics 0.5.1-4 and
     libjxl 0.12.0-1 (signatures checked) and omabox's 0.15.1 build in its `usr/lib` runs: a folder's
     own aquamarine makes `up` take its `usr/lib` for the rest too.)
+784. **An app Hyprland holds as not responding went unsaid** (2026-12-03, #487). Hyprland pings each
+    client every 1.5 s; one that misses `misc:anr_missed_pings` (5) in a row gets its "Application
+    Not Responding" dialog, a `hyprland-dialog` client it starts (`--title`, `--text`, `--buttons
+    Terminate;Wait`, all localised) on the app's workspace, and a dim tint on the app's windows.
+    Nothing else says it: no field in `hyprctl -j clients`, no event on socket2, nothing in Lua
+    (`CWindow::isNotResponding` feeds only the tint; 0.57.2's source). A hung app's screen
+    does not change, so `wait still` was satisfied at once, `shot`/`look` named nothing, and `tree`
+    of the dialog (the active window) gave the AccessKit hint (the dialog, a hyprtoolkit app, has no
+    tree). The dialog is the signal (`anr.rs`): a `hyprland-dialog` client whose `--text`, read from
+    `/proc/PID/cmdline` in the box, holds a client's `TITLE - CLASS` (Hyprland fills its first window
+    of the hung client so, in every language it has: a permission or safe-mode dialog names none);
+    its age from `/proc/PID/stat` against `/proc/uptime`. The words: `CLASS "TITLE" (pid N) is not
+    responding (Hyprland's dialog, since 12 s)`. `wait still` and `change` are unsatisfied (124) when
+    the screen settles or changes while one is up (with `--window`, only that window's app; `--since`
+    and `--like` are not checked), the issue's reading: say so instead of being satisfied, not wait it
+    out. `wait window` of the hung app's windows keeps polling (it is there, not yet answering), its
+    124 "window SEL but not responding after 1s (...)"; `--timeout 90s` waits a hang out. `shot`
+    warns (`omabox: warning: ...`), which `look` (plain, app, plugin, theme) lists under problems;
+    `tree` of the dialog says it is Hyprland's not-responding dialog and names the app (another
+    `hyprland-dialog`: Hyprland's own dialog, no tree). The cost when no dialog is up: one `hyprctl
+    -j clients` per shot and per settled wait. Verified in a box on the installed 0.57.2 and on
+    0.56.2: t_anr SIGSTOPs foot with `anr_missed_pings` lowered to 1 (the dialog in ~3 s) and checks
+    each, then SIGCONTs it and checks they are gone.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

@@ -22,6 +22,12 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   `config workspace special` stays: on 4.5 it is Omarchy's scratchpad console.
 
 ### Fixed
+- **An app Hyprland holds as not responding went unsaid.** While Hyprland's "Application Not
+  Responding" dialog is up for an app, `wait still` and `wait change` are no longer satisfied: they
+  answer 124 with "APP is not responding (Hyprland's dialog, since 12 s)" (with `--window`, only for
+  that window's app); `wait window` of its windows waits for it to answer again; `shot` warns and
+  `look` lists it under problems; `tree` names the dialog as Hyprland's not-responding one instead
+  of giving the AccessKit hint (#487, finding 784).
 - **A desk box's config error vanished from Hyprland's log.** The `ERR from omabox` line `omabox log
   hyprland` shows for a desk config that fails to load was overwritten by Hyprland's next line (it
   keeps that log open without appending); Hyprland now writes it itself (#514).
