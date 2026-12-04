@@ -3,20 +3,13 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
-## Unreleased
+## 1.9.0 — 2026-12-04
 
-### Fixed
-- **A second Omarchy shell a test starts in a box keeps its command**: the box's `systemd-cat`
-  stand-in treats only the box's own shell config as the box's shell; another one (Omarchy's
-  `bar-startup-budget` test on a scratch copy) runs as given and no longer replaces the box's shell
-  pid. Omarchy's own `test/shell` now fails 3 of 300 files in a box, all on root-owned directories
-  a box cannot have ([#484](https://github.com/diogochaves/omabox/issues/484)).
-- **A subagent is no longer pointed at a sibling's box as its own**: when the agent is known (the
-  guard's hook, `OMABOX_AGENT`), "no box 'X' is up; this session's box is ..." names the caller's own
-  boxes and another agent's as theirs (`another agent's in this session: NAME (subagent ID)`); a
-  command run outside any repo no longer falls back to another agent's box, `down` offers a
-  `down -b` for the caller's own only, and `up`'s note names its own only. Without an agent id it
-  is as before ([#519](https://github.com/diogochaves/omabox/issues/519)).
+Subagents of one Claude Code session are told apart: the guard's new hook names the agent behind
+each omabox command, so `ls`, `down` and the "no box" hints know whose box is whose. **Run `omabox
+guard on` once after upgrading** to install it. `record` says what else shared the GPU, `gpu` gives
+the other boxes a figure on NVIDIA, and Omarchy's own shell tests run in a box but for three that
+need root-owned folders.
 
 ### Added
 - **`record` says what else shared the GPU while it recorded**: its stop (and `--for`, `-- ACTION`)
@@ -36,8 +29,22 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   records the agent that started and used it (box.json `agent_id`, `ls --json`), `ls` names it, and
   `down` warns of a sibling's box in the same folder and no longer of one's own box from another
   folder. Without it, the old rule by folder, and `ls` says it is a guess. `omabox guard` reads an
-  older guard as outdated until `omabox guard on` renews it
+  older guard as outdated until `omabox guard on` renews it. In auto mode Claude Code's classifier now
+  and then refuses a marked call once; the same command runs on the retry
   ([#502](https://github.com/diogochaves/omabox/issues/502)).
+
+### Fixed
+- **A second Omarchy shell a test starts in a box keeps its command**: the box's `systemd-cat`
+  stand-in treats only the box's own shell config as the box's shell; another one (Omarchy's
+  `bar-startup-budget` test on a scratch copy) runs as given and no longer replaces the box's shell
+  pid. Omarchy's own `test/shell` now fails 3 of 300 files in a box, all on root-owned directories
+  a box cannot have ([#484](https://github.com/diogochaves/omabox/issues/484)).
+- **A subagent is no longer pointed at a sibling's box as its own**: when the agent is known (the
+  guard's hook, `OMABOX_AGENT`), "no box 'X' is up; this session's box is ..." names the caller's own
+  boxes and another agent's as theirs (`another agent's in this session: NAME (subagent ID)`); a
+  command run outside any repo no longer falls back to another agent's box, `down` offers a
+  `down -b` for the caller's own only, and `up`'s note names its own only. Without an agent id it
+  is as before ([#519](https://github.com/diogochaves/omabox/issues/519)).
 
 ## 1.8.0 — 2026-12-04
 
