@@ -564,6 +564,45 @@ pub fn seed_copy(ctx: &Ctx, src: &Src, h: &[u8], d: &Dest, skip: &[Vec<u8>]) -> 
     home_links_out(ctx, h, d)
 }
 
+/// seed_copy_look SRC HOME DEST: seed_copy for the look's folders (terminal configs, branding, themes,
+/// the current theme, toggles), each regular file put through the content check first, as
+/// extensions/ is (finding 458, NNN): one that holds what looks like a key, token or password, or
+/// another file over 1 MiB (not looked into), stays on the desk, said by its path; a picture or a
+/// video is copied unread. The copy is checked again after (a file rewritten since it was read,
+/// finding 752).
+pub fn seed_copy_look(ctx: &Ctx, src: &Src, h: &[u8], d: &Dest) -> Res<()> {
+    let mut held = content_held_back(src.path(), LINK_FILE_MAX, true);
+    let skip: Vec<Vec<u8>> = held.iter().map(|(r, _)| r.clone()).collect();
+    seed_copy(ctx, src, h, d, &skip)?;
+    for (r, why) in content_held_back(&d.on(h), LINK_FILE_MAX, true) {
+        let f = cat!(d.on(h), "/", r);
+        std::fs::remove_file(p(&f)).map_err(|e| failed(ctx, &cat!("remove ", f), &e))?;
+        if !held.iter().any(|(x, _)| *x == r) {
+            held.push((r, why));
+        }
+    }
+    held.sort();
+    for (r, why) in &held {
+        say(cat!("up: not seeded: ~/", d.rel(), "/", r, " (", why, ")"));
+    }
+    Ok(())
+}
+
+/// Whether FILE is a picture (deskcopy::is_image) or a video (MP4/MOV's `ftyp`, WebM/Matroska's
+/// EBML header) by its first bytes: what a theme's backgrounds hold, copied unread.
+fn look_media(file: &[u8]) -> bool {
+    use std::io::Read;
+    if crate::deskcopy::is_image(file) {
+        return true;
+    }
+    let mut b = [0u8; 8];
+    let n = std::fs::File::open(p(file))
+        .and_then(|mut x| x.read(&mut b))
+        .unwrap_or(0);
+    let b = &b[..n];
+    (b.len() == 8 && &b[4..8] == b"ftyp") || b.starts_with(b"\x1a\x45\xdf\xa3")
+}
+
 /// What home_links_out copied and left out in one up (#448): seed_home resets it and says what was left
 /// out once.
 struct LinkPass {
@@ -800,7 +839,7 @@ fn seed_theme_from(ctx: &Ctx, src: &Src, h: &[u8]) -> Res<()> {
     home_unlink(ctx, h, &d)?;
     let dst = d.on(h);
     rm_rf(&dst).map_err(|e| failed(ctx, &cat!("remove ", dst), &e))?;
-    seed_copy(ctx, src, h, &d, &[])?;
+    seed_copy_look(ctx, src, h, &d)?;
     let copied = std::fs::read_dir(p(&dst)).is_ok_and(|mut r| r.next().is_some());
     if !copied {
         return Err(ctx.die(cat!(
@@ -1102,6 +1141,12 @@ const EXTENSION_FILE_MAX: u64 = 8 << 20;
 /// past that the rest are held back too (a plugin's settings are a handful). A file over
 /// EXTENSION_FILE_MAX is held back unread: grep -z holds a whole file as one record (finding 758).
 fn extensions_held_back(src: &[u8]) -> Vec<(Vec<u8>, &'static str)> {
+    content_held_back(src, EXTENSION_FILE_MAX, false)
+}
+
+/// extensions_held_back's walk, with FILE_MAX the largest file looked into; MEDIA: a picture or a
+/// video (look_media) is copied unread, whatever its size (a theme's wallpapers and intros).
+fn content_held_back(src: &[u8], file_max: u64, media: bool) -> Vec<(Vec<u8>, &'static str)> {
     const MAX: usize = 4096;
     let Some(root) = readlink_f(src).filter(|r| p(r).is_dir()) else {
         return Vec::new();
@@ -1142,8 +1187,15 @@ fn extensions_held_back(src: &[u8]) -> Vec<(Vec<u8>, &'static str)> {
                 seen += 1;
                 let why = if seen > MAX {
                     Some("past the 4096 files looked at")
-                } else if m.len() > EXTENSION_FILE_MAX {
-                    Some("over 8 MiB, not looked into")
+                } else if media && look_media(&full) {
+                    None
+                } else if m.len() > file_max {
+                    // (the two caps it is called with: the look's and extensions/')
+                    Some(if file_max == EXTENSION_FILE_MAX {
+                        "over 8 MiB, not looked into"
+                    } else {
+                        "over 1 MiB, not looked into"
+                    })
                 } else {
                     desk_content_refused(&full)
                 };
@@ -2270,7 +2322,7 @@ fn seed_home_look(ctx: &Ctx, plan: &SeedPlan, h: &[u8]) -> Res<Vec<u8>> {
         for t in ["foot", "alacritty", "ghostty", "kitty"] {
             let d = Dest::of(&format!(".config/{t}"));
             if let Some(s) = look.src(Base::Home, d.rel()) {
-                seed_copy(ctx, &s, h, &d, &[])?;
+                seed_copy_look(ctx, &s, h, &d)?;
             }
         }
         let cfg = cat!(home, "/.config");
@@ -2290,7 +2342,7 @@ fn seed_home_look(ctx: &Ctx, plan: &SeedPlan, h: &[u8]) -> Res<Vec<u8>> {
         }
         let d = Dest::of(".config/omarchy/branding");
         if let Some(s) = look.src(Base::Home, d.rel()) {
-            seed_copy(ctx, &s, h, &d, &[])?;
+            seed_copy_look(ctx, &s, h, &d)?;
         }
         seed_extensions(ctx, &look, plan, h)?;
     }
@@ -2315,7 +2367,7 @@ fn seed_home_look(ctx: &Ctx, plan: &SeedPlan, h: &[u8]) -> Res<Vec<u8>> {
         ) else {
             continue;
         };
-        seed_copy(ctx, &s, h, &d, &[])?;
+        seed_copy_look(ctx, &s, h, &d)?;
         // One installed from git is someone else's code to omarchy-theme-set (a .git dir, the theme
         // no link): an empty one gives the box's Omarchy the desk's answer (#184).
         let dir = cat!(themes, "/", id);
@@ -2334,7 +2386,7 @@ fn seed_home_look(ctx: &Ctx, plan: &SeedPlan, h: &[u8]) -> Res<Vec<u8>> {
     if !plan.stock
         && let Some(s) = look.src(Base::Home, d.rel())
     {
-        seed_copy(ctx, &s, h, &d, &[])?;
+        seed_copy_look(ctx, &s, h, &d)?;
     }
     // Without /etc/skel (an older Omarchy), at least the desktop entries: foot's X-TerminalArgAppId
     // makes xdg-terminal-exec pass --app-id, which Omarchy's window rules match.
@@ -3773,6 +3825,53 @@ mod tests {
             held,
             vec![(b"p/big.json".to_vec(), "over 8 MiB, not looked into")]
         );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Finding NNN: the look's folders go through the content check: a kitty.conf that sets a key for
+    /// its shells, and a text file over 1 MiB, stay on the desk; the rest, a picture and a video of any
+    /// size among it, is copied.
+    #[test]
+    fn look_copy_holds_keys_back() {
+        if !crate::exec::tools_or_skip("look_copy_holds_keys_back", &["tar", "grep"]) {
+            return;
+        }
+        let c = sc_cx();
+        let d = sc_tmp("lookkeys");
+        let k = format!("{d}/kitty");
+        sc_mk(&format!("{k}/themes"));
+        sc_put(
+            &format!("{k}/kitty.conf"),
+            "font_size 11\nenv OPENAI_API_KEY=sk-abcdefghijklmnopqrstuvwx\n",
+        );
+        sc_put(&format!("{k}/themes/dark.conf"), "background #000000\n");
+        let f = std::fs::File::create(format!("{k}/big.conf")).unwrap();
+        f.set_len(LINK_FILE_MAX + 1).unwrap();
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.resize((LINK_FILE_MAX + 1) as usize, b'x');
+        std::fs::write(format!("{k}/wall.png"), &png).unwrap();
+        let mut mp4 = b"\0\0\0\x20ftypisom".to_vec();
+        mp4.resize((LINK_FILE_MAX + 1) as usize, b'x');
+        std::fs::write(format!("{k}/intro.mp4"), &mp4).unwrap();
+        let h = format!("{d}/home");
+        sc_mk(&h);
+        seed_copy_look(&c, &sc_src(&k), h.as_bytes(), &sc_dest(".config/kitty")).unwrap();
+        let t = |x: &str| format!("{h}/.config/kitty/{x}");
+        assert!(
+            !sc_there(&t("kitty.conf")),
+            "a config holding a key: not seeded"
+        );
+        assert!(
+            !sc_holds(&h, "sk-abcdefghijklmnop"),
+            "...nothing of it in the box HOME"
+        );
+        assert!(
+            !sc_there(&t("big.conf")),
+            "a text file over 1 MiB: not seeded"
+        );
+        assert_eq!(sc_read(&t("themes/dark.conf")), "background #000000");
+        assert!(sc_there(&t("wall.png")), "a picture over 1 MiB: copied");
+        assert!(sc_there(&t("intro.mp4")), "a video over 1 MiB: copied");
         let _ = std::fs::remove_dir_all(&d);
     }
 
