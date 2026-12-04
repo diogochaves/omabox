@@ -97,7 +97,30 @@ impl Probe<'_> {
                 };
                 // (`wins=$(box_windows 2>/dev/null) || return 1`)
                 match wins {
-                    Ok(w) => win_answer(want, &w, sels),
+                    Ok(w) => {
+                        let (rc, o) = win_answer(want, &w, sels);
+                        if rc != 0 || !o.starts_with(b"yes") {
+                            return (rc, o);
+                        }
+                        // There, but its app not answering Hyprland (#487): not yet.
+                        let addrs: Vec<Vec<u8>> = crate::win::win_hits(&w, sels)
+                            .map(|h| {
+                                crate::jq::jq(&["-r", ".[].address"], Some(&h), jq::Err::Null)
+                                    .text()
+                                    .split(|&c| c == b'\n')
+                                    .filter(|l| !l.is_empty())
+                                    .map(<[u8]>::to_vec)
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let hs =
+                            crate::anr::of_windows(crate::anr::hangs_of(ctx, &w), Some(&addrs));
+                        if hs.is_empty() {
+                            (rc, o)
+                        } else {
+                            (0, cat!("no ", crate::anr::words(&hs)))
+                        }
+                    }
                     Err(_) => (1, Vec::new()),
                 }
             }
@@ -433,7 +456,19 @@ fn poll_until(
                 cat!(" (", detail, ")")
             };
             res = "unsatisfied";
-            msg = cat!(no_text, " after ", ms_s(now.to_string()), d);
+            // (a window there whose app answers no ping, #487: said as that, not as none there)
+            let anr =
+                matches!(probe, Probe::Win(..)) && crate::exit::contains(&detail, crate::anr::MARK);
+            msg = if anr {
+                cat!(
+                    yes_text,
+                    " but not responding after ",
+                    ms_s(now.to_string()),
+                    d
+                )
+            } else {
+                cat!(no_text, " after ", ms_s(now.to_string()), d)
+            };
             break;
         }
         if used.elapsed() >= std::time::Duration::from_secs(30) {
@@ -1287,6 +1322,12 @@ fn screen(
         };
         args.extend([b"--ignore".to_vec(), r]);
     }
+    // (#487: the app of the window watched, else any, not responding is said as not satisfied)
+    s.anr = Some(if w.is_empty() {
+        Vec::new()
+    } else {
+        vec![jq_r(".address", &w)]
+    });
     let c = String::from_utf8_lossy(cond).into_owned();
     let mut tool = vec![cond.to_vec()];
     tool.extend(args);

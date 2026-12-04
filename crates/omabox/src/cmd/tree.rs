@@ -261,6 +261,35 @@ fn captured(capture: bool, f: impl FnOnce() -> Res<i32>) -> Res<(i32, Vec<u8>)> 
 pub fn fail(ctx: &mut Ctx, cmd: &str, r: &Reading) -> Res<()> {
     let (n, what, why) = (ctx.name.clone(), &r.what, &r.why);
     match r.rc {
+        3 if !r.layered && jq_r(".class", &r.win) == crate::anr::DIALOG_CLASS.as_bytes() => {
+            // Hyprland's own dialog (#487, finding 784), not an app on AccessKit: what it is, the
+            // app it is up for when that is a hang.
+            let addr = jq_r(".address", &r.win);
+            let hs: Vec<_> = crate::anr::hangs(ctx)
+                .into_iter()
+                .filter(|h| h.dialog == addr)
+                .collect();
+            if hs.is_empty() {
+                say(cat!(
+                    cmd,
+                    ": ",
+                    what,
+                    ": Hyprland's own dialog (hyprland-dialog), which has no accessibility tree: look with a shot (shot --window ",
+                    addr,
+                    ")"
+                ));
+            } else {
+                say(cat!(
+                    cmd,
+                    ": ",
+                    what,
+                    ": Hyprland's not-responding dialog: ",
+                    crate::anr::words(&hs),
+                    ". The dialog has no accessibility tree (its buttons: Terminate, Wait; look with a shot); it closes by itself once the app answers again"
+                ));
+            }
+            Err(Exit(1))
+        }
         3 => {
             say(cat!(cmd, ": ", what, ": ", why));
             if r.layered {

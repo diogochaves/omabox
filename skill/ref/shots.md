@@ -27,7 +27,8 @@ Sections:
   accesskit_unix 0.22+ (eframe 0.37+) on at-spi2-core 2.61+ (Arch has it): an older one never joins
   the bus, `tree` says so, and only updating the app's AccessKit helps; Chromium and Electron only
   when started with `--force-renderer-accessibility` (start them so when you will ask); terminals
-  (foot) have none and say "no accessibility tree": shots for those. An unnamed control takes its
+  (foot) have none and say "no accessibility tree": shots for those. Hyprland's own `hyprland-dialog`
+  has none either; when it is the not-responding one, `tree` says so and names the app it is up for. An unnamed control takes its
   label's name where the app links them; one that does not (a switch beside its label) matches by
   its role (`--find switch`), or read the whole tree.
 - No tree (the bar, the shell's panels, a plugin, a terminal, a game): find it by its picture.
@@ -78,7 +79,11 @@ Sections:
   shots show the pointer (hover evidence: a `-g` crop of the screen; `--no-pointer` leaves it out of
   one), except after `keys`: Omarchy hides it on a key press until it moves; window shots never do.
   A shot right after a `click` or `keys` without `--wait` can show the frame before the redraw: `--wait`, or
-  `omabox wait still`, first.
+  `omabox wait still`, first. An app that answers no ping from Hyprland gets its "Application Not
+  Responding" dialog: `wait still` and `change` then answer 124 "APP is not responding (Hyprland's
+  dialog, since N s)", and `shot` warns (`look` lists it under problems). The app is busy or stuck,
+  not settled: `wait --timeout 90s window SEL` waits until it answers again; never click Terminate
+  unless that is the test.
 - An action `--in` a screen shot is refused (exit 1, nothing sent) when what is at its point changed
   since the shot: "the screen changed at X,Y since SHOT: then on ..., now on layer omarchy-menu ...;
   take a new shot". Shoot again and read the new image; a change away from the point (a toast, the

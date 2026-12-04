@@ -22271,6 +22271,52 @@ t_window_fullscreen() {
   ob down "$B" >/dev/null
 }
 
+# Hyprland's not-responding dialog (#487, finding 784): a window whose app is stopped (SIGSTOP, so it
+# answers no ping) gets Hyprland's hyprland-dialog after misc:anr_missed_pings pings (lowered to 1 in
+# this box: 1.5 s a ping); wait still, change and window say so instead of being satisfied, shot
+# warns, look lists it under problems, tree names the dialog. Once the app runs again it is all gone.
+t_anr() {
+  local B=$P-anr out rc pid
+  up_ok "$B" --net isolated || { no "up" "$UP_OUT"; return; }
+  ob run -b "$B" -d -- foot -T A sleep 600 >/dev/null
+  until_ok 10 bash -c "'$CLI' windows -b '$B' --json | jq -e 'length == 1'"
+  ob lua -b "$B" 'hl.config({ misc = { anr_missed_pings = 1 } })' >/dev/null
+  check_eq "the box's Hyprland pings less before its dialog" "int: 1" "$(ob hyprctl -b "$B" getoption misc:anr_missed_pings | head -1)"
+  ob wait -b "$B" still >/dev/null
+  pid=$(ob windows -b "$B" --json | jq -r '.[] | select(.title == "A") | .pid')
+  ob run -b "$B" -- kill -STOP "$pid"
+  if ! until_ok 20 bash -c "'$CLI' windows -b '$B' --json | jq -e 'any(.[]; .class == \"hyprland-dialog\")'"; then
+    no "Hyprland's not-responding dialog came up" "$(ob windows -b "$B" 2>&1)"
+    ob run -b "$B" -- kill -KILL "$pid"; ob down "$B" >/dev/null; return
+  fi
+  local hang="foot \"A\" \(pid $pid\) is not responding \(Hyprland's dialog, since [0-9]+ s\)"
+  out=$(ob wait -b "$B" --timeout 3s still 2>&1); rc=$?
+  check_match "wait still: not satisfied (124), the app named" "^124 unsatisfied: .*but $hang" "$rc $out"
+  out=$(ob wait -b "$B" --timeout 3s --json still 2>/dev/null); rc=$?
+  check_match "...--json: unsatisfied, the same words" "^124 unsatisfied .*$hang" "$rc $(jq -r '"\(.result) \(.message)"' <<<"$out")"
+  out=$(ob wait -b "$B" --timeout 2s change 2>&1); rc=$?
+  check_match "wait change: 124, the app named" "^124 unsatisfied: .*$hang" "$rc $out"
+  out=$(ob wait -b "$B" --timeout 1s window 'title:^A$' 2>&1); rc=$?
+  check_match "wait window of the app: 124, there but not responding" "^124 unsatisfied: window title:\^A\\$ but not responding after [0-9.]+s \($hang\)" "$rc $out"
+  out=$(ob wait -b "$B" --timeout 2s window class:hyprland-dialog 2>&1); rc=$?
+  check_match "...the dialog's own window: there (0)" "^0 satisfied: window class:hyprland-dialog" "$rc $out"
+  out=$(ob shot -b "$B" -o "$TMP/anr.png" 2>&1 >/dev/null); rc=$?
+  check_match "shot: taken, a warning naming the app" "^0 .*omabox: warning: $hang" "$rc $out"
+  out=$(ob look -b "$B" -o "$TMP/anr-look.png" 2>&1); rc=$?
+  check_match "look: the hang among its problems" "problems:"$'\n'"  $hang" "$out"
+  out=$(ob tree -b "$B" --window class:hyprland-dialog 2>&1); rc=$?
+  check_match "tree of the dialog: named as Hyprland's not-responding dialog, exit 1" "^1 omabox: tree: .*hyprland-dialog.*: Hyprland's not-responding dialog: $hang" "$rc $out"
+  check "...not the AccessKit hint" bash -c '! grep -q AccessKit <<<"$1"' _ "$out"
+  ob run -b "$B" -- kill -CONT "$pid"
+  until_ok 20 bash -c "'$CLI' windows -b '$B' --json | jq -e 'all(.[]; .class != \"hyprland-dialog\")'"
+  out=$(ob wait -b "$B" still 2>&1); rc=$?
+  check_match "the app answers again: the dialog gone, wait still satisfied" "^0 satisfied: " "$rc $out"
+  out=$(ob shot -b "$B" -o "$TMP/anr.png" 2>&1 >/dev/null); rc=$?
+  check "...shot warns no more" bash -c '! grep -q "not responding" <<<"$1"' _ "$out"
+  ob run -b "$B" -- kill -KILL "$pid" 2>/dev/null
+  ob down "$B" >/dev/null
+}
+
 # scene (#489, finding 762): what is refused before any box is asked, each exit 2.
 t_unit_scene() {
   local d=$TMP/scn; mkdir -p "$d"
@@ -25748,7 +25794,7 @@ t_record_frames_log() {
 
 UNIT=(t_unit_json t_unit_frames t_unit_fd_exposed t_unit_flag_forms t_unit_exit_codes t_unit_cli_contract t_unit_tree_layer t_unit_ns_fds t_unit_rec_ff t_unit_gdb_crashes t_unit_home_secrets t_unit_down_jail_race t_unit_calibrate t_unit_git_dirs t_unit_on_box_kill t_unit_monitors t_unit_agent_session t_unit_orphan t_unit_clip t_unit_keys_to_box t_unit_shot_hidden t_unit_config t_unit_shot_fit t_unit_bar_seed_note t_unit_bar_filter t_unit_wait t_unit_wait_facts t_unit_pixel t_unit_gpu t_unit_cpu t_unit_pointer t_unit_window_select t_unit_guard_exec_host t_unit_guard_omarchy_shell t_unit_guard_theme_set t_unit_layout t_unit_parse_mode t_unit_record t_unit_scene t_unit_duration t_unit_deprecated t_unit_mount_rules t_unit_refusals t_unit_run_named_dead t_unit_cli t_unit_uwsm_guard t_unit_install t_unit_host_session t_unit_guard_settings t_unit_guard_codex_merge t_unit_theme_dir t_unit_plugin_cmd t_unit_plugin_link t_unit_shell_warnings t_unit_xwayland t_unit_desk_shell t_unit_no_seed t_unit_desk_fonts t_unit_version t_unit_skill_tools t_unit_bash_changes t_unit_omarchy_contract t_unit_omarchy45 t_unit_inotifywait t_unit_monitor_add_window t_unit_signal_cleanup t_unit_capture_errors t_unit_jailed_caller t_unit_broker_side t_unit_cli_opts t_unit_rust_ignored t_unit_saves t_unit_host_dispatch t_unit_bench_checks
   t_unit_aquamarine t_unit_aq_runpath t_unit_theme_check t_unit_aq_worktree t_unit_setup t_unit_no_theme t_unit_hyprland t_unit_quickshell t_unit_registry t_unit_leak_scan t_unit_evidence t_unit_jail_policy t_unit_jail_covers t_unit_jail_paths t_unit_relay t_unit_broker_units t_unit_inspect t_unit_parallel t_unit_which t_unit_brief t_unit_run_job t_unit_replace_others t_unit_link_out t_unit_user_unit t_unit_run_cwd_note t_unit_check t_unit_standin_mounts t_unit_doctor t_unit_session_scan t_unit_desk_copy t_unit_autostart t_unit_desk_shell_lua)
-BOX=(t_leak_control t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_dms t_desk_home t_desk_autoreload t_desk_home_standin t_desk_dms t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_scene t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_cpu t_wait t_replace t_look t_look_box t_jobs t_dbus_user_app t_tree t_wait_tree t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_input t_record_hold t_record_frames_log t_frames t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_wait_log t_notifications t_stock_bar t_saves t_save_killed t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
+BOX=(t_leak_control t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_dms t_desk_home t_desk_autoreload t_desk_home_standin t_desk_dms t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_cpu t_wait t_replace t_look t_look_box t_jobs t_dbus_user_app t_tree t_wait_tree t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_input t_record_hold t_record_frames_log t_frames t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_wait_log t_notifications t_stock_bar t_saves t_save_killed t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
   t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
 
 # The tests of what only Omarchy has (#247): its shell, bar and widget, plugins, themes, the desk's

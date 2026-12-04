@@ -500,6 +500,16 @@ fn warnings(err: &[u8], into: &mut Vec<Vec<u8>>) {
     }
 }
 
+/// shot's warning of an app Hyprland holds as not responding (#487, finding 784): a problem.
+pub(super) fn hang_problems(err: &[u8], into: &mut Vec<Vec<u8>>) {
+    let mut w = Vec::new();
+    warnings(err, &mut w);
+    into.extend(
+        w.into_iter()
+            .filter(|l| crate::exit::contains(l, crate::anr::MARK)),
+    );
+}
+
 /// A `run -d` whose command ended at once (its stderr ERR): how ("exited with status 3", "was killed
 /// by signal 11"), and its log.
 pub fn ended_at_once(err: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {

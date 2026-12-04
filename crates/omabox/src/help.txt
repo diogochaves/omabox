@@ -904,6 +904,10 @@ change there, for an app that redraws later, by itself (a sync, a timer): then `
 time that really is fixed. `wait change --since SHOT`: changed since that shot, at once if it
 already differs (a redraw done before the wait started: after an edit or an IPC call), else the
 first change; `wait still --like SHOT`: until it looks like SHOT again (a new frame every 200 ms).
+While Hyprland's not-responding dialog is up for an app (it answered no ping), `still` and `change`
+are not satisfied (124, "APP is not responding (Hyprland's dialog, since 12 s)"; with --window, only
+that window's app), `wait window` of its windows waits for it to answer again, and `shot` warns:
+`wait --timeout 90s window SEL` waits a hang out.
 SHOT is a full-size shot of this box: the screen's (-g: a part of it), a crop of it, or a whole
 window's (that window, wherever it is; --ignore in its coordinates). The pointer, a caret alone and
 --ignore's regions are no difference (--strict counts a caret); a clock in the region is one:

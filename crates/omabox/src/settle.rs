@@ -285,6 +285,9 @@ pub struct Settle {
     /// what changed in it said; TREE_SECRET: the input held a secret (keys --pass), no text shown.
     pub tree: bool,
     pub tree_secret: bool,
+    /// wait still|change (#487): an app Hyprland holds as not responding is no screen settled or
+    /// changed: None, not asked; Some(empty), any app's; Some(ADDRS), the app of those windows.
+    pub anr: Option<Vec<Vec<u8>>>,
     tree_before: Option<Result<crate::treewait::Snap, Vec<u8>>>,
     snap: Option<JoinHandle<Vec<u8>>>,
     before: Vec<u8>,
@@ -1015,6 +1018,24 @@ impl Settle {
         if res == b"satisfied" && self.facts == "run" && job_failed(ctx, &self.fpid) {
             res = b"unsatisfied".to_vec();
             msg = cat!(msg, "; the command had ended by then: not its screen");
+        }
+        // Hyprland's not-responding dialog up (#487, finding 784): a screen held still by an app that
+        // answers no ping is not settled, nor is the dialog's coming a change of its own: unsatisfied,
+        // said; a 124 says it too.
+        if res != b"unknown"
+            && let Some(addrs) = &self.anr
+        {
+            let a = (!addrs.is_empty()).then_some(addrs.as_slice());
+            let hs = crate::anr::of_windows(crate::anr::hangs(ctx), a);
+            if !hs.is_empty() {
+                let w = crate::anr::words(&hs);
+                msg = if res == b"satisfied" {
+                    cat!(msg, "; but ", w)
+                } else {
+                    cat!(msg, "; ", w)
+                };
+                res = b"unsatisfied".to_vec();
+            }
         }
         // --expect tree TEXT (#319): a screen that settled on something else is a 124 too; read
         // until --timeout (from the watch's start), once at least.

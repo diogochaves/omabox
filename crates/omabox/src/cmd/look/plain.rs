@@ -40,6 +40,7 @@ pub(super) fn plain(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         sh.extend([b"-o".as_slice(), o]);
     }
     let r = ob(&sh);
+    hang_problems(&r.err, &mut l.problems);
     let shot = if r.ok {
         last_line(&r.out)
     } else {

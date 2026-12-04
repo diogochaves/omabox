@@ -868,6 +868,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     select_box(ctx, &name)?;
     need_box(ctx)?;
     shell_note(ctx)?;
+    crate::anr::note(ctx);
     // --monitor (#122): that monitor's part of the layout, as -g would take it.
     if !s.monitor.is_empty() {
         if s.g.is_some() || !sels.is_empty() {

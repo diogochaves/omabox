@@ -636,6 +636,7 @@ pub(super) fn one_shot(
         sh.extend([b"-o".as_slice(), o]);
     }
     let r = ob(&sh);
+    hang_problems(&r.err, &mut l.problems);
     if r.ok {
         last_line(&r.out)
     } else {

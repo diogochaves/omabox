@@ -1,6 +1,7 @@
 //! omabox (#324): one binary, built from this crate into build/omabox, which bin/omabox links to (an
 //! install has it at bin/omabox). It runs the front itself (front.rs): `-b NAME`, `--opt=value`,
 //! `--help`, the relay and the broker.
+mod anr;
 mod args;
 mod boxes;
 mod boxmeta;
