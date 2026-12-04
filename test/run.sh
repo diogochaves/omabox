@@ -12275,6 +12275,27 @@ t_hostile_reads() {
   check_match "shot -o through a folder link the box planted: refused" "^1 .*$H/out755 is a link in a box's folder" "$rc $(tr '\n' ' ' <<<"$out")"
   check_eq "...nothing in the host folder" "" "$(ls -A "$hd")"
   rm -rf "$hd"
+  # Quickshell crash reports, which nearly every command reads (a crash said): one a link to a host
+  # file, one a FIFO, one a sparse 30 GiB file. Read from the fd, the first 64 KiB: the sparse one
+  # said, the others not read, no hang, no memory taken whole.
+  local csec=$TMP/$P-hread-crash cr=/home/sbx/.cache/quickshell/crashes
+  printf 'Config Path: /tmp/HOSTSECRET747/shell.qml\n' > "$csec"
+  ob windows -b "$B" >/dev/null 2>&1
+  ob run -b "$B" -- sh -c "mkdir -p $cr/l747 $cr/f747 $cr/s747; ln -s '$csec' $cr/l747/report.txt; mkfifo $cr/f747/report.txt
+    printf 'Config Path: /tmp/s747/shell.qml\n' > $cr/s747/report.txt; truncate -s 30G $cr/s747/report.txt"
+  out=$(timeout 60 prlimit --as=$((4 << 30)) "$CLI" windows -b "$B" 2>&1); rc=$?
+  check_match "crash reports: a sparse 30 GiB one read bounded and said, a FIFO and a link skipped (rc $rc)" \
+    "^0 .*a Quickshell in the box crashed since the last command \(not its shell: /tmp/s747/shell\.qml" "$rc $(tr '\n' ' ' <<<"$out")"
+  check_fails "...the host file behind the link not read" grep -q HOSTSECRET747 <<<"$out"
+  # ...and one the box swaps, by rename, between a file, a link to a host file and a FIFO the whole time.
+  ob run -b "$B" -d -q -- sh -c "mkdir -p $cr/w747; cd $cr/w747; while :; do echo 'Config Path: /tmp/w747/shell.qml' > e.t; mv -f e.t report.txt; ln -sf '$csec' e.t; mv -f e.t report.txt; mkfifo e.t; mv -f e.t report.txt; done" >/dev/null 2>&1
+  local i
+  for i in 1 2 3 4 5; do
+    out=$(timeout 30 "$CLI" windows -b "$B" 2>&1); rc=$?
+    check_fails "crash reports: one swapped about ($i): no hang (rc $rc)" test "$rc" = 124
+    check_fails "...the host file behind the link not read ($i)" grep -q HOSTSECRET747 <<<"$out"
+  done
+  rm -f "$csec"
   ob down "$B" >/dev/null 2>&1
   # A throwaway whose up fails: its HOME's logs are copied out from the fd each was opened by. Its shell
   # swaps one, by rename, between a file, a link to a host file and a FIFO the whole time.
