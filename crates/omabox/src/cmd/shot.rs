@@ -868,7 +868,10 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     select_box(ctx, &name)?;
     need_box(ctx)?;
     shell_note(ctx)?;
-    crate::anr::note(ctx);
+    // (#487: a hang Hyprland shows, warned; the clients read through hypr_json, so a Hyprland that
+    // does not answer is said here at once, never after a second wait of the hang check's own)
+    let clients = hypr_json(ctx, &["clients"])?;
+    crate::anr::note(&crate::anr::hangs_of(ctx, &clients));
     // --monitor (#122): that monitor's part of the layout, as -g would take it.
     if !s.monitor.is_empty() {
         if s.g.is_some() || !sels.is_empty() {

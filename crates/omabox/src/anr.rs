@@ -330,8 +330,10 @@ fn of_sels(hs: Vec<Hang>, clients: Value, active: Option<&str>, sels: &[Vec<u8>]
 }
 
 /// shot's warning, a line a hang (look's problems).
-pub fn note(ctx: &Ctx) {
-    for h in hangs(ctx) {
+/// (HS read by the caller from clients it took through hypr_json, which says a Hyprland that does
+/// not answer in its own words: a hung box costs no second wait, t_hung.)
+pub fn note(hs: &[Hang]) {
+    for h in hs {
         say(cat!(
             "warning: ",
             h.words(),

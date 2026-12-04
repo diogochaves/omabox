@@ -17174,7 +17174,7 @@ t_cli_box() {
   cx_prep=cx_w3_prep cx_also=cx_w3_also
   cx_want=(rc=0 'out~^P$' 'out~^satisfied: settled after Ts \(last change Ts at G.*\); window opened, focused: rp-w3 "w3"$' "err~^omabox: started in box '$B' " 'state~"exe":"foot","argv":\["foot","-a","rp-w3","-T","w3","sleep","600"\]')
   cx_case "run -d --wait: its window opened, the screen settled" run -b "$B" -d --wait -- foot -a rp-w3 -T w3 sleep 600
-  cx_want=(rc=0 'out~^\{"result":"satisfied","condition":"settle","message":"settled after Ts \(last change Ts at G.*\); window opened, focused: rp-w3 \\"w3\\"",.*"job":P\}$' 'out!~^P$' "err~^omabox: started in box '$B' " 'state~"exe":"foot"')
+  cx_want=(rc=0 'out~^\{"result":"satisfied","condition":"settle","message":"settled after Ts \(last change Ts at G.*\); window opened, focused: rp-w3 \\"w3\\"",.*"job":P,"not_responding":\[\]\}$' 'out!~^P$' "err~^omabox: started in box '$B' " 'state~"exe":"foot"')
   cx_case "run -d --wait --json: what changed, its target" run -b "$B" -d --wait --json -- foot -a rp-w3 -T w3 sleep 600
   cx_want=(rc=3 $'out=P\nunsatisfied: nothing changed in Ts; no window from pid P yet; no window, layer or focus changed' 'err~^omabox: the command exited with status 3 before the screen settled, and left nothing running' 'state~^omabox\.run-N\.exit$')
   cx_case "run -d --wait: a command that exits 3, its end said (124)" run -b "$B" -d --wait --timeout 1s -- sh -c 'exit 3'
@@ -17384,7 +17384,7 @@ EOF
   # where the stand-in lists it)
   cx_gpu_json() {
     check_eq "$1: its keys, source, seconds, the box's GPU, its figures numbers" \
-      "aquamarine,box,client_render,engines,mode,output,percent,render,seconds,source|$B|$mn|1920x1080@60|$gj|$gsrc|true|true|${nv:+true}" \
+      "aquamarine,box,client_render,engines,mode,output,percent,render,seconds,shared,source|$B|$mn|1920x1080@60|$gj|$gsrc|true|true|${nv:+true}" \
       "$(jq -r --slurpfile b "$mon_d/box.json" '"\(keys | join(","))|\(.box)|\(.output)|\(.mode)|\(.seconds)|\(.source)|\(.render == $b[0].render and .aquamarine == $b[0].aquamarine and .client_render == $b[0].client_render)|\([.percent[], .engines[][]] | all(type == "number"))|\(if .source == "nvidia-smi pmon" then .percent | has("Hyprland") else "" end)"' "$2" 2>&1)"
   }
   cx_gpu_fresh
@@ -17417,10 +17417,12 @@ EOF
   # (#385: gpu's rows each a process's name and figure, or none said; Hyprland's on NVIDIA, where the
   # stand-in lists it)
   cx_gpu_rows() {
-    local rows; rows=$(tail -n +4 "$2")
+    # (the rows end at #499's lines: what else shared the GPU, the desktop when it is on it)
+    local rows; rows=$(tail -n +4 "$2" | sed '/^[^ ]/,$d')
     check_match "$1: the header, aquamarine, GPU, then the rows" \
       "^box '$B': 1920x1080@60 on $mn, ${gt}s, ${ghdr}${nl}aquamarine: [^$nl]+${nl}GPU: [^$nl]+${nl}  ([^ ]+ +[0-9]+\\.[0-9]%|\\(no GPU time\\))" "$(cat "$2")"
     check_fails "...every row a process and its figure" grep -qvE '^  ([^ ]+ +[0-9]+\.[0-9]%|\(no GPU time\))$' <<<"$rows"
+    check_match "...then what shared the GPU (#499)" "${nl}shared the GPU \\([^)]+\\) over the [0-9.]+s: " "$(cat "$2")"
     [ -z "$nv" ] || check_match "...Hyprland's among them" "(^|$nl)  Hyprland +[0-9]" "$rows"
   }
   cx_sed='s/^  [^ ]+ +[0-9]+\.[0-9]%$/  ROW/' cx_env=(PATH="$rpnv:$PATH") cx_also=cx_gpu_also cx_check=cx_gpu_rows
