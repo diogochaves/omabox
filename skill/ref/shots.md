@@ -13,8 +13,9 @@ Sections:
 
 - Text before a shot, when the question is a label, an entry's text or a state: `omabox tree --find
   TEXT [--window SEL]` prints the lines of the window's accessibility tree that hold TEXT (any case),
-  each after its ancestors: `check box "Dark mode" [checked] @12,148 1872x26` (~17 tokens against a
-  shot's ~1.5k). A line is role, "name", 'text', =value (slider, spin button, combo choice), [states]
+  each after its ancestors: `check box "Dark mode" [checked] @12,148 1872x26` (~17 tokens a line,
+  ~60 a match with its ancestors, against ~1.2k for a whole screen's shot at `--fit 1280`: 1280x720
+  pixels, a token per 750). A line is role, "name", 'text', =value (slider, spin button, combo choice), [states]
   (checked/unchecked, focused, selected, editable, disabled...) and @X,Y WxH in the window's own
   coordinates: `click --window SEL` at the middle of those bounds lands on it. `click --window SEL
   --find TEXT` does both: reads the tree again, clicks the one node named TEXT at the middle of what
@@ -122,7 +123,7 @@ Sections:
   last change only: where to look, not everything that changed.
 - After an action, to see what it did: `shot --changed --window SEL` (or the screen's) is a crop of
   what changed since the last whole shot of it, 16 px around (a menu opening: ~65 image tokens
-  against ~1.5k), `click --in` it as any crop. Nothing changed: no image and nothing on stdout (exit
+  against ~1.2k), `click --in` it as any crop. Nothing changed: no image and nothing on stdout (exit
   0; stderr says so): do not look for one. The first time, or after a resize, it is a whole shot (said
   why). Changes far apart make one big crop: stderr names each place, for a `-g` of one. A spinner or
   a caret blinking beside the change: `--ignore "X,Y WxH"` (the window's coordinates with --window).

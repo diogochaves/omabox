@@ -207,16 +207,18 @@ plugin that replaces it, a GTK or Qt agent) never registers in a plain box ("No 
 `omabox up --polkit` gives the box a system bus of its own with a stand-in authority on it (never
 your bus or polkitd) and a session, "omabox", for its processes. The agent registers as on a desk;
 `omabox polkit agents` lists it (subject, bus name, object path). Then make a request and drive the
-dialog, never faking its flow:
+dialog, never faking its flow. The block is one script (its `&` job and the `wait` at its end
+belong to one shell); run a command per call instead, and start `polkit ask` in your own tool's
+background, then read its file once `omabox wait layer omarchy-polkit --gone` has returned:
 
 ```bash
 omabox up --polkit --stock-bar          # or --plugin PATH for yours (your bar: only if its shell.json loads it)
 omabox polkit ask --action org.example.restart --message "Authentication is required to restart." \
-  --accept test-pw --json > /tmp/ask.json &   # waits for the request's end
+  --accept test-pw --json > ask.json &        # waits for the request's end
 omabox wait layer omarchy-polkit        # the dialog (omabox hyprctl -j layers names yours)
 omabox keys -t wrong Return             # FAILURE: the agent's wrong-password state
 omabox keys -t test-pw Return           # SUCCESS
-wait; cat /tmp/ask.json                 # {"result":"authenticated","tries":2,"wrong":1,...}
+wait; cat ask.json                      # {"result":"authenticated","tries":2,"wrong":1,...}
 ```
 
 The end is the agent's own, through polkit's real agent library and helper protocol, so the order of
