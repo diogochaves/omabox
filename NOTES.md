@@ -16354,6 +16354,14 @@ from them.
     refused, never made) and stored resolved, so `resolved` holds it as it expects, at parse and at
     stop. Tests: `frames_log_path_resolved_as_o_is`, t_record_frames_log (`../LINK/f.tsv` from a
     sibling folder).
+811. **A frames log that could not be written ended `record stop` before its sheet, clean-up and
+    answer** (2026-12-04, #523). The log is written after the video and its marks; a failed write (its
+    folder removed, made read-only or full since the check at start) died there: no `--sheet`, the
+    box's raw.mkv, out.mp4 and overlay left until the next start, no size line, and stdout (or
+    `--json`) named no video although it was complete. It is now said as a sheet's failure is ("could
+    not write the frames log (the video is at ...)"), the stop goes on, and it exits 1 at the end.
+    Test: t_record_frames_log (stop --sheet --json with the log's folder made read-only: exit 1, the
+    JSON names the video and its sheet, the box's files removed).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

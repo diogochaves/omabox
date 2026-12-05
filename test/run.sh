@@ -26321,12 +26321,24 @@ t_record_frames_log() {
   check "...and the log" test -s "$l"
   check_eq "...nothing recording" "box '$B': not recording" "$(ob record -b "$B" status)"
   # #523: a path with `..` and a folder reached through the caller's own link, resolved as -o's.
-  local real=$TMP/$P-rfl-real sub=$TMP/$P-rfl-sub
+  local real=$TMP/$P-rfl-real sub=$TMP/$P-rfl-sub js
   mkdir -p "$real" "$sub"; ln -sfn "$real" "$TMP/$P-rfl-link"
   rc=0; out=$(cd "$sub" && ob record -b "$B" -o "$v" --fps 30 --for 1s --frames-log "../$P-rfl-link/f.tsv" 2>&1) || rc=$?
   check_match "--frames-log ../LINK/NAME: written in the linked folder, named resolved" "^0 .*[0-9]+ frames: .* \($real/f.tsv\)" "$rc $(paste -sd ' ' <<<"$out")"
   check "...and the log is there" test -s "$real/f.tsv"
-  rm -rf "$real" "$sub" "$TMP/$P-rfl-link"
+  # #523: a log that cannot be written at stop (its folder read-only since start): said, the sheet,
+  # the box's clean-up and the answer still come, then exit 1.
+  ob record -b "$B" start -o "$v" --fps 30 >/dev/null 2>&1
+  ob record -b "$B" hold 1s >/dev/null 2>&1
+  chmod 555 "$real"
+  rc=0; js=$(ob record -b "$B" stop --sheet --json --frames-log "$real/g.tsv" 2>"$TMP/$P-rfl.err") || rc=$?
+  chmod 755 "$real"
+  check_eq "stop --frames-log in a read-only folder: exit 1" "1" "$rc"
+  check_match "...said, naming the video" "could not write the frames log \(the video is at $v\)" "$(cat "$TMP/$P-rfl.err")"
+  check "...the JSON answer still names the video and its sheet ($js)" jq -e --arg v "$v" '.file == $v and (.sheet | type == "string")' <<<"$js"
+  check "...and the sheet is made" test -s "${v%.mp4}.sheet.png"
+  check "...the box's raw.mkv and out.mp4 removed" ob run -b "$B" -- sh -c '! ls ~/.cache/omabox-record/raw.mkv ~/.cache/omabox-record/out.mp4 2>/dev/null'
+  rm -rf "$real" "$sub" "$TMP/$P-rfl-link" "$TMP/$P-rfl.err"
   check "down" ob down "$B"
 }
 

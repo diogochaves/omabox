@@ -1070,6 +1070,10 @@ fn stop_in(ctx: &mut Ctx, rec: &mut Rec, so: &StopOpts, tmps: &mut Tmps) -> Res<
         );
         record_marks(ctx, &take, (&mt, &mv), &base)?;
     }
+    // (#523: a log that cannot be written now, its folder gone, read-only or full since start, is
+    // said and the stop goes on, as a sheet that fails does: the sheet, the box's clean-up and the
+    // answer still come, then exit 1)
+    let mut flog_failed = false;
     if let Some((text, counts)) = &flog {
         let wrote = crate::shots::OutFile::resolved(&so.flog, false)
             .and_then(|f| f.put(&mut text.as_slice()).map(|()| f.path()));
@@ -1083,11 +1087,12 @@ fn stop_in(ctx: &mut Ctx, rec: &mut Rec, so: &StopOpts, tmps: &mut Tmps) -> Res<
             )),
             Err(m) => {
                 say(cat!("record: --frames-log: ", m));
-                return Err(ctx.die(cat!(
+                say(cat!(
                     "record: could not write the frames log (the video is at ",
                     rec.file,
                     ")"
-                )));
+                ));
+                flog_failed = true;
             }
         }
     }
@@ -1214,7 +1219,7 @@ fn stop_in(ctx: &mut Ctx, rec: &mut Rec, so: &StopOpts, tmps: &mut Tmps) -> Res<
             out(cat!(sp, "\n"))?;
         }
     }
-    if so.sheet && sp.is_empty() {
+    if (so.sheet && sp.is_empty()) || flog_failed {
         return Err(Exit(1));
     }
     Ok(())
