@@ -16607,6 +16607,15 @@ from them.
     the word (as any other script already was): it falls back to the directory. Test: the
     `the_hook_marks_omabox_commands_only` unit (five paths through a folder of that name unmarked,
     six command forms marked); the first fails on the old line.
+851. **`shot --grid` without ImageMagick said "(os error 2)"** (2026-12-05, #526; follows 754).
+    grid's `draw` was the one spawn error left on `io::Error`'s Display: "cannot run magick: No such
+    file or directory (os error 2)" where every other command says "cannot run magick: not found in
+    PATH". It now takes `exec::cant_run`'s words. In the same pass, with no change in behaviour:
+    homelinks' own containment copy is `paths::at_or_under` (finding 759's one), the 24
+    `Value::String(String::from_utf8_lossy(..))` copies and their two helpers are `json::bytes`, and
+    `git rev-parse --show-toplevel` is run from one place, `repo::toplevel`. Test: grid's
+    `a_missing_magick_said_as_every_command_says_it` unit (a program not on PATH); it fails on the
+    old line.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

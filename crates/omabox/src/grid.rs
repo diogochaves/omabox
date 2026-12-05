@@ -289,7 +289,11 @@ pub fn font(pattern: &str) -> Vec<u8> {
 /// The grid drawn on SRC (an IW x IH image of an LW x LH layout) into TO; magick's words when it
 /// fails.
 pub fn draw(src: &[u8], to: OwnedFd, sizes: [i64; 4], n: i64) -> Result<(), Vec<u8>> {
-    let mut c = crate::sig::command("magick");
+    draw_by("magick", src, to, sizes, n)
+}
+
+fn draw_by(prog: &str, src: &[u8], to: OwnedFd, sizes: [i64; 4], n: i64) -> Result<(), Vec<u8>> {
+    let mut c = crate::sig::command(prog);
     c.arg(std::ffi::OsStr::from_bytes(&cat!("png:", src)))
         .args(
             draw_args(sizes, n, &font("monospace:bold"))
@@ -317,13 +321,23 @@ pub fn draw(src: &[u8], to: OwnedFd, sizes: [i64; 4], n: i64) -> Result<(), Vec<
                 e.as_bytes().to_vec()
             })
         }
-        Err(e) => Err(format!("cannot run magick: {e}").into_bytes()),
+        Err(e) => Err(crate::exec::cant_run(prog.as_bytes(), &e).0),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_magick_said_as_every_command_says_it() {
+        let to = OwnedFd::from(std::fs::File::open("/dev/null").unwrap());
+        let e = draw_by("omabox-no-such-magick", b"/x.png", to, [10, 10, 10, 10], 4).unwrap_err();
+        assert_eq!(
+            String::from_utf8(e).unwrap(),
+            "cannot run omabox-no-such-magick: not found in PATH"
+        );
+    }
 
     #[test]
     fn cells_read() {
