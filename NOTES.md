@@ -16466,6 +16466,31 @@ from them.
     outliving `down`, does not hold: `down` removes the box dir.) Tests:
     `kept_by_more_than_the_address`, t_scene (notes closed, another window opened at its address,
     the scene again: notes opened, the other left on its workspace).
+830. **The autostart policy took a launcher option's value for the program** (2026-12-04, #525;
+    follows 702). `share/autostart.lua`'s `unwrap` skipped a wrapper's words that start with `-`
+    and stopped at the first that does not, so in `uwsm app -s b -- hyprlock` (uwsm's documented
+    form) the slice `b` was the program: class other, run. Reproduced on the host's Lua 5.5: that,
+    `uwsm-app -t service -- hypridle`, `app2unit -s b -- hypridle`, `env -u NAME hypridle` and `env
+    --unset NAME hypridle` all judged `run other` (a desk box would lock itself at start with the
+    first). `unwrap` now reads a launcher's options to its `--` when the words have one (as
+    desk-shell.lua did), else past its options, and each of `VALUED`'s takes its value along (uwsm
+    app/uwsm-app/app2unit's `-s -t -a -u -d -p -S`, env's `-u --unset -C --chdir`, systemd-run's
+    `-p -u -E --unit --slice`...; systemd-run's `-d` is `--same-dir` and no longer eats the
+    program). Test: test/desk/unit.lua (t_unit_autostart): those forms, a dbus-update and two
+    system-bus applets behind `uwsm app -s`, `env -C DIR A=1`, `env --`; they fail on the old file.
+831. **The desk shell slot did not see a shell the policy does** (2026-12-04, #525; follows 703).
+    `desk-shell.lua`'s `strip` and its twin `deskshell::strip` gave up on a `systemd-run` with no
+    `--` and read `sh -c` only with `-c` the very next word, so `systemd-run --user --unit=bar
+    waybar` and `bash -l -c 'waybar'` were judged a shell by the policy (run) and no profile by the
+    slot: the bar ran outside the slot, unknown to up, `restart-shell` and the crash rule
+    (reproduced on the host's Lua; two bars when up's guess names the same shell, not run). Both
+    readers now skip systemd-run's options as the policy does (with the same `VALUED` lists, its
+    `--` when there is one) and find `-c` past other options; env and setsid use the same option
+    walk. One table of cases is now asked of all three readers: deskshell.rs's PROFILE_CASES (37,
+    the new forms added; `systemd-run --user waybar` is waybar now) by `profile_match` and by
+    t_unit_desk_shell_lua through desk-shell.lua, and test/desk/unit.lua asks autostart.lua that
+    every case with a profile is judged `run shell`, and that both Lua files' `VALUED` are the same.
+    The one reader for all (shell-9) is left for 1.11.0.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

@@ -91,18 +91,38 @@ local function base(w)
   return (w:gsub("^.*/", ""))
 end
 
+-- The wrappers' options that take the next word as their value (autostart.lua's VALUED, the same
+-- lists: t_unit_autostart compares them): `systemd-run --user -u bar waybar` runs waybar.
+M.VALUED = {
+  launcher = { ["-s"] = true, ["-t"] = true, ["-a"] = true, ["-u"] = true, ["-d"] = true, ["-p"] = true, ["-S"] = true },
+  env = { ["-u"] = true, ["--unset"] = true, ["-C"] = true, ["--chdir"] = true },
+  ["systemd-run"] = { ["-p"] = true, ["-u"] = true, ["-E"] = true, ["-H"] = true, ["-M"] = true, ["-C"] = true,
+    ["--unit"] = true, ["--property"] = true, ["--setenv"] = true, ["--slice"] = true, ["--description"] = true,
+    ["--uid"] = true, ["--gid"] = true, ["--nice"] = true, ["--working-directory"] = true, ["--host"] = true,
+    ["--machine"] = true, ["--service-type"] = true, ["--capsule"] = true },
+}
+
 -- strip(words): what a part runs once what only starts it is taken off: A=B words, exec, env (its
--- -i, -u NAME and A=B), setsid and nohup, uwsm app / uwsm-app / app2unit (to their --), systemd-run
--- (to its --). A list of parts: sh -c / bash -c 'SCRIPT' is SCRIPT's parts, each stripped.
+-- options, -u NAME, and A=B), setsid and nohup, uwsm app / uwsm-app / app2unit and systemd-run (to
+-- their --, else past their options). A list of parts: sh -c / bash -c 'SCRIPT' (other options
+-- before the -c too, as `bash -l -c`) is SCRIPT's parts, each stripped.
 function M.strip(words)
   local i = 1
-  -- (a launcher's options: up to its `--` when it has one, as `uwsm app -s b -- CMD`; else those
-  -- that start with `-`)
-  local function opts()
-    for k = i, #words do
-      if words[k] == "--" then i = k + 1; return end
+  -- (a launcher's options (DASHDASH): up to its `--` when the words have one, as `uwsm app -s b --
+  -- CMD`. Else options up to the first word that is none, or past a `--`; one of VALUED takes its
+  -- value along; with ASSIGN, A=B words among them too, as env's.)
+  local function opts(valued, assign, dashdash)
+    if dashdash then
+      for k = i, #words do
+        if words[k] == "--" then i = k + 1; return end
+      end
     end
-    while words[i] and words[i]:sub(1, 1) == "-" do i = i + 1 end
+    while words[i] and (words[i]:sub(1, 1) == "-" or (assign and words[i]:match("^[%a_][%w_]*="))) do
+      local o = words[i]
+      i = i + 1
+      if o == "--" then return end
+      if valued[o] and words[i] then i = i + 1 end
+    end
   end
   while words[i] do
     local w = words[i]
@@ -113,30 +133,28 @@ function M.strip(words)
       i = i + 1
     elseif b == "setsid" then
       i = i + 1
-      while words[i] and words[i]:sub(1, 1) == "-" do i = i + 1 end
+      opts({})
     elseif b == "env" then
       i = i + 1
-      while words[i] do
-        local e = words[i]
-        if e == "-u" or e == "--unset" then i = i + 2
-        elseif e:sub(1, 1) == "-" or e:match("^[%a_][%w_]*=") then i = i + 1
-        else break end
-      end
+      opts(M.VALUED.env, true)
     elseif b == "uwsm" and words[i + 1] == "app" then
       i = i + 2
-      opts()
+      opts(M.VALUED.launcher, false, true)
     elseif b == "uwsm-app" or b == "app2unit" then
       i = i + 1
-      opts()
+      opts(M.VALUED.launcher, false, true)
     elseif b == "systemd-run" then
-      local j = i + 1
-      while words[j] and words[j] ~= "--" do j = j + 1 end
-      if not words[j] then break end
-      i = j + 1
-    elseif (b == "sh" or b == "bash" or b == "dash" or b == "zsh") and words[i + 1]
-      and words[i + 1]:match("^%-%a*c%a*$") and words[i + 2] then
+      i = i + 1
+      opts(M.VALUED["systemd-run"], false, true)
+    elseif b == "sh" or b == "bash" or b == "dash" or b == "zsh" then
+      local script
+      for j = i + 1, #words do
+        if words[j]:match("^%-%a*c%a*$") then script = words[j + 1]; break end
+        if words[j]:sub(1, 1) ~= "-" then break end
+      end
+      if not script then break end
       local out = {}
-      for _, p in ipairs(M.parts(words[i + 2])) do
+      for _, p in ipairs(M.parts(script)) do
         for _, q in ipairs(M.strip(p)) do out[#out + 1] = q end
       end
       return out
