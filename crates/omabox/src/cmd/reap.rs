@@ -595,7 +595,8 @@ fn poll(ctx: &mut Ctx, r: &mut Reap) -> Res<bool> {
     ));
     down(ctx, false)?;
     if !shell::path(&ctx.d).is_dir() {
-        let _ = std::fs::write(ctx.in_boxes(cat!(".expired-", name)), cat!(human, "\n"));
+        let _ =
+            crate::boxes::state_write(&ctx.in_boxes(cat!(".expired-", name)), &cat!(human, "\n"));
         prune_marks(ctx);
         return Ok(false);
     }

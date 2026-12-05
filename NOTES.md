@@ -16657,6 +16657,17 @@ from them.
     before) holds the soname runs on that one: "the system's, VERSION (in DIR, Hyprland's RUNPATH)",
     the private builds skipped and said. No such Hyprland is known to ship (Arch's toolchain writes
     RUNPATH). Test: t_unit_aq_runpath (that stand-in, linked for real); it fails on the old code.
+856. **A box's `used` was truncated in place by every command, so a `down` meanwhile read it empty**
+    (2026-12-05, #526; follows 790-793). `mark_used` opened `used` with `O_TRUNC` and then wrote it;
+    `last_user` reading between the two got nothing, so `down` saw no other agent's use: no "may be
+    another agent's" warning, no `.taken-` note. Reproduced on a box: three loops of `omabox -b B
+    windows` (150 each) against a reader of `used` for 25 s: 8093 of 7.8 million reads empty. Now
+    `boxes::state_write` (a new file of its own in the folder, `O_EXCL|O_NOFOLLOW`, written, renamed
+    over the name) writes `used`, `.taken-NAME`, `.last-look`, `.expired-NAME`, look's mark, the
+    shell notes' seen counts and `main-window`; `box_file` is it with the new file made in the box
+    dir, as before. The same run with it: 0 of 7.8 million empty. Test: boxes.rs's
+    `state_write_never_shows_an_empty_file` (a reader beside 3000 rewrites; a link at the name
+    replaced, not written through; no temp file left).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

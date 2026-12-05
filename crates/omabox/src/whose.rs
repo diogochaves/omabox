@@ -15,7 +15,6 @@ use crate::exit::Ctx;
 use crate::jail::in_jail;
 use crate::shell;
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 
 /// A use this recent of a box makes taking it down for another caller worth a warning.
 const RECENT_S: u64 = 600;
@@ -198,17 +197,9 @@ pub fn mark_used(ctx: &Ctx) {
     if in_jail() {
         return touch(&p);
     }
-    let f = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
-        .open(&p);
-    match f {
-        Ok(mut f) => {
-            let _ = f.write_all(&line(&me()));
-        }
-        Err(_) => touch(&p),
+    // (renamed over it, never truncated in place: a `down` reading it meanwhile saw it empty, #526)
+    if crate::boxes::state_write(&p, &line(&me())).is_err() {
+        touch(&p);
     }
 }
 
@@ -349,9 +340,9 @@ fn taken_file(ctx: &Ctx) -> std::path::PathBuf {
 /// (by_another, read before the box dir went): a caller's own down leaves none, so its next `run`
 /// there starts a throwaway as before.
 pub fn write_taken(ctx: &Ctx, me: &Caller) {
-    let _ = std::fs::write(
-        taken_file(ctx),
-        cat!(shell::date("%Y-%m-%d %H:%M:%S"), "\t", line(me)),
+    let _ = crate::boxes::state_write(
+        &taken_file(ctx),
+        &cat!(shell::date("%Y-%m-%d %H:%M:%S"), "\t", line(me)),
     );
 }
 
@@ -391,7 +382,7 @@ pub fn write_look(ctx: &Ctx, name: &[u8], me: &Caller) {
     if in_jail() {
         return;
     }
-    let _ = std::fs::write(ctx.in_boxes(".last-look"), cat!(name, "\t", line(me)));
+    let _ = crate::boxes::state_write(&ctx.in_boxes(".last-look"), &cat!(name, "\t", line(me)));
 }
 
 /// The throwaway box of ME's last look, when it was within LOOK_S and that box is gone: what a

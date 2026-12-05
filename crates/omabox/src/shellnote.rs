@@ -573,7 +573,10 @@ fn others_note(ctx: &Ctx, reps: &[Report]) {
         .ok()
         .map(|s| strip_nl(&s))
         .and_then(|s| shell::test_int(&s));
-    let _ = std::fs::write(ctx.at(OTHERS_SEEN), format!("{}\n", others.len()));
+    let _ = crate::boxes::state_write(
+        &ctx.at(OTHERS_SEEN),
+        format!("{}\n", others.len()).as_bytes(),
+    );
     let (Some(seen), Some(last)) = (seen, others.last()) else {
         return;
     };
@@ -607,7 +610,7 @@ fn others_note(ctx: &Ctx, reps: &[Report]) {
 /// the box was up is no news).
 pub fn others_seen(ctx: &Ctx) {
     let n = crash_reports(ctx).iter().filter(|r| !r.shell).count();
-    let _ = std::fs::write(ctx.at(OTHERS_SEEN), format!("{n}\n"));
+    let _ = crate::boxes::state_write(&ctx.at(OTHERS_SEEN), format!("{n}\n").as_bytes());
 }
 
 fn shell_note_shell<S: BoxSys + ?Sized>(sys: &S, ctx: &Ctx, reps: &[Report]) -> Res<()> {
@@ -707,17 +710,17 @@ fn shell_note_shell<S: BoxSys + ?Sized>(sys: &S, ctx: &Ctx, reps: &[Report]) -> 
             " shell)"
         ));
     }
-    let _ = std::fs::write(ctx.at("shell-crashes-seen"), format!("{n}\n"));
-    let _ = std::fs::write(ctx.at("shell-relaunches-seen"), cat!(rl, "\n"));
+    let _ = crate::boxes::state_write(&ctx.at("shell-crashes-seen"), format!("{n}\n").as_bytes());
+    let _ = crate::boxes::state_write(&ctx.at("shell-relaunches-seen"), &cat!(rl, "\n"));
     Ok(())
 }
 
 /// shell_seen: what the next shell_note compares with, as things are now (a command said it).
 pub fn shell_seen(ctx: &Ctx) {
     let n = shell_crashes(ctx);
-    let _ = std::fs::write(ctx.at("shell-crashes-seen"), format!("{n}\n"));
+    let _ = crate::boxes::state_write(&ctx.at("shell-crashes-seen"), format!("{n}\n").as_bytes());
     let rl = shell_relaunches(ctx);
-    let _ = std::fs::write(ctx.at("shell-relaunches-seen"), cat!(rl, "\n"));
+    let _ = crate::boxes::state_write(&ctx.at("shell-relaunches-seen"), &cat!(rl, "\n"));
 }
 
 #[cfg(test)]
