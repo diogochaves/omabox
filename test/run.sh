@@ -148,13 +148,13 @@ TMP=$(mktemp -d)
 pass=0 fail=0 failed=() skips=()
 STRICT=${OMABOX_TEST_STRICT:-0}
 # A full run's floor: a test that silently stops checking shows up here even when everything that
-# did run passed. About 90% of the counts, so skips on another machine still clear it: a checkout's,
-# and an install's. Reset when the parity cases went (#324 wave 6b-end, finding 531), and again when
-# what they held alone came back (finding 532, +89 checks): the unit tier's from its run (2276
-# checks; --installed ~2216), the full runs' from the last full counts less the unit cases that
-# went, plus those (a checkout's ~5270, an install's ~4740: estimates until a full run).
-MIN_CHECKS=4740 MIN_UNIT=2040
-[ "$INSTALLED" = 0 ] || MIN_CHECKS=4270 MIN_UNIT=1990
+# did run passed. About 90% of the counts, so skips on another machine still clear it, a few hundred
+# missing checks do not (#528: it had fallen to 63%, set from estimates in October). Set 2026-12-05
+# from the last full run of a checkout (8011 checks, 1.10.1's branch) and the unit tier (3043); an
+# install's are estimates (its full runs were within a few checks of a checkout's; its unit tier ran
+# ~97% of a checkout's). A full run prints its counts beside them: raise them when they fall behind.
+MIN_CHECKS=7210 MIN_UNIT=2730
+[ "$INSTALLED" = 0 ] || MIN_CHECKS=7000 MIN_UNIT=2660
 EVID=${XDG_STATE_HOME:-$HOME/.local/state}/omabox/test/$(date +%Y%m%d-%H%M%S)-$P
 SERVERS=()                 # host-side test servers, stopped on exit
 
@@ -27103,6 +27103,7 @@ main() {
     [ ${#tests[@]} = ${#UNIT[@]} ] || [ $((pass + fail)) -ge $MIN_CHECKS ] ||
       no "a full run has at least $MIN_CHECKS checks" "$((pass + fail)) ran (a test stopped checking?)"
     [ $_unit_n -ge $MIN_UNIT ] || no "the unit tests have at least $MIN_UNIT checks" "$_unit_n ran"
+    [ ${#tests[@]} = ${#UNIT[@]} ] || echo "       ($((pass + fail)) checks, the floor $MIN_CHECKS; the unit tests' $_unit_n, the floor $MIN_UNIT)"
   fi
 
   echo
