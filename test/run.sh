@@ -22972,9 +22972,9 @@ t_window_fullscreen() {
 }
 
 # Hyprland's not-responding dialog (#487, finding 784): a window whose app is stopped (SIGSTOP, so it
-# answers no ping) gets Hyprland's hyprland-dialog after misc:anr_missed_pings pings (lowered to 1 in
-# this box: 1.5 s a ping); wait still, change and window say so instead of being satisfied, an
-# action's own --wait (run -d, keys, click) says it with its answer unchanged, shot
+# answers no ping) gets Hyprland's hyprland-dialog after misc:anr_missed_pings pings (lowered to 1
+# until its dialog is up: 1.5 s a ping); wait still, change and window say so instead of being
+# satisfied, an action's own --wait (run -d, keys, click) says it with its answer unchanged, shot
 # warns, look lists it under problems, tree names the dialog. Once the app runs again it is all gone.
 t_anr() {
   local B=$P-anr out rc pid fx=$ROOT/tools/fixture/omabox-fixture
@@ -22982,6 +22982,7 @@ t_anr() {
   up_ok "$B" --net isolated "${fxbind[@]}" || { no "up" "$UP_OUT"; return; }
   ob run -b "$B" -d -- foot -T A sleep 600 >/dev/null
   until_ok 10 bash -c "'$CLI' windows -b '$B' --json | jq -e 'length == 1'"
+  local pings0; pings0=$(ob hyprctl -b "$B" getoption misc:anr_missed_pings | sed -n 's/^int: \([0-9][0-9]*\)$/\1/p')
   ob lua -b "$B" 'hl.config({ misc = { anr_missed_pings = 1 } })' >/dev/null
   check_eq "the box's Hyprland pings less before its dialog" "int: 1" "$(ob hyprctl -b "$B" getoption misc:anr_missed_pings | head -1)"
   ob wait -b "$B" still >/dev/null
@@ -22991,6 +22992,16 @@ t_anr() {
     no "Hyprland's not-responding dialog came up" "$(ob windows -b "$B" 2>&1)"
     ob run -b "$B" -- kill -KILL "$pid"; ob down "$B" >/dev/null; return
   fi
+  # (#528) Back to its default once the hung app has missed more pings than that (one a tick, 1.5 s,
+  # counted since it stopped answering; under it Hyprland would close the dialog): at 1, a healthy foot
+  # slow to answer a single ping under load got a dialog of its own, and the checks that it is never
+  # named failed.
+  pings0=${pings0:-5}
+  sleep $((pings0 * 3 / 2 + 1))
+  ob lua -b "$B" "hl.config({ misc = { anr_missed_pings = $pings0 } })" >/dev/null
+  sleep 2
+  check "...back to its default ($pings0) once the app has missed more, its dialog kept" bash -c \
+    "'$CLI' hyprctl -b '$B' getoption misc:anr_missed_pings | grep -qx 'int: $pings0' && '$CLI' windows -b '$B' --json | jq -e 'any(.[]; .class == \"hyprland-dialog\")' >/dev/null"
   local hang="foot \"A\" \(pid $pid\) is not responding \(Hyprland's dialog, since [0-9]+ s\)"
   out=$(ob wait -b "$B" --timeout 3s still 2>&1); rc=$?
   check_match "wait still: not satisfied (124), the app named" "^124 unsatisfied: .*but $hang" "$rc $out"
@@ -26541,8 +26552,10 @@ t_frames() {
   check "a window that stutters" ob wait -b "$B" --timeout 10s window class:omabox-fixture
   jt=$(ob frames -b "$B" 3s --json 2>&1)
   check "the stutter: a quarter of its frames late or more ($(jq -r '.late.percent' <<<"$jt" 2>&1)%), refreshes without a frame counted" jq -e '.late.percent >= 25 and .late.refreshes_skipped >= .late.count and .late.count > 5' <<<"$jt"
-  check "...told from the smooth one: over twice its share of late frames ($(jq -r '.late.percent' <<<"$js" 2>&1)% smooth)" \
-    jq -en --argjson s "$js" --argjson t "$jt" '$t.late.percent >= 2 * $s.late.percent + 10'
+  # (#528: the smooth share counted up to 15%: the stutter is late on about every other frame, 50%,
+  # so past 20% late, which a loaded box gives the smooth run, no stutter could be twice it and 10 more)
+  check "...told from the smooth one: over twice its share of late frames ($(jq -r '.late.percent' <<<"$js" 2>&1)% smooth, counted up to 15)" \
+    jq -en --argjson s "$js" --argjson t "$jt" '$t.late.percent >= 2 * ([$s.late.percent, 15] | min) + 10'
   check "...and by its p95 ($(jq -r '.frame_ms.p95' <<<"$jt" 2>&1) ms, the smooth one's $(jq -r '.frame_ms.p95' <<<"$js" 2>&1))" \
     jq -en --argjson s "$js" --argjson t "$jt" '$t.frame_ms.p95 >= 60 and $t.frame_ms.p95 >= 2 * $s.frame_ms.median'
   check "...--idle 60ms: its late frames are pauses then, out of the figures" \
