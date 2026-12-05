@@ -304,7 +304,7 @@ pub fn shown(p: &[u8]) -> Vec<u8> {
         return p.to_vec();
     };
     match holder_root_dir(&cat!("/proc/", &rest[..i], "/root")) {
-        Some(d) if after == d.as_slice() || after.starts_with(&cat!(d, "/")) => after.to_vec(),
+        Some(d) if crate::paths::at_or_under(after, &d) => after.to_vec(),
         _ => p.to_vec(),
     }
 }
@@ -336,10 +336,8 @@ pub fn in_ram_home(p: &[u8]) -> bool {
         return false;
     };
     let after = cat!("/", after);
-    holder_root_dir(&cat!("/proc/", &rest[..i], "/root")).is_some_and(|d| {
-        let h = cat!(d, "/home");
-        after == h || after.starts_with(&cat!(h, "/"))
-    })
+    holder_root_dir(&cat!("/proc/", &rest[..i], "/root"))
+        .is_some_and(|d| crate::paths::at_or_under(&after, &cat!(d, "/home")))
 }
 
 /// host_home NAME D: box NAME's HOME folder on the host, by its own folder (not the box dir's
@@ -376,7 +374,7 @@ pub fn host_form(p: Vec<u8>) -> Vec<u8> {
     }
     let r = cat!("/proc/", &rest[..i], "/root");
     match holder_root_dir(&r) {
-        Some(d) if after == d.as_slice() || after.starts_with(&cat!(d, "/")) => p,
+        Some(d) if crate::paths::at_or_under(after, &d) => p,
         Some(_) if after.is_empty() => b"/".to_vec(),
         Some(_) => after.to_vec(),
         None => p,
