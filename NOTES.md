@@ -16407,6 +16407,18 @@ from them.
     starting" branch of `seat_check` is `seat_check_with` (starting_ok passed in), tested with a dead
     pid (`up_box::tests::seat_check_of_a_dead_box_asks_why_it_died`). homeram's three containment
     checks are `paths::at_or_under` (design-11).
+826. **A throwaway's up killed by its run's death no longer leaves its half-made box** (2026-12-05,
+    #524; follows #222, 825). t_home_ram_run failed alone (a `_homeram` holder and its /dev/shm folder
+    left after `run --home-ram 64M -- sleep 300` was SIGKILLed): the run's `up` writes its stderr
+    into a pipe to the run, and SIGPIPE was ignored only from the launch on (#222). Killed while it
+    seeded the box (the window t_home_ram_run kills in, as soon as the RAM HOME is there), the up's
+    next write ended it on SIGPIPE, where no undo runs: a box dir with no box.json and no reaper,
+    and the RAM HOME's holder, stayed until the next up's sweep (a disk HOME's box dir likewise).
+    Reproduced by hand: holder and box dir still there 15 s after the kill; with the fix gone within
+    3 s. An owner's up now ignores SIGPIPE from the start of up_box's `make`, so it goes on to the
+    launch, and wait_up's owner check ends the box and its RAM HOME (rm_box). The test passed in an
+    earlier `-j 2` run with t_home_ram, where the up had passed that window when the run was killed.
+    Test: t_home_ram_run (the suite's end checks for holders and RAM HOMEs too, #528).
 
 810. **`record --frames-log` refused a path with `..` or a linked folder on its way** (2026-12-04, #523).
     Finding 768 only put getcwd's folder before a relative path; the check and stop's write then

@@ -68,6 +68,16 @@ fn write(p: &[u8], data: &[u8]) -> bool {
 pub fn make(ctx: &mut Ctx, mut u: Up) -> Res<()> {
     let name = ctx.name.clone();
     let homes = paths::homes();
+    // An owner's up (run's throwaway): its stderr is a pipe to the run, and a write to it once the
+    // run is gone must not end this up on the spot (#222), from its first step: killed so while it
+    // made its box dir and HOME, no undo ran and a RAM HOME's holder lived on (finding 826).
+    // Ignored, and the owner checked at the next wait, which ends the box and all of it.
+    if !u.owner.is_empty() {
+        // SAFETY: SIGPIPE's disposition set to ignored; no handler of ours is replaced.
+        unsafe {
+            libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+        }
+    }
     // --home-ram never more than the RAM free now (MemAvailable), said before anything is made, as
     // a bad value is (2); asked here, not while the line is read, so an up that finds its box up
     // (whose own writes into its HOME took that RAM) says so instead (finding 820)
@@ -317,14 +327,6 @@ fn launch(
         pid: u.owner.clone(),
         start: procfs::proc_start(&u.owner).unwrap_or_default(),
     });
-    // Its stderr is a pipe to the run: a write to it once the run is gone must not end this up on the
-    // spot, leaving the box to the reaper (#222): ignored, and the owner checked at the next wait.
-    if owner.is_some() {
-        // SAFETY: SIGPIPE's disposition set to ignored; no handler of ours is replaced.
-        unsafe {
-            libc::signal(libc::SIGPIPE, libc::SIG_IGN);
-        }
-    }
     // Who started it (#220), for `ls` to tell an orphan. One started at a terminal outside any agent
     // session is a person's, on purpose: never an orphan.
     let starter = crate::upspec::box_starter().unwrap_or_default();
