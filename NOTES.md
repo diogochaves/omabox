@@ -16643,8 +16643,10 @@ from them.
     literal `%XX` was decoded again). Reproduced in a box: `look page "./a#b.html"` gave the window
     title the URL and a shot of ERR_FILE_NOT_FOUND, exit 0. The path now goes in percent-encoded
     (`%`, `#`, `?`, a space, control bytes); a `#fragment` or `?query` after the file's name is passed
-    as written. Tests: app.rs's `a_page_path_encoded_in_its_url`, and look_page_checks (`a #b.html`
-    loaded, its title the page's).
+    as written. Still open: a name holding `#` or `?` with a fragment after it (`a#b.html#x`) is
+    not found (`page_file` cuts at the first `#`/`?`), refused as "no such file". Tests: app.rs's
+    `a_page_path_encoded_in_its_url`, and look_page_checks (`a #b.html` loaded, its title the
+    page's).
 855. **A Hyprland with DT_RPATH was said to run omabox's private aquamarine while its loader took the
     RPATH's** (2026-12-05, #526; follows 716, 774). `hypr_runpath_dirs` reads RUNPATH or RPATH as one
     list, and a private build was picked before it. A private build reaches the box's Hyprland
