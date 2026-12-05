@@ -16343,6 +16343,15 @@ from them.
       --all` ("Invalid environment assignments"), so units got no WAYLAND_DISPLAY. share/session-env.sh
       unsets the function before both imports: units and D-Bus-activated services don't carry the hook
       (they start no shells that matter here), the box's own processes still do.
+820. **`up --home-ram` again on a box that is up: "already up", whatever RAM is free** (2026-12-04,
+    #524; follows 794). The check against MemAvailable ran while the line was read, before up looked
+    for the box, and a box's own writes into its tmpfs are Shmem, which MemAvailable does not count:
+    the same up line repeated after the box filled its HOME was refused (2, "more than the RAM free
+    now") instead of "already up". The check is now made where a HOME is about to be made (the start
+    of up_box's `make`, before anything is), with the same words and exit code; an up that finds its
+    box up says "already up", or `--home-ram SIZE (its HOME is N of RAM / on disk)` as its other
+    differences. Below 64M is still refused while the line is read. Tests: t_home_ram (the same size
+    again, and 1000T: a difference, not a refusal; a disk box asked for one), t_unit_refusals' 1000T.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

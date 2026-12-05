@@ -14924,6 +14924,11 @@ t_home_ram() {
   sv saves rm "$P-hrs" >/dev/null 2>&1
   check "snapshot" ob snapshot hr1 -b "$B"
   check_fails "...and diff reads the HOME" bash -c "'$CLI' diff hr1 -b '$B' 2>&1 | grep -q 'cannot read'"
+  # Up again (finding 820): the same --home-ram is "already up", whatever RAM is free now; another
+  # size is said as a difference, never refused as more than the RAM free.
+  check_match "up again with its --home-ram: already up" "box '$B' is already up$" "$(ob up "$B" --no-shell --home-ram 64M 2>&1)"
+  check_match "...with another size, more than the RAM free: its difference said" \
+    "already up, without what you asked for: --home-ram 1000T \(its HOME is 64M of RAM\)" "$(ob up "$B" --no-shell --home-ram 1000T 2>&1)"
   rc=0; out=$(ob run -b "$B" -- dd if=/dev/zero of=/home/sbx/big bs=1M count=100 2>&1) || rc=$?
   check_match "a write past SIZE in the box: no space left" "No space left on device" "$out"
   check "...a failure there" test "$rc" -ne 0
@@ -14974,6 +14979,9 @@ t_home_ram() {
   check_fails "...and an up's leftovers: its RAM HOME" test -e "$shm/$B4"
   check_fails "...its holder" test -e "/proc/$h4"
   check_fails "...its box dir" test -e "$bd/$B4"
+  # (review tests-6) up again of a box on disk with --home-ram: said as a difference
+  check_match "up again of a box on disk with --home-ram: its difference said" \
+    "already up, without what you asked for: --home-ram 64M \\(its HOME is on disk\\)" "$(ob up "$B3" --no-shell --home-ram 64M 2>&1)"
   check "down" ob down "$B3"
   # A live box whose holder is gone, its pid taken by another process with a root of its own (S7):
   # a host read of the box's HOME (a run -d job's log, for how its Wayland connection ended) goes

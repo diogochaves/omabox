@@ -68,6 +68,14 @@ fn write(p: &[u8], data: &[u8]) -> bool {
 pub fn make(ctx: &mut Ctx, mut u: Up) -> Res<()> {
     let name = ctx.name.clone();
     let homes = paths::homes();
+    // --home-ram never more than the RAM free now (MemAvailable), said before anything is made, as
+    // a bad value is (2); asked here, not while the line is read, so an up that finds its box up
+    // (whose own writes into its HOME took that RAM) says so instead (finding 820)
+    if u.home_ram != 0
+        && let Some(why) = crate::homeram::too_big(u.home_ram)
+    {
+        return Err(ctx.usage_die(why));
+    }
     // A HOME under this name that is another box's (one up in another runtime dir, which this up
     // cannot see): never removed, nor shared (finding 584).
     if let Some(why) = ready::home_taken(ctx) {
