@@ -2130,12 +2130,22 @@ fn covers_check(ctx: &Ctx, u: &Up, r: &Ready) -> Res<()> {
 /// bus, the user's runtime dir or anything in it), at their own path or anywhere else. One there ends
 /// the box, said: the bwrap words were wrong somewhere.
 fn seat_check(ctx: &Ctx, pid: &[u8], r: &Ready) -> Res<()> {
+    seat_check_with(ctx, pid, r, &ready::starting_ok)
+}
+
+/// seat_check with STARTING_OK, ready::starting_ok but in a test.
+fn seat_check_with(
+    ctx: &Ctx,
+    pid: &[u8],
+    r: &Ready,
+    starting_ok: &dyn Fn(&Ctx, &Ready) -> Res<()>,
+) -> Res<()> {
     let runtime = shell::env_or_empty("XDG_RUNTIME_DIR");
     if let Some(why) = seat_visible(pid, &runtime, &ctx.d) {
         // A box whose Hyprland crashed right after wait_hyprland has already lost /proc/<pid>,
         // so seat_visible sees ENOENT on mountinfo: report the startup death (and its logs) instead
         // of a misleading S1 mount-read error. A live box still fails closed with the S1 refusal.
-        ready::starting_ok(ctx, r)?;
+        starting_ok(ctx, r)?;
         return Err(ctx.die(cat!(
             "up: box '",
             ctx.name,
@@ -2430,6 +2440,41 @@ mod tests {
         assert_eq!(net_failed(b"bwrap: Can't mount proc\n"), None);
         // (a line that only starts like it, from anything else, is not it)
         assert_eq!(net_failed(&cat!("x ", NFT_FAILED, "\n")), None);
+    }
+
+    /// #503 (finding 766): a box whose PID 1 is gone when the seat is checked (its mounts unread) is
+    /// asked whether it died while starting, which says so; only a box still alive gets the S1
+    /// refusal, so the check fails closed either way (review 2026-12-04, tests-14).
+    #[test]
+    fn seat_check_of_a_dead_box_asks_why_it_died() {
+        let mut ctx = Ctx::new(b"up", b"/nonexistent/omabox".to_vec());
+        ctx.parsed();
+        ctx.name = b"sc".to_vec();
+        ctx.d = b"/nonexistent/omabox/sc".to_vec();
+        let none = || {};
+        let r = Ready {
+            owner: None,
+            covers: false,
+            shell_before: Vec::new(),
+            bar_at: 0,
+            before_end: &none,
+            aq_unfixed: Vec::new(),
+        };
+        // (no process has this pid: past any pid_max, 4194304 at most)
+        let dead = b"99999999";
+        let asked = std::cell::Cell::new(0);
+        let died = |_: &Ctx, _: &Ready| {
+            asked.set(asked.get() + 1);
+            Err(Exit(7))
+        };
+        assert_eq!(seat_check_with(&ctx, dead, &r, &died), Err(Exit(7)));
+        assert_eq!(
+            asked.get(),
+            1,
+            "its death asked about before any S1 refusal"
+        );
+        let alive = |_: &Ctx, _: &Ready| Ok(());
+        assert_eq!(seat_check_with(&ctx, dead, &r, &alive), Err(Exit(1)));
     }
 
     #[test]
