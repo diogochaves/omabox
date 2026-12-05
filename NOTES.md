@@ -16392,6 +16392,18 @@ from them.
     no frame", the key never sent. The wait is now the tool's worst case and a margin (35 s), and an
     action not run fails: "frames: the watcher of box 'B' was not ready in 35 s: the action was not
     run", exit 1. Test: t_frames (the same stop, past 35 s: exit 1, said, the action's file not made).
+815. **`scene` kept a window by its address alone** (2026-12-04, #523). scene.json kept `{name:
+    address}`, and an entry whose address was among the clients was "kept". Hyprland gives a closed
+    window's address to the next window at once: in a box (0.57.2) foot and the fixture opened and
+    closed in turn got `0x55e3f64b6160` eight times out of eight. So a scene's `term` closed, a
+    fixture opened, the scene applied again: no terminal, the fixture floated, moved and sized as
+    `term`, "kept", exit 0. scene.json now keeps each name's window as `{address, stable_id, pid,
+    class}` (Hyprland's `stableId` is a count, `1800000a`, `...0b`, never reused) and keeps it only
+    when every one it has still matches; a bare address (a scene.json of an older omabox, which
+    lives only as long as its box) is matched as before. (The review's other part, scene.json
+    outliving `down`, does not hold: `down` removes the box dir.) Tests:
+    `kept_by_more_than_the_address`, t_scene (notes closed, another window opened at its address,
+    the scene again: notes opened, the other left on its workspace).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

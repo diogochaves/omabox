@@ -22904,6 +22904,19 @@ EOF
   check_match "...notes opened again, the others kept" "^kept kept kept opened kept$" "$(awk '{printf "%s%s", (NR > 1 ? " " : ""), $3} END {print ""}' <<<"$out")"
   check_eq "...windows --json as the file says again" "$want" "$(wins)"
   check_eq "...the other four are the windows they were" "$(tr ' ' '\n' <<<"$addrs" | grep -v '^notes=' | tr '\n' ' ')" "$(addrs | tr ' ' '\n' | grep -v '^notes=' | tr '\n' ' ')"
+  # #523: Hyprland gives a closed window's address to the next window: notes closed, another window
+  # opened (at notes' address, as it comes here), the scene again opens notes, the other one left.
+  local na oa
+  na=$(ob windows -b "$B" --json | jq -r '.[] | select(.title == "notes") | .address')
+  pid=$(ob windows -b "$B" --json | jq -r '.[] | select(.title == "notes") | .pid')
+  ob stop -b "$B" "$pid" >/dev/null 2>&1
+  until_ok 5 bash -c "'$CLI' windows -b '$B' --json | jq -e 'length == 4'"
+  ob run -b "$B" -d -q -- foot -T other sleep 600 >/dev/null 2>&1
+  ob wait -b "$B" --timeout 10s window 'title:^other$' >/dev/null 2>&1
+  oa=$(ob windows -b "$B" --json | jq -r '.[] | select(.title == "other") | .address')
+  out=$(sc "$f"); rc=$?
+  check_match "another window at a closed one's address ($([ "$oa" = "$na" ] && echo "$oa, the same" || echo "$oa, not $na")): notes opened again, not kept" "^0 kept kept kept opened kept$" "$rc $(awk '{printf "%s%s", (NR > 1 ? " " : ""), $3} END {print ""}' <<<"$out")"
+  check_eq "...the other window left where it was, not made notes" '[["notes","special:notes"],["other","1"]]' "$(ob windows -b "$B" --json | jq -c 'map(select(.title == "notes" or .title == "other") | [.title, .workspace]) | sort')"
   # What cannot be as asked is named, exit 1, the rest still placed; the scene on stdin.
   out=$(printf '%s' '{"windows": [{"name": "ghost", "run": ["true"], "workspace": 4}, {"name": "tiny", "run": ["foot", "-T", "tiny", "sleep", "600"], "workspace": 2, "size": "5x5"}, {"name": "ok", "run": ["foot", "-T", "ok", "sleep", "600"], "workspace": 4}]}' | sc - --timeout 2s); rc=$?
   check_eq "a scene with a command that opens no window and a size no terminal takes: exit 1" 1 "$rc"
