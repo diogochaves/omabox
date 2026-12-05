@@ -21,8 +21,9 @@ What is untested, and what a box does differently from your desktop. Back to the
   --aquamarine`, unless your system's package is patched with it); without it `up` refuses them,
   saying what to run. omabox's own fixes for interactive boxes (held keys, the pointer and cursor in
   monitor windows, a class for each monitor's window) are in that build only: no system aquamarine
-  has them. omabox builds aquamarine 0.15.1 (Hyprland 0.56) and 0.16.0 (Hyprland 0.57); for a
-  Hyprland that links another, boxes run on the system's and interactive boxes go without them.
+  has them. omabox builds aquamarine 0.15.1 (Hyprland 0.56) and 0.16.0 (Hyprland 0.57, and on
+  Omarchy's own aquamarine patches for Omarchy 4.6's); for a Hyprland that links another, or whose
+  aquamarine's ABI no build matches, boxes run on the system's and interactive boxes go without them.
   What omabox carries until upstream releases land, and what to drop then: `UPSTREAM.md`.
 - A hidden interactive box draws at the host's `misc.render_unfocused_fps` (15 by default), so
   `omabox shot` works with its window off screen, just at that rate. Not after you closed its window

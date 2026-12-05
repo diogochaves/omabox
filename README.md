@@ -83,7 +83,7 @@ does not block for that is in [docs/trying-a-shell.md](docs/trying-a-shell.md).
 
 ## Install
 
-You need **Hyprland 0.56 or later** with its Lua config (0.56.2 and 0.57.1 are tested) and a GPU
+You need **Hyprland 0.56 or later** with its Lua config (0.57.2 is tested) and a GPU
 render node: AMD and Intel iGPUs and NVIDIA RTX cards are tested. Where it runs:
 
 - **Omarchy 4.5 or later** (4.6's release candidate is tested): boxes are Omarchy's desktop. Omarchy

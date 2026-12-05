@@ -5,8 +5,8 @@ What a machine needs, what `install.sh` does, updating and removing. Back to the
 
 ## What you need
 
-- **Hyprland 0.56 or later**, with its Lua config. 0.56.2 and 0.57.1 are tested; a box runs the
-  installed one, or another version from a folder (`up --hyprland DIR`, `OMABOX_HYPRLAND`).
+- **Hyprland 0.56 or later**, with its Lua config. 0.57.2 is tested (Omarchy 4.6's); a
+  box runs the installed one, or another version from a folder (`up --hyprland DIR`, `OMABOX_HYPRLAND`).
 - **Omarchy 4.5 or later** on Arch: boxes are Omarchy's desktop. Omarchy 4.0 runs no Omarchy box
   since 1.8.0, a month after 4.5 reached Omarchy's stable channel
   ([#312](https://github.com/diogochaves/omabox/issues/312)): `up` refuses it and `setup` says so;
@@ -44,9 +44,12 @@ What a machine needs, what `install.sh` does, updating and removing. Back to the
   on an interactive box need it). No system aquamarine has those, so `omabox setup --aquamarine`
   builds them even when yours has PR #415 (enough on its own for headless NVIDIA boxes and
   confirm-close, not for those). It builds the version your Hyprland links: aquamarine 0.15.1 with
-  the fix for Hyprland 0.56, 0.16.0 for Hyprland 0.57 (Arch, openSUSE). For a Hyprland newer than
-  this omabox knows, or when the build fails, `install.sh` goes on: boxes run on your system's
-  aquamarine, and it says what interactive boxes go without.
+  the fix for Hyprland 0.56, 0.16.0 for Hyprland 0.57 (Arch, openSUSE), and 0.16.0 on Omarchy's
+  own aquamarine patches for a Hyprland built against them (Omarchy 4.6). A build whose ABI does not
+  match the aquamarine your Hyprland loads (one patched downstream under the same soname) is skipped:
+  boxes run on the system's, and `setup --aquamarine` and `doctor` say no omabox build fits. For a
+  Hyprland newer than this omabox knows, or when the build fails, `install.sh` goes on: boxes run on
+  your system's aquamarine, and it says what interactive boxes go without.
 
 ## Install and update
 
