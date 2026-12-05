@@ -19105,6 +19105,23 @@ t_record_sheet_frames() {
   check_match "...--from past the end" "^1 .*--from 9\.000s is past the video's last frame \(3\.967s\)" "$rc $out"
   rsf x3 --every-frame -g "300,0 100x100"
   check_match "...-g outside the video" "-g 300,0 100x100 is not inside the video \(320x240\)" "$out"
+  # #523: a sheet stopped by a signal removes its copy of the video and its frames in the box; and
+  # what one left before (an omabox that is gone) is swept by the next.
+  local r=/home/sbx/.cache/omabox-record lv=$TMP/$P-rsf-long.mp4 dead=4190000 sp k
+  while [ -e "/proc/$dead" ]; do dead=$((dead + 1)); done
+  ob run -b "$B" -- sh -c "mkdir -p $r/sheet-$dead && : > $r/sheet-$dead.mp4 && : > $r/sheet-1.mp4.keep"
+  rsf sw --frames 2
+  check_eq "a sheet sweeps what a gone omabox's sheet left (sheet-$dead.mp4, sheet-$dead/), nothing else" "0 $r/sheet-1.mp4.keep" \
+    "$rc $(ob run -b "$B" -- sh -c "ls -d $r/sheet-*" 2>&1 | paste -sd ' ')"
+  ffmpeg -nostdin -v error -y -f lavfi -i color=c=black:s=320x240:r=30:d=1800 "${REC_VARGS[@]}" -pix_fmt yuv420p "$lv" || { no "a long video" "ffmpeg failed"; return; }
+  "$CLI" record -b "$B" sheet "$lv" -o "$o-long.png" --changed >/dev/null 2>&1 & sp=$!
+  for ((k = 0; k < 500; k++)); do
+    ob run -b "$B" -- sh -c "ls $r/sheet-$sp.mp4" >/dev/null 2>&1 && break
+  done
+  kill -TERM "$sp"; rc=0; wait "$sp" || rc=$?
+  check_eq "record sheet stopped by TERM: 143, its copy of the video and its frames gone from the box" "143 $r/sheet-1.mp4.keep" \
+    "$rc $(ob run -b "$B" -- sh -c "ls -d $r/sheet-*" 2>&1 | paste -sd ' ')"
+  rm -f "$lv"
   ob down "$B" >/dev/null 2>&1 || true
   # With no box up (#279, finding 604): ffmpeg here, sandboxed, the same sheets.
   local nb=$P-rsf-none hc=$TMP/$P-rsf-cache
@@ -23011,6 +23028,19 @@ EOF
   check_match "...notes opened again, the others kept" "^kept kept kept opened kept$" "$(awk '{printf "%s%s", (NR > 1 ? " " : ""), $3} END {print ""}' <<<"$out")"
   check_eq "...windows --json as the file says again" "$want" "$(wins)"
   check_eq "...the other four are the windows they were" "$(tr ' ' '\n' <<<"$addrs" | grep -v '^notes=' | tr '\n' ' ')" "$(addrs | tr ' ' '\n' | grep -v '^notes=' | tr '\n' ' ')"
+  # #523: Hyprland gives a closed window's address to the next window: notes closed, another window
+  # opened (at notes' address, as it comes here), the scene again opens notes, the other one left.
+  local na oa
+  na=$(ob windows -b "$B" --json | jq -r '.[] | select(.title == "notes") | .address')
+  pid=$(ob windows -b "$B" --json | jq -r '.[] | select(.title == "notes") | .pid')
+  ob stop -b "$B" "$pid" >/dev/null 2>&1
+  until_ok 5 bash -c "'$CLI' windows -b '$B' --json | jq -e 'length == 4'"
+  ob run -b "$B" -d -q -- foot -T other sleep 600 >/dev/null 2>&1
+  ob wait -b "$B" --timeout 10s window 'title:^other$' >/dev/null 2>&1
+  oa=$(ob windows -b "$B" --json | jq -r '.[] | select(.title == "other") | .address')
+  out=$(sc "$f"); rc=$?
+  check_match "another window at a closed one's address ($([ "$oa" = "$na" ] && echo "$oa, the same" || echo "$oa, not $na")): notes opened again, not kept" "^0 kept kept kept opened kept$" "$rc $(awk '{printf "%s%s", (NR > 1 ? " " : ""), $3} END {print ""}' <<<"$out")"
+  check_eq "...the other window left where it was, not made notes" '[["notes","special:notes"],["other","1"]]' "$(ob windows -b "$B" --json | jq -c 'map(select(.title == "notes" or .title == "other") | [.title, .workspace]) | sort')"
   # What cannot be as asked is named, exit 1, the rest still placed; the scene on stdin.
   out=$(printf '%s' '{"windows": [{"name": "ghost", "run": ["true"], "workspace": 4}, {"name": "tiny", "run": ["foot", "-T", "tiny", "sleep", "600"], "workspace": 2, "size": "5x5"}, {"name": "ok", "run": ["foot", "-T", "ok", "sleep", "600"], "workspace": 4}]}' | sc - --timeout 2s); rc=$?
   check_eq "a scene with a command that opens no window and a size no terminal takes: exit 1" 1 "$rc"
@@ -26403,6 +26433,26 @@ t_frames() {
   ob wait -b "$B" --timeout 10s window class:omabox-fixture --gone >/dev/null 2>&1
   rc=0; out=$(ob frames -b "$B" --hold 100ms -- run -- false 2>&1) || rc=$?
   check_match "...an action that fails: its status, the watch still reported" "^1 .*watched .*frames: the action ended 1" "$rc $(paste -sd ' ' <<<"$out")"
+  # #523: a watcher whose first frame comes later than frames waits (a slow compositor): the action
+  # not run, said, exit 1 (it printed a clean report of an idle screen, exit 0). Made late here: the
+  # box's Hyprland stopped while the watcher connects, then the watcher (this run's own child, by its
+  # pid) stopped past the wait, so its first frame comes ~37 s after it started.
+  local mon fp bp k t0
+  mon=$(ob frames -b "$B" 100ms --json 2>/dev/null | jq -r .output)
+  ob run -b "$B" -- pkill -STOP -x Hyprland
+  "$CLI" frames -b "$B" --monitor "$mon" -- run -- touch /tmp/late-action-ran >"$TMP/$P-frm.out" 2>&1 & fp=$!
+  t0=$SECONDS bp=""
+  for ((k = 0; k < 500; k++)); do bp=$(pgrep -P "$fp" -x omabox-burst) && break; sleep 0.01; done
+  [ -z "$bp" ] || kill -STOP "$bp"
+  ob run -b "$B" -- pkill -CONT -x Hyprland
+  if [ -n "$bp" ]; then
+    while ((SECONDS - t0 < 37)); do sleep 0.5; done
+    kill -CONT "$bp"
+  fi
+  rc=0; wait "$fp" || rc=$?
+  check_match "frames -- ACTION with a watcher not ready in time: exit 1, said, the action not run" \
+    "^1 omabox: frames: the watcher of box '$B' was not ready in 35 s: the action was not run no$" \
+    "$rc $(paste -sd ' ' <"$TMP/$P-frm.out") $(ob run -b "$B" -- test -e /tmp/late-action-ran && echo ran || echo no)"
   rc=0; out=$(ob frames -b "$B" --monitor "$P-NOPE" 1s 2>&1) || rc=$?
   check_match "frames --monitor of no such output: exit 1, said" "^1 omabox: frames: could not watch box '$B''s screen: no output named $P-NOPE" "$rc $out"
   check "down" ob down "$B"
@@ -26444,6 +26494,25 @@ t_record_frames_log() {
   check_match "record stop --frames-log NAME (relative): its summary, the log's full path" "[0-9]+ frames: [0-9]+ new, [0-9]+ repeated, [0-9]+ skipped \(/.*/${l##*/}\)" "$out"
   check "...and the log" test -s "$l"
   check_eq "...nothing recording" "box '$B': not recording" "$(ob record -b "$B" status)"
+  # #523: a path with `..` and a folder reached through the caller's own link, resolved as -o's.
+  local real=$TMP/$P-rfl-real sub=$TMP/$P-rfl-sub js
+  mkdir -p "$real" "$sub"; ln -sfn "$real" "$TMP/$P-rfl-link"
+  rc=0; out=$(cd "$sub" && ob record -b "$B" -o "$v" --fps 30 --for 1s --frames-log "../$P-rfl-link/f.tsv" 2>&1) || rc=$?
+  check_match "--frames-log ../LINK/NAME: written in the linked folder, named resolved" "^0 .*[0-9]+ frames: .* \($real/f.tsv\)" "$rc $(paste -sd ' ' <<<"$out")"
+  check "...and the log is there" test -s "$real/f.tsv"
+  # #523: a log that cannot be written at stop (its folder read-only since start): said, the sheet,
+  # the box's clean-up and the answer still come, then exit 1.
+  ob record -b "$B" start -o "$v" --fps 30 >/dev/null 2>&1
+  ob record -b "$B" hold 1s >/dev/null 2>&1
+  chmod 555 "$real"
+  rc=0; js=$(ob record -b "$B" stop --sheet --json --frames-log "$real/g.tsv" 2>"$TMP/$P-rfl.err") || rc=$?
+  chmod 755 "$real"
+  check_eq "stop --frames-log in a read-only folder: exit 1" "1" "$rc"
+  check_match "...said, naming the video" "could not write the frames log \(the video is at $v\)" "$(cat "$TMP/$P-rfl.err")"
+  check "...the JSON answer still names the video and its sheet ($js)" jq -e --arg v "$v" '.file == $v and (.sheet | type == "string")' <<<"$js"
+  check "...and the sheet is made" test -s "${v%.mp4}.sheet.png"
+  check "...the box's raw.mkv and out.mp4 removed" ob run -b "$B" -- sh -c '! ls ~/.cache/omabox-record/raw.mkv ~/.cache/omabox-record/out.mp4 2>/dev/null'
+  rm -rf "$real" "$sub" "$TMP/$P-rfl-link" "$TMP/$P-rfl.err"
   check "down" ob down "$B"
 }
 

@@ -35,9 +35,92 @@ pub fn sheet_file(ctx: &mut Ctx, so: &SheetOpts) -> Res<()> {
     r
 }
 
+/// The names in the box's record folder (LISTED) that are a sheet's copy of a video or its frames'
+/// folder (`sheet-PID.mp4`, `sheet-PID`) left by an omabox no longer running (ALIVE says).
+fn sheet_leftovers(listed: &[Vec<u8>], alive: &dyn Fn(u32) -> bool) -> Vec<Vec<u8>> {
+    listed
+        .iter()
+        .filter(|n| {
+            let Some(p) = n.strip_prefix(b"sheet-") else {
+                return false;
+            };
+            let p = p.strip_suffix(b".mp4").unwrap_or(p);
+            shell::re_match("^[1-9][0-9]{0,9}$", p)
+                && std::str::from_utf8(p)
+                    .ok()
+                    .and_then(|s| s.parse::<u32>().ok())
+                    .is_some_and(|pid| !alive(pid))
+        })
+        .cloned()
+        .collect()
+}
+
+/// Whether PID is a process here (`kill -0`: not ESRCH).
+fn pid_alive(pid: u32) -> bool {
+    let Ok(p) = libc::pid_t::try_from(pid) else {
+        return false;
+    };
+    // SAFETY: signal 0 sends nothing; it only asks whether PID is there.
+    let r = unsafe { libc::kill(p, 0) };
+    r == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+}
+
+/// What earlier sheets stopped by a signal left in the box (#523): their copies of the video and
+/// their frames, listed and removed in the box (the pids are this host's: told dead here).
+fn sweep_sheets(ctx: &mut Ctx) -> Res<()> {
+    let dir = rec_dir(&ctx.d);
+    let (rc, listed) = sys_cap(
+        ctx,
+        &w(&[
+            "/usr/bin/find",
+            &dir,
+            "-mindepth",
+            "1",
+            "-maxdepth",
+            "1",
+            "-name",
+            "sheet-*",
+            "-printf",
+            "%f\\n",
+        ]),
+        Some(65_536),
+        Err2::Null,
+        true,
+    );
+    if rc != 0 {
+        return Ok(());
+    }
+    let listed: Vec<Vec<u8>> = listed
+        .split(|&c| c == b'\n')
+        .filter(|l| !l.is_empty())
+        .map(<[u8]>::to_vec)
+        .collect();
+    let gone = sheet_leftovers(&listed, &pid_alive);
+    if gone.is_empty() {
+        return Ok(());
+    }
+    let mut a = w(&["/usr/bin/rm", "-rf", "--"]);
+    a.extend(gone.iter().map(|n| cat!(dir, "/", n)));
+    sys_q(ctx, &a)?;
+    Ok(())
+}
+
 fn sheet_file_in(ctx: &mut Ctx, so: &SheetOpts, tmps: &mut Tmps) -> Res<()> {
     let base = so.video.strip_suffix(b".mp4").unwrap_or(&so.video).to_vec();
     let bv = format!("{}/sheet-{}.mp4", rec_dir(&ctx.d), std::process::id()).into_bytes();
+    sweep_sheets(ctx)?;
+    // (#523: the copy of the video and record_sheet's frames, `sheet-PID/`, removed in the box on
+    // any way out, a signal's too; forgotten once removed on the way out)
+    let in_box = {
+        let (mut c, bv) = (ctx.clone(), bv.clone());
+        let bd = format!("{}/sheet-{}", rec_dir(&ctx.d), std::process::id());
+        crate::trap::on_exit_code(move || {
+            let _ = sys_q(
+                &mut c,
+                &w(&[b"/usr/bin/rm".as_slice(), b"-rf", b"--", &bv, bd.as_bytes()]),
+            );
+        })
+    };
     let max = rec_max();
     let (tsv, outp, tmpd, sheet);
     // (the marks beside a video named by its path: in the folder its open held, MARKS_IN)
@@ -87,7 +170,7 @@ fn sheet_file_in(ctx: &mut Ctx, so: &SheetOpts, tmps: &mut Tmps) -> Res<()> {
         let fd = dup_hi(num(&so.fromfd) as i32).map_err(|_| Exit(1))?;
         let ok = copy_in(ctx, &bv, InFrom::Fd(fd, size))? == 0;
         if !ok {
-            sys_q(ctx, &w(&[b"/usr/bin/rm".as_slice(), b"-f", b"--", &bv]))?;
+            // (the copy removed in the box as IN_BOX is dropped)
             let _ = std::fs::remove_dir_all(shell::path(&tmpd));
             return Err(ctx.die(cat!(
                 "record sheet: could not copy the video into box '",
@@ -112,7 +195,6 @@ fn sheet_file_in(ctx: &mut Ctx, so: &SheetOpts, tmps: &mut Tmps) -> Res<()> {
         size = sz;
         let ok = copy_in(ctx, &bv, InFrom::Fd(OwnedFd::from(f), sz))? == 0;
         if !ok {
-            sys_q(ctx, &w(&[b"/usr/bin/rm".as_slice(), b"-f", b"--", &bv]))?;
             return Err(ctx.die(cat!(
                 "record sheet: could not copy ",
                 so.video,
@@ -143,6 +225,7 @@ fn sheet_file_in(ctx: &mut Ctx, so: &SheetOpts, tmps: &mut Tmps) -> Res<()> {
         &so.as_,
     );
     sys_q(ctx, &w(&[b"/usr/bin/rm".as_slice(), b"-f", b"--", &bv]))?;
+    in_box.forget();
     let sp = sp.ok().flatten();
     let mut rc_ok = sp.is_some();
     if !tmpd.is_empty() {
@@ -1167,6 +1250,31 @@ fn host_ff(fd: RawFd, dir: &[u8], mode: Ff, argv: &[Vec<u8>]) -> (i32, Vec<u8>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #523: what a sheet stopped by a signal left (`sheet-PID.mp4`, `sheet-PID/`) is swept when
+    /// its omabox is gone; a running one's, and any other name, kept.
+    #[test]
+    fn sheet_leftovers_of_gone_omaboxes_only() {
+        let n = |v: &[&str]| v.iter().map(|s| s.as_bytes().to_vec()).collect::<Vec<_>>();
+        let listed = n(&[
+            "sheet-111.mp4",
+            "sheet-111",
+            "sheet-222.mp4",
+            "sheet-222",
+            "raw.mkv",
+            "sheet-.mp4",
+            "sheet-0",
+            "sheet-12x.mp4",
+            "sheet-99999999999.mp4",
+            "sheet-333.mp4.part",
+        ]);
+        let alive = |p: u32| p == 222;
+        assert_eq!(
+            sheet_leftovers(&listed, &alive),
+            n(&["sheet-111.mp4", "sheet-111"])
+        );
+        assert!(pid_alive(std::process::id()));
+    }
 
     /// Finding 755: `record sheet VIDEO`'s file opened as the regular file it is: no link at its
     /// name, none in a box's folder on its way, no FIFO waited on, no device, no more than MAX.

@@ -150,14 +150,58 @@ pub(super) fn rec_ff_with(
     Ok((rc, printed))
 }
 
+/// The most video frames a frames log holds: the second pass's stamps are read back whole, at most
+/// STAMP_MAX bytes with a byte to spare (131071: 36 min at 60 fps, 18 at 120).
+pub const FLOG_MAX: u64 =
+    (crate::cmd::record_frames::STAMP_MAX / crate::cmd::record_frames::STAMP_BYTES) as u64 - 1;
+
+/// The words for a take of FRAMES video frames, when more than a frames log holds; None when it
+/// fits or is not known (#523: said before the second pass over the whole take, not after it).
+fn flog_too_long(frames: Option<u64>) -> Option<Vec<u8>> {
+    frames
+        .filter(|&n| n > FLOG_MAX)
+        .map(|n| flog_limit(Some(n)))
+}
+
+/// The words for a take of N frames (None: a number not known) past FLOG_MAX.
+fn flog_limit(n: Option<u64>) -> Vec<u8> {
+    cat!(
+        "record --frames-log: the take has ",
+        n.map_or_else(
+            || "more frames than".to_string(),
+            |n| format!("{n} frames, more than")
+        ),
+        " a frames log holds (",
+        FLOG_MAX.to_string(),
+        "): no log written"
+    )
+}
+
+/// The video frames a take of LIM seconds (the encode's -t) at FPS makes, rounded up; None when
+/// either is not known.
+fn take_frames(lim: Option<&[u8]>, fps: &[u8]) -> Option<u64> {
+    let f = |v: &[u8]| -> Option<f64> { std::str::from_utf8(v).ok()?.trim().parse().ok() };
+    let (l, r) = (f(lim?)?, f(fps)?);
+    if !(l > 0.0 && r > 0.0 && (l * r).is_finite()) {
+        return None;
+    }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    Some((l * r).ceil() as u64)
+}
+
+/// A frames log: its text and what its rows add up to.
+type Flog = (Vec<u8>, crate::cmd::record_frames::Counts);
+
 /// frames_log FPS LIM: the frames log of the take's one raw stream, at the video's FPS and length
-/// (LIM, the encode's own -t); None when ffmpeg or its stamps fail.
-fn frames_log(
-    ctx: &mut Ctx,
-    fps: &[u8],
-    lim: Option<&[u8]>,
-) -> Res<Option<(Vec<u8>, crate::cmd::record_frames::Counts)>> {
+/// (LIM, the encode's own -t); Err: the words for why there is none.
+fn frames_log(ctx: &mut Ctx, fps: &[u8], lim: Option<&[u8]>) -> Res<Result<Flog, Vec<u8>>> {
     use crate::cmd::record_frames as rf;
+    let cant = || {
+        b"record --frames-log: could not read the recording's frames back: no log written".to_vec()
+    };
+    if let Some(m) = flog_too_long(take_frames(lim, fps)) {
+        return Ok(Err(m));
+    }
     let mut a = w(&[
         "/usr/bin/ffmpeg",
         "-v",
@@ -175,17 +219,23 @@ fn frames_log(
     }
     a.extend(w(&["-f", "rawvideo", "-pix_fmt", "gray", "-"]));
     let (rc, raw) = rec_ff(ctx, Ff::Out, &a)?;
-    if rc != 0 || raw.len() >= rf::STAMP_MAX {
-        return Ok(None);
+    // (the capture full: more frames than LIM and FPS gave, or LIM not known)
+    if raw.len() >= rf::STAMP_MAX {
+        return Ok(Err(flog_limit(None)));
+    }
+    if rc != 0 {
+        return Ok(Err(cant()));
     }
     let fps: f64 = std::str::from_utf8(fps)
         .ok()
         .and_then(|f| f.trim().parse().ok())
         .unwrap_or(0.0);
     if fps <= 0.0 {
-        return Ok(None);
+        return Ok(Err(cant()));
     }
-    Ok(rf::stamps(&raw).and_then(|s| rf::log(&s, fps)))
+    Ok(rf::stamps(&raw)
+        .and_then(|s| rf::log(&s, fps))
+        .ok_or_else(cant))
 }
 
 /// `$(rec_ff -o ARGV...)`.
@@ -870,7 +920,7 @@ fn stop_in(ctx: &mut Ctx, rec: &mut Rec, so: &StopOpts, tmps: &mut Tmps) -> Res<
     // --frames-log (#488): which captured frame each video frame holds, as ffmpeg's own `fps`
     // says it of the same raw stream (record_frames). Not of a layout's video (several recordings
     // composed), nor of a copy (the raw frames as they came, no steady fps).
-    let mut flog: Option<(Vec<u8>, crate::cmd::record_frames::Counts)> = None;
+    let mut flog: Option<Flog> = None;
     if !so.flog.is_empty() {
         if rec.n > 1 {
             say(
@@ -881,11 +931,9 @@ fn stop_in(ctx: &mut Ctx, rec: &mut Rec, so: &StopOpts, tmps: &mut Tmps) -> Res<
                 "record --frames-log: the video is the raw recording copied, not at a steady fps: no log written",
             );
         } else {
-            flog = frames_log(ctx, &take.fps, lim.as_deref())?;
-            if flog.is_none() {
-                say(
-                    "record --frames-log: could not read the recording's frames back: no log written",
-                );
+            match frames_log(ctx, &take.fps, lim.as_deref())? {
+                Ok(l) => flog = Some(l),
+                Err(m) => say(m),
             }
         }
     }
@@ -1070,6 +1118,10 @@ fn stop_in(ctx: &mut Ctx, rec: &mut Rec, so: &StopOpts, tmps: &mut Tmps) -> Res<
         );
         record_marks(ctx, &take, (&mt, &mv), &base)?;
     }
+    // (#523: a log that cannot be written now, its folder gone, read-only or full since start, is
+    // said and the stop goes on, as a sheet that fails does: the sheet, the box's clean-up and the
+    // answer still come, then exit 1)
+    let mut flog_failed = false;
     if let Some((text, counts)) = &flog {
         let wrote = crate::shots::OutFile::resolved(&so.flog, false)
             .and_then(|f| f.put(&mut text.as_slice()).map(|()| f.path()));
@@ -1083,11 +1135,12 @@ fn stop_in(ctx: &mut Ctx, rec: &mut Rec, so: &StopOpts, tmps: &mut Tmps) -> Res<
             )),
             Err(m) => {
                 say(cat!("record: --frames-log: ", m));
-                return Err(ctx.die(cat!(
+                say(cat!(
                     "record: could not write the frames log (the video is at ",
                     rec.file,
                     ")"
-                )));
+                ));
+                flog_failed = true;
             }
         }
     }
@@ -1214,7 +1267,7 @@ fn stop_in(ctx: &mut Ctx, rec: &mut Rec, so: &StopOpts, tmps: &mut Tmps) -> Res<
             out(cat!(sp, "\n"))?;
         }
     }
-    if so.sheet && sp.is_empty() {
+    if (so.sheet && sp.is_empty()) || flog_failed {
         return Err(Exit(1));
     }
     Ok(())
@@ -2174,6 +2227,31 @@ fn record_cut(ctx: &mut Ctx, rec: &Rec, cut: i64, take: &Take) -> Res<Option<Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #523: a take past what a frames log holds (131071 frames) is known from its length and fps
+    /// before the second pass, and said with the limit; one that fits, or of no known length, is
+    /// read back as before.
+    #[test]
+    fn frames_log_limit_said_before_the_pass() {
+        assert_eq!(FLOG_MAX, 131_071);
+        assert_eq!(take_frames(Some(b"2.016667"), b"60"), Some(122));
+        assert_eq!(take_frames(None, b"60"), None);
+        assert_eq!(take_frames(Some(b"5"), b"x"), None);
+        assert_eq!(take_frames(Some(b"0"), b"60"), None);
+        // 36 min 24 s at 60 fps fits; 36 min 25 s does not; 20 min at 120 does not.
+        assert_eq!(flog_too_long(take_frames(Some(b"2184.5"), b"60")), None);
+        let m = flog_too_long(take_frames(Some(b"2185"), b"60")).unwrap();
+        assert_eq!(
+            m,
+            b"record --frames-log: the take has 131100 frames, more than a frames log holds (131071): no log written"
+        );
+        assert!(flog_too_long(take_frames(Some(b"1200.000000"), b"120")).is_some());
+        assert_eq!(flog_too_long(None), None);
+        assert!(crate::exit::contains(
+            &flog_limit(None),
+            b"the take has more frames than a frames log holds (131071)"
+        ));
+    }
 
     /// Finding 693: what a copied video lacks, only what applies, a larger file always.
     #[test]

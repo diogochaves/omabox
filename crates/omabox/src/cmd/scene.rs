@@ -3,9 +3,9 @@
 //! the file says: a workspace (a number or `special:NAME`), tiled or floating, a size, a place,
 //! pinned. It returns once every window is mapped as asked, or names each that is not (exit 1).
 //!
-//! A scene's window is known by its entry's name: `<box dir>/scene.json` keeps the address each
-//! name opened, so the same scene applied again opens nothing whose window is still mapped, and
-//! only puts it back where the file says. `up --scene FILE` applies one to the box it starts.
+//! A scene's window is known by its entry's name: `<box dir>/scene.json` keeps the window each
+//! name opened (its address, stableId, pid and class: #523), so the same scene applied again opens
+//! nothing whose window is still mapped, and only puts it back where the file says. `up --scene FILE` applies one to the box it starts.
 //!
 //! #496 (finding 785): `"show"` and `"focus"` set the workspace shown and the window focused at
 //! the end; windows open in the file's order on their workspace, each beside the one before it
@@ -589,7 +589,45 @@ fn eval(ctx: &Ctx, chunk: Vec<u8>) -> Res<Result<(), String>> {
     Ok(Err(String::from_utf8_lossy(&res).into_owned()))
 }
 
-/// `<box dir>/scene.json`: the address each name's window was opened at.
+/// What scene.json keeps of a name's window C (#523): its address, and what tells it from another
+/// window Hyprland later gives the same address (it reuses a closed one's at once): its stableId
+/// (a count, never reused), pid and class.
+fn rec_entry(c: &Value) -> Value {
+    let mut m = Map::new();
+    m.insert("address".into(), json!(addr_of(c)));
+    for (k, from) in [
+        ("stable_id", "stableId"),
+        ("pid", "pid"),
+        ("class", "class"),
+    ] {
+        if let Some(v) = c.get(from).filter(|v| !v.is_null()) {
+            m.insert(k.into(), v.clone());
+        }
+    }
+    Value::Object(m)
+}
+
+/// Whether the client C is the window scene.json's entry R was kept for: the same address, and the
+/// same stableId, pid and class where R has them (an entry of an older omabox, a bare address, by
+/// its address alone).
+fn rec_matches(r: &Value, c: &Value) -> bool {
+    match r {
+        Value::String(a) => addr_of(c) == a,
+        Value::Object(m) => {
+            m.get("address").and_then(Value::as_str) == Some(addr_of(c))
+                && [
+                    ("stable_id", "stableId"),
+                    ("pid", "pid"),
+                    ("class", "class"),
+                ]
+                .iter()
+                .all(|(k, from)| m.get(*k).is_none_or(|v| c.get(*from) == Some(v)))
+        }
+        _ => false,
+    }
+}
+
+/// `<box dir>/scene.json`: each name's window as it was opened (rec_entry).
 fn record_load(ctx: &Ctx) -> Map<String, Value> {
     std::fs::read(ctx.at("scene.json"))
         .ok()
@@ -660,9 +698,8 @@ pub fn apply(ctx: &Ctx, sc: &Scene, timeout_ms: i64, report: Option<bool>) -> Re
     for e in scene {
         let kept = rec
             .get(&e.name)
-            .and_then(Value::as_str)
-            .filter(|a| find(&before, a).is_some())
-            .map(str::to_string);
+            .and_then(|r| before.iter().find(|c| rec_matches(r, c)))
+            .map(|c| addr_of(c).to_string());
         let mut d = Done {
             name: e.name.clone(),
             addr: kept.clone().unwrap_or_default(),
@@ -727,7 +764,11 @@ pub fn apply(ctx: &Ctx, sc: &Scene, timeout_ms: i64, report: Option<bool>) -> Re
             }
             if !d.addr.is_empty() {
                 known.insert(d.addr.clone());
-                rec.insert(e.name.clone(), Value::String(d.addr.clone()));
+                rec.insert(
+                    e.name.clone(),
+                    now.as_ref()
+                        .map_or_else(|| json!({"address": d.addr}), rec_entry),
+                );
                 record_save(ctx, &rec);
             }
         }
@@ -1034,6 +1075,43 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #523: a window is kept for a name only while it is the one opened for it: Hyprland gives a
+    /// closed window's address to the next window at once, which has another stableId (and here
+    /// pid and class); an entry of an older omabox (a bare address) is matched as it was.
+    #[test]
+    fn kept_by_more_than_the_address() {
+        let term: Value = serde_json::from_str(
+            r#"{"address": "0x55e3f64b6160", "stableId": "1800000a", "pid": 682, "class": "foot", "title": "t"}"#,
+        )
+        .unwrap();
+        let r = rec_entry(&term);
+        assert_eq!(
+            r,
+            json!({"address": "0x55e3f64b6160", "stable_id": "1800000a", "pid": 682, "class": "foot"})
+        );
+        assert!(rec_matches(&r, &term));
+        let other = |k: &str, v: Value| {
+            let mut c = term.clone();
+            c[k] = v;
+            c
+        };
+        // The same address, another window: by its stableId, pid or class.
+        assert!(!rec_matches(&r, &other("stableId", json!("1800000b"))));
+        assert!(!rec_matches(&r, &other("pid", json!(774))));
+        assert!(!rec_matches(&r, &other("class", json!("omabox-fixture"))));
+        assert!(!rec_matches(&r, &other("address", json!("0x1"))));
+        // A Hyprland that gives no stableId: pid and class still told.
+        let mut old = term.clone();
+        old.as_object_mut().unwrap().remove("stableId");
+        let ro = rec_entry(&old);
+        assert!(ro.get("stable_id").is_none());
+        assert!(rec_matches(&ro, &term));
+        assert!(!rec_matches(&ro, &other("pid", json!(774))));
+        // An older scene.json's bare address.
+        assert!(rec_matches(&json!("0x55e3f64b6160"), &term));
+        assert!(!rec_matches(&json!(5), &term));
+    }
 
     /// A scene's file: a FIFO refused at once (never waited on), a device and a scene past 1 MiB
     /// refused, a regular file read.
