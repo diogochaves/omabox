@@ -171,22 +171,33 @@ pub fn holder(name: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
     let t = std::fs::read(shell::path(&cat!(dir(name), "/", HOLDER))).ok()?;
-    let t = shell::strip_nl(&t);
+    holder_of(&t, &dir(name), crate::procfs::proc_start, |pid| {
+        std::fs::read(shell::path(&cat!("/proc/", pid, "/cmdline"))).ok()
+    })
+}
+
+/// holder_of RECORD DIR START CMDLINE: the pid RECORD (a holder file: `PID START`) names, when that
+/// process is still DIR's holder: START(pid), its start time now, is the recorded one (a pid reused
+/// is not it) and CMDLINE(pid), its command line, is `omabox _homeram DIR ...`. Both, never one alone.
+fn holder_of(
+    rec: &[u8],
+    d: &[u8],
+    start_of: impl Fn(&[u8]) -> Option<Vec<u8>>,
+    cmdline_of: impl Fn(&[u8]) -> Option<Vec<u8>>,
+) -> Option<Vec<u8>> {
+    let t = shell::strip_nl(rec);
     let mut w = t.split(|&c| c == b' ');
     let (pid, start) = (w.next()?.to_vec(), w.next()?.to_vec());
-    if pid.is_empty() || !pid.iter().all(u8::is_ascii_digit) {
+    if pid.is_empty() || !pid.iter().all(u8::is_ascii_digit) || start.is_empty() {
         return None;
     }
-    (crate::procfs::proc_start(&pid).as_deref() == Some(start.as_slice())
-        && is_holder(&pid, &dir(name)))
+    (start_of(&pid).as_deref() == Some(start.as_slice())
+        && cmdline_of(&pid).is_some_and(|c| is_holder_cmd(&c, d)))
     .then_some(pid)
 }
 
-/// Whether PID runs `omabox _homeram DIR ...`.
-fn is_holder(pid: &[u8], d: &[u8]) -> bool {
-    let Ok(c) = std::fs::read(shell::path(&cat!("/proc/", pid, "/cmdline"))) else {
-        return false;
-    };
+/// Whether the command line C (NUL-separated) is `omabox _homeram DIR ...`.
+fn is_holder_cmd(c: &[u8], d: &[u8]) -> bool {
     let w: Vec<&[u8]> = c.split(|&b| b == 0).collect();
     w.len() >= 3 && w[1] == b"_homeram" && w[2] == d
 }
@@ -861,6 +872,39 @@ mod tests {
         assert_eq!(human(2 << 30), "2G");
         assert_eq!(human(1536 << 20), "1.5G");
         assert_eq!(human(100), "100B");
+    }
+
+    /// The holder is the recorded process only while both its start time and its command line are
+    /// the holder's (S6, S7): a pid reused by another process, or by another DIR's holder, or a holder
+    /// of this DIR started again (another start time), is not it (review 2026-12-04, tests-2).
+    #[test]
+    fn holder_needs_its_start_and_its_command_line() {
+        let d = b"/dev/shm/omabox-1000/b";
+        let cmd = |dir: &[u8]| cat!("/usr/bin/omabox\0_homeram\0", dir, "\0", "64M\0");
+        let start = |s: &'static [u8]| move |_: &[u8]| Some(s.to_vec());
+        let ours = |_: &[u8]| Some(cmd(d));
+        assert_eq!(
+            holder_of(b"42 777\n", d, start(b"777"), ours),
+            Some(b"42".to_vec())
+        );
+        // (the start time is another: the pid reused, even by a holder of this very DIR)
+        assert_eq!(holder_of(b"42 777\n", d, start(b"778"), ours), None);
+        assert_eq!(holder_of(b"42 777\n", d, |_: &[u8]| None, ours), None);
+        // (the start time is right, the process another: a sleep, another DIR's holder, none)
+        let sleep = |_: &[u8]| Some(b"sleep\x00600\x00".to_vec());
+        assert_eq!(holder_of(b"42 777", d, start(b"777"), sleep), None);
+        let other = |_: &[u8]| Some(cmd(b"/dev/shm/omabox-1000/c"));
+        assert_eq!(holder_of(b"42 777", d, start(b"777"), other), None);
+        let under = |_: &[u8]| Some(cmd(b"/dev/shm/omabox-1000/b/home"));
+        assert_eq!(holder_of(b"42 777", d, start(b"777"), under), None);
+        assert_eq!(
+            holder_of(b"42 777", d, start(b"777"), |_: &[u8]| None),
+            None
+        );
+        // (a record that is not `PID START`)
+        for bad in [&b""[..], b"42", b"42 ", b"x42 777", b" 777", b"-1 777"] {
+            assert_eq!(holder_of(bad, d, start(b""), ours), None, "{bad:?}");
+        }
     }
 
     /// A box on a RAM HOME's tmpfs is told by the tmpfs's device in its mounts (finding 823): the

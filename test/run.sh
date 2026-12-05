@@ -14953,9 +14953,27 @@ t_home_ram() {
   check_match "path --home then refuses, saying why" "RAM HOME .*holder" "$(ob path -b "$B" --home 2>&1)"
   check_match "ls: its HOME in RAM, its holder gone, and what clears it" "home: RAM \\(its holder is gone; omabox down $B clears it\\)" "$(ob ls 2>/dev/null)"
   check_fails "...and log reads none of it" bash -c "'$CLI' log -b '$B' events 2>/dev/null | grep -q ."
+  # Its holder record naming a live process that is not its holder (S6, S7; review tests-2): one of
+  # the test's with its real start time (the command line not a holder's), then a holder of this very
+  # DIR with another start time (a pid reused): neither is followed, and down kills neither.
+  local hsl hst hh2
+  sleep 600 & hsl=$!
+  hst=$(probe proc_start "$hsl")
+  echo "$hsl $hst" > "$shm/$B/holder"
+  check_match "a holder record naming another process (its start right): path --home refuses" "RAM HOME .*holder" "$(ob path -b "$B" --home 2>&1)"
+  check_match "...ls: its holder gone" "home: RAM \\(its holder is gone" "$(ob ls 2>/dev/null)"
+  setsid "$CLI" _homeram "$shm/$B" 64M </dev/null >/dev/null 2>&1 &
+  until_ok 5 bash -c "test \"\$(cut -d' ' -f1 '$shm/$B/holder')\" != '$hsl'" >/dev/null
+  hh2=$(cut -d' ' -f1 "$shm/$B/holder")
+  check "...a holder of its DIR, started again" test -e "/proc/$hh2"
+  echo "$hh2 1" > "$shm/$B/holder"
+  check_match "...named with another start time: path --home refuses" "RAM HOME .*holder" "$(ob path -b "$B" --home 2>&1)"
   check "down" ob down "$B"
   check_fails "...leaves nothing of it in /dev/shm" test -e "$shm/$B"
   check_fails "...its holder gone, the memory freed" test -e "/proc/$holder"
+  check "...and kills no process its record named that was not its holder: the test's" kill -0 "$hsl"
+  check "...nor a holder with another start time" kill -0 "$hh2"
+  kill -KILL "$hsl" "$hh2" 2>/dev/null; wait "$hsl" 2>/dev/null
   # (finding 822) the user's folder for them stays, 0700: another up making its RAM HOME meanwhile is
   # never left without it
   check_eq "...the folder for RAM HOMEs stays, only the user's" 700 "$(stat -c %a "$shm" 2>&1)"
