@@ -16637,6 +16637,14 @@ from them.
     the other one). `t_unit_agent_session` gains `look app` beside #521's run cases (a throwaway
     asked for with only a sibling agent's box up, the hint with its own; the first fails with look's
     old `session_boxes` line). `t_window` asserts `windows --json`'s `workspace_id` (#495: 1 and 5).
+854. **`look page` on a file with `#` in its name shot Chromium's "file not found" page, "problems:
+    none"** (2026-12-05, #526; follows 763). `page_file` finds the file whole first, but `page` then
+    wrote its path into the `file://` URL as it was, so the URL's path ended at the `#` (or `?`; a
+    literal `%XX` was decoded again). Reproduced in a box: `look page "./a#b.html"` gave the window
+    title the URL and a shot of ERR_FILE_NOT_FOUND, exit 0. The path now goes in percent-encoded
+    (`%`, `#`, `?`, a space, control bytes); a `#fragment` or `?query` after the file's name is passed
+    as written. Tests: app.rs's `a_page_path_encoded_in_its_url`, and look_page_checks (`a #b.html`
+    loaded, its title the page's).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

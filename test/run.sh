@@ -25838,6 +25838,11 @@ HTML
   # error page shot, "problems: none"); one of no file is refused before any box.
   out=$(cd "$TMP" && ob look page "file://$d/game.html#level=2" --net isolated --after 1s 2>&1); rc=$?
   check_match "look page file://FILE#fragment: the page itself, loaded (its title)" '^0 .*'$'\n''window: chromium "game" ' "$rc $out"
+  # #526: a file whose name holds # and a space: that file opened (its URL ended at the #: Chromium's
+  # "file not found" page, "problems: none")
+  cp "$d/game.html" "$d/a #b.html"
+  out=$(cd "$d" && ob look page "./a #b.html#level=2" --net isolated --after 1s 2>&1); rc=$?
+  check_match "look page FILE with # and a space in its name: that file, loaded (its title)" '^0 .*'$'\n''window: chromium "game" ' "$rc $out"
   rc=0; out=$(ob look page "file://$d/nope.html#x" 2>&1) || rc=$?
   check_eq "...of no file: refused, no box" "2 omabox: look page: no such file: file://$d/nope.html#x (a FILE, or an http:// or file:// URL) (omabox help look)" "$rc $out"
   left=$(ob ls --json | jq -r '.[].name' | grep -c '^look-' || true)
