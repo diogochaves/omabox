@@ -15009,8 +15009,19 @@ t_home_ram() {
   check_fails "...its log never read through another process's root" grep -q ANOTHERROOT520 <<<"$out"
   { kill -KILL "$sp"; wait "$sp"; } 2>/dev/null
   check "down" ob down "$B5"
+  # An up that fails after box.json, before anything is launched (a --ro-bind refused late; finding
+  # 821): its box dir stays for what up said, its RAM HOME and holder go at once.
+  local B7=$P-hr7
+  mkdir -p "$TMP/hr-via"; ln -sfn /usr "$TMP/hr-via/u"; echo f > "$TMP/hr-via/f"
+  out=$(ob up "$B7" --no-shell --net isolated --home-ram 64M --ro-bind "$TMP/hr-via:/srv/hr-via" \
+    --ro-bind "$TMP/hr-via:/srv/hr-via/u/share/doc" 2>&1)
+  check_match "an up refused after its box.json" "a link inside another mount is on its way" "$out"
+  check "...its box dir kept, box.json in it" test -f "$bd/$B7/box.json"
+  check_fails "...but not its RAM HOME" test -e "$shm/$B7"
+  check_eq "...nor its holder" "" "$(ps -eo pid=,args= | awk -v d="$shm/$B7" '$3 == "_homeram" && $4 == d {print $1}')"
+  check "down" ob down "$B7"
   # (what may be left of a failed check's boxes)
-  ob down "$B" >/dev/null 2>&1; ob down "$B2" >/dev/null 2>&1; ob down "$B3" >/dev/null 2>&1; ob down "$B5" >/dev/null 2>&1
+  local b; for b in "$B" "$B2" "$B3" "$B5" "$B7"; do ob down "$b" >/dev/null 2>&1; done
   ps -eo pid=,args= | awk -v d="$shm/$B4" '$3 == "_homeram" && $4 == d {print $1}' | xargs -r kill -KILL 2>/dev/null || true
   rm -rf "${shm:?}/$B4" "${bd:?}/$B4"
 }

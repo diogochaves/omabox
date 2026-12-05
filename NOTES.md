@@ -16352,6 +16352,15 @@ from them.
     box up says "already up", or `--home-ram SIZE (its HOME is N of RAM / on disk)` as its other
     differences. Below 64M is still refused while the line is read. Tests: t_home_ram (the same size
     again, and 1000T: a difference, not a refusal; a disk box asked for one), t_unit_refusals' 1000T.
+821. **An up that fails after box.json, before the launch, frees its RAM HOME** (2026-12-04, #524).
+    The undo keeps a box dir once box.json is written (finding 163: the logs up points at), and with
+    it the holder and the tmpfs, a `--from` save's GBs perhaps, though no box ever ran on it: etc,
+    bwrap's arguments and launch.sh can each still fail there (a `--ro-bind` through a link refused,
+    wlfd missing), before the reaper exists. Seen on 1.10.0: such an up left `/dev/shm/omabox-UID/NAME`
+    and a live holder until `down`. The undo now ends the RAM HOME (`rm_if_free`) when nothing was
+    launched (no launcher child, no interactive hand-off); the box dir stays as before. A box that
+    ran and crashed keeps its holder until down (794). Test: t_home_ram (a late `--ro-bind` refusal:
+    box.json kept, no RAM HOME, no holder).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

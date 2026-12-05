@@ -126,6 +126,7 @@ pub fn make(ctx: &mut Ctx, mut u: Up) -> Res<()> {
         {
             let _ = c.kill();
         }
+        let nothing_launched = l.child.is_none() && !l.asked;
         drop(l);
         let _ = std::fs::remove_file(undo_ctx.at("starting"));
         // (a PID 1 still exiting keeps its dir: a box that may yet run is never hidden)
@@ -134,6 +135,10 @@ pub fn make(ctx: &mut Ctx, mut u: Up) -> Res<()> {
             ready::rm_box(&undo_ctx);
         } else if !undo_ctx.at("box.json").is_file() {
             ready::rm_box(&undo_ctx);
+        } else if nothing_launched {
+            // (the dir stays for what up said, but a box that never ran has no use for its RAM
+            // HOME: the holder and the tmpfs, a --from save's GBs perhaps, go now, finding 821)
+            crate::homeram::rm_if_free(&undo_ctx.name, &undo_ctx.d);
         }
     })));
     // (a signal's undo waits for up's in-process steps, the dir made and its HOME seeded, as bash's
