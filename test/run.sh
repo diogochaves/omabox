@@ -16997,6 +16997,8 @@ def norm(w):
     # (protect-ports: the host addresses in its nft sets, which change with its interfaces: a VM
     # link, a container bridge, the provider IPv6 prefix; never written into a golden)
     w = re.sub(r"(element\\? inet\\? omabox\\? host[46]\\? \\?\{\\? )[^}]*?(\\? \\?\})", r"\1HOSTADDRS\2", w)
+    # (and the subnets of its container networks, which a host without one has no element for)
+    w = re.sub(r"\\?;\\? add\\? element\\? inet\\? omabox\\? nets[46]\\? \\?\{[^}]*?\\? \\?\}", "", w)
     return re.sub(r"omabox-" + re.escape(name) + r"-[0-9]+", "omabox-NAME-PID", w).replace(name, "NAME")
 text = open(launch, encoding="utf-8", errors="surrogateescape").read()
 words = [w for line in text.splitlines() for w in shlex.split(line, comments=False)]
