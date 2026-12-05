@@ -1548,6 +1548,15 @@ t_unit_json() {
     grep -qF -- "\`$c " <<<"$tab" || grep -qF -- "\`$c\`" <<<"$tab" || bad+=" $c"
   done
   check_eq "ref/cli.md's JSON table has every command that takes --json" "" "$bad"
+  # ...and each sub-form a row names (`record stop --json`, `monitor list --json`) is one its command's
+  # help has (#529).
+  local f w; bad=""
+  while IFS= read -r f; do
+    read -r c w _ <<<"$f"
+    case $w in "" | -*) continue ;; esac
+    "$CLI" help "$c" 2>/dev/null | grep -qw -- "$w" || bad+=" $c-$w"
+  done < <(cut -d'|' -f2 <<<"$tab" | grep -o '`[^`]*`' | tr -d '`')
+  check_eq "...each sub-form it documents is in its command's help" "" "$bad"
 }
 
 # finding 325: which of a caller's fds a box could reach again through /proc, and so are relayed.
@@ -6928,6 +6937,10 @@ t_unit_registry() {
   check_eq "every t_* function is in UNIT or BOX, once" "$(declare -F | awk '$3 ~ /^t_/ {print $3}' | sort)" \
     "$(printf '%s\n' "${UNIT[@]}" "${BOX[@]}" | sort)"
   check_eq "UNIT has only t_unit_*, BOX none" "" "$(printf '%s\n' "${UNIT[@]}" | grep -v '^t_unit_'; printf '%s\n' "${BOX[@]}" | grep '^t_unit_')"
+  # SECURITY.md's "Proven by" names tests: each one it names is a test here (#529: one went in 407ed43
+  # and the row kept it).
+  check_eq "every t_* SECURITY.md names is a test of the suite" "" \
+    "$(grep -o '`t_[a-z0-9_]*`' "$ROOT/SECURITY.md" | tr -d '`' | sort -u | while read -r t; do declare -F "$t" >/dev/null || echo "$t"; done)"
 }
 
 # share/run-job.sh (#215), which starts a `run -d` job in the box and keeps its exit status: run here
