@@ -16390,6 +16390,21 @@ from them.
     holder alive and `path --home` working. Without `--systemd` both are in the caller's cgroup and
     end together, as before. Test: t_home_ram (the holder's cgroup that scope; the caller's scope
     stopped: holder alive, path --home).
+825. **`--home-ram`'s untested paths** (2026-12-04, #524; review of 1.10.0). Tests added for what no
+    test ran: the holder's identity is a pure `holder_of` (record, start-time reader, command-line
+    reader) with a unit test for each refusal (start time another, command line a sleep's, another
+    DIR's holder, a bad record), and t_home_ram writes the holder record to name a live sleep of the
+    test's (its real start time) and a holder of the same DIR started again with another start time:
+    `path --home` refuses, `ls` says the holder is gone, `down` kills neither. `run --home-ram`
+    (t_home_ram_run: the throwaway's HOME a 64M tmpfs, nothing in /dev/shm and no holder after it,
+    nor after a run killed outright), an up of the name from another runtime dir refused
+    (`homeram::taken`), a `.new-PID-NAME` leftover swept, `save`, `snapshot` and `shot -o` refused on
+    a live box whose holder is gone. Three t_home_ram checks now test what their names say: the S2
+    check fails on a copy of the link's target too, `diff` must show a file written after the
+    snapshot, and the planted link leads to a folder of the test's, checked empty. #503's "died while
+    starting" branch of `seat_check` is `seat_check_with` (starting_ok passed in), tested with a dead
+    pid (`up_box::tests::seat_check_of_a_dead_box_asks_why_it_died`). homeram's three containment
+    checks are `paths::at_or_under` (design-11).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

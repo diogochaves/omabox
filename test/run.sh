@@ -14905,13 +14905,16 @@ t_home_ram() {
   check_eq "...a link to its folder in /dev/shm" "$shm/$B/home" "$(readlink "$h")"
   check_eq "...whose folder only the user may look in" 700 "$(stat -c %a "$shm" 2>&1)"
   check_eq "the seeded folder's file is there" f "$(cat "$h/seeded/f" 2>&1)"
-  check_fails "...its link into your HOME is not (up's pass, S2)" test -L "$h/seeded/out"
+  check_fails "...its link into your HOME is not, nor a copy of it (up's pass, S2)" bash -c "test -e '$h/seeded/out' || test -L '$h/seeded/out'"
   ob run -b "$B" -- ln -s "$HOME/.bashrc" /home/sbx/planted >/dev/null 2>&1
   check_match "path --home warns of a box-planted link out" "HOME holds 1 link out of it" \
     "$(ob path -b "$B" --home 2>&1 >/dev/null)"
-  ob run -b "$B" -- ln -s /tmp /home/sbx/lnk >/dev/null 2>&1
+  # (the link leads to a folder of the test's: a refusal that regressed would leave the shot there)
+  local hrout=$TMP/hr-out; mkdir -p "$hrout"
+  ob run -b "$B" -- ln -s "$hrout" /home/sbx/lnk >/dev/null 2>&1
   check_match "shot -o through a box-planted link: refused" "is a link in a box's folder" \
     "$(ob shot -b "$B" -o "$h/lnk/x.png" 2>&1)"
+  check_eq "...nothing written where the link leads" "" "$(ls -A "$hrout")"
   rm -f "$h/planted" "$h/lnk"
   check "shot -o into a new folder of the HOME" ob shot -b "$B" -o "$h/sub/x.png"
   out=$(ob shot -b "$B" -o "$h/sub/y.png" 2>&1)
@@ -14923,7 +14926,10 @@ t_home_ram() {
   check_eq "...the RAM HOME's files saved" saved "$(cat "$TMP/data/omabox/saves/$P-hrs/home/to-save" 2>&1)"
   sv saves rm "$P-hrs" >/dev/null 2>&1
   check "snapshot" ob snapshot hr1 -b "$B"
-  check_fails "...and diff reads the HOME" bash -c "'$CLI' diff hr1 -b '$B' 2>&1 | grep -q 'cannot read'"
+  ob run -b "$B" -- sh -c 'echo after > /home/sbx/hr-after' >/dev/null 2>&1
+  out=$(ob diff hr1 -b "$B" 2>&1)
+  check_match "...and diff reads the HOME: a file written since" '\+ ~/hr-after' "$out"
+  check_fails "...nothing it cannot read" grep -q 'cannot read' <<<"$out"
   # Up again (finding 820): the same --home-ram is "already up", whatever RAM is free now; another
   # size is said as a difference, never refused as more than the RAM free.
   check_match "up again with its --home-ram: already up" "box '$B' is already up$" "$(ob up "$B" --no-shell --home-ram 64M 2>&1)"
