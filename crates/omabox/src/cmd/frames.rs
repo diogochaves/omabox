@@ -450,6 +450,10 @@ fn notes(interactive: bool, software: Option<&str>) -> Vec<String> {
     n
 }
 
+/// How long frames waits for the watcher's first frame (`ready`): its tool's own worst case, two
+/// roundtrips and the first frame at 10 s each (burst.c's FRAME_MS), and a margin.
+const READY_SECS: u64 = 35;
+
 pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     let (mut name, mut mon, mut json) = (Vec::new(), Vec::new(), false);
     let (mut dur, mut hold, mut idle): (Option<i64>, Option<i64>, i64) = (None, None, IDLE_MS);
@@ -593,8 +597,8 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     let mut act_rc = 0;
     // (when the action started and returned, on the frames' clock: #498)
     let mut act_at: Option<(i64, i64, i64)> = None;
-    // (the first frame: the tool's own deadline is 10 s)
-    let ready = rx.recv_timeout(Duration::from_secs(20)).is_ok();
+    // (the first frame: at most the tool's own worst case, READY_SECS, #523)
+    let ready = rx.recv_timeout(Duration::from_secs(READY_SECS)).is_ok();
     if let (true, Some(a)) = (ready, &act) {
         let t_start = monotonic_ns();
         let mut c = crate::sig::omabox_cmd();
@@ -638,6 +642,17 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             } else {
                 said
             }
+        )));
+    }
+    // (#523: a `ready` later than the wait above, the tool then ending cleanly at its stdin's end:
+    // the action was never run, which no report of an idle screen may hide)
+    if act.is_some() && act_at.is_none() {
+        return Err(ctx.die(cat!(
+            "frames: the watcher of box '",
+            ctx.name,
+            "' was not ready in ",
+            READY_SECS.to_string(),
+            " s: the action was not run"
         )));
     }
     let share_b = crate::gpushare::snap();

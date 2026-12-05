@@ -26296,6 +26296,26 @@ t_frames() {
   ob wait -b "$B" --timeout 10s window class:omabox-fixture --gone >/dev/null 2>&1
   rc=0; out=$(ob frames -b "$B" --hold 100ms -- run -- false 2>&1) || rc=$?
   check_match "...an action that fails: its status, the watch still reported" "^1 .*watched .*frames: the action ended 1" "$rc $(paste -sd ' ' <<<"$out")"
+  # #523: a watcher whose first frame comes later than frames waits (a slow compositor): the action
+  # not run, said, exit 1 (it printed a clean report of an idle screen, exit 0). Made late here: the
+  # box's Hyprland stopped while the watcher connects, then the watcher (this run's own child, by its
+  # pid) stopped past the wait, so its first frame comes ~37 s after it started.
+  local mon fp bp k t0
+  mon=$(ob frames -b "$B" 100ms --json 2>/dev/null | jq -r .output)
+  ob run -b "$B" -- pkill -STOP -x Hyprland
+  "$CLI" frames -b "$B" --monitor "$mon" -- run -- touch /tmp/late-action-ran >"$TMP/$P-frm.out" 2>&1 & fp=$!
+  t0=$SECONDS bp=""
+  for ((k = 0; k < 500; k++)); do bp=$(pgrep -P "$fp" -x omabox-burst) && break; sleep 0.01; done
+  [ -z "$bp" ] || kill -STOP "$bp"
+  ob run -b "$B" -- pkill -CONT -x Hyprland
+  if [ -n "$bp" ]; then
+    while ((SECONDS - t0 < 37)); do sleep 0.5; done
+    kill -CONT "$bp"
+  fi
+  rc=0; wait "$fp" || rc=$?
+  check_match "frames -- ACTION with a watcher not ready in time: exit 1, said, the action not run" \
+    "^1 omabox: frames: the watcher of box '$B' was not ready in 35 s: the action was not run no$" \
+    "$rc $(paste -sd ' ' <"$TMP/$P-frm.out") $(ob run -b "$B" -- test -e /tmp/late-action-ran && echo ran || echo no)"
   rc=0; out=$(ob frames -b "$B" --monitor "$P-NOPE" 1s 2>&1) || rc=$?
   check_match "frames --monitor of no such output: exit 1, said" "^1 omabox: frames: could not watch box '$B''s screen: no output named $P-NOPE" "$rc $out"
   check "down" ob down "$B"

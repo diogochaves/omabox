@@ -16383,6 +16383,15 @@ from them.
     for what a KILL left. Tests: `sheet_leftovers_of_gone_omaboxes_only`, t_record_sheet_frames (a
     30-minute video's sheet sent TERM once its copy is there: 143, nothing left; a gone omabox's
     leftovers swept, another name kept). The trap's case fails on a build without the trap.
+814. **`frames -- ACTION` could report without having run the action, exit 0** (2026-12-04, #523). The
+    CLI waited 20 s for the watcher's `ready`; omabox-burst may take 30 s to say it (two roundtrips
+    and the first frame, 10 s each). A late `ready` skipped the action without a word, the tied
+    watcher then ended cleanly at its stdin's end, and a clean report of an idle screen came out,
+    exit 0. Reproduced in a box (Hyprland 0.57.2): the box's Hyprland stopped while the watcher
+    connected, then the watcher (by its pid) until 22 s: `frames -- keys a` exited 0, "watched 0.00s:
+    no frame", the key never sent. The wait is now the tool's worst case and a margin (35 s), and an
+    action not run fails: "frames: the watcher of box 'B' was not ready in 35 s: the action was not
+    run", exit 1. Test: t_frames (the same stop, past 35 s: exit 1, said, the action's file not made).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
