@@ -18120,7 +18120,9 @@ EOF
   printf '#!/bin/sh\necho trying; exit 5\n' > "$ck/bad"; printf '#!/bin/sh\necho nothing\n' > "$ck/none"; chmod +x "$ck/bad" "$ck/none"
   cx_ckr() { rm -rf "$ck/base" "$ck/o"; }
   cx_prep=cx_ckr cx_env=(OMABOX_CHECK_NAME="$P-rpc") cx_also=cx_ckls
-  cx_sed='s/box up in [0-9]+ s/box up in N s/; s/(the runs. largest stray part was) [0-9]+ px/\1 N px/; s/(under|was) [0-9]+ px/\1 N px/g'
+  # (a same checkpoint may name specks left out, a loaded box's stray pixel: "same", what is checked)
+  local ck_speck='s/^(same +[a-z0-9]+) \([0-9]+ specks? left out, the largest [0-9]+ px\)$/\1/'
+  cx_sed='s/box up in [0-9]+ s/box up in N s/; s/(the runs. largest stray part was) [0-9]+ px/\1 N px/; s/(under|was) [0-9]+ px/\1 N px/g'"; $ck_speck"
   cx_want=(rc=0 'out~^baseline whole \(specks under N px left out: the runs agreed to the pixel\)$' 'out~^baseline part ' "err~^omabox: check: run 1 of 2: a clean box \\($P-rpc-1\\), then: $ck/scen\$" 'state~^\./base/whole\.point f$' 'state~^\./base/part\.png f$')
   cx_case "check run --approve --runs 2" check run --approve --runs 2 --base "$ck/base" -o "$ck/o" -- "$ck/scen"
   cx_ckr; OMABOX_CHECK_NAME="$P-rpc" ob check run --approve --runs 2 --base "$ck/base" -o "$ck/o" -- "$ck/scen" >/dev/null 2>&1
@@ -18136,7 +18138,7 @@ EOF
   cx_want=(rc=3 "out={\"result\":\"failed\",\"exit\":0,\"log\":\"$ck/o/run1.log\",\"message\":\"the scenario took no checkpoint\"}" 'err~^omabox: check: the scenario took no checkpoint')
   cx_case "check run --json: no checkpoint taken" check run --json --base "$ck/base" -o "$ck/o" -- "$ck/none"
   # (a scenario not there, said in omabox's words: finding 441)
-  cx_sed='s/box up in [0-9]+ s/box up in N s/'
+  cx_sed='s/box up in [0-9]+ s/box up in N s/'"; $ck_speck"
   cx_want=(rc=3 out= "err~^omabox: check: the scenario failed in run 1 \\(exit 127\\): omabox: check: cannot run scenario rp-no-such-scenario: not found in PATH \\($ck/o/run1\\.log\\)\$")
   cx_case "check run: a scenario not there, 127" check run --base "$ck/base" -o "$ck/o" -- rp-no-such-scenario
   # (a scenario named like a function of bash's omabox: a program, and there is none, finding 451)
@@ -18145,9 +18147,10 @@ EOF
   cx_want=(rc=1 'out~^\{"result":"changed",.*"counts":\{"checkpoints":4,"same":1,"changed":0,"as_another":0,"holes":0,"new":2,"missing":1,"skipped":0,"proof_failed":0\},' 'state~^== \./o/run1/lz8\.point$' 'state~^ignore 0 0 20 20$' 'state!~^ignore 8 ')
   cx_case "check run --json: checkpoints with 010 and 08 in them" check run --json --base "$ck/base" -o "$ck/o" -- "$ck/lz"
   # Scenarios bash cannot run as they are: not executable, a dir, binary; one with no #! is a
-  # script bash runs itself; a path to nothing.
+  # script bash runs itself; a path to nothing. (nosb's checkpoint leaves the bar's right icons out,
+  # as scen's does: a loaded box drew the network icon otherwise there, finding 731)
   printf 'echo hi\n' > "$ck/noexec"; mkdir -p "$ck/adir"; printf '\000\001x' > "$ck/binary"; chmod +x "$ck/binary"
-  printf 'omabox check point whole\n' > "$ck/nosb"; chmod +x "$ck/nosb"
+  printf 'omabox check point whole --ignore "1780,0 140x26"\n' > "$ck/nosb"; chmod +x "$ck/nosb"
   printf '#!/bin/sh\r\nomabox check point whole\r\n' > "$ck/crlf"; printf '#!/nonexistent/interp -x\n' > "$ck/badint"; chmod +x "$ck/crlf" "$ck/badint"
   cp /usr/bin/true "$ck/xonly"; chmod 0711 "$ck/xonly"
   # (an ELF whose loader is not there; a #! whose interpreter cannot be run; one with no newline,
