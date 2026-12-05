@@ -16616,6 +16616,17 @@ from them.
     `git rev-parse --show-toplevel` is run from one place, `repo::toplevel`. Test: grid's
     `a_missing_magick_said_as_every_command_says_it` unit (a program not on PATH); it fails on the
     old line.
+852. **A desk file's name with a newline forged lines of the desk walks' report** (2026-12-05, #526).
+    The walks say what they did in `copied REL`, `skipped REL<TAB>WHY` and `guess NAME<TAB>FROM`
+    lines that are read back (box.json's `desk_copy`, the shell slot's guess, up's skipped note), and
+    neither name check refused a control character. Reproduced by deskcopy's own walk on a HOME with
+    `~/.config/hypr/a<NL>skipped forged<TAB>forged why` and `b<NL>guess evilshell<TAB>forged`: both
+    copied, a false `skipped` entry, and the guess `evilshell` (from `forged`), which becomes
+    `OMABOX_DESK_SHELL` when the walk finds no shell of its own. Now both name checks
+    (`desk_name_refused`, `desk_box_name_refused`) refuse a name with a byte below 0x20 ("a control
+    character in its name"), and every skipped line writes such a byte as `?` (the name refused, a
+    link's target in its why). Your own HOME, no wall crossed. Tests: deskcopy's
+    `a_control_character_forges_no_line` (fails on the old code), and the name checks' unit.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

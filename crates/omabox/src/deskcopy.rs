@@ -512,7 +512,10 @@ impl Walk<'_> {
                 } else {
                     cat!(dir, "/...")
                 };
-                let why = cat!(self.unwalked.to_string(), " more not walked: ", why);
+                let (at, why) = (
+                    seed::one_line(&at),
+                    seed::one_line(&cat!(self.unwalked.to_string(), " more not walked: ", why)),
+                );
                 self.out.extend(cat!("skipped ", at, "\t", why, "\n"));
                 self.skipped.insert(at.clone(), why.clone());
                 self.nskipped.push(cat!(at, "\t", why));
@@ -568,8 +571,9 @@ impl Walk<'_> {
 
     fn skip(&mut self, r: &[u8], why: &[u8]) {
         if self.seen.insert(r.to_vec()) {
-            self.out.extend(cat!("skipped ", r, "\t", why, "\n"));
             self.skipped.insert(r.to_vec(), why.to_vec());
+            let (r, why) = (seed::one_line(r), seed::one_line(why));
+            self.out.extend(cat!("skipped ", r, "\t", why, "\n"));
             self.nskipped.push(cat!(r, "\t", why));
         }
     }
@@ -1356,8 +1360,13 @@ pub fn copy(ctx: &Ctx, plan: &SeedPlan, h: &[u8]) -> Res<Vec<u8>> {
                         ": ",
                         why
                     ));
-                    w.out
-                        .extend(cat!("skipped ", file, "\tits idle edit: ", why, "\n"));
+                    w.out.extend(cat!(
+                        "skipped ",
+                        seed::one_line(file),
+                        "\tits idle edit: ",
+                        seed::one_line(&why),
+                        "\n"
+                    ));
                 }
             }
         }
@@ -1486,7 +1495,13 @@ pub fn copy(ctx: &Ctx, plan: &SeedPlan, h: &[u8]) -> Res<Vec<u8>> {
     }
     let mut out = w.out;
     if let Some((name, from)) = guess {
-        out.extend(cat!("guess ", name, "\t", from, "\n"));
+        out.extend(cat!(
+            "guess ",
+            seed::one_line(&name),
+            "\t",
+            seed::one_line(from.as_bytes()),
+            "\n"
+        ));
     }
     Ok(shell::strip_nl(&out))
 }
@@ -1856,6 +1871,36 @@ mod tests {
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n0000";
     const LUA: &[u8] = b"hl.config({ general = { gaps_out = 7 } })\n";
+
+    /// A name with a newline or a tab forged report lines (#526): a `skipped` entry for box.json's
+    /// desk_copy, and a `guess` that became the box's desk shell when the walk found none.
+    #[test]
+    fn a_control_character_forges_no_line() {
+        let f = Fx::new("ctl");
+        f.put(".config/hypr/hyprland.lua", LUA);
+        f.put(".config/hypr/a\nskipped forged\tforged why", b"x\n");
+        f.put(".config/hypr/b\nguess evilshell\tforged", b"y\n");
+        let (r, _) = f.run("");
+        let out = r.unwrap();
+        let rep = Report::parse(out.as_bytes());
+        assert_eq!(rep.copied, [b".config/hypr/hyprland.lua".to_vec()], "{out}");
+        assert_eq!(
+            rep.skipped,
+            [
+                (
+                    b".config/hypr/a?skipped forged?forged why".to_vec(),
+                    b"a control character in its name".to_vec()
+                ),
+                (
+                    b".config/hypr/b?guess evilshell?forged".to_vec(),
+                    b"a control character in its name".to_vec()
+                )
+            ],
+            "{out}"
+        );
+        assert_eq!(rep.guess, None, "{out}");
+        assert!(!f.there(".config/hypr/a\nskipped forged\tforged why"));
+    }
 
     /// Stow's shape: ~/.config/hypr a link into ~/dotfiles, a file in it a link too, a folder link
     /// inside; all copied as the box's own files and folders, none a link.
