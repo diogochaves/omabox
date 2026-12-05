@@ -182,7 +182,7 @@ fn finish(
 ) -> Res<()> {
     if json {
         let mut m = Map::new();
-        let s = |b: &[u8]| Value::String(String::from_utf8_lossy(b).into_owned());
+        let s = crate::json::bytes;
         m.insert("result".into(), Value::String(res.into()));
         m.insert("condition".into(), Value::String(cond.into()));
         m.insert("message".into(), s(msg));

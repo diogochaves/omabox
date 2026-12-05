@@ -624,11 +624,6 @@ pub fn job_exe(a0: &[u8]) -> Vec<u8> {
     }
 }
 
-/// A word as `jq --arg` takes it: a byte that starts no UTF-8 character is U+FFFD.
-fn jstr(v: &[u8]) -> Value {
-    Value::String(String::from_utf8_lossy(v).into_owned())
-}
-
 /// job_record PID LOG ARGV...: after a launch, the record of job PID (in the box), with the start
 /// time of the process with that pid (- when it is gone already: finding 405).
 pub fn job_record(ctx: &Ctx, pid: &[u8], log: &[u8], argv: &[Vec<u8>]) {
@@ -651,16 +646,16 @@ fn job_record_with(ctx: &Ctx, pid: &[u8], log: &[u8], argv: &[Vec<u8>], procs: V
     let dir = ctx.at("jobs");
     let _ = std::fs::create_dir_all(&dir);
     let mut m = serde_json::Map::new();
-    m.insert("pid".into(), jstr(pid));
-    m.insert("start".into(), jstr(&start));
-    m.insert("log".into(), jstr(log));
+    m.insert("pid".into(), crate::json::bytes(pid));
+    m.insert("start".into(), crate::json::bytes(&start));
+    m.insert("log".into(), crate::json::bytes(log));
     m.insert(
         "exe".into(),
-        jstr(&job_exe(argv.first().map_or(&b""[..], |a| a))),
+        crate::json::bytes(&job_exe(argv.first().map_or(&b""[..], |a| a))),
     );
     m.insert(
         "argv".into(),
-        Value::Array(argv.iter().map(|a| jstr(a)).collect()),
+        Value::Array(argv.iter().map(|a| crate::json::bytes(a)).collect()),
     );
     let text = cat!(json::compact(&Value::Object(m)), "\n");
     let _ = std::fs::write(
@@ -778,7 +773,7 @@ fn now_ms() -> i64 {
 /// and wait until they and their windows are gone (job_stop). Refuses, before anything is started,
 /// when one cannot be stopped or a window of it stays.
 pub fn job_replace(ctx: &Ctx, quiet: bool, argv: &[Vec<u8>]) -> crate::exit::Res<()> {
-    let want = Value::Array(argv.iter().map(|a| jstr(a)).collect());
+    let want = Value::Array(argv.iter().map(|a| crate::json::bytes(a)).collect());
     let recs: Vec<std::path::PathBuf> = job_files(ctx)
         .into_iter()
         .filter(|f| record(f).is_some_and(|v| v.get("argv") == Some(&want)))

@@ -366,8 +366,7 @@ fn idle_edit(h: &[u8], line: &[u8]) -> Result<Option<Vec<u8>>, Vec<u8>> {
     let Ok(mut doc) = serde_json::from_slice::<Value>(&bytes) else {
         return Ok(None);
     };
-    let new: Value = serde_json::from_slice(val)
-        .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(val).into_owned()));
+    let new: Value = serde_json::from_slice(val).unwrap_or_else(|_| crate::json::bytes(val));
     let keys: Vec<String> = String::from_utf8_lossy(key)
         .split('.')
         .map(str::to_owned)
@@ -1663,7 +1662,7 @@ impl Report {
 
     /// box.json's desk_copy: {copied: [PATH...], skipped: [{path, why}...]}.
     pub fn json(&self) -> Value {
-        let s = |v: &[u8]| Value::String(String::from_utf8_lossy(v).into_owned());
+        let s = crate::json::bytes;
         let mut o = Map::new();
         o.insert(
             "copied".into(),

@@ -132,12 +132,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     if as_json {
         let m: Map<String, Value> = found
             .into_iter()
-            .map(|(s, w)| {
-                (
-                    s.to_string(),
-                    Value::String(String::from_utf8_lossy(&w).into()),
-                )
-            })
+            .map(|(s, w)| (s.to_string(), crate::json::bytes(&w)))
             .collect();
         return out(cat!(json::compact(&Value::Object(m)), "\n"));
     }

@@ -520,7 +520,7 @@ fn save_json(
     qs: &[u8],
     home: &[u8],
 ) -> String {
-    let s = |v: &[u8]| Value::String(String::from_utf8_lossy(v).into_owned());
+    let s = crate::json::bytes;
     let mut m = Map::new();
     m.insert("box".into(), s(name));
     m.insert("saved".into(), s(saved));
@@ -642,7 +642,7 @@ fn save_rows(
     kb: &[u8],
     keyring: bool,
 ) -> Vec<Value> {
-    let s = |v: &[u8]| Value::String(String::from_utf8_lossy(v).into_owned());
+    let s = crate::json::bytes;
     let bare = || {
         let mut m = Map::new();
         m.insert("name".into(), s(name));

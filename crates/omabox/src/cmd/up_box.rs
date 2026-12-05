@@ -977,7 +977,7 @@ fn box_json(
     desk_fonts: &[(Vec<u8>, Vec<u8>)],
     helpers: &[HelperBind],
 ) -> Vec<u8> {
-    let s = |v: &[u8]| Value::String(String::from_utf8_lossy(v).into_owned());
+    let s = crate::json::bytes;
     let arr = |v: &[Vec<u8>]| Value::Array(v.iter().map(|x| s(x)).collect());
     let numv = |lit: &[u8]| {
         serde_json::from_str::<Value>(&json::number(&String::from_utf8_lossy(lit)))

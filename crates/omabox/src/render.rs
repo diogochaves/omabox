@@ -603,7 +603,7 @@ pub fn gpu_json() -> serde_json::Value {
 /// gpu_json, the devices under ROOT.
 pub fn gpu_json_in(root: &[u8]) -> serde_json::Value {
     use serde_json::{Map, Value};
-    let s = |v: &[u8]| Value::String(String::from_utf8_lossy(v).into_owned());
+    let s = crate::json::bytes;
     let or_null = |v: &[u8]| if v.is_empty() { Value::Null } else { s(v) };
     let mut all = Vec::new();
     for slot in pci_devs(root) {

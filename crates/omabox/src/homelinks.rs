@@ -9,6 +9,7 @@
 //! never by its target's text alone (`a -> r/home/USER/.ssh/id_rsa` beside `r -> /`).
 
 use crate::cat;
+use crate::paths::at_or_under;
 use crate::shell;
 
 /// How deep and how many entries in all a walk looks before it stops and says where: up's pass, once
@@ -27,14 +28,6 @@ pub const PATH_CAPS: Caps = Caps {
     depth: 32,
     entries: 50_000,
 };
-
-/// T is DIR or below it (everything absolute is below `/`).
-fn within(t: &[u8], dir: &[u8]) -> bool {
-    if dir == b"/" {
-        return t.starts_with(b"/");
-    }
-    !dir.is_empty() && (t == dir || t.starts_with(&cat!(dir, "/")))
-}
 
 /// Where the host resolves PATH (absolute): each link on the way followed (40 at most, as the
 /// kernel), `..` taken after the part before it is resolved, a part that is not there kept as written
@@ -84,7 +77,7 @@ fn resolve_at(path: &[u8]) -> Option<(Vec<u8>, bool)> {
             }
         }
         let next = cat!(done, "/", c);
-        if magic || within(&next[floor..], b"/proc") {
+        if magic || at_or_under(&next[floor..], b"/proc") {
             magic = true;
             done = next;
             continue;
@@ -235,16 +228,16 @@ impl View {
 
     /// T (a resolved path) is in the box HOME.
     pub fn inside(&self, t: &[u8]) -> bool {
-        within(t, &self.own)
+        at_or_under(t, &self.own)
     }
 
     /// T (a resolved path) is outside the box HOME and in your HOME or a folder that holds it.
     pub fn leads_home(&self, t: &[u8]) -> bool {
         !self.inside(t)
-            && (within(t, &self.home)
-                || within(t, &self.home_r)
-                || within(&self.home, t)
-                || within(&self.home_r, t))
+            && (at_or_under(t, &self.home)
+                || at_or_under(t, &self.home_r)
+                || at_or_under(&self.home, t)
+                || at_or_under(&self.home_r, t))
     }
 
     /// The link at REL (in the box HOME), when it leads out (finding 752, 756): through `/proc`; into
@@ -263,7 +256,7 @@ impl View {
             // link into them is judged as the rest, finding 758)
             return None;
         } else if self.leads_home(&to) {
-            if within(&self.home, &to) || within(&self.home_r, &to) {
+            if at_or_under(&self.home, &to) || at_or_under(&self.home_r, &to) {
                 Lead::HoldsHome
             } else {
                 Lead::Home

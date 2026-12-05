@@ -1146,7 +1146,7 @@ pub fn take_over(ctx: &Ctx, held: bool) -> Res<bool> {
     if !box_alive(ctx)? {
         up = false;
     } else if dead_agent(&BoxMeta::load(d)) {
-        let start = serde_json::Value::String(String::from_utf8_lossy(&start).into_owned());
+        let start = crate::json::bytes(&start);
         let set = serde_json::from_slice::<serde_json::Value>(&pid)
             .is_ok_and(|pid| set_box_json(ctx, vec![("agent", pid), ("agent_start", start)]));
         if !set {

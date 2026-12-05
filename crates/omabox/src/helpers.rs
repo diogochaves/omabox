@@ -27,10 +27,7 @@ pub fn record(binds: &[(&str, Vec<u8>)]) -> Value {
                 let m = std::fs::metadata(shell::path(src)).ok()?;
                 let mut e = Map::new();
                 e.insert("name".into(), Value::String((*name).into()));
-                e.insert(
-                    "src".into(),
-                    Value::String(String::from_utf8_lossy(src).into_owned()),
-                );
+                e.insert("src".into(), crate::json::bytes(src));
                 e.insert("dev".into(), Value::from(m.dev()));
                 e.insert("ino".into(), Value::from(m.ino()));
                 Some(Value::Object(e))

@@ -62,10 +62,6 @@ fn trim1(p: &[u8]) -> &[u8] {
     p.strip_suffix(b"/").unwrap_or(p)
 }
 
-fn text(b: &[u8]) -> Value {
-    Value::String(String::from_utf8_lossy(b).into_owned())
-}
-
 /// How policy_of reads `--args N`'s memfd: (ai-jail's fd dir, N) to its words, or why not.
 pub type ReadFd<'a> = &'a dyn Fn(&[u8], &[u8]) -> Result<Vec<u8>, String>;
 
@@ -145,7 +141,7 @@ pub fn policy_of(
         }
         let Some(rr) = resolve(r) else { continue };
         let mut m = Map::new();
-        m.insert("path".into(), text(&rr));
+        m.insert("path".into(), crate::json::bytes(&rr));
         m.insert("masked".into(), Value::Bool(masked));
         roots.push(Value::Object(m));
         kept.push((r.to_vec(), rr));
@@ -169,7 +165,7 @@ pub fn policy_of(
             let m = cat!(r, "/", rest);
             // (bash's printf | jq -R: one per line, none empty)
             for line in m.split(|&b| b == b'\n').filter(|l| !l.is_empty()) {
-                masks.push(text(line));
+                masks.push(crate::json::bytes(line));
             }
         }
     }
@@ -491,7 +487,7 @@ pub fn init(ctx: &Ctx) -> Res<()> {
         "mntpid".into(),
         Value::Number(shell::dec(&init).unwrap_or(0).into()),
     );
-    obj.insert("mntns".into(), text(shell::bytes(&mntns)));
+    obj.insert("mntns".into(), crate::json::bytes(shell::bytes(&mntns)));
     if !there() {
         return Err(ctx.die("broker: the caller is gone"));
     }
@@ -501,14 +497,14 @@ pub fn init(ctx: &Ctx) -> Res<()> {
             libc::close(fd);
         }
     }
-    obj.insert("id".into(), text(&id));
+    obj.insert("id".into(), crate::json::bytes(&id));
     set_jail(&pol);
     // The caller's working directory, when the jail sees it at the same path here (box_exec starts
     // `run` there); the broker itself stays in /.
     let cwd = crate::jailpath::jail_sees(cwd_given.as_deref().unwrap_or(b"/nonexistent"))
         .unwrap_or_default();
     if let Some(o) = pol.as_object_mut() {
-        o.insert("cwd".into(), text(&cwd));
+        o.insert("cwd".into(), crate::json::bytes(&cwd));
     }
     set_jail(&pol);
     Ok(())

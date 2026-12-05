@@ -705,7 +705,7 @@ fn wait_pidns(ctx: &Ctx, created: &[u8]) -> bool {
 
 /// `jq --arg ns NS '.pidns = $ns'` on box.json, through edit_box_json: whether it was written.
 fn record_pidns(ctx: &Ctx, ns: &[u8]) -> bool {
-    let ns = serde_json::Value::String(String::from_utf8_lossy(ns).into_owned());
+    let ns = crate::json::bytes(ns);
     crate::boxes::set_box_json(ctx, vec![("pidns", ns)])
 }
 

@@ -72,7 +72,7 @@ pub fn version_text() -> Vec<u8> {
 /// With OMABOX_HYPRLAND set, `hyprland`: {given, binary (null when up refuses it), message}; null
 /// otherwise.
 fn json_line(version: &[u8], nb: &NewBox) -> String {
-    let s = |v: &[u8]| Value::String(String::from_utf8_lossy(v).into_owned());
+    let s = crate::json::bytes;
     let mut m = Map::new();
     m.insert("version".into(), s(version));
     let aq: Option<&Aq> = nb.aq.as_ref();

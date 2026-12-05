@@ -404,7 +404,7 @@ pub fn diff(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             .iter()
             .map(|(p, c)| {
                 let mut o = Map::new();
-                let s = |v: &[u8]| Value::String(String::from_utf8_lossy(v).into_owned());
+                let s = crate::json::bytes;
                 o.insert("path".into(), s(&shown(p, c.kind)));
                 o.insert("change".into(), Value::String(c.op.into()));
                 o.insert(
@@ -430,10 +430,7 @@ pub fn diff(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             })
             .collect();
         let mut o = Map::new();
-        o.insert(
-            "box".into(),
-            Value::String(String::from_utf8_lossy(&ctx.name).into()),
-        );
+        o.insert("box".into(), crate::json::bytes(&ctx.name));
         o.insert("from".into(), Value::String(from_json));
         o.insert("to".into(), Value::String(to_json));
         o.insert("changes".into(), Value::Array(list));
