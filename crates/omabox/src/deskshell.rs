@@ -651,10 +651,7 @@ mod tests {
         // a launcher's and env's options with a value (test/desk/unit.lua asks autostart.lua these).
         ("systemd-run --user waybar", Some("waybar")),
         ("systemd-run --user --unit=bar waybar", Some("waybar")),
-        (
-            "systemd-run --user -u bar --slice app.slice waybar",
-            Some("waybar"),
-        ),
+        ("systemd-run -u bar --slice a waybar", Some("waybar")),
         ("bash -l -c 'waybar'", Some("waybar")),
         ("sh -e -c \"sleep 1; dms run\"", Some("dms")),
         ("bash -l waybar", None),
