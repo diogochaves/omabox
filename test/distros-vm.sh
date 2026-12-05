@@ -13,7 +13,9 @@
 # guest's sudo, made non-interactive), omabox setup and doctor, test/distros-boxes.sh's plain boxes,
 # and with --suite the whole of test/run.sh (OMABOX_VM_SUITE_ARGS: its arguments, e.g. "-j 1 t_race"
 # for some tests one at a time), from a Hyprland session autologged in on tty1. The VM
-# is destroyed afterwards unless --keep (then `ssh -i DIR/<distro>/key user@IP`, printed).
+# is destroyed afterwards unless --keep (then `ssh -i DIR/<distro>/key user@IP`, printed), and when
+# the run is stopped (Ctrl-C, TERM). A setup or doctor that fails, or a doctor --json that is no JSON,
+# fails the distribution even when install.sh passed.
 #
 # Boxes in a guest need GPU acceleration: virgl, rendered by QEMU's egl-headless on a host render
 # node, an NVIDIA one first (OMABOX_VM_RENDERNODE picks another). Never an AMD node: QEMU (11.1)
@@ -243,12 +245,17 @@ EOF
     echo "==> $cmd"
     g "$cmd" >"$out/pkg-$i.log" 2>&1 || { tail -n 20 "$out/pkg-$i.log"; break; }
   done
-  echo "==> omabox setup"; g "$P omabox setup </dev/null" 2>&1; echo "setup exit $?"
-  echo "==> omabox doctor"; g "$P omabox doctor" 2>&1; echo "doctor exit $?"
+  # (each counts, #527: install.sh passing is not enough)
+  local rc=0 r
+  echo "==> omabox setup"; r=0; g "$P omabox setup </dev/null" 2>&1 || r=$?; echo "setup exit $r"
+  [ $r = 0 ] || { echo "FAIL: omabox setup exit $r"; rc=1; }
+  echo "==> omabox doctor"; r=0; g "$P omabox doctor" 2>&1 || r=$?; echo "doctor exit $r"
+  [ $r = 0 ] || { echo "FAIL: omabox doctor exit $r"; rc=1; }
+  g "$P omabox doctor --json | jq -e 'type == \"object\" and (.checks | type == \"array\")' >/dev/null" 2>&1 ||
+    { echo "FAIL: omabox doctor --json is not its JSON"; rc=1; }
   g "$P omabox --version" 2>&1 || true
   [ $ok = 1 ] || return 1
 
-  local rc=0
   echo "==> boxes"
   g "$P OMABOX_DISTROS_VM=1 bash test/distros-boxes.sh ~/out" 2>&1 || rc=1
   g 'tar -cf - -C ~/out .' | tar -xf - -C "$out" 2>/dev/null || true
@@ -270,9 +277,19 @@ EOF
 }
 
 SSHO=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 -o BatchMode=yes)
+# A run stopped part way (Ctrl-C, TERM, an error out of the loop) takes down the VM it was on, its
+# disk and its key, unless --keep (#527): it held 8 GB, 8 vCPUs and the render node or the whole card
+# until the next run of the same distribution.
+current=
+# shellcheck disable=SC2329 # called by the EXIT trap
+cleanup() { [ -z "$current" ] || [ "$keep" = 1 ] || { gone_vm "omabox-dvm-$current"; rm -rf "${VMDIR:?}/$current"; }; }
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
 rc=0
 for d in "$@"; do
   t=$d${gpu:+-gpu}
+  current=$t
   rm -rf "${LOGS:?}/$t" && mkdir -p "$LOGS/$t"
   echo "== $t (log: $LOGS/$t.log)"
   if run_one "$d" > "$LOGS/$t.log" 2>&1; then
@@ -282,5 +299,6 @@ for d in "$@"; do
     echo "   FAILED: $(grep -E 'install.sh: |FAIL|^boxes: |^no |mismatch' "$LOGS/$t.log" | tail -n 2 | tr '\n' ' ')"
     [ $keep = 1 ] || { gone_vm "omabox-dvm-$t"; rm -rf "${VMDIR:?}/$t"; }
   fi
+  current=
 done
 exit $rc

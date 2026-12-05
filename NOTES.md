@@ -16466,6 +16466,54 @@ from them.
     outliving `down`, does not hold: `down` removes the box dir.) Tests:
     `kept_by_more_than_the_address`, t_scene (notes closed, another window opened at its address,
     the scene again: notes opened, the other left on its workspace).
+840. **install.sh's grim check died on a grim that can capture a window** (2026-12-04, #527).
+    `grim -h 2>&1 | grep -q -- '^ *-T '` under pipefail: `grep -q` exits at the first match, so a grim
+    that writes its help in more than one write gets SIGPIPE and the pipeline fails; so does a grim
+    whose `-h` exits non-zero. Reproduced with a stand-in grim (`-T` first, the rest 0.2 s later):
+    "this grim cannot capture a window". shellcheck 0.11+ reports it (SC2337), and CI runs it on
+    install.sh. Today's grim writes its help at once (latent). The help is now read whole (`|| true`)
+    and searched from a here-string. Test: t_unit_install (that stand-in, exiting 1, passes on to
+    cargo; one without `-T` is still refused); its first check fails on the old line.
+841. **`release.sh --upload` attached whatever the local tag held, to whichever repository gh found,
+    over whatever the release had** (2026-12-04, #527). The tag check was local only, the upload
+    `--clobber`, and both gh calls ran in the caller's directory (every git call was `git -C ROOT`).
+    Reproduced in a throwaway repo with a stub gh, run from `/`: a tag never pushed went to "attached
+    to release v1.2.3", gh asked with no `-R` from `/`. Now, with `--upload` and before the build:
+    origin's configured URL gives the repository (`gh -R OWNER/NAME`; an origin not on GitHub is
+    refused), and the tag object here must be the one `git ls-remote origin` shows ("not pushed",
+    or "here (abc1234) is not the one on origin"). Before the upload: the release's `SHA256SUMS`
+    already with this sum and the tarball there, nothing is uploaded; with another sum (a package
+    pins it; another git's gzip or another tree), or the tarball there with no `SHA256SUMS`, it is
+    refused unless `--force` (`./release.sh --upload --force`). Not run against GitHub: checked by a
+    stubbed script (a bare origin behind `insteadOf` a github.com URL, gh logging and answering),
+    15 cases, kept outside the suite (no release.sh check lives in it).
+842. **The distribution runs passed with a failing setup or doctor, left a stopped run's VM up, and
+    tried nothing newer than 1.5** (2026-12-04, #527). test/distros.sh and test/distros-vm.sh
+    printed `omabox setup`'s and `doctor`'s exit codes and decided on install.sh's alone, and
+    `doctor --json` was printed, never parsed: a distribution where doctor failed read "install.sh
+    passed". distros-vm.sh had no trap: a run stopped by Ctrl-C or TERM left its VM (8 GB, 8 vCPUs, the
+    render node or the whole card), disk and key until the next run of that distribution. Now a setup
+    or doctor that fails, or a `doctor --json` that `jq` does not take for an object with a `checks`
+    list, is a `FAIL:` line and fails the distribution (the boxes still run in the VM, for the
+    record); distros-vm.sh takes down the VM it is on at EXIT, INT (130) and TERM/HUP (143) unless
+    `--keep` (a TERM waits for the SSH command running then). test/distros-boxes.sh gains a plain box
+    with `--home-ram 64M` (HOME a tmpfs, `size=65536k`; under /dev/shm while up, gone after `down`,
+    with no process left), a `scene -` from stdin (a foot on workspace 2, listed) and `log missing`
+    (a command bash could not find). Not run: no container or VM was started; shellcheck-clean, and
+    the trap was run alone with a stand-in `gone_vm` (TERM: 143, the VM's folder removed; with
+    `--keep` kept).
+843. **One action of the bar widget that never answered left every button "still busy" until the
+    shell restarted** (2026-12-04, #527). Only `ls --json` had a limit (finding 170); `actionProc`
+    (down, shot, peek, clip, keys-to-box, a new box), `configProc` and `setProc` had none, and `run()`
+    refuses while an action runs, the settings file's watcher while a read runs. Reproduced in a box
+    (t_widget, a stub `down` hanging in a `$(sleep 600 | cat)`): no notice, the `sleep` left, the next
+    `s` never ran a shot. Now each has a limit and the same tree kill (`stopTree`: SIGTERM to the
+    tree, SIGKILL 2 s on, the process itself 3 s on): an action `actionTimeoutSec` (default 120 s:
+    `up --interactive --new` starts a box; hand-edited in the shell.json entry like
+    `listTimeoutSec`), notified as "omabox down did not answer in N s"; the two settings calls
+    `listTimeoutSec`, a set's error saying the same. Test: t_widget (the hanging down stopped and
+    notified, its `sleep` gone, the next shot runs; a hanging `config --json` stopped, the settings
+    file's next change read again); all but the last fail on the old widget.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

@@ -158,7 +158,10 @@ else
   echo "all present"
 fi
 # `omabox shot --window` captures a window by its toplevel id (grim -T, 1.5+; NOTES finding 81).
-grim -h 2>&1 | grep -q -- '^ *-T ' || die "this grim cannot capture a window (no -T): omabox needs grim 1.5 or later"
+# (Its help read whole first: `grim -h | grep -q` under pipefail failed when grep's early exit cut a help
+# written in more than one write, SIGPIPE, and on a grim whose -h exits non-zero; SC2337.)
+grim_help=$(grim -h 2>&1) || true
+grep -q -- '^ *-T ' <<<"$grim_help" || die "this grim cannot capture a window (no -T): omabox needs grim 1.5 or later"
 
 # A cargo that is there but cannot build (a rustup with no default toolchain) says so in its own words.
 cargo --version >/dev/null 2>&1 ||

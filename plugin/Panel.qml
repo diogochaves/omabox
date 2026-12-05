@@ -32,6 +32,15 @@ Panel {
     var n = Number(setting("listTimeoutSec", 15))
     return isFinite(n) && n >= 1 ? Math.min(Math.round(n), 300) : 15
   }
+  // How long an action (down, shot, peek, clip, keys-to-box, a new box) may take before it is
+  // stopped with all it started and said as failed (#527): one that never answered left every button
+  // on "still busy" until the shell restarted. Generous: `up --interactive --new` starts a box. The
+  // settings calls (`config --json`, `config KEY VALUE`) answer as fast as `ls` and take its limit.
+  // Not in the manifest's schema either: "actionTimeoutSec" in the shell.json entry (the suite sets 2).
+  readonly property int actionTimeoutSec: {
+    var n = Number(setting("actionTimeoutSec", 120))
+    return isFinite(n) && n >= 1 ? Math.min(Math.round(n), 900) : 120
+  }
 
   // The bar's colours and font, or the theme's while the bar is null: a `bar.layout` change rebuilds
   // every widget, the new before the old are deleted, and the old ones' bindings read a bar already gone.
@@ -346,6 +355,7 @@ Panel {
     busy = name
     action = what
     actionProc.exited = false
+    actionProc.timedOut = false
     actionProc.command = args
     actionProc.running = true
     return true
@@ -447,19 +457,47 @@ Panel {
   }
   Timer { id: listKill; interval: 3000; onTriggered: if (listProc.running) listProc.signal(9) }
 
+  // stopTree PROC KILLTIMER: past its limit, PROC and all it started are stopped as listProc is
+  // (#527: the actions and the settings calls had no limit). True when it was running.
+  function stopTree(proc, killTimer) {
+    var pid = Number(proc.processId)
+    if (!proc.running || !(pid > 1)) return false
+    proc.timedOut = true
+    Quickshell.execDetached(["sh", "-c", root.treeKill, String(pid)])
+    killTimer.restart()
+    return true
+  }
+  Timer { id: actionLimit; interval: root.actionTimeoutSec * 1000; onTriggered: root.stopTree(actionProc, actionKill) }
+  Timer { id: actionKill; interval: 3000; onTriggered: if (actionProc.running) actionProc.signal(9) }
+  Timer { id: configLimit; interval: root.listTimeoutSec * 1000; onTriggered: root.stopTree(configProc, configKill) }
+  Timer { id: configKill; interval: 3000; onTriggered: if (configProc.running) configProc.signal(9) }
+  Timer { id: setLimit; interval: root.listTimeoutSec * 1000; onTriggered: root.stopTree(setProc, setKill) }
+  Timer { id: setKill; interval: 3000; onTriggered: if (setProc.running) setProc.signal(9) }
+
   Process {
     id: actionProc
     property bool exited: false
+    // Stopped by actionLimit: its exit is that failure, not its exit code.
+    property bool timedOut: false
     stdout: StdioCollector { id: actionOut; waitForEnd: true }
     stderr: StdioCollector { id: actionErr; waitForEnd: true }
+    onStarted: actionLimit.restart()
     onExited: function(code) {
       exited = true
+      if (timedOut) {
+        root.actionDone("omabox " + (command[1] || "") + " did not answer in " + root.actionTimeoutSec + " s", "", "")
+        return
+      }
       root.actionDone(code === 0 ? "" : (actionErr.text.trim().split("\n").pop() || ("exit " + code)), actionOut.text.trim(),
         actionErr.text.trim().split("\n").pop().replace(/^omabox: /, ""))
     }
-    onRunningChanged: if (!running) Qt.callLater(function() {
-      if (!actionProc.exited && !actionProc.running && root.busy !== "") root.actionDone("cannot run " + root.command, "", "")
-    })
+    onRunningChanged: if (!running) {
+      actionLimit.stop()
+      actionKill.stop()
+      Qt.callLater(function() {
+        if (!actionProc.exited && !actionProc.running && root.busy !== "") root.actionDone("cannot run " + root.command, "", "")
+      })
+    }
   }
 
   // Peek, shot and clip close the panel, so a failure also goes out as a notification; so does what a
@@ -483,10 +521,13 @@ Panel {
 
   Process {
     id: configProc
+    property bool timedOut: false
     command: [root.command, "config", "--json"]
     stdout: StdioCollector { id: configOut; waitForEnd: true }
+    onStarted: { timedOut = false; configLimit.restart() }
+    onRunningChanged: if (!running) { configLimit.stop(); configKill.stop() }
     onExited: function(code) {
-      if (code !== 0) return
+      if (code !== 0 || timedOut) return
       try {
         var c = JSON.parse(configOut.text)
         if (c && typeof c === "object") {
@@ -506,9 +547,13 @@ Panel {
 
   Process {
     id: setProc
+    property bool timedOut: false
     stderr: StdioCollector { id: setErr; waitForEnd: true }
+    onStarted: { timedOut = false; setLimit.restart() }
+    onRunningChanged: if (!running) { setLimit.stop(); setKill.stop() }
     onExited: function(code) {
-      root.lastError = code === 0 ? "" : (setErr.text.trim().split("\n").pop() || ("omabox config: exit " + code))
+      root.lastError = timedOut ? "omabox config " + (command[2] || "") + " did not answer in " + root.listTimeoutSec + " s"
+        : code === 0 ? "" : (setErr.text.trim().split("\n").pop() || ("omabox config: exit " + code))
       configProc.running = true
       if (root.pendingSet) {
         var next = root.pendingSet
