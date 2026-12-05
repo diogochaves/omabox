@@ -203,7 +203,7 @@ fn make_home(ctx: &mut Ctx, u: &mut Up) -> Res<Made> {
         if std::fs::create_dir_all(ctx.at("run")).is_err() {
             return Err(ctx.die(cat!("up: could not make box '", name, "''s dir in ", d)));
         }
-        if let Err(why) = crate::homeram::make(&name, &d, u.home_ram) {
+        if let Err(why) = crate::homeram::make(&name, &d, u.home_ram, u.systemd) {
             return Err(ctx.die(cat!("up: box '", name, "''s RAM HOME: ", why)));
         }
     }

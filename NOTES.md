@@ -16380,6 +16380,16 @@ from them.
     already gone is swept as before. Tests: `homeram::tests::a_ram_homes_device_in_mountinfo`,
     t_home_ram (a box's dir renamed away while it runs, another up: its holder and RAM HOME kept,
     its HOME reached again once the dir is back).
+824. **A `--systemd --home-ram` box's holder lives in a scope of its own** (2026-12-04, #524).
+    The holder (`setsid -f`) stayed in the caller's cgroup while the box moved to its own scope, so
+    when that cgroup ended (a harness's unit stopped, systemd-oomd) the holder died and the box ran
+    on. Reproduced: up from a `systemd-run --user --scope` of ours, that scope stopped: the holder
+    gone, `path --home` refused ("its holder ended"), `ls` said so, the box up and writing its HOME.
+    With `--systemd` the holder is now started by `systemd-run --user --scope --collect --unit
+    omabox-NAME-home-PID`; the scope goes with the holder (down). After it, the same stop left the
+    holder alive and `path --home` working. Without `--systemd` both are in the caller's cgroup and
+    end together, as before. Test: t_home_ram (the holder's cgroup that scope; the caller's scope
+    stopped: holder alive, path --home).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

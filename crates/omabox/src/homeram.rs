@@ -202,9 +202,10 @@ fn is_holder_cmd(c: &[u8], d: &[u8]) -> bool {
     w.len() >= 3 && w[1] == b"_homeram" && w[2] == d
 }
 
-/// make NAME D SIZE: box NAME's RAM HOME (for box dir D, capped at SIZE bytes), its holder started
-/// and DIR/home linked to it. Err: why not.
-pub fn make(name: &[u8], d: &[u8], size: u64) -> Result<(), Vec<u8>> {
+/// make NAME D SIZE SCOPE: box NAME's RAM HOME (for box dir D, capped at SIZE bytes), its holder
+/// started (in a systemd scope of its own when SCOPE, as a `--systemd` box is) and DIR/home linked to
+/// it. Err: why not.
+pub fn make(name: &[u8], d: &[u8], size: u64, scope: bool) -> Result<(), Vec<u8>> {
     let root = root();
     let new = cat!(root, "/", MAKING, std::process::id().to_string(), "-", name);
     let dest = dir(name);
@@ -218,7 +219,7 @@ pub fn make(name: &[u8], d: &[u8], size: u64) -> Result<(), Vec<u8>> {
     }
     // (the holder records itself, its pid and start time, before it mounts anything: an up killed
     // from here on leaves a holder remove() and the sweep find by that record, #520 review)
-    let pid = start_holder(&dest, size).inspect_err(|_| remove(name))?;
+    let pid = start_holder(name, &dest, size, scope).inspect_err(|_| remove(name))?;
     let ok = holder(name).as_deref() == Some(pid.as_slice())
         && std::os::unix::fs::symlink(
             shell::path(&cat!("/proc/", pid, "/root", dest, "/home")),
@@ -410,11 +411,27 @@ pub fn jump(done: &[u8], a: &[u8], b: &[u8], c: &[u8]) -> Option<Vec<u8>> {
     holder_root_dir(&r).map(|_| r)
 }
 
-/// The holder for DIR started (`setsid -f omabox _homeram DIR SIZE`): its pid once its tmpfs is
-/// mounted, which it says on its stdout (the line ends when it fails).
-fn start_holder(d: &[u8], size: u64) -> Result<Vec<u8>, Vec<u8>> {
+/// The holder for box NAME's DIR started (`setsid -f omabox _homeram DIR SIZE`): its pid once its
+/// tmpfs is mounted, which it says on its stdout (the line ends when it fails). With SCOPE in a
+/// transient systemd scope of its own (`omabox-NAME-home-PID`): a `--systemd` box lives in a scope of
+/// its own, so a holder left in the caller's cgroup died when that ended (a harness's unit stopped)
+/// and left a healthy box whose HOME the host could no longer reach (finding 824).
+fn start_holder(name: &[u8], d: &[u8], size: u64, scope: bool) -> Result<Vec<u8>, Vec<u8>> {
     use std::io::Read;
-    let mut c = crate::sig::command("setsid");
+    let mut c = if scope {
+        let mut c = crate::sig::command("systemd-run");
+        c.args(["--user", "--scope", "--quiet", "--collect", "--unit"])
+            .arg(shell::path(&cat!(
+                "omabox-",
+                name,
+                "-home-",
+                std::process::id().to_string()
+            )))
+            .args(["--", "setsid"]);
+        c
+    } else {
+        crate::sig::command("setsid")
+    };
     c.arg("-f")
         .arg(crate::root().join("bin/omabox"))
         .arg("_homeram")

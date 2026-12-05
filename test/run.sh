@@ -15056,9 +15056,30 @@ t_home_ram() {
   check_fails "...but not its RAM HOME" test -e "$shm/$B7"
   check_eq "...nor its holder" "" "$(ps -eo pid=,args= | awk -v d="$shm/$B7" '$3 == "_homeram" && $4 == d {print $1}')"
   check "down" ob down "$B7"
+  # --systemd --home-ram (finding 824): the holder in a scope of its own, as the box is, so the end
+  # of the caller's cgroup (a harness's unit stopped) leaves the box its HOME. The caller here: a
+  # scope of the test's, kept by a sleep once up is done, then stopped.
+  local B8=$P-hr8 sc=omabox-suite-hr8-$$ h8
+  systemd-run --user --scope --quiet --unit="$sc" -- \
+    sh -c '"$0" up "$1" --systemd --no-shell --home-ram 64M >"$2" 2>&1; echo "exit $?" >>"$2"; exec sleep 600' \
+    "$CLI" "$B8" "$TMP/hr8.out" >/dev/null 2>&1 &
+  local scp=$!
+  if until_ok 90 grep -q '^exit ' "$TMP/hr8.out" >/dev/null && grep -q '^exit 0' "$TMP/hr8.out"; then
+    h8=$(cut -d' ' -f1 "$shm/$B8/holder")
+    check_match "up --systemd --home-ram: its holder in a scope of its own" "/omabox-$B8-home-[0-9]+\\.scope$" "$(cat "/proc/$h8/cgroup" 2>&1)"
+    systemctl --user stop "$sc.scope" 2>/dev/null
+    wait "$scp" 2>/dev/null
+    check "...the caller's scope stopped: the holder lives on" test -e "/proc/$h8"
+    check_eq "...path --home still leads into it" "$bd/$B8/home" "$(ob path -b "$B8" --home 2>&1)"
+    check "down" ob down "$B8"
+    check_fails "...its holder gone" test -e "/proc/$h8"
+  else
+    no "up --systemd --home-ram in a scope of the test's" "$(cat "$TMP/hr8.out" 2>&1)"
+    systemctl --user stop "$sc.scope" 2>/dev/null; wait "$scp" 2>/dev/null
+  fi
   # (what may be left of a failed check's boxes)
   [ ! -e "$bd/.$B6-away" ] || mv "$bd/.$B6-away" "$bd/$B6"
-  local b; for b in "$B" "$B2" "$B3" "$B5" "$B6" "$B7"; do ob down "$b" >/dev/null 2>&1; done
+  local b; for b in "$B" "$B2" "$B3" "$B5" "$B6" "$B7" "$B8"; do ob down "$b" >/dev/null 2>&1; done
   ps -eo pid=,args= | awk -v d="$shm/$B4" '$3 == "_homeram" && $4 == d {print $1}' | xargs -r kill -KILL 2>/dev/null || true
   rm -rf "${shm:?}/$B4" "${bd:?}/$B4"
 }
