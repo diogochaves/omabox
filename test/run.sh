@@ -15112,7 +15112,8 @@ t_home_ram() {
 
 # #520: up --interactive --home-ram, in a box standing in for the host (finding 26): its window on the
 # stand-in, the capped tmpfs its HOME, written from the stand-in's side, ENOSPC past the cap, and its
-# down leaves nothing in the stand-in's /dev/shm and no holder running.
+# down leaves nothing in the stand-in's /dev/shm (but the empty folder for RAM HOMEs) and no holder
+# running.
 t_home_ram_interactive() {
   local B=$P-hri out wins0 h
   up_ok "$B" --net isolated --no-shell || { no "up (the stand-in host)" "$UP_OUT"; return; }
@@ -15132,7 +15133,9 @@ t_home_ram_interactive() {
   out=$("${inb[@]}" sh -c 'dd if=/dev/zero of=/home/sbx/big bs=1M count=100 2>&1; rm -f /home/sbx/big')
   check_match "...a write past the cap: no space" "No space left on device" "$out"
   check "down" "${in[@]}" "$CLI" down ir
-  check_eq "...nothing left in the stand-in's /dev/shm" "" "$("${in[@]}" ls -A /dev/shm 2>&1)"
+  # (the user's folder for RAM HOMEs stays, empty: finding 822)
+  check_eq "...nothing left in the stand-in's /dev/shm but its empty folder for them" "omabox-$(id -u) " \
+    "$("${in[@]}" sh -c 'ls -A /dev/shm; ls -A /dev/shm/omabox-*' 2>&1 | tr '\n' ' ')"
   check_eq "...no holder running" 0 "$("${in[@]}" sh -c 'ps -eo args= | grep -c "^[^ ]* _homeram "' 2>&1)"
   check_eq "...its window gone" "$wins0" "$(ob hyprctl -b "$B" -j clients | jq length)"
   "${in[@]}" "$CLI" down --all >/dev/null 2>&1
