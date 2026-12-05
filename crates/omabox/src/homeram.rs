@@ -171,50 +171,46 @@ pub fn holder(name: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
     let t = std::fs::read(shell::path(&cat!(dir(name), "/", HOLDER))).ok()?;
-    let t = shell::strip_nl(&t);
+    holder_of(&t, &dir(name), crate::procfs::proc_start, |pid| {
+        std::fs::read(shell::path(&cat!("/proc/", pid, "/cmdline"))).ok()
+    })
+}
+
+/// holder_of RECORD DIR START CMDLINE: the pid RECORD (a holder file: `PID START`) names, when that
+/// process is still DIR's holder: START(pid), its start time now, is the recorded one (a pid reused
+/// is not it) and CMDLINE(pid), its command line, is `omabox _homeram DIR ...`. Both, never one alone.
+fn holder_of(
+    rec: &[u8],
+    d: &[u8],
+    start_of: impl Fn(&[u8]) -> Option<Vec<u8>>,
+    cmdline_of: impl Fn(&[u8]) -> Option<Vec<u8>>,
+) -> Option<Vec<u8>> {
+    let t = shell::strip_nl(rec);
     let mut w = t.split(|&c| c == b' ');
     let (pid, start) = (w.next()?.to_vec(), w.next()?.to_vec());
-    if pid.is_empty() || !pid.iter().all(u8::is_ascii_digit) {
+    if pid.is_empty() || !pid.iter().all(u8::is_ascii_digit) || start.is_empty() {
         return None;
     }
-    (crate::procfs::proc_start(&pid).as_deref() == Some(start.as_slice())
-        && is_holder(&pid, &dir(name)))
+    (start_of(&pid).as_deref() == Some(start.as_slice())
+        && cmdline_of(&pid).is_some_and(|c| is_holder_cmd(&c, d)))
     .then_some(pid)
 }
 
-/// Whether PID runs `omabox _homeram DIR ...`.
-fn is_holder(pid: &[u8], d: &[u8]) -> bool {
-    let Ok(c) = std::fs::read(shell::path(&cat!("/proc/", pid, "/cmdline"))) else {
-        return false;
-    };
+/// Whether the command line C (NUL-separated) is `omabox _homeram DIR ...`.
+fn is_holder_cmd(c: &[u8], d: &[u8]) -> bool {
     let w: Vec<&[u8]> = c.split(|&b| b == 0).collect();
     w.len() >= 3 && w[1] == b"_homeram" && w[2] == d
 }
 
-/// make NAME D SIZE: box NAME's RAM HOME (for box dir D, capped at SIZE bytes), its holder started
-/// and DIR/home linked to it. Err: why not.
-pub fn make(name: &[u8], d: &[u8], size: u64) -> Result<(), Vec<u8>> {
+/// make NAME D SIZE SCOPE: box NAME's RAM HOME (for box dir D, capped at SIZE bytes), its holder
+/// started (in a systemd scope of its own when SCOPE, as a `--systemd` box is) and DIR/home linked to
+/// it. Err: why not.
+pub fn make(name: &[u8], d: &[u8], size: u64, scope: bool) -> Result<(), Vec<u8>> {
     let root = root();
-    let mut b = std::fs::DirBuilder::new();
-    b.mode(0o700);
-    if !shell::path(&root).is_dir() {
-        b.create(shell::path(&root))
-            .map_err(|e| cat!("could not make ", root, ": ", e.to_string()))?;
-    }
-    // (only the user may look in: a link to a box's HOME, its record and its holder)
-    let m = std::fs::symlink_metadata(shell::path(&root))
-        .map_err(|e| cat!("could not read ", root, ": ", e.to_string()))?;
-    {
-        use std::os::unix::fs::MetadataExt;
-        if !m.is_dir() || m.uid() != crate::procfs::uid() {
-            return Err(cat!(root, " is not a folder of yours"));
-        }
-    }
-    let _ = std::fs::set_permissions(shell::path(&root), std::fs::Permissions::from_mode(0o700));
     let new = cat!(root, "/", MAKING, std::process::id().to_string(), "-", name);
     let dest = dir(name);
-    let made = b.create(shell::path(&new)).is_ok()
-        && std::fs::write(shell::path(&cat!(new, "/", RECORD)), cat!(d, "\n")).is_ok()
+    make_new(&root, &new)?;
+    let made = std::fs::write(shell::path(&cat!(new, "/", RECORD)), cat!(d, "\n")).is_ok()
         && std::fs::write(shell::path(&cat!(new, "/", SIZE)), size.to_string()).is_ok()
         && std::fs::rename(shell::path(&new), shell::path(&dest)).is_ok();
     if !made {
@@ -223,7 +219,7 @@ pub fn make(name: &[u8], d: &[u8], size: u64) -> Result<(), Vec<u8>> {
     }
     // (the holder records itself, its pid and start time, before it mounts anything: an up killed
     // from here on leaves a holder remove() and the sweep find by that record, #520 review)
-    let pid = start_holder(&dest, size).inspect_err(|_| remove(name))?;
+    let pid = start_holder(name, &dest, size, scope).inspect_err(|_| remove(name))?;
     let ok = holder(name).as_deref() == Some(pid.as_slice())
         && std::os::unix::fs::symlink(
             shell::path(&cat!("/proc/", pid, "/root", dest, "/home")),
@@ -235,6 +231,29 @@ pub fn make(name: &[u8], d: &[u8], size: u64) -> Result<(), Vec<u8>> {
         return Err(cat!("could not link to the holder of ", dest));
     }
     Ok(())
+}
+
+/// make_new ROOT NEW: ROOT made when it is not there (0700, only the user may look in: a link to a
+/// box's HOME, its record and its holder) and checked the user's folder, then NEW in it. ROOT is
+/// never removed once made (finding 822): another up's sweep or a down removing it while it was empty
+/// made this fail between the two.
+fn make_new(root: &[u8], new: &[u8]) -> Result<(), Vec<u8>> {
+    use std::os::unix::fs::MetadataExt;
+    let mut b = std::fs::DirBuilder::new();
+    b.mode(0o700);
+    if let Err(e) = b.create(shell::path(root))
+        && e.kind() != std::io::ErrorKind::AlreadyExists
+    {
+        return Err(cat!("could not make ", root, ": ", e.to_string()));
+    }
+    let m = std::fs::symlink_metadata(shell::path(root))
+        .map_err(|e| cat!("could not read ", root, ": ", e.to_string()))?;
+    if !m.is_dir() || m.uid() != crate::procfs::uid() {
+        return Err(cat!(root, " is not a folder of yours"));
+    }
+    let _ = std::fs::set_permissions(shell::path(root), std::fs::Permissions::from_mode(0o700));
+    b.create(shell::path(new))
+        .map_err(|e| cat!("could not make ", new, ": ", e.to_string()))
 }
 
 /// holder_root_dir R: DIR, when R is `/proc/N/root` of the holder of DIR's RAM HOME, checked with a
@@ -304,7 +323,7 @@ pub fn shown(p: &[u8]) -> Vec<u8> {
         return p.to_vec();
     };
     match holder_root_dir(&cat!("/proc/", &rest[..i], "/root")) {
-        Some(d) if after == d.as_slice() || after.starts_with(&cat!(d, "/")) => after.to_vec(),
+        Some(d) if crate::paths::at_or_under(after, &d) => after.to_vec(),
         _ => p.to_vec(),
     }
 }
@@ -336,10 +355,8 @@ pub fn in_ram_home(p: &[u8]) -> bool {
         return false;
     };
     let after = cat!("/", after);
-    holder_root_dir(&cat!("/proc/", &rest[..i], "/root")).is_some_and(|d| {
-        let h = cat!(d, "/home");
-        after == h || after.starts_with(&cat!(h, "/"))
-    })
+    holder_root_dir(&cat!("/proc/", &rest[..i], "/root"))
+        .is_some_and(|d| crate::paths::at_or_under(&after, &cat!(d, "/home")))
 }
 
 /// host_home NAME D: box NAME's HOME folder on the host, by its own folder (not the box dir's
@@ -376,7 +393,7 @@ pub fn host_form(p: Vec<u8>) -> Vec<u8> {
     }
     let r = cat!("/proc/", &rest[..i], "/root");
     match holder_root_dir(&r) {
-        Some(d) if after == d.as_slice() || after.starts_with(&cat!(d, "/")) => p,
+        Some(d) if crate::paths::at_or_under(after, &d) => p,
         Some(_) if after.is_empty() => b"/".to_vec(),
         Some(_) => after.to_vec(),
         None => p,
@@ -394,11 +411,27 @@ pub fn jump(done: &[u8], a: &[u8], b: &[u8], c: &[u8]) -> Option<Vec<u8>> {
     holder_root_dir(&r).map(|_| r)
 }
 
-/// The holder for DIR started (`setsid -f omabox _homeram DIR SIZE`): its pid once its tmpfs is
-/// mounted, which it says on its stdout (the line ends when it fails).
-fn start_holder(d: &[u8], size: u64) -> Result<Vec<u8>, Vec<u8>> {
+/// The holder for box NAME's DIR started (`setsid -f omabox _homeram DIR SIZE`): its pid once its
+/// tmpfs is mounted, which it says on its stdout (the line ends when it fails). With SCOPE in a
+/// transient systemd scope of its own (`omabox-NAME-home-PID`): a `--systemd` box lives in a scope of
+/// its own, so a holder left in the caller's cgroup died when that ended (a harness's unit stopped)
+/// and left a healthy box whose HOME the host could no longer reach (finding 824).
+fn start_holder(name: &[u8], d: &[u8], size: u64, scope: bool) -> Result<Vec<u8>, Vec<u8>> {
     use std::io::Read;
-    let mut c = crate::sig::command("setsid");
+    let mut c = if scope {
+        let mut c = crate::sig::command("systemd-run");
+        c.args(["--user", "--scope", "--quiet", "--collect", "--unit"])
+            .arg(shell::path(&cat!(
+                "omabox-",
+                name,
+                "-home-",
+                std::process::id().to_string()
+            )))
+            .args(["--", "setsid"]);
+        c
+    } else {
+        crate::sig::command("setsid")
+    };
     c.arg("-f")
         .arg(crate::root().join("bin/omabox"))
         .arg("_homeram")
@@ -434,7 +467,7 @@ fn start_holder(d: &[u8], size: u64) -> Result<Vec<u8>, Vec<u8>> {
 }
 
 /// remove NAME: box NAME's RAM HOME gone: its holder killed (the memory freed once no box has the
-/// mount), DIR removed, and the root too when it is left empty.
+/// mount) and DIR removed. The root stays, empty or not (make_new).
 pub fn remove(name: &[u8]) {
     let d = dir(name);
     // (S6: held by a pidfd opened while it is still the holder DIR records, its start time and
@@ -454,7 +487,6 @@ pub fn remove(name: &[u8]) {
     if shell::path(&d).is_dir() {
         crate::ready::rm_tree(&cat!("box '", name, "''s RAM HOME"), &[d]);
     }
-    let _ = std::fs::remove_dir(shell::path(&root()));
 }
 
 /// rm_if_free NAME D: box NAME's RAM HOME removed when it is box dir D's or no box's (its record
@@ -507,7 +539,6 @@ pub fn sweep() {
         }
         sweep_one(&n);
     }
-    let _ = std::fs::remove_dir(shell::path(&root));
 }
 
 /// lock_place BOXDIR NAME: where box dir BOXDIR's lock is (its runtime dir's `omabox/.lock-NAME`),
@@ -561,6 +592,10 @@ fn sweep_one(n: &[u8]) {
                 );
             }
             Some(r) if crate::homeuse::there(r) => {}
+            // (a box still on its tmpfs, its box dir gone: a runtime dir cleared at a logout while
+            // its processes live on, or removed by hand; finding 823) kept, as a disk HOME a
+            // process uses is: killing the holder frees nothing then, and loses the way to its files
+            _ if mounted_elsewhere(n) => {}
             _ => remove(n),
         }
     }
@@ -570,6 +605,72 @@ fn sweep_one(n: &[u8]) {
         let _ = std::fs::remove_file(shell::path(lk));
     }
     drop(lock);
+}
+
+/// mounted_elsewhere NAME: a process other than the holder of box NAME's RAM HOME has its tmpfs
+/// (a box on it): one in the holder's own mount namespace, or one in another whose mounts have the
+/// tmpfs's device. False when the holder is gone (no device to know it by; nothing to free by
+/// killing it), true when /proc cannot be read.
+fn mounted_elsewhere(name: &[u8]) -> bool {
+    let Some(pid) = holder(name) else {
+        return false;
+    };
+    let p = |f: &str| shell::path(&cat!("/proc/", pid, "/", f));
+    let (Ok(ns), Ok(mi)) = (
+        std::fs::read_link(p("ns/mnt")),
+        std::fs::read(p("mountinfo")),
+    ) else {
+        return true;
+    };
+    let d = dir(name);
+    let Some(dev) = tmpfs_dev(&mi, &d) else {
+        return true;
+    };
+    let Ok(rd) = std::fs::read_dir("/proc") else {
+        return true;
+    };
+    let mut seen = std::collections::HashSet::new();
+    seen.insert(ns.clone());
+    for e in rd.flatten() {
+        let n = e.file_name();
+        let n = n.as_bytes();
+        if n == pid.as_slice() || n.is_empty() || !n.iter().all(u8::is_ascii_digit) {
+            continue;
+        }
+        let Ok(their) = std::fs::read_link(e.path().join("ns/mnt")) else {
+            continue;
+        };
+        if their == ns {
+            return true;
+        }
+        if seen.insert(their)
+            && let Ok(m) = std::fs::read(e.path().join("mountinfo"))
+            && has_dev(&m, &dev)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// tmpfs_dev MOUNTINFO DIR: the device (`MAJ:MIN`) of the `omabox-home` tmpfs mounted at DIR in
+/// MOUNTINFO (a holder's), None when there is none.
+fn tmpfs_dev(mi: &[u8], d: &[u8]) -> Option<Vec<u8>> {
+    mi.split(|&c| c == b'\n').find_map(|l| {
+        let w: Vec<&[u8]> = l.split(|&c| c == b' ').collect();
+        let sep = w.iter().position(|x| *x == b"-")?;
+        (w.len() > sep + 2
+            && w.get(4) == Some(&d)
+            && w[sep + 1] == b"tmpfs"
+            && w[sep + 2] == b"omabox-home")
+            .then(|| w[2].to_vec())
+    })
+}
+
+/// has_dev MOUNTINFO DEV: a mount in MOUNTINFO is of device DEV.
+fn has_dev(mi: &[u8], dev: &[u8]) -> bool {
+    mi.split(|&c| c == b'\n')
+        .any(|l| l.split(|&c| c == b' ').nth(2) == Some(dev))
 }
 
 /// usage NAME D: (SIZE, bytes used) of the RAM HOME of box NAME (box dir D: never another runtime
@@ -788,6 +889,59 @@ mod tests {
         assert_eq!(human(2 << 30), "2G");
         assert_eq!(human(1536 << 20), "1.5G");
         assert_eq!(human(100), "100B");
+    }
+
+    /// The holder is the recorded process only while both its start time and its command line are
+    /// the holder's (S6, S7): a pid reused by another process, or by another DIR's holder, or a holder
+    /// of this DIR started again (another start time), is not it (review 2026-12-04, tests-2).
+    #[test]
+    fn holder_needs_its_start_and_its_command_line() {
+        let d = b"/dev/shm/omabox-1000/b";
+        let cmd = |dir: &[u8]| cat!("/usr/bin/omabox\0_homeram\0", dir, "\0", "64M\0");
+        let start = |s: &'static [u8]| move |_: &[u8]| Some(s.to_vec());
+        let ours = |_: &[u8]| Some(cmd(d));
+        assert_eq!(
+            holder_of(b"42 777\n", d, start(b"777"), ours),
+            Some(b"42".to_vec())
+        );
+        // (the start time is another: the pid reused, even by a holder of this very DIR)
+        assert_eq!(holder_of(b"42 777\n", d, start(b"778"), ours), None);
+        assert_eq!(holder_of(b"42 777\n", d, |_: &[u8]| None, ours), None);
+        // (the start time is right, the process another: a sleep, another DIR's holder, none)
+        let sleep = |_: &[u8]| Some(b"sleep\x00600\x00".to_vec());
+        assert_eq!(holder_of(b"42 777", d, start(b"777"), sleep), None);
+        let other = |_: &[u8]| Some(cmd(b"/dev/shm/omabox-1000/c"));
+        assert_eq!(holder_of(b"42 777", d, start(b"777"), other), None);
+        let under = |_: &[u8]| Some(cmd(b"/dev/shm/omabox-1000/b/home"));
+        assert_eq!(holder_of(b"42 777", d, start(b"777"), under), None);
+        assert_eq!(
+            holder_of(b"42 777", d, start(b"777"), |_: &[u8]| None),
+            None
+        );
+        // (a record that is not `PID START`)
+        for bad in [&b""[..], b"42", b"42 ", b"x42 777", b" 777", b"-1 777"] {
+            assert_eq!(holder_of(bad, d, start(b""), ours), None, "{bad:?}");
+        }
+    }
+
+    /// A box on a RAM HOME's tmpfs is told by the tmpfs's device in its mounts (finding 823): the
+    /// holder's own mount of it at DIR gives the device; another tmpfs, or one at another place, not.
+    #[test]
+    fn a_ram_homes_device_in_mountinfo() {
+        let d = b"/dev/shm/omabox-1000/b";
+        let holder = b"40 1 0:39 /@ / rw shared:1 - btrfs /dev/mapper/root rw\n\
+            50 40 0:27 / /dev/shm rw shared:2 - tmpfs tmpfs rw\n\
+            61 50 0:88 / /dev/shm/omabox-1000/c rw - tmpfs omabox-home rw,size=65536k\n\
+            62 50 0:91 / /dev/shm/omabox-1000/b rw,nosuid,nodev - tmpfs omabox-home rw,size=65536k\n";
+        assert_eq!(tmpfs_dev(holder, d), Some(b"0:91".to_vec()));
+        assert_eq!(tmpfs_dev(holder, b"/dev/shm/omabox-1000/x"), None);
+        let not_ours = b"62 50 0:91 / /dev/shm/omabox-1000/b rw - tmpfs none rw\n";
+        assert_eq!(tmpfs_dev(not_ours, d), None);
+        let a_box = b"70 69 0:39 /@/usr /usr ro - btrfs /dev/mapper/root rw\n\
+            75 69 0:91 /home /home/sbx rw,nosuid,nodev - tmpfs omabox-home rw\n";
+        assert!(has_dev(a_box, b"0:91"));
+        assert!(!has_dev(a_box, b"0:9"));
+        assert!(!has_dev(a_box, b"0:88"));
     }
 
     #[test]

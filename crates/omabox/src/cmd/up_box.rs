@@ -68,6 +68,14 @@ fn write(p: &[u8], data: &[u8]) -> bool {
 pub fn make(ctx: &mut Ctx, mut u: Up) -> Res<()> {
     let name = ctx.name.clone();
     let homes = paths::homes();
+    // --home-ram never more than the RAM free now (MemAvailable), said before anything is made, as
+    // a bad value is (2); asked here, not while the line is read, so an up that finds its box up
+    // (whose own writes into its HOME took that RAM) says so instead (finding 820)
+    if u.home_ram != 0
+        && let Some(why) = crate::homeram::too_big(u.home_ram)
+    {
+        return Err(ctx.usage_die(why));
+    }
     // A HOME under this name that is another box's (one up in another runtime dir, which this up
     // cannot see): never removed, nor shared (finding 584).
     if let Some(why) = ready::home_taken(ctx) {
@@ -118,6 +126,7 @@ pub fn make(ctx: &mut Ctx, mut u: Up) -> Res<()> {
         {
             let _ = c.kill();
         }
+        let nothing_launched = l.child.is_none() && !l.asked;
         drop(l);
         let _ = std::fs::remove_file(undo_ctx.at("starting"));
         // (a PID 1 still exiting keeps its dir: a box that may yet run is never hidden)
@@ -126,6 +135,10 @@ pub fn make(ctx: &mut Ctx, mut u: Up) -> Res<()> {
             ready::rm_box(&undo_ctx);
         } else if !undo_ctx.at("box.json").is_file() {
             ready::rm_box(&undo_ctx);
+        } else if nothing_launched {
+            // (the dir stays for what up said, but a box that never ran has no use for its RAM
+            // HOME: the holder and the tmpfs, a --from save's GBs perhaps, go now, finding 821)
+            crate::homeram::rm_if_free(&undo_ctx.name, &undo_ctx.d);
         }
     })));
     // (a signal's undo waits for up's in-process steps, the dir made and its HOME seeded, as bash's
@@ -190,7 +203,7 @@ fn make_home(ctx: &mut Ctx, u: &mut Up) -> Res<Made> {
         if std::fs::create_dir_all(ctx.at("run")).is_err() {
             return Err(ctx.die(cat!("up: could not make box '", name, "''s dir in ", d)));
         }
-        if let Err(why) = crate::homeram::make(&name, &d, u.home_ram) {
+        if let Err(why) = crate::homeram::make(&name, &d, u.home_ram, u.systemd) {
             return Err(ctx.die(cat!("up: box '", name, "''s RAM HOME: ", why)));
         }
     }
@@ -2117,12 +2130,22 @@ fn covers_check(ctx: &Ctx, u: &Up, r: &Ready) -> Res<()> {
 /// bus, the user's runtime dir or anything in it), at their own path or anywhere else. One there ends
 /// the box, said: the bwrap words were wrong somewhere.
 fn seat_check(ctx: &Ctx, pid: &[u8], r: &Ready) -> Res<()> {
+    seat_check_with(ctx, pid, r, &ready::starting_ok)
+}
+
+/// seat_check with STARTING_OK, ready::starting_ok but in a test.
+fn seat_check_with(
+    ctx: &Ctx,
+    pid: &[u8],
+    r: &Ready,
+    starting_ok: &dyn Fn(&Ctx, &Ready) -> Res<()>,
+) -> Res<()> {
     let runtime = shell::env_or_empty("XDG_RUNTIME_DIR");
     if let Some(why) = seat_visible(pid, &runtime, &ctx.d) {
         // A box whose Hyprland crashed right after wait_hyprland has already lost /proc/<pid>,
         // so seat_visible sees ENOENT on mountinfo: report the startup death (and its logs) instead
         // of a misleading S1 mount-read error. A live box still fails closed with the S1 refusal.
-        ready::starting_ok(ctx, r)?;
+        starting_ok(ctx, r)?;
         return Err(ctx.die(cat!(
             "up: box '",
             ctx.name,
@@ -2417,6 +2440,41 @@ mod tests {
         assert_eq!(net_failed(b"bwrap: Can't mount proc\n"), None);
         // (a line that only starts like it, from anything else, is not it)
         assert_eq!(net_failed(&cat!("x ", NFT_FAILED, "\n")), None);
+    }
+
+    /// #503 (finding 766): a box whose PID 1 is gone when the seat is checked (its mounts unread) is
+    /// asked whether it died while starting, which says so; only a box still alive gets the S1
+    /// refusal, so the check fails closed either way (review 2026-12-04, tests-14).
+    #[test]
+    fn seat_check_of_a_dead_box_asks_why_it_died() {
+        let mut ctx = Ctx::new(b"up", b"/nonexistent/omabox".to_vec());
+        ctx.parsed();
+        ctx.name = b"sc".to_vec();
+        ctx.d = b"/nonexistent/omabox/sc".to_vec();
+        let none = || {};
+        let r = Ready {
+            owner: None,
+            covers: false,
+            shell_before: Vec::new(),
+            bar_at: 0,
+            before_end: &none,
+            aq_unfixed: Vec::new(),
+        };
+        // (no process has this pid: past any pid_max, 4194304 at most)
+        let dead = b"99999999";
+        let asked = std::cell::Cell::new(0);
+        let died = |_: &Ctx, _: &Ready| {
+            asked.set(asked.get() + 1);
+            Err(Exit(7))
+        };
+        assert_eq!(seat_check_with(&ctx, dead, &r, &died), Err(Exit(7)));
+        assert_eq!(
+            asked.get(),
+            1,
+            "its death asked about before any S1 refusal"
+        );
+        let alive = |_: &Ctx, _: &Ready| Ok(());
+        assert_eq!(seat_check_with(&ctx, dead, &r, &alive), Err(Exit(1)));
     }
 
     #[test]

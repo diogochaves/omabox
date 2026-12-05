@@ -16343,6 +16343,68 @@ from them.
       --all` ("Invalid environment assignments"), so units got no WAYLAND_DISPLAY. share/session-env.sh
       unsets the function before both imports: units and D-Bus-activated services don't carry the hook
       (they start no shells that matter here), the box's own processes still do.
+820. **`up --home-ram` again on a box that is up: "already up", whatever RAM is free** (2026-12-04,
+    #524; follows 794). The check against MemAvailable ran while the line was read, before up looked
+    for the box, and a box's own writes into its tmpfs are Shmem, which MemAvailable does not count:
+    the same up line repeated after the box filled its HOME was refused (2, "more than the RAM free
+    now") instead of "already up". The check is now made where a HOME is about to be made (the start
+    of up_box's `make`, before anything is), with the same words and exit code; an up that finds its
+    box up says "already up", or `--home-ram SIZE (its HOME is N of RAM / on disk)` as its other
+    differences. Below 64M is still refused while the line is read. Tests: t_home_ram (the same size
+    again, and 1000T: a difference, not a refusal; a disk box asked for one), t_unit_refusals' 1000T.
+821. **An up that fails after box.json, before the launch, frees its RAM HOME** (2026-12-04, #524).
+    The undo keeps a box dir once box.json is written (finding 163: the logs up points at), and with
+    it the holder and the tmpfs, a `--from` save's GBs perhaps, though no box ever ran on it: etc,
+    bwrap's arguments and launch.sh can each still fail there (a mount refused as they are built,
+    wlfd missing), before the reaper exists. Seen on 1.10.0: such an up left `/dev/shm/omabox-UID/NAME`
+    and a live holder until `down`. The undo now ends the RAM HOME (`rm_if_free`) when nothing was
+    launched (no launcher child, no interactive hand-off); the box dir stays as before. A box that
+    ran and crashed keeps its holder until down (794). Test: t_home_ram (a mount refused late:
+    box.json kept, no RAM HOME, no holder).
+822. **`/dev/shm/omabox-UID` is never removed once made** (2026-12-04, #524). `remove` and the sweep
+    ended with `rmdir` of the root when it was empty, and `make` made it, checked it and then made
+    `.new-PID-NAME` in it: another up's sweep (every up sweeps) or a down in between removed it, and
+    the up failed "could not make /dev/shm/omabox-UID/NAME". Reproduced: with a loop removing the
+    empty root (standing in for those rmdirs), 6 of 8 `up --home-ram 64M` failed so; a retry in
+    `make` did not hold against it (50 retries in a row lost). An empty 0700 folder in /dev/shm costs
+    nothing and a reboot clears it, so nothing removes it now; DIR of each RAM HOME still goes with
+    its box. Test: t_home_ram (the folder still there, 0700, after down).
+823. **The sweep keeps a RAM HOME a box still runs on** (2026-12-04, #524; follows 584). A disk HOME
+    whose box dir is gone is swept only when no process uses it (`homeuse::Users`); a RAM HOME was
+    swept on its record alone, so a box whose dir went while it ran (a runtime dir cleared at a
+    logout, the dir removed by hand) lost its holder at the next up: no memory freed (the box still
+    has the mount) and the host's way to its files gone. `sweep_one` now first looks for another
+    process on its tmpfs: one in the holder's own mount namespace (pasta, a box being entered), or one
+    in another whose mountinfo has the tmpfs's device, read from the holder's mount at DIR
+    (`omabox-home`); found (or /proc unread), it is left alone, as a used disk HOME is; a holder
+    already gone is swept as before. Tests: `homeram::tests::a_ram_homes_device_in_mountinfo`,
+    t_home_ram (a box's dir renamed away while it runs, another up: its holder and RAM HOME kept,
+    its HOME reached again once the dir is back).
+824. **A `--systemd --home-ram` box's holder lives in a scope of its own** (2026-12-04, #524).
+    The holder (`setsid -f`) stayed in the caller's cgroup while the box moved to its own scope, so
+    when that cgroup ended (a harness's unit stopped, systemd-oomd) the holder died and the box ran
+    on. Reproduced: up from a `systemd-run --user --scope` of ours, that scope stopped: the holder
+    gone, `path --home` refused ("its holder ended"), `ls` said so, the box up and writing its HOME.
+    With `--systemd` the holder is now started by `systemd-run --user --scope --collect --unit
+    omabox-NAME-home-PID`; the scope goes with the holder (down). After it, the same stop left the
+    holder alive and `path --home` working. Without `--systemd` both are in the caller's cgroup and
+    end together, as before. Test: t_home_ram (the holder's cgroup that scope; the caller's scope
+    stopped: holder alive, path --home).
+825. **`--home-ram`'s untested paths** (2026-12-04, #524; review of 1.10.0). Tests added for what no
+    test ran: the holder's identity is a pure `holder_of` (record, start-time reader, command-line
+    reader) with a unit test for each refusal (start time another, command line a sleep's, another
+    DIR's holder, a bad record), and t_home_ram writes the holder record to name a live sleep of the
+    test's (its real start time) and a holder of the same DIR started again with another start time:
+    `path --home` refuses, `ls` says the holder is gone, `down` kills neither. `run --home-ram`
+    (t_home_ram_run: the throwaway's HOME a 64M tmpfs, nothing in /dev/shm and no holder after it,
+    nor after a run killed outright), an up of the name from another runtime dir refused
+    (`homeram::taken`), a `.new-PID-NAME` leftover swept, `save`, `snapshot` and `shot -o` refused on
+    a live box whose holder is gone. Three t_home_ram checks now test what their names say: the S2
+    check fails on a copy of the link's target too, `diff` must show a file written after the
+    snapshot, and the planted link leads to a folder of the test's, checked empty. #503's "died while
+    starting" branch of `seat_check` is `seat_check_with` (starting_ok passed in), tested with a dead
+    pid (`up_box::tests::seat_check_of_a_dead_box_asks_why_it_died`). homeram's three containment
+    checks are `paths::at_or_under` (design-11).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
