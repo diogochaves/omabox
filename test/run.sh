@@ -18414,8 +18414,11 @@ t_widget() {
   # answer.
   local sj=$H/.config/omarchy/shell.json
   local n; n=$(grep -c . "$H/polls" 2>/dev/null)
-  jq '.bar.layout[] |= map(if .id == "chaves.omabox" then . + {refreshIntervalSec: 1, listTimeoutSec: 2, actionTimeoutSec: 2} else . end)' "$sj" > "$TMP/wg-shell.json" &&
-    cat "$TMP/wg-shell.json" > "$sj"
+  # (in one rename: written in place, the shell could read it empty between the truncate and the
+  # write, take its defaults, and drop the write's reload while that read was in flight (Quickshell's
+  # FileView): the bar without the widget for the whole test, every open "Target not found")
+  jq '.bar.layout[] |= map(if .id == "chaves.omabox" then . + {refreshIntervalSec: 1, listTimeoutSec: 2, actionTimeoutSec: 2} else . end)' "$sj" > "$sj.new" &&
+    mv "$sj.new" "$sj"
   check "the widget reads its own settings: two polls in 4 s (finding 169; 5 s apart by default)" \
     until_ok 4 lines_over "$H/polls" "$((${n:-0} + 1))" .
   polled
@@ -18683,8 +18686,9 @@ t_widget_list() {
   jq -n "[range(1; 21) as \$i | (if \$i % 3 == 0 then $irow else $row end) + {name: (\"box-\" + (\$i | tostring | if length < 2 then \"0\" + . else . end))}]" > "$H/list.json"
   : > "$H/actions"
   local sj=$H/.config/omarchy/shell.json
-  jq '.bar.layout[] |= map(if .id == "chaves.omabox" then . + {refreshIntervalSec: 1} else . end)' "$sj" > "$TMP/wl-shell.json" &&
-    cat "$TMP/wl-shell.json" > "$sj"
+  # (in one rename, as t_widget's: never a shell.json the shell can read empty)
+  jq '.bar.layout[] |= map(if .id == "chaves.omabox" then . + {refreshIntervalSec: 1} else . end)' "$sj" > "$sj.new" &&
+    mv "$sj.new" "$sj"
   # shellcheck disable=SC2329 # called through until_ok, holds and check
   insp() { ob run -b "$B" -- omarchy-shell chaves.omabox.panel inspect; }
   # shellcheck disable=SC2329
