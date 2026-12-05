@@ -180,6 +180,14 @@ is default-SESSION; with no box of that name, every command but `up` uses the se
 started from its repo, said once: `down` too, so `omabox down` there takes that box down. A
 `down` whose name has no box, while the session has boxes up started elsewhere, names each with the
 `down -b` that takes it, and exits 1.
+A session's subagents share that name. To tell them apart omabox takes an agent id: OMABOX_AGENT=ID
+(letters, digits, _ and -; empty: none), else in Claude Code under the guard the `# omabox-agent=ID`
+line its hook adds to each omabox command. A box keeps the id of the agent that started it (`ls`
+says it; `ls --json`: agent_id). With it, a "no box" error names the caller's own boxes first and
+another agent's as theirs, `down` warns of one another agent used just now, and with only another
+agent's box of the session up, `run` starts a throwaway box and `run -d`, `path` and `look` act as
+with no box: a sibling's box is used only when named with -b. Without one, `ls` says which agent is a
+guess, by directory.
 @+ up run look shot record pixel find calibrate windows window scene jobs stop tree tray check keys keys-to-box click scroll pointer drag wait hyprctl lua log gdb pid events peek restart-shell plugin dnd dock reload mode output monitor gpu frames cpu audio polkit ports env path down save snapshot diff clip brief
 -b NAME (or --box NAME) picks the box, in every command that takes one; it goes before the command
 too (omabox -b NAME windows).
@@ -1242,7 +1250,8 @@ gone (the script or agent whose command ran `up`), `ls` says orphan under IDLE (
 orphan) and `down --orphans` takes those down; nothing does by itself. One you started at a terminal,
 outside an agent session, is yours: never an orphan.
 A session's subagents share its id, so its default name. `ls` says under each box where it was
-started and by which agent session (and who used it last, when another; `ls --json`: dir, session).
+started and by which agent session (and who used it last, when another; `ls --json`: dir, session,
+agent_id: OMABOX_AGENT or the guard's hook, help up --long).
 A `down` of a box another caller started or used in the last 10 minutes warns that it may be
 another agent's, and still takes it down; the name's next command says when a down took it, and
 from where.
