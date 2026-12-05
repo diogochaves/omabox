@@ -18981,6 +18981,23 @@ t_record_sheet_frames() {
   check_match "...--from past the end" "^1 .*--from 9\.000s is past the video's last frame \(3\.967s\)" "$rc $out"
   rsf x3 --every-frame -g "300,0 100x100"
   check_match "...-g outside the video" "-g 300,0 100x100 is not inside the video \(320x240\)" "$out"
+  # #523: a sheet stopped by a signal removes its copy of the video and its frames in the box; and
+  # what one left before (an omabox that is gone) is swept by the next.
+  local r=/home/sbx/.cache/omabox-record lv=$TMP/$P-rsf-long.mp4 dead=4190000 sp k
+  while [ -e "/proc/$dead" ]; do dead=$((dead + 1)); done
+  ob run -b "$B" -- sh -c "mkdir -p $r/sheet-$dead && : > $r/sheet-$dead.mp4 && : > $r/sheet-1.mp4.keep"
+  rsf sw --frames 2
+  check_eq "a sheet sweeps what a gone omabox's sheet left (sheet-$dead.mp4, sheet-$dead/), nothing else" "0 $r/sheet-1.mp4.keep" \
+    "$rc $(ob run -b "$B" -- sh -c "ls -d $r/sheet-*" 2>&1 | paste -sd ' ')"
+  ffmpeg -nostdin -v error -y -f lavfi -i color=c=black:s=320x240:r=30:d=1800 "${REC_VARGS[@]}" -pix_fmt yuv420p "$lv" || { no "a long video" "ffmpeg failed"; return; }
+  "$CLI" record -b "$B" sheet "$lv" -o "$o-long.png" --changed >/dev/null 2>&1 & sp=$!
+  for ((k = 0; k < 500; k++)); do
+    ob run -b "$B" -- sh -c "ls $r/sheet-$sp.mp4" >/dev/null 2>&1 && break
+  done
+  kill -TERM "$sp"; rc=0; wait "$sp" || rc=$?
+  check_eq "record sheet stopped by TERM: 143, its copy of the video and its frames gone from the box" "143 $r/sheet-1.mp4.keep" \
+    "$rc $(ob run -b "$B" -- sh -c "ls -d $r/sheet-*" 2>&1 | paste -sd ' ')"
+  rm -f "$lv"
   ob down "$B" >/dev/null 2>&1 || true
   # With no box up (#279, finding 604): ffmpeg here, sandboxed, the same sheets.
   local nb=$P-rsf-none hc=$TMP/$P-rsf-cache

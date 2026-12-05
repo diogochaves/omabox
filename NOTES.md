@@ -16372,6 +16372,17 @@ from them.
     The video is untouched either way, exit 0 as before. Streaming the stamps would lift the limit;
     not done here (the smaller change: the limit said, in time). Test:
     `frames_log_limit_said_before_the_pass`.
+813. **`record sheet VIDEO` stopped by a signal left its copy of the video in the box** (2026-12-04,
+    #523). The video (up to REC_MAX, 16 GiB) is copied to `~/.cache/omabox-record/sheet-PID.mp4` and
+    its frames made in `sheet-PID/`; both were removed only on the normal ways out, and nothing armed
+    a trap on the VIDEO path, so a harness's TERM during ffmpeg left them until the box went down,
+    one more for each retry (memory, in a RAM HOME). A code trap (`on_exit_code`) is now armed before
+    the copy and removes both in the box on any way out, a signal's too (exit 143); it is forgotten
+    once they are removed. And each `record sheet` first sweeps the `sheet-PID` entries of an omabox
+    no longer running (listed in the box, the pid told dead here with `kill -0`, removed in the box),
+    for what a KILL left. Tests: `sheet_leftovers_of_gone_omaboxes_only`, t_record_sheet_frames (a
+    30-minute video's sheet sent TERM once its copy is there: 143, nothing left; a gone omabox's
+    leftovers swept, another name kept). The trap's case fails on a build without the trap.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
