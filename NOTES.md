@@ -16369,6 +16369,17 @@ from them.
     `make` did not hold against it (50 retries in a row lost). An empty 0700 folder in /dev/shm costs
     nothing and a reboot clears it, so nothing removes it now; DIR of each RAM HOME still goes with
     its box. Test: t_home_ram (the folder still there, 0700, after down).
+823. **The sweep keeps a RAM HOME a box still runs on** (2026-12-04, #524; follows 584). A disk HOME
+    whose box dir is gone is swept only when no process uses it (`homeuse::Users`); a RAM HOME was
+    swept on its record alone, so a box whose dir went while it ran (a runtime dir cleared at a
+    logout, the dir removed by hand) lost its holder at the next up: no memory freed (the box still
+    has the mount) and the host's way to its files gone. `sweep_one` now first looks for another
+    process on its tmpfs: one in the holder's own mount namespace (pasta, a box being entered), or one
+    in another whose mountinfo has the tmpfs's device, read from the holder's mount at DIR
+    (`omabox-home`); found (or /proc unread), it is left alone, as a used disk HOME is; a holder
+    already gone is swept as before. Tests: `homeram::tests::a_ram_homes_device_in_mountinfo`,
+    t_home_ram (a box's dir renamed away while it runs, another up: its holder and RAM HOME kept,
+    its HOME reached again once the dir is back).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

@@ -14976,12 +14976,27 @@ t_home_ram() {
   setsid "$CLI" _homeram "$shm/$B4" 64M </dev/null >/dev/null 2>&1 &
   check "an up's leftovers: its holder up" until_ok 5 test -s "$shm/$B4/holder"
   h4=$(cut -d' ' -f1 "$shm/$B4/holder" 2>/dev/null)
+  # A box still running on its RAM HOME whose box dir is gone (a runtime dir cleared at a logout while
+  # its processes live on; finding 823): the sweep keeps its holder, which it could not free.
+  local B6=$P-hr6 h6
+  check "a box to lose its box dir" up_ok "$B6" --no-shell --home-ram 64M
+  h6=$(cut -d' ' -f1 "$shm/$B6/holder")
+  ps -eo pid=,args= | awk -v n="$B6" '$3 == "_reap" && $4 == n {print $1}' | xargs -r kill -KILL 2>/dev/null || true
+  # (renamed in its folder: the box keeps its runtime dir, the same folder)
+  mv "$bd/$B6" "$bd/.$B6-away"
   check "another up" up_ok "$B3" --no-shell
   check_fails "...sweeps the gone box's RAM HOME" test -e "$shm/$B2"
   check_fails "...and kills its holder" test -e "/proc/$holder"
   check_fails "...and an up's leftovers: its RAM HOME" test -e "$shm/$B4"
   check_fails "...its holder" test -e "/proc/$h4"
   check_fails "...its box dir" test -e "$bd/$B4"
+  check "...but not the RAM HOME of a box still running on it" test -e "$shm/$B6/holder"
+  check "...nor its holder" test -e "/proc/$h6"
+  mv "$bd/.$B6-away" "$bd/$B6"
+  check_eq "...its box dir back: the host's way into its HOME still there" from-box \
+    "$(ob run -b "$B6" -- sh -c 'echo from-box > /home/sbx/f6' >/dev/null 2>&1; cat "$bd/$B6/home/f6" 2>&1)"
+  check "down" ob down "$B6"
+  check_fails "...its holder gone" test -e "/proc/$h6"
   # (review tests-6) up again of a box on disk with --home-ram: said as a difference
   check_match "up again of a box on disk with --home-ram: its difference said" \
     "already up, without what you asked for: --home-ram 64M \\(its HOME is on disk\\)" "$(ob up "$B3" --no-shell --home-ram 64M 2>&1)"
@@ -15024,7 +15039,8 @@ t_home_ram() {
   check_eq "...nor its holder" "" "$(ps -eo pid=,args= | awk -v d="$shm/$B7" '$3 == "_homeram" && $4 == d {print $1}')"
   check "down" ob down "$B7"
   # (what may be left of a failed check's boxes)
-  local b; for b in "$B" "$B2" "$B3" "$B5" "$B7"; do ob down "$b" >/dev/null 2>&1; done
+  [ ! -e "$bd/.$B6-away" ] || mv "$bd/.$B6-away" "$bd/$B6"
+  local b; for b in "$B" "$B2" "$B3" "$B5" "$B6" "$B7"; do ob down "$b" >/dev/null 2>&1; done
   ps -eo pid=,args= | awk -v d="$shm/$B4" '$3 == "_homeram" && $4 == d {print $1}' | xargs -r kill -KILL 2>/dev/null || true
   rm -rf "${shm:?}/$B4" "${bd:?}/$B4"
 }

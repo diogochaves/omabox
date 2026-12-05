@@ -564,6 +564,10 @@ fn sweep_one(n: &[u8]) {
                 );
             }
             Some(r) if crate::homeuse::there(r) => {}
+            // (a box still on its tmpfs, its box dir gone: a runtime dir cleared at a logout while
+            // its processes live on, or removed by hand; finding 823) kept, as a disk HOME a
+            // process uses is: killing the holder frees nothing then, and loses the way to its files
+            _ if mounted_elsewhere(n) => {}
             _ => remove(n),
         }
     }
@@ -573,6 +577,72 @@ fn sweep_one(n: &[u8]) {
         let _ = std::fs::remove_file(shell::path(lk));
     }
     drop(lock);
+}
+
+/// mounted_elsewhere NAME: a process other than the holder of box NAME's RAM HOME has its tmpfs
+/// (a box on it): one in the holder's own mount namespace, or one in another whose mounts have the
+/// tmpfs's device. False when the holder is gone (no device to know it by; nothing to free by
+/// killing it), true when /proc cannot be read.
+fn mounted_elsewhere(name: &[u8]) -> bool {
+    let Some(pid) = holder(name) else {
+        return false;
+    };
+    let p = |f: &str| shell::path(&cat!("/proc/", pid, "/", f));
+    let (Ok(ns), Ok(mi)) = (
+        std::fs::read_link(p("ns/mnt")),
+        std::fs::read(p("mountinfo")),
+    ) else {
+        return true;
+    };
+    let d = dir(name);
+    let Some(dev) = tmpfs_dev(&mi, &d) else {
+        return true;
+    };
+    let Ok(rd) = std::fs::read_dir("/proc") else {
+        return true;
+    };
+    let mut seen = std::collections::HashSet::new();
+    seen.insert(ns.clone());
+    for e in rd.flatten() {
+        let n = e.file_name();
+        let n = n.as_bytes();
+        if n == pid.as_slice() || n.is_empty() || !n.iter().all(u8::is_ascii_digit) {
+            continue;
+        }
+        let Ok(their) = std::fs::read_link(e.path().join("ns/mnt")) else {
+            continue;
+        };
+        if their == ns {
+            return true;
+        }
+        if seen.insert(their)
+            && let Ok(m) = std::fs::read(e.path().join("mountinfo"))
+            && has_dev(&m, &dev)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// tmpfs_dev MOUNTINFO DIR: the device (`MAJ:MIN`) of the `omabox-home` tmpfs mounted at DIR in
+/// MOUNTINFO (a holder's), None when there is none.
+fn tmpfs_dev(mi: &[u8], d: &[u8]) -> Option<Vec<u8>> {
+    mi.split(|&c| c == b'\n').find_map(|l| {
+        let w: Vec<&[u8]> = l.split(|&c| c == b' ').collect();
+        let sep = w.iter().position(|x| *x == b"-")?;
+        (w.len() > sep + 2
+            && w.get(4) == Some(&d)
+            && w[sep + 1] == b"tmpfs"
+            && w[sep + 2] == b"omabox-home")
+            .then(|| w[2].to_vec())
+    })
+}
+
+/// has_dev MOUNTINFO DEV: a mount in MOUNTINFO is of device DEV.
+fn has_dev(mi: &[u8], dev: &[u8]) -> bool {
+    mi.split(|&c| c == b'\n')
+        .any(|l| l.split(|&c| c == b' ').nth(2) == Some(dev))
 }
 
 /// usage NAME D: (SIZE, bytes used) of the RAM HOME of box NAME (box dir D: never another runtime
@@ -791,6 +861,26 @@ mod tests {
         assert_eq!(human(2 << 30), "2G");
         assert_eq!(human(1536 << 20), "1.5G");
         assert_eq!(human(100), "100B");
+    }
+
+    /// A box on a RAM HOME's tmpfs is told by the tmpfs's device in its mounts (finding 823): the
+    /// holder's own mount of it at DIR gives the device; another tmpfs, or one at another place, not.
+    #[test]
+    fn a_ram_homes_device_in_mountinfo() {
+        let d = b"/dev/shm/omabox-1000/b";
+        let holder = b"40 1 0:39 /@ / rw shared:1 - btrfs /dev/mapper/root rw\n\
+            50 40 0:27 / /dev/shm rw shared:2 - tmpfs tmpfs rw\n\
+            61 50 0:88 / /dev/shm/omabox-1000/c rw - tmpfs omabox-home rw,size=65536k\n\
+            62 50 0:91 / /dev/shm/omabox-1000/b rw,nosuid,nodev - tmpfs omabox-home rw,size=65536k\n";
+        assert_eq!(tmpfs_dev(holder, d), Some(b"0:91".to_vec()));
+        assert_eq!(tmpfs_dev(holder, b"/dev/shm/omabox-1000/x"), None);
+        let not_ours = b"62 50 0:91 / /dev/shm/omabox-1000/b rw - tmpfs none rw\n";
+        assert_eq!(tmpfs_dev(not_ours, d), None);
+        let a_box = b"70 69 0:39 /@/usr /usr ro - btrfs /dev/mapper/root rw\n\
+            75 69 0:91 /home /home/sbx rw,nosuid,nodev - tmpfs omabox-home rw\n";
+        assert!(has_dev(a_box, b"0:91"));
+        assert!(!has_dev(a_box, b"0:9"));
+        assert!(!has_dev(a_box, b"0:88"));
     }
 
     #[test]
