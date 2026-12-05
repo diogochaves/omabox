@@ -651,6 +651,29 @@ fn parse(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<Opts> {
 }
 
 /// record_action_check: -- ACTION's action, one that acts, on the recorded box.
+/// --frames-log's PATH resolved as -o's folder is (`walk_folder`: the caller's folder for a relative
+/// path, `..` taken, a link outside a box's folders followed, one in a box's folder refused): the
+/// folder resolved with PATH's name in it. A folder not there is refused, never made (#523).
+fn flog_resolved(path: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
+    flog_resolved_in(path, &crate::shots::box_writable)
+}
+
+fn flog_resolved_in(path: &[u8], guarded: &dyn Fn(&[u8]) -> bool) -> Result<Vec<u8>, Vec<u8>> {
+    let (folder, missing) = crate::shots::walk_folder(&crate::paths::dir_of(path), guarded)?;
+    if !missing.is_empty() {
+        return Err(crate::shots::cant_write(
+            path,
+            &std::io::Error::from_raw_os_error(libc::ENOENT),
+        ));
+    }
+    let name = shell::basename(path);
+    Ok(if folder == b"/" {
+        cat!("/", name)
+    } else {
+        cat!(folder, "/", name)
+    })
+}
+
 pub fn action_check(ctx: &Ctx, ract: &[Vec<u8>]) -> Res<()> {
     action_check_as(ctx, "record", ract)
 }
@@ -823,20 +846,13 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
                 "record: --frames-log is not for a jailed agent yet (its file would need to be one of the jail's)",
             ));
         }
-        // (#500: a relative path is the caller's folder's, as -o's is; getcwd's, with no link on
-        // its way, which `resolved` refuses. A folder not there is still refused, never made)
-        if o.flog.first() != Some(&b'/') {
-            match std::env::current_dir() {
-                Ok(d) => o.flog = cat!(shell::bytes(&d), "/", o.flog),
-                Err(e) => {
-                    return Err(ctx.die(cat!(
-                        "record: --frames-log: cannot resolve ",
-                        o.flog,
-                        ": ",
-                        crate::shots::why(&e)
-                    )));
-                }
-            }
+        // (#500, #523: resolved here as -o's folder is, a relative path the caller's folder's, `..`
+        // and a link outside a box's folders followed, one in a box's folder refused; stored
+        // resolved, as `resolved` takes it here and at stop. A folder not there is still refused,
+        // never made)
+        match flog_resolved(&o.flog) {
+            Ok(p) => o.flog = p,
+            Err(m) => return Err(ctx.die(cat!("record: --frames-log: ", m))),
         }
         if let Err(m) = crate::shots::OutFile::resolved(&o.flog, false) {
             return Err(ctx.die(cat!("record: --frames-log: ", m)));
@@ -2191,6 +2207,42 @@ pub fn audio_end(ctx: &mut Ctx, pid: &[u8]) -> Res<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #523: --frames-log's path resolved as -o's folder is: `..` taken, a link outside a box's
+    /// folders followed, one in a box's folder refused, a missing folder refused, never made; the
+    /// result is a path `OutFile::resolved` takes.
+    #[test]
+    fn frames_log_path_resolved_as_o_is() {
+        use std::os::unix::fs::symlink;
+        let t = std::env::temp_dir().join(format!("omabox-flog-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        std::fs::create_dir_all(t.join("proj/sub")).unwrap();
+        std::fs::create_dir_all(t.join("out")).unwrap();
+        std::fs::create_dir_all(t.join("disk/videos")).unwrap();
+        std::fs::create_dir_all(t.join("homes/b/home")).unwrap();
+        let t = std::fs::canonicalize(&t).unwrap();
+        let p = |r: &str| shell::bytes(&t.join(r)).to_vec();
+        let root = p("homes");
+        let guarded = move |q: &[u8]| crate::shots::under_box_part(q, &root, b"home");
+        // `..` on the way.
+        let r = flog_resolved_in(&p("proj/sub/../../out/f.tsv"), &guarded).unwrap();
+        assert_eq!(r, p("out/f.tsv"));
+        assert!(crate::shots::OutFile::resolved(&r, false).is_ok());
+        // A folder reached through the user's own link.
+        symlink(t.join("disk/videos"), t.join("Videos")).unwrap();
+        let r = flog_resolved_in(&p("Videos/f.tsv"), &guarded).unwrap();
+        assert_eq!(r, p("disk/videos/f.tsv"));
+        assert!(crate::shots::OutFile::resolved(&r, false).is_ok());
+        // A link in a box's folder: refused.
+        symlink(t.join("out"), t.join("homes/b/home/x")).unwrap();
+        let e = flog_resolved_in(&p("homes/b/home/x/f.tsv"), &guarded).unwrap_err();
+        assert!(crate::exit::contains(&e, b"is a link in a box's folder"));
+        // A folder not there: refused, not made.
+        let e = flog_resolved_in(&p("out/none/f.tsv"), &guarded).unwrap_err();
+        assert!(crate::exit::contains(&e, b"cannot write"));
+        assert!(!t.join("out/none").exists());
+        let _ = std::fs::remove_dir_all(&t);
+    }
 
     fn layout(mons: &str) -> String {
         layout_for(mons, Enc::X264)

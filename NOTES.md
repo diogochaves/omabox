@@ -16344,6 +16344,17 @@ from them.
       unsets the function before both imports: units and D-Bus-activated services don't carry the hook
       (they start no shells that matter here), the box's own processes still do.
 
+810. **`record --frames-log` refused a path with `..` or a linked folder on its way** (2026-12-04, #523).
+    Finding 768 only put getcwd's folder before a relative path; the check and stop's write then
+    held it with `OutFile::resolved`, which opens each part `O_NOFOLLOW` and refuses `..`: `--frames-log
+    ../out/f.tsv` failed with "Invalid argument" (#500's words again), and a folder reached through
+    the user's own link (`~/Videos` on another disk) with "Not a directory", while `-o` in the same
+    folder worked. The path is now resolved at parse time as `-o`'s folder is (`walk_folder`: `..`
+    taken, a link outside a box's folders followed, one in a box's folder refused, a missing folder
+    refused, never made) and stored resolved, so `resolved` holds it as it expects, at parse and at
+    stop. Tests: `frames_log_path_resolved_as_o_is`, t_record_frames_log (`../LINK/f.tsv` from a
+    sibling folder).
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.

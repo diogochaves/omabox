@@ -26320,6 +26320,13 @@ t_record_frames_log() {
   check_match "record stop --frames-log NAME (relative): its summary, the log's full path" "[0-9]+ frames: [0-9]+ new, [0-9]+ repeated, [0-9]+ skipped \(/.*/${l##*/}\)" "$out"
   check "...and the log" test -s "$l"
   check_eq "...nothing recording" "box '$B': not recording" "$(ob record -b "$B" status)"
+  # #523: a path with `..` and a folder reached through the caller's own link, resolved as -o's.
+  local real=$TMP/$P-rfl-real sub=$TMP/$P-rfl-sub
+  mkdir -p "$real" "$sub"; ln -sfn "$real" "$TMP/$P-rfl-link"
+  rc=0; out=$(cd "$sub" && ob record -b "$B" -o "$v" --fps 30 --for 1s --frames-log "../$P-rfl-link/f.tsv" 2>&1) || rc=$?
+  check_match "--frames-log ../LINK/NAME: written in the linked folder, named resolved" "^0 .*[0-9]+ frames: .* \($real/f.tsv\)" "$rc $(paste -sd ' ' <<<"$out")"
+  check "...and the log is there" test -s "$real/f.tsv"
+  rm -rf "$real" "$sub" "$TMP/$P-rfl-link"
   check "down" ob down "$B"
 }
 
