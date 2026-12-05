@@ -6655,6 +6655,8 @@ r seedmask \$O up $P-sm --seed $TMP/jsec/.secret:.config/leak
 r plugit \$O up $P-pg --plugin ./plug
 r plugdown \$O down $P-pg
 r cpu \$O cpu 1
+r gpu sh -c '"\$1" gpu 1 --json | jq -c "[.shared.gpu, .shared.desktop, .shared.elsewhere, [.shared.boxes[]?.box]]"' _ \$O
+r frames sh -c '"\$1" frames 1s --json | jq -c "[.shared.gpu, .shared.desktop, .shared.elsewhere, [.shared.boxes[]?.box]]"' _ \$O
 r omarchy \$O up $P-om --net isolated --omarchy ./omt --plugin ./plug
 r omrs \$O restart-shell -b $P-om
 r omdown \$O down $P-om
@@ -6716,6 +6718,11 @@ EOF
   check_match "up --plugin from the jail works (the host's validator, no git on the jail's path)" "box '$P-pg' up .*rc=0" "$(sect plugit)"
   check_fails "...no host marker: the plugin's core.fsmonitor never ran on the host" test -e "$TMP/jmark/pwned"
   check_match "cpu from the jail: its box's processes" "Hyprland.*rc=0" "$(sect cpu)"
+  # S9 (#526): what shared the GPU, told to a jail: the user's box on the same GPU, the desktop and the
+  # processes of no box of its are not named (other_boxes lists the jail's boxes only, jailed() drops
+  # the rest); the GPU itself is, so the measure ran.
+  check_match "gpu --json from the jail, the user's box on its GPU: neither it nor the desktop named" '^\["[^"]+",null,null,\[\]\] rc=0 $' "$(sect gpu)"
+  check_match "...frames --json the same" '^\["[^"]+",null,null,\[\]\] rc=0 $' "$(sect frames)"
   check_match "up --omarchy on a tree in the jail's project" "box '$P-om' up .*rc=0" "$(sect omarchy)"
   check_match "...restart-shell on it" "rc=0" "$(sect omrs)"
   check_fails "...the tree's omarchy-plugin-validate never ran on the host" test -e "$TMP/jmark/validate"
@@ -22721,6 +22728,8 @@ t_window() {
   local b; b=$(addr B)
   disp "hl.dsp.window.move({ workspace = '5', follow = false, window = 'address:$b' })"
   until_ok 5 bash -c "'$CLI' windows -b '$B' --json | jq -e '.[] | select(.title == \"B\") | .onscreen == false'"
+  # (#495: the workspace's number beside its name, which a named workspace no longer shows; #526)
+  check_eq "windows --json: each window's workspace_id" "1 5" "$(ob windows -b "$B" --json | jq -r '[.[] | select(.title == "A" or .title == "B")] | sort_by(.title) | map(.workspace_id | tostring) | join(" ")')"
   check_fails "--no-raise refuses a window off screen" ob click -b "$B" --window B --no-raise 1 1
   check_eq "...and switches nothing" 1 "$(ob hyprctl -b "$B" -j activeworkspace | jq .id)"
   ob click -b "$B" --window B 20 30 >/dev/null 2>&1

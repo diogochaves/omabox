@@ -16627,6 +16627,16 @@ from them.
     character in its name"), and every skipped line writes such a byte as `?` (the name refused, a
     link's target in its why). Your own HOME, no wall crossed. Tests: deskcopy's
     `a_control_character_forges_no_line` (fails on the old code), and the name checks' unit.
+853. **Three changes no test held: S9's `shared` for a jail, look's #521 branch, `workspace_id`**
+    (2026-12-05, #526; review of 1.10.0). S9's proof that `gpu` and `frames` name only the jail's
+    boxes was the pure `jailed` function; no jailed caller ran either. `t_jail` now runs `gpu 1 --json`
+    and `frames 1s --json` from the jail while a box of the user's is up on the same GPU, and wants
+    the GPU named, `desktop` and `elsewhere` null and no box listed. Run with `other_boxes` listing
+    every box and `jailed` passing all through, both fail (the user's box and another run's listed);
+    the desktop half bites only where the desktop drives a screen from the boxes' GPU (here it is on
+    the other one). `t_unit_agent_session` gains `look app` beside #521's run cases (a throwaway
+    asked for with only a sibling agent's box up, the hint with its own; the first fails with look's
+    old `session_boxes` line). `t_window` asserts `windows --json`'s `workspace_id` (#495: 1 and 5).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
