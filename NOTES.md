@@ -16362,6 +16362,16 @@ from them.
     not write the frames log (the video is at ...)"), the stop goes on, and it exits 1 at the end.
     Test: t_record_frames_log (stop --sheet --json with the log's folder made read-only: exit 1, the
     JSON names the video and its sheet, the box's files removed).
+812. **A long take's `--frames-log` failed after the whole second pass, saying nothing of why**
+    (2026-12-04, #523). The stamps come back whole through a 16 MiB capture, 128 bytes a video frame,
+    so a log holds at most 131071 frames (36 min at 60 fps, 18 at 120); past it ffmpeg was cut by the
+    closed pipe after decoding all of raw.mkv, and stop said only "could not read the recording's
+    frames back". The take's frames are now counted from the encode's `-t` and the fps before the
+    pass; past the limit the pass is skipped and stop says "the take has N frames, more than a frames
+    log holds (131071): no log written" (and the same, with no number, if the capture fills anyway).
+    The video is untouched either way, exit 0 as before. Streaming the stamps would lift the limit;
+    not done here (the smaller change: the limit said, in time). Test:
+    `frames_log_limit_said_before_the_pass`.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
