@@ -287,7 +287,7 @@ impl Bwrap {
             .map(|(o, _)| o.clone())
     }
 
-    /// Why DEST, a user's destination, would be reached through a link (finding NNN): bwrap makes a
+    /// Why DEST, a user's destination, would be reached through a link (finding 801): bwrap makes a
     /// mount point by its path in the box, so a link inside an earlier mount's folder on the way (or
     /// at DEST itself) takes the mount where that link leads in the box (`l -> /usr`: over the box's own /usr/share),
     /// past refuse_dest, which reads DEST as written. The way is read in the source of the innermost
@@ -996,7 +996,7 @@ mod tests {
         std::fs::remove_dir_all(&base).unwrap();
     }
 
-    // Finding NNN: a user's destination below an earlier mount is read through that mount's source
+    // Finding 801: a user's destination below an earlier mount is read through that mount's source
     // on the host; a link on the way or at it (`l -> /usr`, which bwrap would follow in the box, over
     // its own /usr/share) is refused, worded as refuse_dest's; a real folder or a missing part on the way is
     // fine; the innermost (last) mount is the one read; an overlay is checked as a bind.

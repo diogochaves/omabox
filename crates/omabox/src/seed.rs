@@ -566,7 +566,7 @@ pub fn seed_copy(ctx: &Ctx, src: &Src, h: &[u8], d: &Dest, skip: &[Vec<u8>]) -> 
 
 /// seed_copy_look SRC HOME DEST: seed_copy for the look's folders (terminal configs, branding, themes,
 /// the current theme, toggles), each regular file put through the content check first, as
-/// extensions/ is (finding 458, NNN): one that holds what looks like a key, token or password, or
+/// extensions/ is (finding 458, 798): one that holds what looks like a key, token or password, or
 /// another file over 1 MiB (not looked into), stays on the desk, said by its path; a picture or a
 /// video is copied unread. The copy is checked again after (a file rewritten since it was read,
 /// finding 752).
@@ -3862,7 +3862,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// Finding NNN: the look's folders go through the content check: a kitty.conf that sets a key for
+    /// Finding 798: the look's folders go through the content check: a kitty.conf that sets a key for
     /// its shells, and a text file over 1 MiB, stay on the desk; the rest, a picture and a video of any
     /// size among it, is copied.
     #[test]

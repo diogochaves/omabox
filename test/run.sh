@@ -1709,7 +1709,7 @@ t_unit_refusals() {
   check_fails "--ro-bind /tmp refused" ob up "$P-r13" --ro-bind /tmp
   check_fails "--ro-bind onto /opt refused" ob up "$P-r14" --ro-bind "$ROOT:/opt"
   check_fails "--ro-bind onto //usr refused" ob up "$P-r15" --ro-bind "$ROOT://usr"
-  # Finding NNN: a --ro-bind below another one, through a link in that one's folder, would land where
+  # Finding 801: a --ro-bind below another one, through a link in that one's folder, would land where
   # the link leads in the box (here over its own /usr/share/doc): refused before the box runs.
   mkdir -p "$TMP/rf-via"; ln -s /usr "$TMP/rf-via/u"; echo omabox-via > "$TMP/rf-via/f"
   local rc=0 out; out=$(ob up "$P-r45" --no-shell --net isolated --ro-bind "$TMP/rf-via:/srv/rf-via" --ro-bind "$TMP/rf-via:/srv/rf-via/u/share/doc" 2>&1) || rc=$?

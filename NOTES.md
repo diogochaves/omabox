@@ -16355,6 +16355,138 @@ from them.
       --all` ("Invalid environment assignments"), so units got no WAYLAND_DISPLAY. share/session-env.sh
       unsets the function before both imports: units and D-Bus-activated services don't carry the hook
       (they start no shells that matter here), the box's own processes still do.
+798. **The look's folders go through the content check** (2026-12-04, GHSA-p9wf-37g9-9g4v; review of
+    1.10.0; follows 458, 714). The terminal configs (foot, alacritty, ghostty, kitty), branding, each
+    theme, the current theme and the Hyprland toggles went into every Omarchy box with `seed_copy`
+    alone: no content check, no size cap, while `extensions/` (458) and the desk copy have both. All
+    four terminals let a config set a variable for their shells (`env NAME=VALUE` in kitty.conf,
+    `env =` in ghostty's, `[env]` in alacritty.toml, `[environment]` in foot.ini), so a key kept
+    there reached the box HOME on a plain `up`, unsaid, and `save` kept it. `seed_copy_look` now puts
+    each regular file through `desk_content_refused` before the copy (seed_copy's SKIP) and again on
+    the copy (752); another file over 1 MiB is held back unread (grep -z holds a file whole, 758); a
+    picture (`deskcopy::is_image`) or a video (MP4/MOV's `ftyp`, WebM/Matroska's EBML header) is
+    copied unread whatever its size, since Omarchy's themes carry 1-5 MiB wallpapers and intros.
+    Each file held back is said: `up: not seeded: ~/.config/kitty/kitty.conf (it holds what looks
+    like a key, token or password)`. `extensions_held_back` became `content_held_back(src, cap,
+    media)` with the extensions' 8 MiB cap and no media exception, unchanged. On this machine the
+    check holds back none of the real look's files, and no non-media file there is over 1 MiB; a
+    user theme's big font or SVG would be held back, and said. Test: `look_copy_holds_keys_back` (a
+    kitty.conf with `env OPENAI_API_KEY=sk-...` and a 1 MiB + 1 text file held back; a nested theme
+    file, a PNG and an MP4 over 1 MiB copied).
+799. **Omarchy 4.6's state is refused by entry** (2026-12-04, GHSA-p9wf-37g9-9g4v; review of 1.10.0).
+    Since 4.6 `~/.local/state/omarchy` holds `clipboard-history.json` (0600: every password copied
+    among it), `clipboard-images/`, `github/` (the dashboard), `ai-usage/`, `agents/`,
+    `agent-accounts/`, `agent-local/` and `notifications/`. Nothing on `refuse_path`'s list lay under
+    `~/.local/state`, so `--ro-bind`, `--overlay` or `--seed` of any of them, of the folder or of
+    `~/.local/state` passed. The eight entries are on the list (under `~/.local/state/omarchy` and
+    `$XDG_STATE_HOME/omarchy`), so they and every folder holding them are refused; not the folder
+    whole, since the current theme and the toggles beside them are the look `seed_copy` takes through
+    `refuse_src_look`. Test: `omarchy_state_refused`.
+800. **The deny list by name families and by the stores' variables** (2026-12-04,
+    GHSA-p9wf-37g9-9g4v; review of 1.10.0; follows 748). Each entry was one exact folder, so a
+    browser's other channels passed beside the stable one, and stores under other names were missing.
+    Now matched by the start of their folder's name: `~/.config/google-chrome*` (-beta, -unstable,
+    -for-testing), `chromium*` (-headless), `microsoft-edge*`, `vivaldi*`, `opera*`, `Code*` ("Code -
+    OSS", "Code - Insiders"), `shopify-cli-*` (Shopify CLI's stores, its theme store password among
+    them), `Grok*` (a signed-in Electron profile with its cookies) and `~/.grok*`. Added by name:
+    `~/.copilot` (Copilot CLI), `~/.config/cursor`, `~/.config/VSCodium`, wrangler's
+    `~/.config/.wrangler` and `~/.wrangler`, `~/.local/share/TelegramDesktop` (the session is the
+    account), KDE's wallet (`~/.local/share/kwalletd`), NSS's `~/.local/share/pki`, `~/.bash_history`,
+    `~/.zsh_history`, fish's `~/.local/share/fish/fish_history`. Read as the agents'
+    `CLAUDE_CONFIG_DIR` and `CODEX_HOME` are: `GNUPGHOME`, `PASSWORD_STORE_DIR`, `DOCKER_CONFIG` (the
+    folder), `$CARGO_HOME/credentials{,.toml}`, each file of `KUBECONFIG`, `AWS_SHARED_CREDENTIALS_FILE`
+    and `AWS_CONFIG_FILE` (from omabox's own environment: for a jailed caller, the broker's). A
+    family's refusal says `it is inside ~/.config/google-chrome-beta/ (secrets)` or, for a folder
+    above, `it contains ~/.config/google-chrome* (secrets)`; the exact list is checked first, so its
+    messages are unchanged. Still a list of names: a store nobody named passes. Test:
+    `store_families_and_variables_refused`.
+801. **A mount below another one is not reached through that one's links** (2026-12-04,
+    GHSA-p9wf-37g9-9g4v; review of 1.10.0; follows 710). `link_in_way` and `nested_in_home` looked
+    only inside the box HOME, so `--ro-bind P:/srv/a --ro-bind Q:/srv/a/l/x` with `P/l` a link
+    passed: bwrap makes and mounts a mount point by its path, following a link on the way (or at
+    DEST) in the box. The review thought it would follow it from bwrap's setup root and make folders
+    on the host; with bubblewrap 0.13.1 it does not: in plain bwrap, links to
+    `../../../oldroot/T/made`, `/oldroot/T/made` and `/newroot/tmp/b` each fail `Can't mkdir parents
+    ... No such file or directory`, nothing made in T/made, while `/tmp/b` and `../b` make the folder
+    at the box's `/tmp/b/x`; through omabox the box died at start with that line, nothing on the
+    host. What held: with `l -> /usr`, `up --ro-bind P:/tmp/a --ro-bind P:/tmp/a/u/share/doc` started
+    with the box's `/usr/share/doc` P's, a place `refuse_dest` refuses when named (S3). Now every user
+    mount and overlay (`user_ro`, `tmp_overlay`) reads its DEST through the innermost earlier mount it
+    is below (the last of equal ones), in that mount's source on the host (`link_through_mount`): a
+    link on the way or at DEST is refused, `refusing to mount SRC at DEST in a box: a link inside
+    another mount is on its way (LINK -> TARGET) ...`; a missing part ends the walk. The box HOME's
+    own folder stays `link_in_way`'s, nesting inside it `nested_in_home`'s. As a link in the box
+    HOME, it is found when the bwrap words are made, after the HOME is seeded: `up` fails before the
+    box runs and leaves it dead (`down` clears it). `refuse_dest` also refuses `/sbin/` (the box's
+    own link to usr/bin when the host has one; DEST there landed in /usr/bin). Tests:
+    `no_bind_through_a_link_in_another_mount`, `dest_refused` (`/sbin`), t_unit_refusals (the /usr
+    case: refused, said, no box process).
+802. **Quickshell's crash reports read bounded, beneath the box HOME** (2026-12-04,
+    GHSA-phfw-cj6j-g4h4; review of 1.10.0; follows 747). `crash_reports` (nearly every command, to say
+    a Quickshell crash) looked at each `report.txt` by path, then read it whole by name: a sparse 30
+    GiB report filled the host's memory, one swapped for a FIFO or a link between the look and the
+    read hung the command or read a host file. Each report is now opened with `box_home_file` (no link
+    on the way, no FIFO wait, a regular file by fstat), its first 64 KiB read (`REPORT_CAP`) and its
+    time taken from that fd; at most 256 folders are looked at (`REPORT_DIRS`: past them a box only
+    hides crashes of its own). A folder name that is not UTF-8 is skipped (Quickshell's are plain
+    ASCII). The folder is still listed by path (names only): a crash folder swapped for a link yields
+    names whose reports do not open. Test: t_hostile_reads (a report sparse 30 GiB, a FIFO, a link,
+    and one swapped between the three: read bounded and said, skipped, no hang).
+803. **A window's class and a workspace's name reach the terminal plain** (2026-12-04,
+    GHSA-phfw-cj6j-g4h4; review of 1.10.0; follows 755). A window's class (its app_id, as free as its
+    title) and a workspace's name reached the terminal as jq -r decoded them in `windows`' table,
+    every selector refusal (`no window matches`, `matches N windows`), wait's window words, the line
+    of what changed and the text of what got the input, and a hang's warning: an app_id holding OSC 52
+    set the terminal's clipboard. One jq def, `plain` (control characters, C1 too, as `?`, as
+    `term::plain`), now ends each of those lines; the hang's class goes through `term::plain_str`.
+    Seen in a box before the fix (t_anr's new case on the old code: 6 failures): the table, the
+    refusal and shot's hang warning each wrote the ESC byte. Tests: `the_table_is_plain`,
+    `a_hangs_class_is_plain`, t_anr (a hung app whose class holds OSC 52: `windows`, a refusal and
+    shot's warning plain).
+804. **`record sheet VIDEO` opens the marks in the folder it held** (2026-12-04,
+    GHSA-phfw-cj6j-g4h4; review of 1.10.0; follows 755). The marks (`BASE.marks.tsv`) were opened by
+    path after the video was opened in a held folder: a box that swapped that folder for a link to a
+    host folder had a host file of that name drawn onto a sheet it can read. `open_video` now returns
+    the folder it held (the one the name given is in, before any link of the user's is followed) and
+    the marks are opened there by name. Tests: `sheet_marks_open_in_the_held_folder`, t_hostile_reads
+    (a box HOME video's marks read beside it).
+805. **A scene file is read as a regular file, 1 MiB at most** (2026-12-04, GHSA-phfw-cj6j-g4h4;
+    review of 1.10.0). `scene FILE` and `up --scene FILE` read the file whole, whatever it was: a FIFO
+    (one a box made in its HOME) blocked for ever, `/dev/zero` read until memory ran out. The file is
+    opened without waiting (O_NONBLOCK), refused unless a regular file by the fd's fstat, and read 1
+    MiB at most (a scene of 64 windows takes a few KiB); stdin too. A link at the name is followed (a
+    dotfiles manager's link to a scene keeps working); the threats were the wait and the size. Tests:
+    `a_scene_file_is_read_bounded`, t_unit_scene (a FIFO, `/dev/zero`, past 1 MiB, past 1 MiB on
+    stdin: refused, said, never waited on).
+806. **A RAM HOME's files are read only under its checked holder** (2026-12-04, GHSA-phfw-cj6j-g4h4;
+    review of 1.10.0; follows 794). `box_home_file` (every host read of a box HOME's log or config)
+    opened a RAM HOME through its links, `/proc/HOLDER/root/...`, with no look at the holder: once the
+    holder is gone, a process that gets its pid and has the same path under a root of its own
+    (another box's) had its file read as the box's. Shown in a box: a RAM HOME box's holder killed,
+    the link's pid standing in for a reused one (a process in a mount namespace of its own holding the
+    path; the reuse itself simulated, not waited for), a run -d job's end then said that process's
+    text as the job's Wayland error. A RAM HOME is now opened from `homeram::home_root` (the holder
+    checked by a pidfd and its start time) and the file kept only if `homeram::held()` after the open.
+    Test: t_home_ram (a job's log read through its holder; not through another root once it is gone).
+807. **Protected ports at a container's address** (2026-12-04, GHSA-5xpx-7fjq-xphf; review of 1.10.0;
+    follows 459, #399). `protect-ports` refused the host's own addresses only: a service in a
+    container publishing a protected port as the same port (`8080:8080`) also listens on its
+    container address, on a docker, podman or libvirt bridge's subnet, which is not the host's, and a
+    connected box reached it there through pasta (reproduced rootless: a namespace standing for the
+    host, a container namespace behind a veth, `hi` from 10.239.5.2:PORT with the port protected).
+    **Fixed**: the rule has two more sets, nets4 and
+    nets6 (nft interval sets), with the subnets of the host's bridge and veth links, by their netlink
+    kind (IFLA_INFO_KIND, read in the caller's network namespace: sysfs shows the one it was mounted
+    in), not a link that carries a default route (a LAN on a bridge, where the box's pasta address
+    is), host routes (/32, /128), IPv6 link-local or a subnet inside another (nft refuses overlapping
+    intervals); the reaper keeps them with the addresses, on the same events (a stack's bridge gets
+    its address when it starts), and its update adds the two sets first, so a table without them
+    takes it. **Limits**: a container whose inner port differs from the published one (`8080:80`) is
+    still reached at its inner port; a macvlan, ipvlan or bridgeless routed container network is not
+    covered; a link that becomes a default-route carrier, or stops being one, with no address event
+    is seen at the next one; another machine on those subnets (a libvirt guest) is refused the
+    protected port too. Tests: `net.rs`'s `rules` and `bridges`; t_protect_ports_ns's container
+    behind a bridge made after up (TCP and UDP, v4 and v6, the unprotected port the control).
 810. **`record --frames-log` refused a path with `..` or a linked folder on its way** (2026-12-04, #523).
     Finding 768 only put getcwd's folder before a relative path; the check and stop's write then
     held it with `OutFile::resolved`, which opens each part `O_NOFOLLOW` and refuses `..`: `--frames-log

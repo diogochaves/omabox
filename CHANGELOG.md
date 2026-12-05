@@ -8,7 +8,34 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 Fixes from the review of 1.10.0: `--home-ram`'s failure paths and its sweep, `record --frames-log`
 with a relative or linked path, `frames -- ACTION` and `scene` that could report what did not
 happen, `log missing` on a program named by its path, the session scripts refusing to run outside a
-box, and the bar widget's actions that never answered. The docs catch up with Omarchy 4.6's dock.
+box, the bar widget's actions that never answered. Three security holes are fixed (see Security: keys in
+the look a box is seeded with, host files and escapes reached through omabox's reads of a box,
+protected ports at a container's address); update. The docs catch up with Omarchy 4.6's dock.
+
+### Security
+- **The look a box is seeded with holds no keys, and more stores stay out of every box**
+  ([GHSA-p9wf-37g9-9g4v](https://github.com/diogochaves/omabox/security/advisories/GHSA-p9wf-37g9-9g4v)):
+  the terminal configs, branding, themes and toggles copied into an Omarchy box get the content check
+  `extensions/` had (a kitty.conf's `env OPENAI_API_KEY=...` stays out, said; another file over
+  1 MiB too; pictures and videos copied unread). Omarchy 4.6's clipboard history, GitHub dashboard,
+  AI usage and notifications, every channel of the browsers (`google-chrome-beta`, ...), the Code
+  family, Copilot CLI, Grok, Telegram, KDE's wallet, Shopify CLI, wrangler, shell histories and the
+  stores `GNUPGHOME`, `PASSWORD_STORE_DIR`, `DOCKER_CONFIG`, `CARGO_HOME`, `KUBECONFIG` and AWS's
+  file variables move are refused as mounts and seeds. A mount below another one, reached through a
+  link in that one's folder (which put a host folder over the box's `/usr/share/doc`), is refused.
+- **omabox's reads of what a box writes are bounded and plain**
+  ([GHSA-phfw-cj6j-g4h4](https://github.com/diogochaves/omabox/security/advisories/GHSA-phfw-cj6j-g4h4)):
+  Quickshell's crash reports (a sparse or FIFO one filled memory or hung nearly every command),
+  a scene file (a FIFO or `/dev/zero`), `record sheet`'s marks (read from a host folder a box swapped
+  in) and a RAM HOME's files once its holder is gone (another process's file read as the box's);
+  a window's class and a workspace's name now reach your terminal plain in `windows`, refusals,
+  `--wait` and a hang's warning (an app_id holding an escape such as OSC 52 reached your terminal as is).
+- **Protected ports are refused at a container's address too**
+  ([GHSA-5xpx-7fjq-xphf](https://github.com/diogochaves/omabox/security/advisories/GHSA-5xpx-7fjq-xphf)):
+  a service published as the same port (`8080:8080`) listens on its docker, podman or libvirt
+  bridge's address, where a connected box reached it. The rule now holds the subnets of the host's
+  bridges and veths. A container publishing `8080:80` is still reached on port 80 there
+  (`docs/network.md`).
 
 ### Changed
 - **`log missing` says whose hook it is**: the not-found hook is bash's, so where `sh` is dash an

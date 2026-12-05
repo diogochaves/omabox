@@ -239,11 +239,16 @@ Tested with ai-jail 3.3.0 and omabox 1.4 on Linux, and before that with ai-jail 
   `plugins/` and `themes/` (`api-keys.env`, your hooks), the secret stores (`~/.ssh`, `~/.gnupg`, keyrings,
   `~/.password-store`, `~/.aws`, `~/.kube`, `~/.docker`, `~/.netrc`, `~/.git-credentials`, gh's,
   gcloud's, azure's and 1Password's `op` config; the coding agents' own, `~/.claude`, `~/.codex`, OpenCode's,
-  pi's, Hermes' and Gemini's; the browsers' profiles, `~/.mozilla`, Chromium's, Chrome's, Brave's, Vivaldi's,
-  Edge's, and `~/.pki`), omabox's own saves and box HOMEs
+  pi's, Hermes' and Gemini's; the browsers' profiles of every channel (`~/.mozilla`, Chromium's, Chrome's,
+  Brave's, Vivaldi's, Edge's, Opera's, `~/.pki`); editors' (`~/.config/Code*`, VSCodium's, Cursor's),
+  Copilot CLI's and Grok's, Telegram's session, KDE's wallet, Shopify CLI's and wrangler's stores, shell
+  histories, Omarchy's clipboard history, GitHub dashboard, AI usage and notifications
+  (`~/.local/state/omarchy`), and any store moved by `GNUPGHOME`, `PASSWORD_STORE_DIR`,
+  `DOCKER_CONFIG`, `CARGO_HOME`, `KUBECONFIG` or AWS's file variables), omabox's own saves and box HOMEs
   (`~/.local/share/omabox`, `~/.cache/omabox`), your runtime dir, `/run`, `/dev`, `/proc`, `/sys`.
 - **Its HOME** is fake, seeded with your theme and shell settings (on Omarchy) and nothing secret
-  (no API keys, keyrings or tokens), and `omabox down` deletes it with whatever a plugin or app
+  (no API keys, keyrings or tokens; each file of the look is checked for what looks like a key, and one
+  that does stays out, said), and `omabox down` deletes it with whatever a plugin or app
   changed there.
 - **Its session**: a private session bus, its own accessibility (AT-SPI) bus and a throwaway keyring
   (secrets stored and read without prompts), no system bus, no real input devices, no audio unless `--audio` (then its own PipeWire, a

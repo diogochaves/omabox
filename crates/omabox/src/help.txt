@@ -529,6 +529,8 @@ workspace on screen once the scene is set, and `"focus": NAME`, the scene's wind
 used twice, a value of another form, a show that is no numbered workspace, a focus that names no
 window of the scene or one on another workspace than show is exit 2 before any box is asked,
 naming what is wrong.
+FILE (here and at `up --scene`) is read as a regular file, 1 MiB at most (a scene of 64 windows
+takes a few KiB), stdin too; a FIFO or a device is refused, exit 2, never waited on.
 The windows open one after another, in the file's order, each as a `run -d` job (`jobs`, `stop`,
 `log run`): a window is the first new one after its command starts (its job's own when two come at
 once). One of a numbered workspace opens on it, with the tiled window before it in the file there

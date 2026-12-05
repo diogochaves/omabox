@@ -50,6 +50,14 @@ How a box's network, ports and mounts work, in detail. Back to the [README](../R
   at your HOME's path, would meet your session's abstract sockets) and inside ai-jail. Not for code you do not
   trust: that stays `--net isolated`, ai-jail or a VM. Inside a box, `--net host` is that box's
   network.
+- `protect-ports` (`omabox config protect-ports 8080,5432`) keeps host ports from every connected
+  box: pasta forwards none of them, and the box is refused them at the host's own addresses and at
+  any address on the host's bridges and veths (docker0, br-*, podman's, virbr0, nspawn's ve-*), so a
+  service in a container that publishes a protected port as the same port is not reached at its
+  container address either. The limits: only the published number is refused there, so a container
+  that publishes `8080:80` is still reached at its own address on port 80 (protect the inner port
+  too, or keep such boxes `--net isolated`); a macvlan or ipvlan network is not covered; and another
+  guest on those subnets (a libvirt VM) is refused the protected port too.
 - `--ro-bind DIR:DEST` mounts a dir somewhere else (`--ro-bind ~/nas:/mnt/nas`, to test path
   mapping); DEST cannot be `/`, a system dir, `/run`, `/tmp` itself, `/opt/omabox`, the box HOME, or
   a dir above those. In a desk box (`--desktop desk`) the box HOME is at your HOME's path: a DEST

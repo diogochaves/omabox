@@ -408,7 +408,7 @@ pub fn refuse_path(p: &[u8], look: bool) -> Option<Vec<u8>> {
             "/.config/BraveSoftware",
             "/.pki",
             // Agents' and editors' stores, a messenger's session, a wallet, the shells' histories
-            // (finding NNN).
+            // (finding 800).
             "/.copilot",
             "/.config/cursor",
             "/.config/VSCodium",
@@ -424,7 +424,7 @@ pub fn refuse_path(p: &[u8], look: bool) -> Option<Vec<u8>> {
         .iter()
         .map(|x| cat!(h, x)),
     );
-    // Stores moved by their variables, as the agents' above (finding NNN): GnuPG's, pass's and
+    // Stores moved by their variables, as the agents' above (finding 800): GnuPG's, pass's and
     // Docker's folders, cargo's credentials, kubectl's and AWS's files.
     for v in ["GNUPGHOME", "PASSWORD_STORE_DIR", "DOCKER_CONFIG"] {
         list.push(shell::env_or_empty(v));
@@ -470,7 +470,7 @@ pub fn refuse_path(p: &[u8], look: bool) -> Option<Vec<u8>> {
             return Some(cat!("it contains ", x, " (secrets or live sockets)"));
         }
     }
-    // By the start of their name, a whole family each (finding NNN): browsers' profiles beside the
+    // By the start of their name, a whole family each (finding 800): browsers' profiles beside the
     // stable one (-beta, -unstable, -dev, -for-testing, -headless), the editors of the Code family
     // ("Code - OSS", "Code - Insiders"), Shopify CLI's stores, Grok's.
     for (dir, pre) in [
@@ -1371,7 +1371,7 @@ mod tests {
         }
     }
 
-    // Finding NNN: browsers' profiles beside the stable one, the Code family, agents' and a
+    // Finding 800: browsers' profiles beside the stable one, the Code family, agents' and a
     // messenger's stores, a wallet and the shells' histories are refused, by name or by the start of
     // it; stores moved by their variables too. Their neighbours are not.
     #[test]
@@ -1440,7 +1440,7 @@ mod tests {
         );
     }
 
-    // Finding NNN: Omarchy's state folder holds the clipboard history, the GitHub dashboard, the AI
+    // Finding 799: Omarchy's state folder holds the clipboard history, the GitHub dashboard, the AI
     // usage, agents' accounts and the notifications: refused, and so is a folder that holds them;
     // the look beside them (the current theme, the toggles) is not.
     #[test]
