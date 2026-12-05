@@ -8712,6 +8712,27 @@ while True:
   check "...out of the rule, on its event" until_ok 15 bash -c "$(declare -f sets rule_has); kid='${kid:-0}' rlog='$rlog' nftp='$nftp'; rule_has OUT '10\.239\.1\.1'"
   check_match "...the others still in it" "10\.239\.2\.1" "$(sets)"
   check_eq "...and nothing failed in reap.log" "" "$(grep "could not set" "$rlog" 2>&1)"
+  # A container network made after up, as a compose stack's (10.239.9: protect_ports_ns_nft uses
+  # 10.239.3-5 for its own changes): a bridge br9 (10.239.9.1, fd39:9::1)
+  # with a veth to a network namespace of its own, the container (10.239.9.2, fd39:9::2), its
+  # servers on q and w there. A service published as the same port listens on the container's
+  # address too, which is not the host's: the rule holds the bridge's subnet.
+  local C
+  # (its pid from itself: $! would be the subshell running asns, in the real host's namespaces)
+  rm -f "$r/c.pid"
+  asns sh -c 'echo $$ > "$1" && exec unshare -n sleep 600' _ "$r/c.pid" >/dev/null 2>&1 & SERVERS+=($!)
+  until_ok 5 test -s "$r/c.pid"; C=$(cat "$r/c.pid" 2>/dev/null) || C=0; SERVERS+=("$C")
+  check "a container's network namespace, under the host's user namespace" until_ok 5 bash -c "n=\$(readlink /proc/$C/ns/net) && [ \"\$n\" != \"\$(readlink /proc/$H/ns/net)\" ] && [ \"\$n\" != \"\$(readlink /proc/self/ns/net)\" ] && [ \"\$(readlink /proc/$C/ns/user)\" = \"\$(readlink /proc/$H/ns/user)\" ]"
+  cn() { nsenter -t "$C" -U -n --preserve-credentials "$@"; }
+  check "...behind a bridge the host gains after up" asns sh -c "ip link add br9 type bridge && ip link add c9 type veth peer name c9i && ip link set c9i netns $C && ip link set c9 master br9 && ip addr add 10.239.9.1/24 dev br9 && ip -6 addr add fd39:9::1/64 dev br9 nodad && ip link set br9 up && ip link set c9 up"
+  check "...its own address in it" cn sh -c 'ip link set lo up && ip addr add 10.239.9.2/24 dev c9i && ip -6 addr add fd39:9::2/64 dev c9i nodad && ip link set c9i up && ip route add default via 10.239.9.1 && ip -6 route add default via fd39:9::1'
+  cn unshare -U --map-user="$(id -u)" --map-group="$(id -g)" -- python3 -I -c "$srv" "$q" >/dev/null 2>&1 & SERVERS+=($!)
+  cn unshare -U --map-user="$(id -u)" --map-group="$(id -g)" -- python3 -I -c "$srv" "$w" >/dev/null 2>&1 & SERVERS+=($!)
+  check "...the bridge's subnets in the rule, on its address events" until_ok 15 bash -c "$(declare -f sets rule_has); kid='${kid:-0}' rlog='$rlog' nftp='$nftp'; rule_has IN '10\.239\.9\.0/24' && rule_has IN 'fd39:9::/64'"
+  check "...the container's servers up (from the host)" until_ok 5 bash -c "[ \"\$(nsenter -t $H -U -n --preserve-credentials timeout 3 bash -c 'exec 3<>/dev/tcp/10.239.9.2/$q && head -c 2 <&3' 2>/dev/null)\" = hi ]"
+  look 10.239.9.2 fd39:9::2
+  check_eq "a protected port on a container's address behind the host's bridge: not reached, TCP or UDP" "" "$reached"
+  check_eq "...where a port not protected is (the control: pasta takes the box there)" "" "$control"
   HOME=$h ob down "$B" >/dev/null 2>&1
   protect_ports_ns_nft
   kill "$H" 2>/dev/null
