@@ -247,21 +247,57 @@ fn assign(w: &[u8]) -> bool {
     }
 }
 
+/// The wrappers' options that take the next word as their value (desk-shell.lua's M.VALUED and
+/// autostart.lua's VALUED, the same lists): `systemd-run --user -u bar waybar` runs waybar.
+const VALUED_LAUNCHER: &[&[u8]] = &[b"-s", b"-t", b"-a", b"-u", b"-d", b"-p", b"-S"];
+const VALUED_ENV: &[&[u8]] = &[b"-u", b"--unset", b"-C", b"--chdir"];
+const VALUED_SYSTEMD_RUN: &[&[u8]] = &[
+    b"-p",
+    b"-u",
+    b"-E",
+    b"-H",
+    b"-M",
+    b"-C",
+    b"--unit",
+    b"--property",
+    b"--setenv",
+    b"--slice",
+    b"--description",
+    b"--uid",
+    b"--gid",
+    b"--nice",
+    b"--working-directory",
+    b"--host",
+    b"--machine",
+    b"--service-type",
+    b"--capsule",
+];
+
 /// strip WORDS: what a part runs once what only starts it is taken off: `A=B` words, exec, env (its
-/// -i, -u NAME, A=B), setsid and nohup, `uwsm app` / uwsm-app / app2unit (to their --), systemd-run
-/// (to its --); `sh -c` / `bash -c` 'SCRIPT' is SCRIPT's parts, each stripped. desk-shell.lua's
-/// M.strip.
+/// options, -u NAME, A=B), setsid and nohup, `uwsm app` / uwsm-app / app2unit and systemd-run (to
+/// their --, else past their options); `sh -c` / `bash -c` 'SCRIPT' (other options before the -c
+/// too, as `bash -l -c`) is SCRIPT's parts, each stripped. desk-shell.lua's M.strip.
 pub fn strip(words: &[Vec<u8>]) -> Vec<Vec<Vec<u8>>> {
     let mut i = 0;
-    // (a launcher's options: up to its `--` when it has one, as `uwsm app -s b -- CMD`; else those
-    // that start with `-`)
-    let opts = |i: &mut usize| {
-        if let Some(k) = words[*i..].iter().position(|w| w == b"--") {
+    // (a launcher's options (DASHDASH): up to its `--` when the words have one, as `uwsm app -s b --
+    // CMD`. Else options up to the first word that is none, or past a `--`; one of VALUED takes its
+    // value along; with ASSIGN, A=B words among them too, as env's.)
+    let opts = |i: &mut usize, valued: &[&[u8]], assigns: bool, dashdash: bool| {
+        if dashdash && let Some(k) = words[*i..].iter().position(|w| w == b"--") {
             *i += k + 1;
             return;
         }
-        while words.get(*i).is_some_and(|w| w.first() == Some(&b'-')) {
+        while let Some(o) = words
+            .get(*i)
+            .filter(|w| w.first() == Some(&b'-') || (assigns && assign(w)))
+        {
             *i += 1;
+            if o == b"--" {
+                return;
+            }
+            if valued.contains(&o.as_slice()) && *i < words.len() {
+                *i += 1;
+            }
         }
     };
     while let Some(w) = words.get(i) {
@@ -270,40 +306,35 @@ pub fn strip(words: &[Vec<u8>]) -> Vec<Vec<Vec<u8>>> {
             i += 1;
         } else if b == b"setsid" {
             i += 1;
-            while words.get(i).is_some_and(|w| w.first() == Some(&b'-')) {
-                i += 1;
-            }
+            opts(&mut i, &[], false, false);
         } else if b == b"env" {
             i += 1;
-            while let Some(e) = words.get(i) {
-                if e == b"-u" || e == b"--unset" {
-                    i += 2;
-                } else if e.first() == Some(&b'-') || assign(e) {
-                    i += 1;
-                } else {
-                    break;
-                }
-            }
+            opts(&mut i, VALUED_ENV, true, false);
         } else if b == b"uwsm" && words.get(i + 1).is_some_and(|w| w == b"app") {
             i += 2;
-            opts(&mut i);
+            opts(&mut i, VALUED_LAUNCHER, false, true);
         } else if b == b"uwsm-app" || b == b"app2unit" {
             i += 1;
-            opts(&mut i);
+            opts(&mut i, VALUED_LAUNCHER, false, true);
         } else if b == b"systemd-run" {
-            match words[i + 1..].iter().position(|w| w == b"--") {
-                Some(k) => i += k + 2,
-                None => break,
-            }
-        } else if matches!(b, b"sh" | b"bash" | b"dash" | b"zsh")
-            && words.get(i + 1).is_some_and(|f| {
-                f.len() > 1
+            i += 1;
+            opts(&mut i, VALUED_SYSTEMD_RUN, false, true);
+        } else if matches!(b, b"sh" | b"bash" | b"dash" | b"zsh") {
+            let mut script = None;
+            for (j, f) in words.iter().enumerate().skip(i + 1) {
+                if f.len() > 1
                     && f[0] == b'-'
                     && f[1..].iter().all(|c| c.is_ascii_alphabetic())
                     && f.contains(&b'c')
-            })
-            && let Some(script) = words.get(i + 2)
-        {
+                {
+                    script = words.get(j + 1);
+                    break;
+                }
+                if f.first() != Some(&b'-') {
+                    break;
+                }
+            }
+            let Some(script) = script else { break };
             return parts(script).iter().flat_map(|p| strip(p)).collect();
         } else {
             break;
@@ -616,7 +647,20 @@ mod tests {
         ("qs", None),
         ("qs -c", None),
         ("hypridle", None),
-        ("systemd-run --user waybar", None),
+        // finding 831: systemd-run without its --, the options with a value; -c past other options;
+        // a launcher's and env's options with a value (test/desk/unit.lua asks autostart.lua these).
+        ("systemd-run --user waybar", Some("waybar")),
+        ("systemd-run --user --unit=bar waybar", Some("waybar")),
+        ("systemd-run -u bar --slice a waybar", Some("waybar")),
+        ("bash -l -c 'waybar'", Some("waybar")),
+        ("sh -e -c \"sleep 1; dms run\"", Some("dms")),
+        ("bash -l waybar", None),
+        ("uwsm app -s b -- waybar", Some("waybar")),
+        ("uwsm-app -t service -a bar waybar", Some("waybar")),
+        ("app2unit -s b -- qs -c x", Some("quickshell")),
+        ("env -u NAME waybar", Some("waybar")),
+        ("env --chdir /tmp A=1 -i waybar", Some("waybar")),
+        ("setsid -f -- waybar", Some("waybar")),
         ("", None),
     ];
 }

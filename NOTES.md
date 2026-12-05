@@ -16332,7 +16332,9 @@ from them.
     shapes (also dash, zsh, fish (fish not installed here: its shape untested), GLib's g_spawn,
     Node's `spawn X ENOENT`, Go's `executable file not found`), drops a shell's line for a program
     the hook saw (it printed it), and groups by program. Not seen: a compiled program whose failed
-    exec prints nothing, Quickshell.execDetached; seccomp notify as an opt-in at `run` would add the
+    exec prints nothing, Quickshell.execDetached; a shell's miss of a program named by its path
+    (`sh -c ~/.config/x/helper.sh`: bash calls no hook for a name with a slash) was not seen either
+    until finding 832, and is seen only when the shell's stderr reaches a log; seccomp notify as an opt-in at `run` would add the
     first (not built: it bends "nothing added" and misses what matters most here). Tests:
     `missing::tests` (shapes and lookalikes, the hook's lines, no double count, plain text), and
     t_log_missing (a script, `2>/dev/null`, a QML Process and its `sh -c`, a Hyprland exec, a shell
@@ -16466,6 +16468,87 @@ from them.
     outliving `down`, does not hold: `down` removes the box dir.) Tests:
     `kept_by_more_than_the_address`, t_scene (notes closed, another window opened at its address,
     the scene again: notes opened, the other left on its workspace).
+830. **The autostart policy took a launcher option's value for the program** (2026-12-04, #525;
+    follows 702). `share/autostart.lua`'s `unwrap` skipped a wrapper's words that start with `-`
+    and stopped at the first that does not, so in `uwsm app -s b -- hyprlock` (uwsm's documented
+    form) the slice `b` was the program: class other, run. Reproduced on the host's Lua 5.5: that,
+    `uwsm-app -t service -- hypridle`, `app2unit -s b -- hypridle`, `env -u NAME hypridle` and `env
+    --unset NAME hypridle` all judged `run other` (a desk box would lock itself at start with the
+    first). `unwrap` now reads a launcher's options to its `--` when the words have one (as
+    desk-shell.lua did), else past its options, and each of `VALUED`'s takes its value along (uwsm
+    app/uwsm-app/app2unit's `-s -t -a -u -d -p -S`, env's `-u --unset -C --chdir`, systemd-run's
+    `-p -u -E --unit --slice`...; systemd-run's `-d` is `--same-dir` and no longer eats the
+    program). Test: test/desk/unit.lua (t_unit_autostart): those forms, a dbus-update and two
+    system-bus applets behind `uwsm app -s`, `env -C DIR A=1`, `env --`; they fail on the old file.
+831. **The desk shell slot did not see a shell the policy does** (2026-12-04, #525; follows 703).
+    `desk-shell.lua`'s `strip` and its twin `deskshell::strip` gave up on a `systemd-run` with no
+    `--` and read `sh -c` only with `-c` the very next word, so `systemd-run --user --unit=bar
+    waybar` and `bash -l -c 'waybar'` were judged a shell by the policy (run) and no profile by the
+    slot: the bar ran outside the slot, unknown to up, `restart-shell` and the crash rule
+    (reproduced on the host's Lua; two bars when up's guess names the same shell, not run). Both
+    readers now skip systemd-run's options as the policy does (with the same `VALUED` lists, its
+    `--` when there is one) and find `-c` past other options; env and setsid use the same option
+    walk. One table of cases is now asked of all three readers: deskshell.rs's PROFILE_CASES (37,
+    the new forms added; `systemd-run --user waybar` is waybar now) by `profile_match` and by
+    t_unit_desk_shell_lua through desk-shell.lua, and test/desk/unit.lua asks autostart.lua that
+    every case with a profile is judged `run shell`, and that both Lua files' `VALUED` are the same.
+    The one reader for all (shell-9) is left for 1.11.0.
+832. **`log missing` saw no shell miss of a program named by its path** (2026-12-04, #525; follows
+    797). Bash calls `command_not_found_handle` only for a name without a slash; for a path it prints
+    `sh: line 1: /home/sbx/.config/x/helper.sh: No such file or directory`, exit 127, which no shape
+    matched, so a plugin's `sh -c ~/.config/x/helper.sh` in a box whose HOME lacks it was answered
+    "nothing tried to run a missing program". `missing.rs` has two shapes for it now, `NAME: line N:
+    PATH: No such file or directory` and the interactive `bash: PATH: ...`, PATH holding a slash. A
+    failed redirection prints the very same line (`> /gone/dir/out.log`); one whose file ends as a
+    data file's (`.log`, `.json`, `.conf`, `.txt`... `may_be_program`) is left out, one with no such
+    end is counted as a program: the line alone cannot tell them apart. Tests: `scans_the_shapes`
+    (both forms, a relative `./x`, and as lookalikes `grep:`/`cat:` lines, `cd: PATH`, a name with
+    no slash, a `.log` and a `.JSON` target, `Permission denied`), t_log_missing (a job's `sh -c
+    /home/sbx/.config/nosuch/helper.sh` counted, a redirection to `/nosuch/out.log` not).
+833. **The not-found hook broke a `set -e` script whose parent had exited** (2026-12-04, #525;
+    follows 797). The hook runs in the shell's child with the script's options; its `read <
+    /proc/$PPID/comm 2>/dev/null` put the `2>/dev/null` after the failing redirection (bash's `$PPID`
+    is fixed at its start, so a parent gone since makes it fail), and so did the append to the log.
+    Reproduced on the host's bash: a `set -e` script started in the background by a launcher that
+    exited before its miss printed only `environment: line 3: /proc/N/comm: No such file or
+    directory`, exit 1, no "command not found" and no line in the log; an unwritable log the same.
+    Each step is now `{ ...; } 2>/dev/null || fallback`, the stderr message `|| :`, the hook's own
+    IFS local (a caller's `IFS=:` joined the arguments with colons), the log written through an fd it
+    opens itself; so a `set -euo pipefail` script with `set -C` gets bash's message and 127, and the
+    line (its parent's name empty). Tests: t_unit_missing_hook (on the host's bash: the exited
+    parent, an unwritable log, IFS and noclobber), t_log_missing (the exited parent, in a box).
+834. **`~/missing.log` grew without bound** (2026-12-04, #525). The hook appended up to ~1.2 KB a
+    try with no cap; a plugin polling a missing program once a second in a box kept for days writes
+    10-100 MB a day into the box HOME (on disk; in RAM with `--home-ram`). Not run for days; the
+    growth is the append alone, shown by 200 tries in a row. The hook reads its fd's position after
+    the append (`/proc/$BASHPID/fdinfo`, no program run: a missing one would call the hook again)
+    and, past CAP (4 MiB; `. missing.sh LOG CAP`), keeps the newer half of the lines (`mapfile`, then
+    `>|`). Rotating to a second file as journal.log does would need `mv` and a reader of both; the
+    host reads the log's last 8 MiB anyway. Test: t_unit_missing_hook (CAP 2000, 60 tries: under it,
+    the newest kept, the oldest gone, each line whole).
+835. **`t_log_missing` held only where sh is bash and Quickshell is installed** (2026-12-04, #525).
+    The hook is bash's: where `/bin/sh` is dash (Debian), an `sh -c "X 2>/dev/null"` runs no hook and
+    is not seen, and the test asserted it seen; its QML part ran `qs` with no `no_qs` guard. Not run
+    on a dash system (no dash here): read. The test now asks the box's sh: bash, the hook's line
+    expected; another, the miss expected unseen. The QML part is skipped with no_qs's reason, and
+    where dash is installed a job's `dash -c X` is expected in its log (dash's shape) and `dash -c "X
+    2>/dev/null"` unseen. The words "bash's hook" for help and the changelog are left to the docs.
+836. **share/'s session scripts acted on the real session when run from a host shell** (2026-12-04,
+    #525; as finding 177 for the tools). The C tools refuse outside a box (S8) and `share/bin/uwsm`
+    guards its `kill -1`, but session.sh, shell.sh, start-hyprland.sh, confirm-close.sh and
+    crash-dialog.sh checked nothing: by reading, `bash share/shell.sh` on an Omarchy host stops and
+    restarts the user's shell, confirm-close.sh asks the user's Hyprland for an output or ends it,
+    session.sh reaches its `kill -KILL -1` (every process of the user's) on some paths. Run in a box
+    (headless, nested in labwc), confirm-close.sh made an output WAYLAND-2 on the Hyprland it reached,
+    and with that Hyprland not answering it went to its `quit` (omabox.closed written, `hl.dsp.exit()`
+    sent); a DRM host's answer to `output create wayland` was not run. Each now starts with the shell
+    form of `omabox_inside_box()`: refuse (exit 1, "NAME: not in a box, refusing (it would act on
+    your own session)") when /run/dbus/system_bus_socket exists or /opt/omabox/share is not a mount
+    point (`mountpoint -q`, util-linux, a dependency already). Test: t_unit_inbox_refusals (each of
+    the five in a sandbox of its own pid and network namespaces, /run a tmpfs, a cleared
+    environment: with a bus, and with the share a plain folder, refused and said; with the share
+    bound and no bus, past the check); t_unit_cli's run of confirm-close.sh with a stub hyprctl
+    leaves the check out of its copy. Every box test runs the first three in a box.
 840. **install.sh's grim check died on a grim that can capture a window** (2026-12-04, #527).
     `grim -h 2>&1 | grep -q -- '^ *-T '` under pipefail: `grep -q` exits at the first match, so a grim
     that writes its help in more than one write gets SIGPIPE and the pipeline fails; so does a grim

@@ -38,6 +38,16 @@ local rows = {
   { "uwsm app -- waybar", "run shell" }, { "sleep 1; waybar", "run shell" },
   { "echo 'a && hypridle'", "run other" }, { 'bash -lc "sleep 1 | hyprlock"', "drop lock" },
   { "true || hypridle", "drop idle" },
+  -- Finding 830: a wrapper's option with a value is not the program.
+  { "uwsm app -s b -- hyprlock", "drop lock" }, { "uwsm-app -s b -- hyprlock", "drop lock" },
+  { "uwsm-app -t service -- hypridle", "drop idle" }, { "app2unit -s b -- hypridle", "drop idle" },
+  { "uwsm app -s b hyprlock", "drop lock" }, { "env -u WAYLAND_DEBUG hypridle", "drop idle" },
+  { "env --unset NAME hypridle", "drop idle" }, { "env -i hypridle", "drop idle" },
+  { "env -C /tmp A=1 hypridle", "drop idle" }, { "env -- hypridle", "drop idle" },
+  { "uwsm app -s b -- dbus-update-activation-environment --systemd --all", "drop session" },
+  { "uwsm app -s s -- /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1", "drop sysbus" },
+  { "uwsm app -s b -- nm-applet", "drop sysbus" }, { "systemd-run --user -d hypridle", "drop idle" },
+  { "systemd-run --user --unit bar -p X=1 hypridle", "drop idle" }, { "uwsm app -s b -- firefox", "run other" },
 }
 for _, r in ipairs(rows) do
   local v, c = A.judge(r[1], "exec_cmd", {})
@@ -47,6 +57,36 @@ local v, c = A.judge("cat /etc/hostname", "popen", {})
 out("judge a popen read: query", "run query", v .. " " .. c)
 v, c = A.judge("hypridle", "popen", {})
 out("judge a popen of hypridle: dropped", "drop idle", v .. " " .. c)
+
+-- One table both readers are asked (finding 831): deskshell.rs's PROFILE_CASES, which
+-- t_unit_desk_shell_lua runs through desk-shell.lua. Each command the slot takes as a shell, the
+-- policy judges a shell too (else the shell would run beside the slot, or the slot miss it).
+local rs = assert(io.open(share .. "/../crates/omabox/src/deskshell.rs")); local src = rs:read("a"); rs:close()
+local block = src:match("const PROFILE_CASES[^\n]*\n(.-)\n    %];") or ""
+local shells, n_cases = {}, 0
+for line in block:gmatch("[^\n]+") do
+  local cmd, rest = line:match('^        %("(.*)", (.*)%),$')
+  if cmd then
+    n_cases = n_cases + 1
+    cmd = cmd:gsub('\\"', '"')
+    if rest:match("^Some") then table.insert(shells, cmd) end
+  end
+end
+out("PROFILE_CASES read (deskshell.rs)", "true", tostring(n_cases >= 30 and #shells >= 20))
+local bad = {}
+for _, cmd in ipairs(shells) do
+  local verdict, class = A.judge(cmd, "exec_cmd", {})
+  if verdict .. " " .. class ~= "run shell" then table.insert(bad, cmd .. " => " .. verdict .. " " .. class) end
+end
+out("each command the slot takes as a shell: the policy's shell too", "", table.concat(bad, "|"))
+-- ...and desk-shell.lua's lists of options with a value, autostart.lua's.
+local D = dofile(share .. "/desk-shell.lua")
+local function flat(t)
+  local l = {}
+  for k, s in pairs(t) do for o in pairs(s) do table.insert(l, k .. ":" .. o) end end
+  table.sort(l); return table.concat(l, " ")
+end
+out("VALUED: desk-shell.lua's, autostart.lua's", flat(A.VALUED), flat(D.VALUED))
 
 -- The box's flags change verdicts.
 local function vc(cmd, env) local a, b = A.judge(cmd, "exec_cmd", env); return a .. " " .. b end

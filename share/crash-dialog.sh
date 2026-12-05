@@ -11,6 +11,10 @@
 # tree: its configs are the ones omabox noted in omabox-shell.configs once it drew (a folder a line).
 # crash-dialog.sh PID DUMP: PID the dialog's process, DUMP its __QUICKSHELL_CRASH_DUMP_PID.
 set -uo pipefail
+# Only in a box (finding 836): from a host shell this would close a dialog on the user's own
+# desktop. session.sh's check, tools/common/box.h's omabox_inside_box().
+{ [ ! -e /run/dbus/system_bus_socket ] && mountpoint -q /opt/omabox/share; } 2>/dev/null ||
+  { echo "crash-dialog.sh: not in a box, refusing (it would act on your own session)" >&2; exit 1; }
 pid=${1:-} dump=${2:-}
 [[ $pid =~ ^[0-9]+$ && $dump =~ ^[0-9]+$ ]] || exit 0
 dir=${XDG_CACHE_HOME:-$HOME/.cache}/quickshell/crashes

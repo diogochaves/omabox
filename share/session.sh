@@ -2,6 +2,11 @@
 # The box's first process (under bwrap's init). Starts a private session bus, the throwaway keyring,
 # then the compositor stack for the box's mode.
 set -uo pipefail
+# Only in a box (finding 836): from a host shell this would act on the user's own session (its
+# `kill -KILL -1`s end every process of theirs). The shell form of tools/common/box.h's
+# omabox_inside_box(): no system bus, and /opt/omabox/share a mount point (`up` binds it).
+{ [ ! -e /run/dbus/system_bus_socket ] && mountpoint -q /opt/omabox/share; } 2>/dev/null ||
+  { echo "session.sh: not in a box, refusing (it would act on your own session)" >&2; exit 1; }
 # One block, read whole before it runs: this runs for the box's whole life from the repo, so an edit
 # to the file meanwhile would otherwise change what bash reads next (finding 66).
 {

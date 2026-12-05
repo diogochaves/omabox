@@ -104,37 +104,48 @@ M.parts = parts
 
 local function base(w) return (w or ""):match("([^/]*)$") end
 
--- A part's words past its wrappers: what actually runs. VAR=x, exec, env [VAR=x...], nohup, setsid
--- [options], uwsm-app [options] [--], `uwsm app [options] [--]`, app2unit [options] [--], systemd-run
--- [options] [--]; one inside another as often as written.
+-- The wrappers' options that take the next word as their value: `uwsm app -s b -- X` runs X, not b
+-- (finding 830). desk-shell.lua's VALUED holds the same lists (t_unit_autostart compares them).
+local VALUED = {
+  launcher = { ["-s"] = true, ["-t"] = true, ["-a"] = true, ["-u"] = true, ["-d"] = true, ["-p"] = true, ["-S"] = true },
+  env = { ["-u"] = true, ["--unset"] = true, ["-C"] = true, ["--chdir"] = true },
+  ["systemd-run"] = { ["-p"] = true, ["-u"] = true, ["-E"] = true, ["-H"] = true, ["-M"] = true, ["-C"] = true,
+    ["--unit"] = true, ["--property"] = true, ["--setenv"] = true, ["--slice"] = true, ["--description"] = true,
+    ["--uid"] = true, ["--gid"] = true, ["--nice"] = true, ["--working-directory"] = true, ["--host"] = true,
+    ["--machine"] = true, ["--service-type"] = true, ["--capsule"] = true },
+}
+M.VALUED = VALUED
+
+-- A part's words past its wrappers: what actually runs. VAR=x, exec, env [options] [VAR=x...], nohup,
+-- setsid [options], uwsm-app [options] [--], `uwsm app [options] [--]`, app2unit [options] [--],
+-- systemd-run [options] [--]; one inside another as often as written.
 local function unwrap(w)
   local i = 1
-  local function opts(stop_at_dashdash)
-    while w[i] and w[i]:sub(1, 1) == "-" do
-      if w[i] == "--" and stop_at_dashdash then i = i + 1; return end
+  -- (a launcher's options (DASHDASH): up to its `--` when the words have one. Else options up to the
+  -- first word that is none, or past a `--`; one of VALUED takes its value along; with ASSIGN, VAR=x
+  -- words among them too, as env's.)
+  local function opts(valued, assign, dashdash)
+    if dashdash then
+      for k = i, #w do
+        if w[k] == "--" then i = k + 1; return end
+      end
+    end
+    while w[i] and (w[i]:sub(1, 1) == "-" or (assign and w[i]:match("^[%a_][%w_]*="))) do
+      local o = w[i]
       i = i + 1
+      if o == "--" then return end
+      if valued[o] and w[i] then i = i + 1 end
     end
   end
   while w[i] do
     local b = base(w[i])
     if w[i]:match("^[%a_][%w_]*=") then i = i + 1
     elseif b == "exec" or b == "nohup" then i = i + 1
-    elseif b == "env" then
-      i = i + 1
-      while w[i] and (w[i]:match("^[%a_][%w_]*=") or w[i]:sub(1, 1) == "-") do i = i + 1 end
-    elseif b == "setsid" then i = i + 1; opts(true)
-    elseif b == "uwsm-app" or b == "app2unit" then i = i + 1; opts(true)
-    elseif b == "uwsm" and w[i + 1] == "app" then i = i + 2; opts(true)
-    elseif b == "systemd-run" then
-      i = i + 1
-      -- (its options with a value: -p X, -u X, --unit X...; one form of each is enough here)
-      while w[i] and w[i]:sub(1, 1) == "-" do
-        if w[i] == "--" then i = i + 1; break end
-        local o = w[i]
-        i = i + 1
-        if (o == "-p" or o == "-u" or o == "-E" or o == "-d" or o == "--unit" or o == "--property"
-            or o == "--setenv" or o == "--slice" or o == "--description") and w[i] then i = i + 1 end
-      end
+    elseif b == "env" then i = i + 1; opts(VALUED.env, true)
+    elseif b == "setsid" then i = i + 1; opts({})
+    elseif b == "uwsm-app" or b == "app2unit" then i = i + 1; opts(VALUED.launcher, false, true)
+    elseif b == "uwsm" and w[i + 1] == "app" then i = i + 2; opts(VALUED.launcher, false, true)
+    elseif b == "systemd-run" then i = i + 1; opts(VALUED["systemd-run"], false, true)
     else break end
   end
   local out = {}
