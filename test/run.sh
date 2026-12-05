@@ -7353,6 +7353,12 @@ t_unit_agent_session() {
   check_eq "...an agent without an id: the hint, as before" \
     "omabox: no box '$P-as-$sid' is up; this session's box is '$P-q-$sid' (started from another directory): -b $P-q-$sid" \
     "$(se "$P-q-$sid" "$repo" env OMABOX_AGENT= "$CLI" run -- true)"
+  # (look app the same: a throwaway with only a sibling's box up, the hint with its own; #526)
+  check_match "...look app, only a sibling's box up: its throwaway asked for" "--net is connected" \
+    "$(se "$P-q-$sid" "$repo" env OMABOX_AGENT=a-x "$CLI" look app --net bogus -- true)"
+  check_eq "...look app, its own box up: the hint" \
+    "omabox: no box '$P-as-$sid' is up; this session's box is '$P-q-$sid' (started from another directory): -b $P-q-$sid" \
+    "$(se "$P-q-$sid" "$repo" env OMABOX_AGENT=a-q "$CLI" look app -- true)"
   for ag in r q; do echo '{}' > "$sr/omabox/$P-$ag-$sid/box.json"; done
   check_match "in another repo: the session's box named first" \
     "no box '$P-as-$sid' is up; this session's box is '$P-r-$sid' \(started from another directory\): -b $P-r-$sid" \
