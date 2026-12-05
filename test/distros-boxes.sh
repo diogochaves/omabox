@@ -3,7 +3,8 @@
 # user once install.sh passed there; not for a host (it refuses outside a podman container). A plain
 # box (`up --desktop plain`): no config errors, foot started by `run -d`, `wait window`, `windows`,
 # `keys` typed into it and run, SUPER+RETURN's terminal, a shot, `down` leaving no box folder, HOME
-# or process; then, where Quickshell is packaged, a plain box whose shell is a one-PanelWindow bar
+# or process; a plain box with its HOME in RAM (`--home-ram 64M`: a tmpfs, gone from /dev/shm after
+# `down`), a `scene -` and `log missing`; then, where Quickshell is packaged, a plain box whose shell is a one-PanelWindow bar
 # (`--shell 'qs -p BAR'`): its layer drawn, a shot, down. Prints `ok`/`FAIL` per step and a last
 # `boxes: N passed, M failed` line; the shots go to OUT (plain.png, shell.png), and a failed box's
 # logs to OUT/kept-<box>/. Exit 1 when a step failed.
@@ -90,6 +91,28 @@ if step "up --desktop plain" omabox up "$B" --desktop plain; then
   record_steps "$B"
   step "down" omabox down "$B"
   step "...leaves nothing" gone "$B"
+else
+  keep "$B"; omabox down "$B" >/dev/null 2>&1
+fi
+
+# 1.6-1.10 on another distribution (#527): a RAM HOME (an unprivileged user and mount namespace
+# mounting a tmpfs, what AppArmor or SELinux policies differ on), a scene from stdin, and what the box
+# tried to run that is not there.
+echo "==> a plain box: its HOME in RAM, a scene, the programs it missed"
+B=c3 shm=/dev/shm/omabox-$(id -u)
+if step "up --desktop plain --home-ram 64M" omabox up "$B" --desktop plain --home-ram 64M; then
+  # shellcheck disable=SC2016 # expanded in the box
+  step "...its HOME a tmpfs capped at 64M" same home "tmpfs size=65536k" \
+    "$(omabox run -b "$B" -- sh -c 'findmnt -no FSTYPE,OPTIONS -T "$HOME"' 2>&1 | grep -oE '^tmpfs|size=[0-9]+k' | paste -sd ' ')" || keep "$B"
+  step "...in /dev/shm" test -d "$shm/$B"
+  step "scene -: a window on workspace 2" sh -c \
+    "printf '%s' '{\"windows\": [{\"name\": \"t\", \"run\": [\"foot\", \"-a\", \"c3-scene\"], \"workspace\": 2}]}' | omabox scene -b $B -" || keep "$B"
+  step "...listed" sh -c "omabox windows -b $B | grep -q c3-scene"
+  omabox run -b "$B" -- bash -c 'nosuch_c3_prog x; true' >/dev/null 2>&1
+  step "log missing names what bash could not find" sh -c "omabox log -b $B missing | grep -q nosuch_c3_prog" || keep "$B"
+  step "down" omabox down "$B"
+  step "...leaves nothing" gone "$B"
+  step "...nor its RAM HOME" test ! -e "$shm/$B"
 else
   keep "$B"; omabox down "$B" >/dev/null 2>&1
 fi

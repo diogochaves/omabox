@@ -16487,6 +16487,21 @@ from them.
     refused unless `--force` (`./release.sh --upload --force`). Not run against GitHub: checked by a
     stubbed script (a bare origin behind `insteadOf` a github.com URL, gh logging and answering),
     15 cases, kept outside the suite (no release.sh check lives in it).
+842. **The distribution runs passed with a failing setup or doctor, left a stopped run's VM up, and
+    tried nothing newer than 1.5** (2026-12-04, #527). test/distros.sh and test/distros-vm.sh
+    printed `omabox setup`'s and `doctor`'s exit codes and decided on install.sh's alone, and
+    `doctor --json` was printed, never parsed: a distribution where doctor failed read "install.sh
+    passed". distros-vm.sh had no trap: a run stopped by Ctrl-C or TERM left its VM (8 GB, 8 vCPUs, the
+    render node or the whole card), disk and key until the next run of that distribution. Now a setup
+    or doctor that fails, or a `doctor --json` that `jq` does not take for an object with a `checks`
+    list, is a `FAIL:` line and fails the distribution (the boxes still run in the VM, for the
+    record); distros-vm.sh takes down the VM it is on at EXIT, INT (130) and TERM/HUP (143) unless
+    `--keep` (a TERM waits for the SSH command running then). test/distros-boxes.sh gains a plain box
+    with `--home-ram 64M` (HOME a tmpfs, `size=65536k`; under /dev/shm while up, gone after `down`,
+    with no process left), a `scene -` from stdin (a foot on workspace 2, listed) and `log missing`
+    (a command bash could not find). Not run: no container or VM was started; shellcheck-clean, and
+    the trap was run alone with a stand-in `gone_vm` (TERM: 143, the VM's folder removed; with
+    `--keep` kept).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

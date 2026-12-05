@@ -3,7 +3,7 @@
 # each in a throwaway rootless podman container: the image's own packages, this checkout's tracked
 # files (as they are in the working tree), install.sh run as a user of the container until it passes
 # (each command it names run as the container's root, which stands in for that user's sudo), then
-# `omabox setup` and `omabox doctor`. Default images: archlinux (Arch without Omarchy), debian:sid,
+# `omabox setup` and `omabox doctor` (each must pass, and `doctor --json` parse). Default images: archlinux (Arch without Omarchy), debian:sid,
 # opensuse/tumbleweed. Logs in ${XDG_STATE_HOME:-~/.local/state}/omabox/distros/<image>.log; exit 1
 # when one failed.
 #
@@ -68,12 +68,18 @@ for i in 1 2 3 4; do
   pkg $cmd || break
 done
 # (setup on its own too: install.sh may have stopped before it, at the aquamarine step)
+# Each counts (#527): a setup or doctor that fails, or a doctor --json that is no JSON, fails the
+# image even when install.sh passed.
 echo "==> omabox setup"
-as_user omabox setup </dev/null; echo "setup exit $?"
+as_user omabox setup </dev/null; r=$?; echo "setup exit $r"
+[ "$r" = 0 ] || { echo "FAIL: omabox setup exit $r"; ok=0; }
 echo "==> omabox doctor"
-as_user omabox doctor; echo "doctor exit $?"
+as_user omabox doctor; r=$?; echo "doctor exit $r"
+[ "$r" = 0 ] || { echo "FAIL: omabox doctor exit $r"; ok=0; }
 as_user omabox doctor --json > /tmp/doctor.json; echo "doctor --json exit $?"
 cat /tmp/doctor.json; echo
+jq -e "type == \"object\" and (.checks | type == \"array\")" /tmp/doctor.json >/dev/null 2>&1 ||
+  { echo "FAIL: omabox doctor --json is not its JSON"; ok=0; }
 echo "==> versions"
 Hyprland --version 2>&1 | head -n 1; labwc --version 2>&1 | head -n 1
 qs --version 2>&1 | head -n 1; as_user omabox --version
@@ -100,7 +106,7 @@ for img in "$@"; do
     podman run --rm -i --init --security-opt seccomp=unconfined --security-opt label=disable \
       --security-opt unmask=ALL --cap-add SYS_NICE --device /dev/net/tun --device "$node" \
       -e BOXES=$boxes -v "$out:/out" "$img" bash -c "$inner" > "$log" 2>&1; then
-    echo "   install.sh passed; $(grep -E '^(all [0-9]+ checks|[0-9]+ (failed|warnings?))' "$log" | tail -n 1)"
+    echo "   install.sh, setup and doctor passed; $(grep -E '^(all [0-9]+ checks|[0-9]+ (failed|warnings?))' "$log" | tail -n 1)"
     [ $boxes = 0 ] || echo "   $(grep -E '^boxes: ' "$log" | tail -n 1); shots in $out"
   else
     rc=1
