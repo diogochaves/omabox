@@ -9313,6 +9313,33 @@ t_cmdlog_secrets() {
   rm -f "$L" "$L.1"
 }
 
+# share/missing.sh's hook on the host's bash, its log in the test's folder (it runs no program and
+# writes nothing else): finding 833, a `set -e` script whose parent has exited, or whose log cannot be
+# written, still gets bash's message and 127, and nothing else on stderr; the caller's IFS and
+# noclobber change nothing; finding 834, the log bounded (a CAP of 2000 bytes: its older half dropped
+# past it, the newest line kept).
+t_unit_missing_hook() {
+  local d=$TMP/$P-mh out
+  rm -rf "$d"; mkdir -p "$d"
+  printf '%s\n' 'set -euo pipefail' "trap 'echo rc=\$?' EXIT" 'sleep 0.5' 'nosuch_mh_gone a b' 'echo after' > "$d/t.sh"
+  bash -c '. "$1/share/missing.sh" "$2/m.log"; bash "$2/t.sh" > "$2/t.out" 2>&1 & sleep 0.2' _ "$ROOT" "$d"
+  until_ok 5 grep -q rc= "$d/t.out" >/dev/null
+  check_eq "a set -e script whose parent has exited: bash's message and 127, nothing else" \
+    "$d/t.sh: line 4: nosuch_mh_gone: command not found|rc=127" "$(paste -sd '|' "$d/t.out")"
+  check_eq "...its line logged, the parent's name empty" "	nosuch_mh_gone	a b	bash $d/t.sh" "$(cut -f4- "$d/m.log")"
+  out=$(bash -c '. "$1/share/missing.sh" /nonexistent-omabox-t/m.log; set -e; trap "echo rc=\$?" EXIT; nosuch_mh_unw' bash "$ROOT" 2>&1)
+  check_eq "...a log that cannot be written: the same" "bash: line 1: nosuch_mh_unw: command not found|rc=127" "$(paste -sd '|' <<<"$out")"
+  : > "$d/m.log"
+  bash -c '. "$1/share/missing.sh" "$2/m.log"; IFS=:; set -C; nosuch_mh_ifs x y 2>/dev/null' _ "$ROOT" "$d"
+  check_eq "...the caller's IFS and noclobber: the arguments as words, the line appended" "nosuch_mh_ifs	x y" "$(cut -f5,6 "$d/m.log")"
+  : > "$d/m.log"
+  bash -c '. "$1/share/missing.sh" "$2/m.log" 2000; for i in $(seq 1 60); do nosuch_mh_cap_$i 2>/dev/null; done; true' _ "$ROOT" "$d"
+  check "the log bounded: under its cap after 60 tries" test "$(stat -c %s "$d/m.log")" -le 2000
+  check_eq "...the newest try kept, the oldest dropped" "nosuch_mh_cap_60 0" \
+    "$(tail -n 1 "$d/m.log" | cut -f5) $(grep -c 'nosuch_mh_cap_1	' "$d/m.log")"
+  check_eq "...each line whole" 0 "$(awk -F'\t' 'NF != 7' "$d/m.log" | wc -l)"
+}
+
 # #453 (finding 797): `log missing`, the programs something in the box tried to run and that weren't
 # there: from the box's bash not-found hook (a script, an `sh -c` whose stderr went nowhere, a QML
 # Process's `sh -c`, a Hyprland exec), and from the shapes these failures take in its logs (a job's
@@ -9325,7 +9352,13 @@ t_log_missing() {
   out=$(ob log missing -b "$B" 2>&1)
   check_match "log missing: nothing tried yet, said" "nothing tried to run a missing program" "$out"
   ob run -b "$B" -- bash -c 'nosuch_t453_bash x; nosuch_t453_bash y; sh -c "nosuch_t453_quiet 2>/dev/null"; true' >/dev/null 2>&1
-  cat > "$D/home/t453.qml" <<'QML'
+  # (tests-12: the QML part only where there is a Quickshell; the sh -c part's promise depends on
+  # whether sh is bash, which has the hook, or dash, which has not)
+  local why_qs shb dash=""
+  why_qs=$(no_qs) || why_qs=""
+  shb=$(ob run -b "$B" -- sh -c 'echo "${BASH_VERSION:-}"' 2>/dev/null)
+  if [ -z "$why_qs" ]; then
+    cat > "$D/home/t453.qml" <<'QML'
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -9334,27 +9367,54 @@ ShellRoot {
   Process { running: true; command: ["sh", "-c", "nosuch_t453_qmlsh 2>/dev/null"] }
 }
 QML
-  q=$(ob run -b "$B" -d -q -- qs -p /home/sbx/t453.qml 2>/dev/null)
-  j=$(ob run -b "$B" -d -q -- bash -c 'env -i PATH=/usr/bin sh -c nosuch_t453_clean; python3 -c "import subprocess; subprocess.run([\"nosuch_t453_py\"])"; echo t453-done' 2>/dev/null)
+    q=$(ob run -b "$B" -d -q -- qs -p /home/sbx/t453.qml 2>/dev/null)
+  fi
+  # (finding 832: a program by its path, which bash's hook never sees: its shell's line in the log;
+  # dash's misses, where it is installed: its line in the log, the hook never)
+  ! command -v dash >/dev/null || dash='dash -c nosuch_t525_dash; dash -c "nosuch_t525_dashq 2>/dev/null"; '
+  j=$(ob run -b "$B" -d -q -- bash -c 'env -i PATH=/usr/bin sh -c nosuch_t453_clean; python3 -c "import subprocess; subprocess.run([\"nosuch_t453_py\"])"; sh -c "/home/sbx/.config/nosuch_t525/helper.sh --x"; sh -c "echo x > /nosuch_t525/out.log"; '"$dash"'echo t453-done' 2>/dev/null)
+  # (finding 833: a set -e script whose parent has exited before its miss)
+  printf '%s\n' 'set -e' "trap 'echo rc=\$?' EXIT" 'sleep 0.5' 'nosuch_t525_gone' 'echo after' > "$D/home/t525.sh"
+  ob run -b "$B" -- bash -c 'bash ~/t525.sh > ~/t525.out 2>&1 & sleep 0.1' >/dev/null 2>&1
   ob hyprctl -b "$B" dispatch "hl.dsp.exec_cmd('nosuch_t453_hypr')" >/dev/null 2>&1
   ob wait -b "$B" log "$j" t453-done >/dev/null 2>&1
-  ob wait -b "$B" log "$q" 'Process failed to start' >/dev/null 2>&1
+  [ -n "$why_qs" ] || ob wait -b "$B" log "$q" 'Process failed to start' >/dev/null 2>&1
   ob wait -b "$B" --timeout 10s until -- grep -q nosuch_t453_hypr /home/sbx/missing.log >/dev/null 2>&1
+  ob wait -b "$B" --timeout 10s until -- grep -q rc= /home/sbx/t525.out >/dev/null 2>&1
+  check_eq "a set -e script whose parent had exited: bash's message, exit 127, nothing else said (finding 833)" \
+    "/home/sbx/t525.sh: line 4: nosuch_t525_gone: command not found|rc=127" "$(paste -sd '|' "$D/home/t525.out")"
   out=$(ob log missing -b "$B" 2>&1)
+  check_match "...its miss counted, its parent's name unknown" "1x  nosuch_t525_gone +\(, pid [0-9]+: bash /home/sbx/t525.sh\)" "$out"
   check_match "...a script's misses, counted, the shell's caller and command line" \
     "    2x  nosuch_t453_bash +\([^,]+, pid [0-9]+: bash -c nosuch_t453_bash x; nosuch_t453_bash y" "$out"
-  check_match "...an sh -c whose stderr went to /dev/null (the hook)" "1x  nosuch_t453_quiet +\(bash, pid [0-9]+: sh -c nosuch_t453_quiet" "$out"
-  check_match "...a QML Process's sh -c, its caller quickshell" "1x  nosuch_t453_qmlsh +\(qs, pid $q: (/usr/bin/)?sh -c nosuch_t453_qmlsh" "$out"
-  check_match "...a QML Process's program (Quickshell's warning, in the job's log)" "1x  nosuch_t453_qml +\(quickshell, in the run $q log: qs -p /home/sbx/t453.qml\)" "$out"
+  if [ -n "$shb" ]; then
+    check_match "...an sh -c whose stderr went to /dev/null (the hook: sh is bash here)" "1x  nosuch_t453_quiet +\(bash, pid [0-9]+: sh -c nosuch_t453_quiet" "$out"
+  else
+    check_fails "...an sh -c whose stderr went to /dev/null: unseen where sh is not bash (no hook)" grep -q nosuch_t453_quiet <<<"$out"
+  fi
+  if [ -n "$why_qs" ]; then
+    skip "...a QML Process's program and its sh -c" "$why_qs"
+  else
+    check_match "...a QML Process's sh -c, its caller quickshell" "1x  nosuch_t453_qmlsh +\(qs, pid $q: (/usr/bin/)?sh -c nosuch_t453_qmlsh" "$out"
+    check_match "...a QML Process's program (Quickshell's warning, in the job's log)" "1x  nosuch_t453_qml +\(quickshell, in the run $q log: qs -p /home/sbx/t453.qml\)" "$out"
+  fi
   check_match "...a Hyprland exec (Hyprland's sh -c)" "1x  nosuch_t453_hypr +\((Hyprland|sh), pid [0-9]+: " "$out"
   check_match "...a shell with its environment cleared (its line in the job's log)" "1x  nosuch_t453_clean +\(sh, in the run $j log: bash -c " "$out"
   check_match "...Python's subprocess" "1x  nosuch_t453_py +\(python, in the run $j log" "$out"
+  check_match "...a program by its path (its shell's line, finding 832)" "1x  /home/sbx/.config/nosuch_t525/helper.sh +\(sh, in the run $j log" "$out"
+  check_fails "...not a redirection to a log file in a missing folder" grep -q "nosuch_t525/out.log" <<<"$out"
+  if [ -n "$dash" ]; then
+    check_match "...dash's miss: its line in the job's log" "1x  nosuch_t525_dash +\(dash, in the run $j log" "$out"
+    check_fails "...dash's miss with its stderr thrown away: unseen (no hook in dash)" grep -q nosuch_t525_dashq <<<"$out"
+  else
+    skip "...dash's misses" "no dash here"
+  fi
   check_eq "...the most tried first" "nosuch_t453_bash" "$(awk 'NR == 1 {print $2}' <<<"$out")"
   out=$(ob log missing -b "$B" --json)
   check_eq "--json: a program per line, its count and callers" "2 bash -c nosuch_t453_bash x; nosuch_t453_bash y; sh -c \"nosuch_t453_quiet 2>/dev/null\"; true" \
     "$(jq -r 'select(.program == "nosuch_t453_bash") | "\(.count) \(.callers[0].command)"' <<<"$out")"
   check_eq "...the hook's caller with its pid, a log's with where" "true true" \
-    "$(jq -rs '[(map(select(.program == "nosuch_t453_quiet"))[0].callers[0] | .from == "hook" and (.pid > 0)), (map(select(.program == "nosuch_t453_py"))[0].callers[0].from == "run '"$j"'")] | map(tostring) | join(" ")' <<<"$out")"
+    "$(jq -rs '[(map(select(.program == "nosuch_t453_bash"))[0].callers[0] | .from == "hook" and (.pid > 0)), (map(select(.program == "nosuch_t453_py"))[0].callers[0].from == "run '"$j"'")] | map(tostring) | join(" ")' <<<"$out")"
   check_match "log missing is read alone" "missing is read alone" "$(ob log missing hyprland -b "$B" 2>&1)"
   check_match "...not with -f" "missing is read alone" "$(ob log missing -f -b "$B" 2>&1)"
   # A crash: the box's PID 1 killed; its logs are read from the host, until down.
@@ -26623,7 +26683,7 @@ t_gpu_shared_nvidia() {
 # --- runner --------------------------------------------------------------------------------------
 
 UNIT=(t_unit_json t_unit_frames t_unit_fd_exposed t_unit_flag_forms t_unit_exit_codes t_unit_cli_contract t_unit_tree_layer t_unit_ns_fds t_unit_rec_ff t_unit_gdb_crashes t_unit_home_secrets t_unit_down_jail_race t_unit_calibrate t_unit_git_dirs t_unit_on_box_kill t_unit_monitors t_unit_agent_session t_unit_orphan t_unit_clip t_unit_keys_to_box t_unit_shot_hidden t_unit_config t_unit_shot_fit t_unit_bar_seed_note t_unit_bar_filter t_unit_wait t_unit_wait_facts t_unit_pixel t_unit_gpu t_unit_cpu t_unit_pointer t_unit_window_select t_unit_guard_exec_host t_unit_guard_omarchy_shell t_unit_guard_theme_set t_unit_layout t_unit_parse_mode t_unit_record t_unit_scene t_unit_duration t_unit_deprecated t_unit_mount_rules t_unit_refusals t_unit_run_named_dead t_unit_cli t_unit_uwsm_guard t_unit_install t_unit_host_session t_unit_guard_settings t_unit_guard_codex_merge t_unit_theme_dir t_unit_plugin_cmd t_unit_plugin_link t_unit_shell_warnings t_unit_xwayland t_unit_desk_shell t_unit_no_seed t_unit_desk_fonts t_unit_version t_unit_skill_tools t_unit_bash_changes t_unit_omarchy_contract t_unit_omarchy45 t_unit_inotifywait t_unit_monitor_add_window t_unit_signal_cleanup t_unit_capture_errors t_unit_jailed_caller t_unit_broker_side t_unit_cli_opts t_unit_rust_ignored t_unit_saves t_unit_host_dispatch t_unit_bench_checks
-  t_unit_aquamarine t_unit_aq_runpath t_unit_theme_check t_unit_aq_worktree t_unit_setup t_unit_no_theme t_unit_hyprland t_unit_quickshell t_unit_registry t_unit_leak_scan t_unit_evidence t_unit_jail_policy t_unit_jail_covers t_unit_jail_paths t_unit_relay t_unit_broker_units t_unit_inspect t_unit_parallel t_unit_which t_unit_brief t_unit_run_job t_unit_replace_others t_unit_link_out t_unit_user_unit t_unit_run_cwd_note t_unit_check t_unit_standin_mounts t_unit_doctor t_unit_session_scan t_unit_desk_copy t_unit_autostart t_unit_desk_shell_lua)
+  t_unit_aquamarine t_unit_aq_runpath t_unit_theme_check t_unit_aq_worktree t_unit_setup t_unit_no_theme t_unit_hyprland t_unit_quickshell t_unit_registry t_unit_leak_scan t_unit_evidence t_unit_jail_policy t_unit_jail_covers t_unit_jail_paths t_unit_relay t_unit_broker_units t_unit_inspect t_unit_parallel t_unit_which t_unit_brief t_unit_run_job t_unit_replace_others t_unit_link_out t_unit_user_unit t_unit_run_cwd_note t_unit_check t_unit_standin_mounts t_unit_doctor t_unit_session_scan t_unit_desk_copy t_unit_autostart t_unit_desk_shell_lua t_unit_missing_hook)
 BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_dms t_desk_home t_desk_autoreload t_desk_home_standin t_desk_dms t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_cpu t_wait t_replace t_look t_look_box t_jobs t_dbus_user_app t_tree t_wait_tree t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_input t_record_hold t_record_frames_log t_frames t_gpu_shared t_record_shared t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_stock_bar t_saves t_save_killed t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
   t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
 

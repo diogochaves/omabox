@@ -16505,6 +16505,34 @@ from them.
     (both forms, a relative `./x`, and as lookalikes `grep:`/`cat:` lines, `cd: PATH`, a name with
     no slash, a `.log` and a `.JSON` target, `Permission denied`), t_log_missing (a job's `sh -c
     /home/sbx/.config/nosuch/helper.sh` counted, a redirection to `/nosuch/out.log` not).
+833. **The not-found hook broke a `set -e` script whose parent had exited** (2026-12-04, #525;
+    follows 797). The hook runs in the shell's child with the script's options; its `read <
+    /proc/$PPID/comm 2>/dev/null` put the `2>/dev/null` after the failing redirection (bash's `$PPID`
+    is fixed at its start, so a parent gone since makes it fail), and so did the append to the log.
+    Reproduced on the host's bash: a `set -e` script started in the background by a launcher that
+    exited before its miss printed only `environment: line 3: /proc/N/comm: No such file or
+    directory`, exit 1, no "command not found" and no line in the log; an unwritable log the same.
+    Each step is now `{ ...; } 2>/dev/null || fallback`, the stderr message `|| :`, the hook's own
+    IFS local (a caller's `IFS=:` joined the arguments with colons), the log written through an fd it
+    opens itself; so a `set -euo pipefail` script with `set -C` gets bash's message and 127, and the
+    line (its parent's name empty). Tests: t_unit_missing_hook (on the host's bash: the exited
+    parent, an unwritable log, IFS and noclobber), t_log_missing (the exited parent, in a box).
+834. **`~/missing.log` grew without bound** (2026-12-04, #525). The hook appended up to ~1.2 KB a
+    try with no cap; a plugin polling a missing program once a second in a box kept for days writes
+    10-100 MB a day into the box HOME (on disk; in RAM with `--home-ram`). Not run for days; the
+    growth is the append alone, shown by 200 tries in a row. The hook reads its fd's position after
+    the append (`/proc/$BASHPID/fdinfo`, no program run: a missing one would call the hook again)
+    and, past CAP (4 MiB; `. missing.sh LOG CAP`), keeps the newer half of the lines (`mapfile`, then
+    `>|`). Rotating to a second file as journal.log does would need `mv` and a reader of both; the
+    host reads the log's last 8 MiB anyway. Test: t_unit_missing_hook (CAP 2000, 60 tries: under it,
+    the newest kept, the oldest gone, each line whole).
+835. **`t_log_missing` held only where sh is bash and Quickshell is installed** (2026-12-04, #525).
+    The hook is bash's: where `/bin/sh` is dash (Debian), an `sh -c "X 2>/dev/null"` runs no hook and
+    is not seen, and the test asserted it seen; its QML part ran `qs` with no `no_qs` guard. Not run
+    on a dash system (no dash here): read. The test now asks the box's sh: bash, the hook's line
+    expected; another, the miss expected unseen. The QML part is skipped with no_qs's reason, and
+    where dash is installed a job's `dash -c X` is expected in its log (dash's shape) and `dash -c "X
+    2>/dev/null"` unseen. The words "bash's hook" for help and the changelog are left to the docs.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
