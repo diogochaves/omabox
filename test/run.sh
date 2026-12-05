@@ -14956,6 +14956,9 @@ t_home_ram() {
   check "down" ob down "$B"
   check_fails "...leaves nothing of it in /dev/shm" test -e "$shm/$B"
   check_fails "...its holder gone, the memory freed" test -e "/proc/$holder"
+  # (finding 822) the user's folder for them stays, 0700: another up making its RAM HOME meanwhile is
+  # never left without it
+  check_eq "...the folder for RAM HOMEs stays, only the user's" 700 "$(stat -c %a "$shm" 2>&1)"
   # A box gone without a down (its runtime dir cleared at a logout): the next up sweeps its RAM HOME.
   check "a second one" up_ok "$B2" --no-shell --home-ram 64M
   holder=$(cut -d' ' -f1 "$shm/$B2/holder")

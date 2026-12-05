@@ -16361,6 +16361,14 @@ from them.
     launched (no launcher child, no interactive hand-off); the box dir stays as before. A box that
     ran and crashed keeps its holder until down (794). Test: t_home_ram (a late `--ro-bind` refusal:
     box.json kept, no RAM HOME, no holder).
+822. **`/dev/shm/omabox-UID` is never removed once made** (2026-12-04, #524). `remove` and the sweep
+    ended with `rmdir` of the root when it was empty, and `make` made it, checked it and then made
+    `.new-PID-NAME` in it: another up's sweep (every up sweeps) or a down in between removed it, and
+    the up failed "could not make /dev/shm/omabox-UID/NAME". Reproduced: with a loop removing the
+    empty root (standing in for those rmdirs), 6 of 8 `up --home-ram 64M` failed so; a retry in
+    `make` did not hold against it (50 retries in a row lost). An empty 0700 folder in /dev/shm costs
+    nothing and a reboot clears it, so nothing removes it now; DIR of each RAM HOME still goes with
+    its box. Test: t_home_ram (the folder still there, 0700, after down).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

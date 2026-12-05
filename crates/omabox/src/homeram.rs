@@ -195,26 +195,10 @@ fn is_holder(pid: &[u8], d: &[u8]) -> bool {
 /// and DIR/home linked to it. Err: why not.
 pub fn make(name: &[u8], d: &[u8], size: u64) -> Result<(), Vec<u8>> {
     let root = root();
-    let mut b = std::fs::DirBuilder::new();
-    b.mode(0o700);
-    if !shell::path(&root).is_dir() {
-        b.create(shell::path(&root))
-            .map_err(|e| cat!("could not make ", root, ": ", e.to_string()))?;
-    }
-    // (only the user may look in: a link to a box's HOME, its record and its holder)
-    let m = std::fs::symlink_metadata(shell::path(&root))
-        .map_err(|e| cat!("could not read ", root, ": ", e.to_string()))?;
-    {
-        use std::os::unix::fs::MetadataExt;
-        if !m.is_dir() || m.uid() != crate::procfs::uid() {
-            return Err(cat!(root, " is not a folder of yours"));
-        }
-    }
-    let _ = std::fs::set_permissions(shell::path(&root), std::fs::Permissions::from_mode(0o700));
     let new = cat!(root, "/", MAKING, std::process::id().to_string(), "-", name);
     let dest = dir(name);
-    let made = b.create(shell::path(&new)).is_ok()
-        && std::fs::write(shell::path(&cat!(new, "/", RECORD)), cat!(d, "\n")).is_ok()
+    make_new(&root, &new)?;
+    let made = std::fs::write(shell::path(&cat!(new, "/", RECORD)), cat!(d, "\n")).is_ok()
         && std::fs::write(shell::path(&cat!(new, "/", SIZE)), size.to_string()).is_ok()
         && std::fs::rename(shell::path(&new), shell::path(&dest)).is_ok();
     if !made {
@@ -235,6 +219,29 @@ pub fn make(name: &[u8], d: &[u8], size: u64) -> Result<(), Vec<u8>> {
         return Err(cat!("could not link to the holder of ", dest));
     }
     Ok(())
+}
+
+/// make_new ROOT NEW: ROOT made when it is not there (0700, only the user may look in: a link to a
+/// box's HOME, its record and its holder) and checked the user's folder, then NEW in it. ROOT is
+/// never removed once made (finding 822): another up's sweep or a down removing it while it was empty
+/// made this fail between the two.
+fn make_new(root: &[u8], new: &[u8]) -> Result<(), Vec<u8>> {
+    use std::os::unix::fs::MetadataExt;
+    let mut b = std::fs::DirBuilder::new();
+    b.mode(0o700);
+    if let Err(e) = b.create(shell::path(root))
+        && e.kind() != std::io::ErrorKind::AlreadyExists
+    {
+        return Err(cat!("could not make ", root, ": ", e.to_string()));
+    }
+    let m = std::fs::symlink_metadata(shell::path(root))
+        .map_err(|e| cat!("could not read ", root, ": ", e.to_string()))?;
+    if !m.is_dir() || m.uid() != crate::procfs::uid() {
+        return Err(cat!(root, " is not a folder of yours"));
+    }
+    let _ = std::fs::set_permissions(shell::path(root), std::fs::Permissions::from_mode(0o700));
+    b.create(shell::path(new))
+        .map_err(|e| cat!("could not make ", new, ": ", e.to_string()))
 }
 
 /// holder_root_dir R: DIR, when R is `/proc/N/root` of the holder of DIR's RAM HOME, checked with a
@@ -432,7 +439,7 @@ fn start_holder(d: &[u8], size: u64) -> Result<Vec<u8>, Vec<u8>> {
 }
 
 /// remove NAME: box NAME's RAM HOME gone: its holder killed (the memory freed once no box has the
-/// mount), DIR removed, and the root too when it is left empty.
+/// mount) and DIR removed. The root stays, empty or not (make_new).
 pub fn remove(name: &[u8]) {
     let d = dir(name);
     // (S6: held by a pidfd opened while it is still the holder DIR records, its start time and
@@ -452,7 +459,6 @@ pub fn remove(name: &[u8]) {
     if shell::path(&d).is_dir() {
         crate::ready::rm_tree(&cat!("box '", name, "''s RAM HOME"), &[d]);
     }
-    let _ = std::fs::remove_dir(shell::path(&root()));
 }
 
 /// rm_if_free NAME D: box NAME's RAM HOME removed when it is box dir D's or no box's (its record
@@ -505,7 +511,6 @@ pub fn sweep() {
         }
         sweep_one(&n);
     }
-    let _ = std::fs::remove_dir(shell::path(&root));
 }
 
 /// lock_place BOXDIR NAME: where box dir BOXDIR's lock is (its runtime dir's `omabox/.lock-NAME`),
