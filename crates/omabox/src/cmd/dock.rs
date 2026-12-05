@@ -1,9 +1,10 @@
-//! `omabox dock [-b NAME] [on|off] [--json]` (#309, finding 611): Omarchy 4.5's dock in the box,
-//! and where it takes input. Bare: one line per monitor, whether the dock there is shown (its icons
-//! take input), tucked away (auto-hide, or a maximised window: only the strip along its edge does,
-//! until the pointer reaches it) or hidden (a workspace that is not floating, a fullscreen window:
-//! none at all, its layer still mapped). off: its service disabled in the box's shell, the layer
-//! gone; on: back. The box's own shell only, never the host's.
+//! `omabox dock [-b NAME] [on|off] [--json]` (#309, finding 611; 4.6's, #507): Omarchy's dock in the
+//! box, and where it takes input. Bare: one line per monitor, whether the dock there is shown (its
+//! icons take input), tucked away (auto-hide or 4.6's visibility, or a maximised window: only the
+//! strip along its edge does, until the pointer reaches it) or hidden (4.5's on a workspace that is
+//! not floating, 4.6's set off, a fullscreen window: none at all, its layer still mapped). off: its
+//! service disabled in the box's shell, the layer gone; on: back. The box's own shell only, never
+//! the host's.
 
 use crate::args::{optarg, unexpected, unknown_opt, unknown_word};
 use crate::boxes::{box_home_read, need_box};

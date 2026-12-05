@@ -10,7 +10,7 @@ omabox: a contained, invisible Hyprland desktop for agents, Omarchy's or plain.
             [--idle DURATION] [--stock-bar] [--systemd] [--xwayland] [--autoreload] [--no-shell] [--from SAVE] [--home-ram SIZE]
             [--desk-shell]                               your desktop's whole shell: every plugin, shell.json, their files
             [--audio] [--polkit]                         its own PipeWire (a silent mic); a polkit agent can register (polkit ask)
-            [--no-pointer] [--dnd] [--no-dock]           no pointer (pointer show); Do Not Disturb on; 4.5's dock off
+            [--no-pointer] [--dnd] [--no-dock]           no pointer (pointer show); Do Not Disturb on; Omarchy's dock off
             [--stock | --clean [--keep animations,bar,clock,fonts,identity,locale,pointer,wallpaper]]   a new user's look; --clean: frozen too
             [--hyprland PATH]                            a Hyprland build or folder of yours, not the installed one
             [--quickshell PATH]                          a Quickshell build of yours for the box's shell
@@ -109,7 +109,7 @@ omabox: a contained, invisible Hyprland desktop for agents, Omarchy's or plain.
   omabox restart-shell [-b NAME]                         reload the Omarchy shell (after plugin edits)
   omabox plugin [-b NAME] (add PATH|ID | remove ID)      a shell plugin into a box that is up (as up --plugin), or out
   omabox dnd [-b NAME] [on|off] [--clear]                the box's Do Not Disturb; --clear: its toasts dismissed
-  omabox dock [-b NAME] [on|off | --json]                where Omarchy 4.5's dock takes input in the box; off, on
+  omabox dock [-b NAME] [on|off | --json]                where Omarchy's dock takes input in the box; off, on
   omabox reload [-b NAME]                                the box's Hyprland config again, from this omabox
   omabox mode [-b NAME] [--json | WxH[@HZ][,scale=S]|host]   show or change a headless box's screen mode
   omabox output [-b NAME] (drop [OUT] [--for DURATION] [--cycles N] | back [OUT])   a screen gone (a monitor off), and back
@@ -457,8 +457,10 @@ a layer surface over that point (a notification toast, a panel) is said on stder
 (it goes to the layer where the layer takes input; only its rectangle is known), and --no-raise
 refuses (`wait layer NAMESPACE --gone` waits one out); one spanning the screen (Omarchy's
 notifications and dock, input on their items only) is said as one the input may go to, never
-refused; `windows` lists them under its table. The dock on a workspace that is not floating (or
-behind a fullscreen window) takes no input at all: it is not said, nor listed. A click, scroll or drag at the screen's X Y says
+refused; `windows` lists them under its table. A dock that takes no input at all is not said, nor
+listed: Omarchy 4.5's on a workspace that is not floating, 4.6's set `off`, either behind a fullscreen
+window. 4.6's is on every workspace, and tucked away its strip along the edge still takes input
+(`omabox help dock`). A click, scroll or drag at the screen's X Y says
 a layer certainly over the window there the same way (never refused; a spanning one not).
 `keys --window` focuses it, then types.
 @ window
@@ -1175,13 +1177,17 @@ still shows a critical notify-send, a verification code and its own action toast
 layout change's). --dnd also dismisses
 any toast up when the box is ready; `dnd --clear` does that at any time. Bare `dnd` prints on or off.
 A box `--from` a save keeps the save's (Omarchy 4.5 keeps it in its notifications state).
---no-dock, `dock off`: Omarchy 4.5's dock disabled in the box's shell (its shell.json's
-disabledPlugins, as `omarchy plugin disable omarchy.dock` writes it), its layer gone. The dock shows
-only on a floating workspace; elsewhere its layer stays mapped, taking no input. Bare `dock` says,
-per monitor, whether it is shown (its icons take input), tucked away (auto-hide or a maximised
-window: only the strip along its edge, until the pointer reaches it) or hidden (none); --json the
-same as an object (per monitor `fullscreen` and `maximized`, true or false: a window in that state on
-its workspace). Both refuse a box with no shell; dock one whose Omarchy has none (before 4.5).
+--no-dock, `dock off`: Omarchy's dock disabled in the box's shell (its shell.json's
+disabledPlugins, as `omarchy plugin disable omarchy.dock` writes it), its layer gone. Omarchy 4.5's
+dock shows only on a floating workspace (shown, or tucked away with auto-hide on); elsewhere its
+layer stays mapped, taking no input. 4.6's is on every workspace, as its shell.json's
+dock.visibility says: always shown; first-app, shown on an empty workspace and tucked away on one
+with a window; hidden, tucked away; off, taking no input. Bare `dock` says, per monitor, whether it
+is shown (its icons take input), tucked away (also under a maximised window: only the strip along
+its edge, until the pointer reaches it) or hidden (none; a fullscreen window hides it too); --json
+the same as an object (`visibility` on 4.6, null on 4.5; per monitor `fullscreen` and `maximized`,
+true or false: a window in that state on its workspace). Both refuse a box with no shell; dock one
+whose Omarchy has none (before 4.5).
 @ clip
 `clip` hands your clipboard's item (text, else an image by its type) to an interactive box, once;
 --from-box hands the box's back. With no -b: the interactive box whose window has focus, else the only

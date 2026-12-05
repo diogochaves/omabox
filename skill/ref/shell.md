@@ -26,13 +26,17 @@ Both are the box's own shell's (never your desktop's).
 - **The notifications' layer** (4.5): a column the screen's height at the right, mapped while idle
   with no input at all; `windows` and `click --window` leave it out while it shows no toast, and with
   one up `windows` says it "is full height at the right edge, possibly over" the windows under it.
-- **The dock** (4.5): a strip along the bottom, shown only on a floating workspace with no fullscreen
-  window; elsewhere its layer stays mapped with no input at all, and `windows` and `click --window`
-  leave it out. `omabox dock` says per monitor whether it is shown (input on its icons), tucked away
-  (auto-hide on, or a maximised window: input only on the strip along its edge until the pointer
-  reaches it) or hidden; `--json` the same as an object. `omabox up --no-dock` (or `dock off`) disables
-  its service in the box's shell.json, its layer gone; `dock on` brings it back. An app's bottom bar
-  under a shown dock: `dock off`, or put the workspace back to tiling.
+- **The dock**: a strip along the bottom. Omarchy 4.5's shows only on a floating workspace with no
+  fullscreen window; elsewhere its layer stays mapped with no input at all, and `windows` and `click
+  --window` leave it out. 4.6's is on every workspace, as shell.json's `dock.visibility` says: `always`
+  shown, `first-app` (the default) shown on an empty workspace and tucked away on one with a window,
+  `hidden` tucked away, `off` no input; a fullscreen window hides it. Tucked away it still takes input
+  on the strip along its edge, so a click or drag near the bottom edge of a tiled workspace can go to
+  it. `omabox dock` says per monitor whether it is shown (input on its icons), tucked away (also under
+  a maximised window: input only on that strip until the pointer reaches it) or hidden; `--json` the
+  same as an object. `omabox up --no-dock` (or `dock off`) disables its service in the box's
+  shell.json, its layer gone; `dock on` brings it back. An app's bottom bar under the dock: `dock off`
+  (on 4.5, putting the workspace back to tiling also does).
 - A box with no shell (`--no-shell`) refuses both.
 - **What an app notified** (a "download finished" notice, an error, its actions): every box records
   what reaches its notification server from `up` on, whatever server that is (the shell's, a plain
