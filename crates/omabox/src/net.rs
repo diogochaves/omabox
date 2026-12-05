@@ -115,12 +115,25 @@ pub fn ephemeral() -> Vec<u8> {
     }
 }
 
+/// What a box's protected ports' rule holds (S10): the host's own addresses (`v4`, `v6`) and the
+/// subnets of its local container links (`nets4`, `nets6`: bridges, as docker0, br-*, podman0,
+/// virbr0, and veths, as systemd-nspawn's ve-*), where a container that publishes a protected port
+/// as the same port also listens on its own address.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HostAddrs {
+    pub v4: Vec<String>,
+    pub v6: Vec<String>,
+    pub nets4: Vec<String>,
+    pub nets6: Vec<String>,
+}
+
 /// The host's own addresses, from its routing tables (`/32 host LOCAL` in /proc/net/fib_trie) and
 /// its links' IPv4 addresses (RTM_GETADDR), and /proc/net/if_inet6, loopback's left out (a box's
 /// loopback is its own), each once, IPv4 then IPv6. The links' are asked as well (#399): the kernel
 /// says an IPv4 address came or went before its local route does, so a reaper woken by that event
-/// can read fib_trie a moment early; the links' list is already the new one.
-pub fn host_addrs() -> (Vec<String>, Vec<String>) {
+/// can read fib_trie a moment early; the links' list is already the new one. And its local
+/// container links' subnets (bridge_nets).
+pub fn host_addrs() -> HostAddrs {
     let v4 = std::fs::read("/proc/net/fib_trie").unwrap_or_default();
     let v6 = std::fs::read("/proc/net/if_inet6").unwrap_or_default();
     let mut v4 = local_v4(&v4);
@@ -129,7 +142,255 @@ pub fn host_addrs() -> (Vec<String>, Vec<String>) {
             v4.push(a);
         }
     }
-    (v4, local_v6(&v6))
+    let (nets4, nets6) = host_bridge_nets();
+    HostAddrs {
+        v4,
+        v6: local_v6(&v6),
+        nets4,
+        nets6,
+    }
+}
+
+/// The subnets of the host's bridges and veths, as nft interval elements (bridge_nets), from
+/// netlink's links and addresses and the default routes in /proc/net/route and /proc/net/ipv6_route
+/// (all of this network namespace: /proc/net is the reader's, where /sys/class/net is the one sysfs
+/// was mounted in). None of either when netlink does not answer.
+fn host_bridge_nets() -> (Vec<String>, Vec<String>) {
+    let links = nl_dump(libc::RTM_GETLINK, libc::AF_UNSPEC as u8, 16);
+    let mut addrs = nl_dump(libc::RTM_GETADDR, libc::AF_INET as u8, 8);
+    addrs.extend(nl_dump(libc::RTM_GETADDR, libc::AF_INET6 as u8, 8));
+    let route = std::fs::read("/proc/net/route").unwrap_or_default();
+    let route6 = std::fs::read("/proc/net/ipv6_route").unwrap_or_default();
+    bridge_nets(
+        &links
+            .iter()
+            .filter_map(|m| link_info(m))
+            .collect::<Vec<_>>(),
+        &addrs
+            .iter()
+            .filter_map(|m| addr_info(m))
+            .collect::<Vec<_>>(),
+        &default_links(&route, &route6),
+    )
+}
+
+/// A link: its index, name, and whether it is a bridge or a veth (a container's: link_info).
+type Link = (u32, String, bool);
+/// An address: its link's index, the address, its prefix length.
+type Addr = (u32, std::net::IpAddr, u8);
+
+/// The subnets (`NET/LEN`, the network's own address) of the addresses on LINKS that are bridges
+/// or veths (a container network's: docker's, podman's, libvirt's, LXC's, nspawn's), each once and
+/// none inside another (nft refuses overlapping intervals), IPv4 then IPv6. Not a link that
+/// carries a default route (DEFAULTS: the host's LAN on a bridge, where the box's pasta address is
+/// too and other machines are), nor a host route (/32, /128: the address alone, in host4/host6),
+/// nor IPv6's link-local fe80::/10 (every link has one; a box cannot name its link).
+fn bridge_nets(links: &[Link], addrs: &[Addr], defaults: &[String]) -> (Vec<String>, Vec<String>) {
+    let mut n4: Vec<(u32, u8)> = Vec::new();
+    let mut n6: Vec<(u128, u8)> = Vec::new();
+    for (idx, ip, len) in addrs {
+        let Some((_, name, _)) = links.iter().find(|(i, _, br)| i == idx && *br) else {
+            continue;
+        };
+        if defaults.contains(name) {
+            continue;
+        }
+        match ip {
+            std::net::IpAddr::V4(a) if (1..32).contains(len) => {
+                let m = u32::MAX << (32 - len);
+                n4.push((u32::from(*a) & m, *len));
+            }
+            std::net::IpAddr::V6(a) if (1..128).contains(len) => {
+                if a.segments()[0] & 0xffc0 == 0xfe80 {
+                    continue;
+                }
+                let m = u128::MAX << (128 - len);
+                n6.push((u128::from(*a) & m, *len));
+            }
+            _ => {}
+        }
+    }
+    fn widest<T: Copy + PartialEq + std::ops::BitAnd<Output = T>>(
+        mut nets: Vec<(T, u8)>,
+        mask: impl Fn(u8) -> T,
+    ) -> Vec<(T, u8)> {
+        nets.sort_by_key(|n| n.1);
+        let mut out: Vec<(T, u8)> = Vec::new();
+        for (net, len) in nets {
+            if !out.iter().any(|&(o, ol)| net & mask(ol) == o) {
+                out.push((net, len));
+            }
+        }
+        out
+    }
+    let n4 = widest(n4, |l| u32::MAX << (32 - l));
+    let n6 = widest(n6, |l| u128::MAX << (128 - l));
+    (
+        n4.iter()
+            .map(|(n, l)| format!("{}/{l}", std::net::Ipv4Addr::from(*n)))
+            .collect(),
+        n6.iter()
+            .map(|(n, l)| format!("{}/{l}", std::net::Ipv6Addr::from(*n)))
+            .collect(),
+    )
+}
+
+/// The links that carry a default route: /proc/net/route's (Destination and Mask 00000000) and
+/// /proc/net/ipv6_route's (::/0), by name.
+fn default_links(route: &[u8], route6: &[u8]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut add = |n: &str| {
+        if !out.iter().any(|o| o == n) {
+            out.push(n.to_string());
+        }
+    };
+    for l in String::from_utf8_lossy(route).lines().skip(1) {
+        let w: Vec<&str> = l.split_whitespace().collect();
+        if w.len() > 7 && w[1] == "00000000" && w[7] == "00000000" {
+            add(w[0]);
+        }
+    }
+    for l in String::from_utf8_lossy(route6).lines() {
+        let w: Vec<&str> = l.split_whitespace().collect();
+        if w.len() >= 10 && w[0].bytes().all(|c| c == b'0') && w[1] == "00" {
+            add(w[9]);
+        }
+    }
+    out
+}
+
+/// The netlink attributes in B (each rta_len, rta_type, payload, 4-byte aligned): (type, payload),
+/// the type without its NLA_F_NESTED and NLA_F_NET_BYTEORDER bits; stops at one that does not fit.
+fn nl_attrs(b: &[u8]) -> Vec<(u16, &[u8])> {
+    let mut out = Vec::new();
+    let mut a = 0usize;
+    while a + 4 <= b.len() {
+        let len = u16::from_ne_bytes([b[a], b[a + 1]]) as usize;
+        let ty = u16::from_ne_bytes([b[a + 2], b[a + 3]]) & 0x3fff;
+        if len < 4 || a + len > b.len() {
+            break;
+        }
+        out.push((ty, &b[a + 4..a + len]));
+        a += (len + 3) & !3;
+    }
+    out
+}
+
+/// An RTM_NEWLINK's body (ifinfomsg, then attributes): its index, IFLA_IFNAME, and whether its
+/// IFLA_LINKINFO's IFLA_INFO_KIND is "bridge" or "veth" (whose other end is always a namespace on
+/// this machine).
+fn link_info(m: &[u8]) -> Option<Link> {
+    let idx = u32::from_ne_bytes(m.get(4..8)?.try_into().ok()?);
+    let attrs = nl_attrs(m.get(16..)?);
+    let name = attrs.iter().find(|(t, _)| *t == libc::IFLA_IFNAME)?.1;
+    let name = String::from_utf8_lossy(name.split(|&c| c == 0).next().unwrap_or_default());
+    let bridge = attrs
+        .iter()
+        .filter(|(t, _)| *t == libc::IFLA_LINKINFO)
+        .flat_map(|(_, v)| nl_attrs(v))
+        .any(|(t, v)| {
+            t == libc::IFLA_INFO_KIND
+                && matches!(v.split(|&c| c == 0).next(), Some(b"bridge" | b"veth"))
+        });
+    Some((idx, name.into_owned(), bridge))
+}
+
+/// An RTM_NEWADDR's body (ifaddrmsg, then attributes): its link's index, IFA_LOCAL (else
+/// IFA_ADDRESS), its prefix length.
+fn addr_info(m: &[u8]) -> Option<Addr> {
+    let (fam, len) = (*m.first()?, *m.get(1)?);
+    let idx = u32::from_ne_bytes(m.get(4..8)?.try_into().ok()?);
+    let attrs = nl_attrs(m.get(8..)?);
+    let pick = |ty: u16| attrs.iter().find(|(t, _)| *t == ty).map(|(_, v)| *v);
+    let v = pick(libc::IFA_LOCAL).or_else(|| pick(libc::IFA_ADDRESS))?;
+    let ip = if fam == libc::AF_INET as u8 {
+        std::net::IpAddr::from(<[u8; 4]>::try_from(v).ok()?)
+    } else if fam == libc::AF_INET6 as u8 {
+        std::net::IpAddr::from(<[u8; 16]>::try_from(v).ok()?)
+    } else {
+        return None;
+    };
+    Some((idx, ip, len))
+}
+
+/// The bodies (after nlmsghdr) of a netlink dump's messages: TY's request (RTM_GETLINK,
+/// RTM_GETADDR) for FAMILY, its header HDR bytes of zeros but the family; none when netlink does
+/// not answer (within a second).
+fn nl_dump(ty: u16, family: u8, hdr: usize) -> Vec<Vec<u8>> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    // SAFETY: socket takes numbers; the fd it gives is new and ours alone.
+    let fd = unsafe {
+        libc::socket(
+            libc::AF_NETLINK,
+            libc::SOCK_RAW | libc::SOCK_CLOEXEC,
+            libc::NETLINK_ROUTE,
+        )
+    };
+    if fd < 0 {
+        return Vec::new();
+    }
+    // SAFETY: just made, ours alone.
+    let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+    let tv = libc::timeval {
+        tv_sec: 1,
+        tv_usec: 0,
+    };
+    // SAFETY: setsockopt reads a timeval of ours, of its size.
+    unsafe {
+        libc::setsockopt(
+            fd.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_RCVTIMEO,
+            (&raw const tv).cast(),
+            std::mem::size_of::<libc::timeval>() as libc::socklen_t,
+        );
+    }
+    let mut req = Vec::with_capacity(16 + hdr);
+    req.extend_from_slice(&((16 + hdr) as u32).to_ne_bytes());
+    req.extend_from_slice(&ty.to_ne_bytes());
+    req.extend_from_slice(&((libc::NLM_F_REQUEST | libc::NLM_F_DUMP) as u16).to_ne_bytes());
+    req.extend_from_slice(&1u32.to_ne_bytes());
+    req.extend_from_slice(&0u32.to_ne_bytes());
+    req.push(family);
+    req.resize(16 + hdr, 0);
+    // SAFETY: send reads REQ, ours, of its length.
+    if unsafe { libc::send(fd.as_raw_fd(), req.as_ptr().cast(), req.len(), 0) } < 0 {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut buf = vec![0u8; 32768];
+    loop {
+        // SAFETY: recv into a buffer of ours, at most its length.
+        let n = unsafe { libc::recv(fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len(), 0) };
+        let Ok(n) = usize::try_from(n) else {
+            return out;
+        };
+        if n == 0 {
+            return out;
+        }
+        if let Dump::Done = nl_msgs(&buf[..n], &mut out) {
+            return out;
+        }
+    }
+}
+
+/// One datagram of a netlink dump: each message's body into OUT but NLMSG_DONE's and an error's;
+/// Done at those or at a message that does not fit.
+fn nl_msgs(b: &[u8], out: &mut Vec<Vec<u8>>) -> Dump {
+    let mut off = 0usize;
+    while off + 16 <= b.len() {
+        let len = u32::from_ne_bytes([b[off], b[off + 1], b[off + 2], b[off + 3]]) as usize;
+        let ty = u16::from_ne_bytes([b[off + 4], b[off + 5]]);
+        if len < 16 || off + len > b.len() {
+            return Dump::Done;
+        }
+        if ty == libc::NLMSG_DONE as u16 || ty == libc::NLMSG_ERROR as u16 {
+            return Dump::Done;
+        }
+        out.push(b[off + 16..off + len].to_vec());
+        off += (len + 3) & !3;
+    }
+    Dump::More
 }
 
 /// Every link's IPv4 address (an RTM_GETADDR dump's IFA_LOCAL, else IFA_ADDRESS), loopback's left
@@ -301,11 +562,12 @@ fn local_v6(table: &[u8]) -> Vec<String> {
 }
 
 /// The nft program, for pasta's shell, that rejects connections from the box to any of the host's
-/// addresses on a protected port; not to the box's own (oifname lo: its loopback and the address
-/// pasta gave it), whose services are its own. The addresses are the sets host4 and host6 (V4 and
-/// V6 at up), which the box's reaper keeps the host's as it gains or loses one (#399,
-/// protect_sets). None with no port.
-pub fn protect_rules(protect: &Ports, v4: &[String], v6: &[String]) -> Option<String> {
+/// addresses on a protected port, and to any address on its local bridges' and veths' subnets (a
+/// container's, where a service published as the same port listens too); not to the box's own
+/// (oifname lo: its loopback and the address pasta gave it), whose services are its own. The sets
+/// host4 and host6 hold the addresses, the interval sets nets4 and nets6 the subnets (ADDRS at up),
+/// which the box's reaper keeps the host's as they change (#399, protect_sets). None with no port.
+pub fn protect_rules(protect: &Ports, addrs: &HostAddrs) -> Option<String> {
     if protect.is_empty() {
         return None;
     }
@@ -316,10 +578,16 @@ pub fn protect_rules(protect: &Ports, v4: &[String], v6: &[String]) -> Option<St
         .collect::<Vec<_>>()
         .join(", ");
     let mut r = String::from(
-        "add table inet omabox; add chain inet omabox out { type filter hook output priority 0; policy accept; }; add set inet omabox host4 { type ipv4_addr; }; add set inet omabox host6 { type ipv6_addr; }",
+        "add table inet omabox; add chain inet omabox out { type filter hook output priority 0; policy accept; }; add set inet omabox host4 { type ipv4_addr; }; add set inet omabox host6 { type ipv6_addr; }; ",
     );
-    r.push_str(&set_elements(v4, v6));
-    for (fam, set) in [("ip", "host4"), ("ip6", "host6")] {
+    r.push_str(NETS_SETS);
+    r.push_str(&set_elements(addrs));
+    for (fam, set) in [
+        ("ip", "host4"),
+        ("ip6", "host6"),
+        ("ip", "nets4"),
+        ("ip6", "nets6"),
+    ] {
         r.push_str(&format!(
             "; add rule inet omabox out oifname != \"lo\" {fam} daddr @{set} meta l4proto {{ tcp, udp }} th dport {{ {ports} }} reject"
         ));
@@ -327,18 +595,27 @@ pub fn protect_rules(protect: &Ports, v4: &[String], v6: &[String]) -> Option<St
     Some(r)
 }
 
-/// The nft program that makes protect_rules' sets host4 and host6 the host's addresses V4 and V6
-/// now, in one transaction: no moment with neither the old nor the new ones.
-pub fn protect_sets(v4: &[String], v6: &[String]) -> String {
-    let mut r = String::from("flush set inet omabox host4; flush set inet omabox host6");
-    r.push_str(&set_elements(v4, v6));
+/// The container links' subnets' sets (an `add` of one that is there, the same, is nothing).
+const NETS_SETS: &str = "add set inet omabox nets4 { type ipv4_addr; flags interval; }; add set inet omabox nets6 { type ipv6_addr; flags interval; }";
+
+/// The nft program that makes protect_rules' sets what ADDRS holds now, in one transaction: no
+/// moment with neither the old nor the new ones.
+pub fn protect_sets(addrs: &HostAddrs) -> String {
+    let mut r = String::from(NETS_SETS);
+    r.push_str("; flush set inet omabox host4; flush set inet omabox host6; flush set inet omabox nets4; flush set inet omabox nets6");
+    r.push_str(&set_elements(addrs));
     r
 }
 
-/// `; add element ...` for each set with an address (nft takes no empty element list).
-fn set_elements(v4: &[String], v6: &[String]) -> String {
+/// `; add element ...` for each set with an element (nft takes no empty element list).
+fn set_elements(a: &HostAddrs) -> String {
     let mut r = String::new();
-    for (set, addrs) in [("host4", v4), ("host6", v6)] {
+    for (set, addrs) in [
+        ("host4", &a.v4),
+        ("host6", &a.v6),
+        ("nets4", &a.nets4),
+        ("nets6", &a.nets6),
+    ] {
         if !addrs.is_empty() {
             r.push_str(&format!(
                 "; add element inet omabox {set} {{ {} }}",
@@ -575,25 +852,165 @@ mod tests {
 
     #[test]
     fn rules() {
-        assert!(protect_rules(&Ports::default(), &[], &[]).is_none());
+        let none = HostAddrs::default();
+        assert!(protect_rules(&Ports::default(), &none).is_none());
         let p = Ports::parse(b"8080,5432").unwrap_or_default();
-        let r = protect_rules(&p, &["172.17.0.1".into()], &[]).unwrap_or_default();
+        let a = HostAddrs {
+            v4: vec!["172.17.0.1".into()],
+            nets4: vec!["172.17.0.0/16".into()],
+            ..Default::default()
+        };
+        let r = protect_rules(&p, &a).unwrap_or_default();
         assert!(r.contains("; add element inet omabox host4 { 172.17.0.1 }"));
-        // (no host6 elements, which nft refuses empty; its rule is there for one gained later, #399)
+        assert!(r.contains("add set inet omabox nets4 { type ipv4_addr; flags interval; }"));
+        assert!(r.contains("add set inet omabox nets6 { type ipv6_addr; flags interval; }"));
+        assert!(r.contains("; add element inet omabox nets4 { 172.17.0.0/16 }"));
+        // (no host6 or nets6 elements, which nft refuses empty; their rules are there for ones
+        // gained later, #399)
         assert!(!r.contains("add element inet omabox host6"));
-        for fam in ["ip daddr @host4", "ip6 daddr @host6"] {
+        assert!(!r.contains("add element inet omabox nets6"));
+        for fam in [
+            "ip daddr @host4",
+            "ip6 daddr @host6",
+            "ip daddr @nets4",
+            "ip6 daddr @nets6",
+        ] {
             assert!(r.contains(&format!(
                 "oifname != \"lo\" {fam} meta l4proto {{ tcp, udp }} th dport {{ 5432, 8080 }} reject"
             )));
         }
-        // #399: what the reaper sets as the host's addresses change, in one transaction.
+        // the sets are made before the rules that name them
+        assert!(
+            r.find("add set inet omabox nets6").unwrap_or(usize::MAX)
+                < r.find("@nets4").unwrap_or(0)
+        );
+        // #399: what the reaper sets as the host's addresses change, in one transaction (the
+        // subnets' sets made first when a table lacks them: an add of one there is nothing).
+        let a = HostAddrs {
+            v4: vec!["10.0.0.1".into(), "10.0.0.2".into()],
+            v6: vec!["fd00::1".into()],
+            nets4: vec!["10.0.0.0/24".into()],
+            nets6: vec!["fd00::/64".into()],
+        };
         assert_eq!(
-            protect_sets(&["10.0.0.1".into(), "10.0.0.2".into()], &["fd00::1".into()]),
-            "flush set inet omabox host4; flush set inet omabox host6; add element inet omabox host4 { 10.0.0.1, 10.0.0.2 }; add element inet omabox host6 { fd00::1 }"
+            protect_sets(&a),
+            "add set inet omabox nets4 { type ipv4_addr; flags interval; }; add set inet omabox nets6 { type ipv6_addr; flags interval; }; flush set inet omabox host4; flush set inet omabox host6; flush set inet omabox nets4; flush set inet omabox nets6; add element inet omabox host4 { 10.0.0.1, 10.0.0.2 }; add element inet omabox host6 { fd00::1 }; add element inet omabox nets4 { 10.0.0.0/24 }; add element inet omabox nets6 { fd00::/64 }"
         );
         assert_eq!(
-            protect_sets(&[], &[]),
-            "flush set inet omabox host4; flush set inet omabox host6"
+            protect_sets(&none),
+            "add set inet omabox nets4 { type ipv4_addr; flags interval; }; add set inet omabox nets6 { type ipv6_addr; flags interval; }; flush set inet omabox host4; flush set inet omabox host6; flush set inet omabox nets4; flush set inet omabox nets6"
+        );
+    }
+
+    #[test]
+    fn bridges() {
+        use std::net::IpAddr;
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap_or(IpAddr::from([0, 0, 0, 0]));
+        let links: Vec<Link> = vec![
+            (1, "lo".into(), false),
+            (2, "enp5s0".into(), false),
+            (3, "docker0".into(), true),
+            (4, "br-abc".into(), true),
+            (5, "br0".into(), true),
+            (6, "wg0".into(), false),
+            (7, "br-in".into(), true),
+        ];
+        let addrs: Vec<Addr> = vec![
+            (2, ip("192.168.1.10"), 24),
+            (3, ip("172.17.0.1"), 16),
+            (3, ip("fd00:dead::1"), 64),
+            (3, ip("fe80::42:acff:fe11:1"), 64),
+            (4, ip("172.18.5.1"), 20),
+            // br0 carries the default route: the LAN, not a container network
+            (5, ip("192.168.50.2"), 24),
+            (6, ip("10.8.0.2"), 24),
+            // a host route on a bridge: the address alone (host4's)
+            (4, ip("172.30.0.9"), 32),
+            // a subnet inside another bridge's (overlapping intervals: nft refuses them)
+            (7, ip("172.17.3.1"), 24),
+            (7, ip("172.17.0.1"), 16),
+        ];
+        let (n4, n6) = bridge_nets(&links, &addrs, &["br0".into()]);
+        assert_eq!(
+            n4,
+            vec!["172.17.0.0/16".to_string(), "172.18.0.0/20".to_string()]
+        );
+        assert_eq!(n6, vec!["fd00:dead::/64".to_string()]);
+        // the default routes' links, v4 and v6
+        let route = b"Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\nbr0\t00000000\t0132A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0\ndocker0\t000011AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0\n";
+        let route6 = b"00000000000000000000000000000000 00 00000000000000000000000000000000 00 fe800000000000000000000000000001 00000400 00000001 00000000 00000003   wlan0\nfd00dead000000000000000000000000 40 00000000000000000000000000000000 00 00000000000000000000000000000000 00000100 00000001 00000000 00000001  docker0\n";
+        assert_eq!(
+            default_links(route, route6),
+            vec!["br0".to_string(), "wlan0".to_string()]
+        );
+        // netlink: a bridge's RTM_NEWLINK (IFLA_IFNAME, nested IFLA_LINKINFO/IFLA_INFO_KIND)
+        let attr = |ty: u16, v: &[u8]| {
+            let mut a = Vec::new();
+            a.extend_from_slice(&((4 + v.len()) as u16).to_ne_bytes());
+            a.extend_from_slice(&ty.to_ne_bytes());
+            a.extend_from_slice(v);
+            a.resize((a.len() + 3) & !3, 0);
+            a
+        };
+        let link = |idx: u32, name: &[u8], kind: &[u8]| {
+            let mut m = vec![0u8; 16];
+            m[4..8].copy_from_slice(&idx.to_ne_bytes());
+            m.extend(attr(libc::IFLA_IFNAME, name));
+            m.extend(attr(
+                libc::IFLA_LINKINFO | 0x8000,
+                &attr(libc::IFLA_INFO_KIND, kind),
+            ));
+            m
+        };
+        assert_eq!(
+            link_info(&link(3, b"docker0\0", b"bridge")),
+            Some((3, "docker0".into(), true))
+        );
+        assert_eq!(
+            link_info(&link(9, b"ve-c1\0", b"veth")),
+            Some((9, "ve-c1".into(), true))
+        );
+        assert_eq!(
+            link_info(&link(6, b"wg0\0", b"wireguard")),
+            Some((6, "wg0".into(), false))
+        );
+        let mut m = vec![libc::AF_INET as u8, 16, 0, 0];
+        m.extend_from_slice(&3u32.to_ne_bytes());
+        m.extend(attr(libc::IFA_ADDRESS, &[172, 17, 0, 1]));
+        assert_eq!(addr_info(&m), Some((3, ip("172.17.0.1"), 16)));
+        let mut m6 = vec![libc::AF_INET6 as u8, 64, 0, 0];
+        m6.extend_from_slice(&3u32.to_ne_bytes());
+        m6.extend(attr(
+            libc::IFA_ADDRESS,
+            &ip("fd00:dead::1")
+                .to_string()
+                .parse::<std::net::Ipv6Addr>()
+                .map(|a| a.octets())
+                .unwrap_or_default(),
+        ));
+        assert_eq!(addr_info(&m6), Some((3, ip("fd00:dead::1"), 64)));
+        // a dump's datagram: each message's body, Done at NLMSG_DONE
+        let mut dg = Vec::new();
+        for (ty, body) in [
+            (libc::RTM_NEWADDR, m.clone()),
+            (libc::NLMSG_DONE as u16, vec![0; 4]),
+        ] {
+            dg.extend_from_slice(&((16 + body.len()) as u32).to_ne_bytes());
+            dg.extend_from_slice(&ty.to_ne_bytes());
+            dg.extend_from_slice(&[0; 10]);
+            dg.extend_from_slice(&body);
+        }
+        let mut out = Vec::new();
+        assert!(matches!(nl_msgs(&dg, &mut out), Dump::Done));
+        assert_eq!(out, vec![m]);
+        // and this machine's own: every link netlink lists has its name (no root needed)
+        let links = nl_dump(libc::RTM_GETLINK, libc::AF_UNSPEC as u8, 16);
+        assert!(!links.is_empty());
+        assert!(
+            links
+                .iter()
+                .filter_map(|m| link_info(m))
+                .any(|(_, n, _)| n == "lo")
         );
     }
 
