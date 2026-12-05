@@ -148,13 +148,13 @@ TMP=$(mktemp -d)
 pass=0 fail=0 failed=() skips=()
 STRICT=${OMABOX_TEST_STRICT:-0}
 # A full run's floor: a test that silently stops checking shows up here even when everything that
-# did run passed. About 90% of the counts, so skips on another machine still clear it: a checkout's,
-# and an install's. Reset when the parity cases went (#324 wave 6b-end, finding 531), and again when
-# what they held alone came back (finding 532, +89 checks): the unit tier's from its run (2276
-# checks; --installed ~2216), the full runs' from the last full counts less the unit cases that
-# went, plus those (a checkout's ~5270, an install's ~4740: estimates until a full run).
-MIN_CHECKS=4740 MIN_UNIT=2040
-[ "$INSTALLED" = 0 ] || MIN_CHECKS=4270 MIN_UNIT=1990
+# did run passed. About 90% of the counts, so skips on another machine still clear it, a few hundred
+# missing checks do not (#528: it had fallen to 63%, set from estimates in October). Set 2026-12-05
+# from the last full run of a checkout (8011 checks, 1.10.1's branch) and the unit tier (3043); an
+# install's are estimates (its full runs were within a few checks of a checkout's; its unit tier ran
+# ~97% of a checkout's). A full run prints its counts beside them: raise them when they fall behind.
+MIN_CHECKS=7210 MIN_UNIT=2730
+[ "$INSTALLED" = 0 ] || MIN_CHECKS=7000 MIN_UNIT=2660
 EVID=${XDG_STATE_HOME:-$HOME/.local/state}/omabox/test/$(date +%Y%m%d-%H%M%S)-$P
 SERVERS=()                 # host-side test servers, stopped on exit
 
@@ -164,11 +164,29 @@ cleanup() {
   # what they started, which ignore SIGINT: bash leaves background jobs so), then every box of its.
   descendants $$ > "$TMP/descendants" 2>/dev/null
   while read -r p; do [ "$p" = "$BASHPID" ] || kill "$p" 2>/dev/null; done < "$TMP/descendants"
+  # (and ended, 15 s at most, before the downs and the scan below: an up the TERM finds near its end
+  # finishes its box, exit 0, and a box made after the scan would be left running)
+  local s _end; _end=$((SECONDS + 15))
+  while [ "$SECONDS" -lt "$_end" ]; do
+    while read -r p; do
+      [ "$p" != "$BASHPID" ] || continue
+      s=$(sed 's/.*) //' "/proc/$p/stat" 2>/dev/null) || continue
+      [ "${s%% *}" = Z ] || break
+    done < "$TMP/descendants"
+    [ -n "${p:-}" ] || break
+    sleep 0.2
+  done
   for b in $("$CLI" ls --json 2>/dev/null | jq -r '.[].name' | grep "^$P-"); do "$CLI" down "$b" >/dev/null 2>&1; done
   cat "$TMP"/new-[ab] 2>/dev/null | while read -r b; do "$CLI" down "$b" >/dev/null 2>&1; done   # t_new's box-N boxes
   # What its names left in the runtime dir (#158): a test's own lock, a down that found no box.
   rm -f "${XDG_RUNTIME_DIR:-/run/user/$UID}/omabox"/.{lock,down,expired}-"$P"-* 2>/dev/null
   rm -f "${XDG_RUNTIME_DIR:-/run/user/$UID}/omabox/.commands/$P"-* 2>/dev/null   # (their command logs: #447)
+  # Then what still runs of any of its boxes (box_procs), before $TMP goes from under it: the boxes its
+  # tests started in runtime dirs of their own are in no `ls` here and no descendants of the run (a box
+  # is detached), so a run stopped while one was up left it running (#528); and its RAM HOMEs' holders.
+  box_procs "$P-" > "$TMP/left" 2>/dev/null
+  while read -r p _; do kill -KILL "$p" 2>/dev/null; done < "$TMP/left"
+  rm -rf "/dev/shm/omabox-$UID/$P-"* "/dev/shm/omabox-$UID/.new-"*"-$P-"* 2>/dev/null
   [ ${#SERVERS[@]} = 0 ] || kill "${SERVERS[@]}" 2>/dev/null
   [ -n "${WATCH_PID:-}" ] && kill "$WATCH_PID" 2>/dev/null
   rm -rf "$TMP" "$TMP.bar" "$TMP.bin"
@@ -18124,7 +18142,9 @@ EOF
   printf '#!/bin/sh\necho trying; exit 5\n' > "$ck/bad"; printf '#!/bin/sh\necho nothing\n' > "$ck/none"; chmod +x "$ck/bad" "$ck/none"
   cx_ckr() { rm -rf "$ck/base" "$ck/o"; }
   cx_prep=cx_ckr cx_env=(OMABOX_CHECK_NAME="$P-rpc") cx_also=cx_ckls
-  cx_sed='s/box up in [0-9]+ s/box up in N s/; s/(the runs. largest stray part was) [0-9]+ px/\1 N px/; s/(under|was) [0-9]+ px/\1 N px/g'
+  # (a same checkpoint may name specks left out, a loaded box's stray pixel: "same", what is checked)
+  local ck_speck='s/^(same +[a-z0-9]+) \([0-9]+ specks? left out, the largest [0-9]+ px\)$/\1/'
+  cx_sed='s/box up in [0-9]+ s/box up in N s/; s/(the runs. largest stray part was) [0-9]+ px/\1 N px/; s/(under|was) [0-9]+ px/\1 N px/g'"; $ck_speck"
   cx_want=(rc=0 'out~^baseline whole \(specks under N px left out: the runs agreed to the pixel\)$' 'out~^baseline part ' "err~^omabox: check: run 1 of 2: a clean box \\($P-rpc-1\\), then: $ck/scen\$" 'state~^\./base/whole\.point f$' 'state~^\./base/part\.png f$')
   cx_case "check run --approve --runs 2" check run --approve --runs 2 --base "$ck/base" -o "$ck/o" -- "$ck/scen"
   cx_ckr; OMABOX_CHECK_NAME="$P-rpc" ob check run --approve --runs 2 --base "$ck/base" -o "$ck/o" -- "$ck/scen" >/dev/null 2>&1
@@ -18140,7 +18160,7 @@ EOF
   cx_want=(rc=3 "out={\"result\":\"failed\",\"exit\":0,\"log\":\"$ck/o/run1.log\",\"message\":\"the scenario took no checkpoint\"}" 'err~^omabox: check: the scenario took no checkpoint')
   cx_case "check run --json: no checkpoint taken" check run --json --base "$ck/base" -o "$ck/o" -- "$ck/none"
   # (a scenario not there, said in omabox's words: finding 441)
-  cx_sed='s/box up in [0-9]+ s/box up in N s/'
+  cx_sed='s/box up in [0-9]+ s/box up in N s/'"; $ck_speck"
   cx_want=(rc=3 out= "err~^omabox: check: the scenario failed in run 1 \\(exit 127\\): omabox: check: cannot run scenario rp-no-such-scenario: not found in PATH \\($ck/o/run1\\.log\\)\$")
   cx_case "check run: a scenario not there, 127" check run --base "$ck/base" -o "$ck/o" -- rp-no-such-scenario
   # (a scenario named like a function of bash's omabox: a program, and there is none, finding 451)
@@ -18149,9 +18169,10 @@ EOF
   cx_want=(rc=1 'out~^\{"result":"changed",.*"counts":\{"checkpoints":4,"same":1,"changed":0,"as_another":0,"holes":0,"new":2,"missing":1,"skipped":0,"proof_failed":0\},' 'state~^== \./o/run1/lz8\.point$' 'state~^ignore 0 0 20 20$' 'state!~^ignore 8 ')
   cx_case "check run --json: checkpoints with 010 and 08 in them" check run --json --base "$ck/base" -o "$ck/o" -- "$ck/lz"
   # Scenarios bash cannot run as they are: not executable, a dir, binary; one with no #! is a
-  # script bash runs itself; a path to nothing.
+  # script bash runs itself; a path to nothing. (nosb's checkpoint leaves the bar's right icons out,
+  # as scen's does: a loaded box drew the network icon otherwise there, finding 731)
   printf 'echo hi\n' > "$ck/noexec"; mkdir -p "$ck/adir"; printf '\000\001x' > "$ck/binary"; chmod +x "$ck/binary"
-  printf 'omabox check point whole\n' > "$ck/nosb"; chmod +x "$ck/nosb"
+  printf 'omabox check point whole --ignore "1780,0 140x26"\n' > "$ck/nosb"; chmod +x "$ck/nosb"
   printf '#!/bin/sh\r\nomabox check point whole\r\n' > "$ck/crlf"; printf '#!/nonexistent/interp -x\n' > "$ck/badint"; chmod +x "$ck/crlf" "$ck/badint"
   cp /usr/bin/true "$ck/xonly"; chmod 0711 "$ck/xonly"
   # (an ELF whose loader is not there; a #! whose interpreter cannot be run; one with no newline,
@@ -18415,8 +18436,11 @@ t_widget() {
   # answer.
   local sj=$H/.config/omarchy/shell.json
   local n; n=$(grep -c . "$H/polls" 2>/dev/null)
-  jq '.bar.layout[] |= map(if .id == "chaves.omabox" then . + {refreshIntervalSec: 1, listTimeoutSec: 2, actionTimeoutSec: 2} else . end)' "$sj" > "$TMP/wg-shell.json" &&
-    cat "$TMP/wg-shell.json" > "$sj"
+  # (in one rename: written in place, the shell could read it empty between the truncate and the
+  # write, take its defaults, and drop the write's reload while that read was in flight (Quickshell's
+  # FileView): the bar without the widget for the whole test, every open "Target not found")
+  jq '.bar.layout[] |= map(if .id == "chaves.omabox" then . + {refreshIntervalSec: 1, listTimeoutSec: 2, actionTimeoutSec: 2} else . end)' "$sj" > "$sj.new" &&
+    mv "$sj.new" "$sj"
   check "the widget reads its own settings: two polls in 4 s (finding 169; 5 s apart by default)" \
     until_ok 4 lines_over "$H/polls" "$((${n:-0} + 1))" .
   polled
@@ -18684,8 +18708,9 @@ t_widget_list() {
   jq -n "[range(1; 21) as \$i | (if \$i % 3 == 0 then $irow else $row end) + {name: (\"box-\" + (\$i | tostring | if length < 2 then \"0\" + . else . end))}]" > "$H/list.json"
   : > "$H/actions"
   local sj=$H/.config/omarchy/shell.json
-  jq '.bar.layout[] |= map(if .id == "chaves.omabox" then . + {refreshIntervalSec: 1} else . end)' "$sj" > "$TMP/wl-shell.json" &&
-    cat "$TMP/wl-shell.json" > "$sj"
+  # (in one rename, as t_widget's: never a shell.json the shell can read empty)
+  jq '.bar.layout[] |= map(if .id == "chaves.omabox" then . + {refreshIntervalSec: 1} else . end)' "$sj" > "$sj.new" &&
+    mv "$sj.new" "$sj"
   # shellcheck disable=SC2329 # called through until_ok, holds and check
   insp() { ob run -b "$B" -- omarchy-shell chaves.omabox.panel inspect; }
   # shellcheck disable=SC2329
@@ -22978,9 +23003,9 @@ t_window_fullscreen() {
 }
 
 # Hyprland's not-responding dialog (#487, finding 784): a window whose app is stopped (SIGSTOP, so it
-# answers no ping) gets Hyprland's hyprland-dialog after misc:anr_missed_pings pings (lowered to 1 in
-# this box: 1.5 s a ping); wait still, change and window say so instead of being satisfied, an
-# action's own --wait (run -d, keys, click) says it with its answer unchanged, shot
+# answers no ping) gets Hyprland's hyprland-dialog after misc:anr_missed_pings pings (lowered to 1
+# until its dialog is up: 1.5 s a ping); wait still, change and window say so instead of being
+# satisfied, an action's own --wait (run -d, keys, click) says it with its answer unchanged, shot
 # warns, look lists it under problems, tree names the dialog. Once the app runs again it is all gone.
 t_anr() {
   local B=$P-anr out rc pid fx=$ROOT/tools/fixture/omabox-fixture
@@ -22988,6 +23013,7 @@ t_anr() {
   up_ok "$B" --net isolated "${fxbind[@]}" || { no "up" "$UP_OUT"; return; }
   ob run -b "$B" -d -- foot -T A sleep 600 >/dev/null
   until_ok 10 bash -c "'$CLI' windows -b '$B' --json | jq -e 'length == 1'"
+  local pings0; pings0=$(ob hyprctl -b "$B" getoption misc:anr_missed_pings | sed -n 's/^int: \([0-9][0-9]*\)$/\1/p')
   ob lua -b "$B" 'hl.config({ misc = { anr_missed_pings = 1 } })' >/dev/null
   check_eq "the box's Hyprland pings less before its dialog" "int: 1" "$(ob hyprctl -b "$B" getoption misc:anr_missed_pings | head -1)"
   ob wait -b "$B" still >/dev/null
@@ -22997,6 +23023,16 @@ t_anr() {
     no "Hyprland's not-responding dialog came up" "$(ob windows -b "$B" 2>&1)"
     ob run -b "$B" -- kill -KILL "$pid"; ob down "$B" >/dev/null; return
   fi
+  # (#528) Back to its default once the hung app has missed more pings than that (one a tick, 1.5 s,
+  # counted since it stopped answering; under it Hyprland would close the dialog): at 1, a healthy foot
+  # slow to answer a single ping under load got a dialog of its own, and the checks that it is never
+  # named failed.
+  pings0=${pings0:-5}
+  sleep $((pings0 * 3 / 2 + 1))
+  ob lua -b "$B" "hl.config({ misc = { anr_missed_pings = $pings0 } })" >/dev/null
+  sleep 2
+  check "...back to its default ($pings0) once the app has missed more, its dialog kept" bash -c \
+    "'$CLI' hyprctl -b '$B' getoption misc:anr_missed_pings | grep -qx 'int: $pings0' && '$CLI' windows -b '$B' --json | jq -e 'any(.[]; .class == \"hyprland-dialog\")' >/dev/null"
   local hang="foot \"A\" \(pid $pid\) is not responding \(Hyprland's dialog, since [0-9]+ s\)"
   out=$(ob wait -b "$B" --timeout 3s still 2>&1); rc=$?
   check_match "wait still: not satisfied (124), the app named" "^124 unsatisfied: .*but $hang" "$rc $out"
@@ -26552,8 +26588,10 @@ t_frames() {
   check "a window that stutters" ob wait -b "$B" --timeout 10s window class:omabox-fixture
   jt=$(ob frames -b "$B" 3s --json 2>&1)
   check "the stutter: a quarter of its frames late or more ($(jq -r '.late.percent' <<<"$jt" 2>&1)%), refreshes without a frame counted" jq -e '.late.percent >= 25 and .late.refreshes_skipped >= .late.count and .late.count > 5' <<<"$jt"
-  check "...told from the smooth one: over twice its share of late frames ($(jq -r '.late.percent' <<<"$js" 2>&1)% smooth)" \
-    jq -en --argjson s "$js" --argjson t "$jt" '$t.late.percent >= 2 * $s.late.percent + 10'
+  # (#528: the smooth share counted up to 15%: the stutter is late on about every other frame, 50%,
+  # so past 20% late, which a loaded box gives the smooth run, no stutter could be twice it and 10 more)
+  check "...told from the smooth one: over twice its share of late frames ($(jq -r '.late.percent' <<<"$js" 2>&1)% smooth, counted up to 15)" \
+    jq -en --argjson s "$js" --argjson t "$jt" '$t.late.percent >= 2 * ([$s.late.percent, 15] | min) + 10'
   check "...and by its p95 ($(jq -r '.frame_ms.p95' <<<"$jt" 2>&1) ms, the smooth one's $(jq -r '.frame_ms.p95' <<<"$js" 2>&1))" \
     jq -en --argjson s "$js" --argjson t "$jt" '$t.frame_ms.p95 >= 60 and $t.frame_ms.p95 >= 2 * $s.frame_ms.median'
   check "...--idle 60ms: its late frames are pauses then, out of the figures" \
@@ -26874,7 +26912,8 @@ home_shapes() {
 # one named PREFIX*, so named in a process's command line (a box dir, a reaper) or its environment
 # (OMABOX_BOX, the box session's; OMABOX_NAME, a run's); one whose dir is in a stand-in runtime dir
 # under the run's $TMP, whatever its name; or one whose reaper the run started (OMABOX_SUITE), as
-# `up --new` and a session's name make. Only the runner, this scan, the host's event watcher and the
+# `up --new` and a session's name make; or the holder of a RAM HOME of the run's (`omabox _homeram
+# /dev/shm/omabox-UID/NAME`, #528). Only the runner, this scan, the host's event watcher and the
 # test servers are set aside: what a test left running under the runner counts too.
 box_procs() {
   local p c e mine
@@ -26883,7 +26922,8 @@ box_procs() {
     [[ $mine != *" ${p#/proc/} "* ]] || continue
     c=$(tr '\0' ' ' 2>/dev/null < "$p/cmdline") 2>/dev/null || continue
     e=$(tr '\0' '\n' 2>/dev/null < "$p/environ") 2>/dev/null || e=""
-    if [[ $c == *"/omabox/$1"* || $c == *" _reap $1"* || $c == *"$TMP/"*"/omabox/"* ]] ||
+    if [[ $c == *"/omabox/$1"* || $c == *" _reap $1"* || $c == *"$TMP/"*"/omabox/"* ||
+      $c == *" _homeram /dev/shm/omabox-$UID/$1"* ]] ||
       grep -qE "^OMABOX_(BOX|NAME)=$1" <<<"$e" ||
       { [[ $c == *" _reap "* ]] && grep -qxF "OMABOX_SUITE=$OMABOX_SUITE" <<<"$e"; }; then
       echo "${p#/proc/} ${c:0:200}"
@@ -27095,6 +27135,12 @@ main() {
   while [ -n "$_procs" ] && [ $SECONDS -lt $_until ]; do sleep 0.5; _procs=$(box_procs "$P-"); done
   if [ -z "$_procs" ]; then ok "S6: no process of this run's boxes is left (#355)"
   else no "S6: no process of this run's boxes is left (#355)" "$_procs"; fi
+  # ...nor a RAM HOME of its in /dev/shm (#528): its boxes', or one an up was making (.new-PID-NAME).
+  # The folder that holds them stays (finding 822); what is left goes in cleanup.
+  local _shm
+  _shm=$(cd "/dev/shm/omabox-$UID" 2>/dev/null && command find . -mindepth 1 -maxdepth 1 \( -name "$P-*" -o -name ".new-*-$P-*" \) -printf '%P\n' | xargs)
+  if [ -z "$_shm" ]; then ok "S6: no RAM HOME of this run's boxes is left in /dev/shm (#528)"
+  else no "S6: no RAM HOME of this run's boxes is left in /dev/shm (#528)" "/dev/shm/omabox-$UID: $_shm"; fi
   # #336: what the host's events cannot show, from reads alone: your user manager's environment and
   # your runtime dir as they were at the start (session_scan).
   session_snap "${XDG_RUNTIME_DIR:-/run/user/$UID}" "$TMP/session1"
@@ -27106,6 +27152,7 @@ main() {
     [ ${#tests[@]} = ${#UNIT[@]} ] || [ $((pass + fail)) -ge $MIN_CHECKS ] ||
       no "a full run has at least $MIN_CHECKS checks" "$((pass + fail)) ran (a test stopped checking?)"
     [ $_unit_n -ge $MIN_UNIT ] || no "the unit tests have at least $MIN_UNIT checks" "$_unit_n ran"
+    [ ${#tests[@]} = ${#UNIT[@]} ] || echo "       ($((pass + fail)) checks, the floor $MIN_CHECKS; the unit tests' $_unit_n, the floor $MIN_UNIT)"
   fi
 
   echo
