@@ -164,11 +164,29 @@ cleanup() {
   # what they started, which ignore SIGINT: bash leaves background jobs so), then every box of its.
   descendants $$ > "$TMP/descendants" 2>/dev/null
   while read -r p; do [ "$p" = "$BASHPID" ] || kill "$p" 2>/dev/null; done < "$TMP/descendants"
+  # (and ended, 15 s at most, before the downs and the scan below: an up the TERM finds near its end
+  # finishes its box, exit 0, and a box made after the scan would be left running)
+  local s _end; _end=$((SECONDS + 15))
+  while [ "$SECONDS" -lt "$_end" ]; do
+    while read -r p; do
+      [ "$p" != "$BASHPID" ] || continue
+      s=$(sed 's/.*) //' "/proc/$p/stat" 2>/dev/null) || continue
+      [ "${s%% *}" = Z ] || break
+    done < "$TMP/descendants"
+    [ -n "${p:-}" ] || break
+    sleep 0.2
+  done
   for b in $("$CLI" ls --json 2>/dev/null | jq -r '.[].name' | grep "^$P-"); do "$CLI" down "$b" >/dev/null 2>&1; done
   cat "$TMP"/new-[ab] 2>/dev/null | while read -r b; do "$CLI" down "$b" >/dev/null 2>&1; done   # t_new's box-N boxes
   # What its names left in the runtime dir (#158): a test's own lock, a down that found no box.
   rm -f "${XDG_RUNTIME_DIR:-/run/user/$UID}/omabox"/.{lock,down,expired}-"$P"-* 2>/dev/null
   rm -f "${XDG_RUNTIME_DIR:-/run/user/$UID}/omabox/.commands/$P"-* 2>/dev/null   # (their command logs: #447)
+  # Then what still runs of any of its boxes (box_procs), before $TMP goes from under it: the boxes its
+  # tests started in runtime dirs of their own are in no `ls` here and no descendants of the run (a box
+  # is detached), so a run stopped while one was up left it running (#528); and its RAM HOMEs' holders.
+  box_procs "$P-" > "$TMP/left" 2>/dev/null
+  while read -r p _; do kill -KILL "$p" 2>/dev/null; done < "$TMP/left"
+  rm -rf "/dev/shm/omabox-$UID/$P-"* "/dev/shm/omabox-$UID/.new-"*"-$P-"* 2>/dev/null
   [ ${#SERVERS[@]} = 0 ] || kill "${SERVERS[@]}" 2>/dev/null
   [ -n "${WATCH_PID:-}" ] && kill "$WATCH_PID" 2>/dev/null
   rm -rf "$TMP" "$TMP.bar" "$TMP.bin"
@@ -26845,7 +26863,8 @@ home_shapes() {
 # one named PREFIX*, so named in a process's command line (a box dir, a reaper) or its environment
 # (OMABOX_BOX, the box session's; OMABOX_NAME, a run's); one whose dir is in a stand-in runtime dir
 # under the run's $TMP, whatever its name; or one whose reaper the run started (OMABOX_SUITE), as
-# `up --new` and a session's name make. Only the runner, this scan, the host's event watcher and the
+# `up --new` and a session's name make; or the holder of a RAM HOME of the run's (`omabox _homeram
+# /dev/shm/omabox-UID/NAME`, #528). Only the runner, this scan, the host's event watcher and the
 # test servers are set aside: what a test left running under the runner counts too.
 box_procs() {
   local p c e mine
@@ -26854,7 +26873,8 @@ box_procs() {
     [[ $mine != *" ${p#/proc/} "* ]] || continue
     c=$(tr '\0' ' ' 2>/dev/null < "$p/cmdline") 2>/dev/null || continue
     e=$(tr '\0' '\n' 2>/dev/null < "$p/environ") 2>/dev/null || e=""
-    if [[ $c == *"/omabox/$1"* || $c == *" _reap $1"* || $c == *"$TMP/"*"/omabox/"* ]] ||
+    if [[ $c == *"/omabox/$1"* || $c == *" _reap $1"* || $c == *"$TMP/"*"/omabox/"* ||
+      $c == *" _homeram /dev/shm/omabox-$UID/$1"* ]] ||
       grep -qE "^OMABOX_(BOX|NAME)=$1" <<<"$e" ||
       { [[ $c == *" _reap "* ]] && grep -qxF "OMABOX_SUITE=$OMABOX_SUITE" <<<"$e"; }; then
       echo "${p#/proc/} ${c:0:200}"
@@ -27066,6 +27086,12 @@ main() {
   while [ -n "$_procs" ] && [ $SECONDS -lt $_until ]; do sleep 0.5; _procs=$(box_procs "$P-"); done
   if [ -z "$_procs" ]; then ok "S6: no process of this run's boxes is left (#355)"
   else no "S6: no process of this run's boxes is left (#355)" "$_procs"; fi
+  # ...nor a RAM HOME of its in /dev/shm (#528): its boxes', or one an up was making (.new-PID-NAME).
+  # The folder that holds them stays (finding 822); what is left goes in cleanup.
+  local _shm
+  _shm=$(cd "/dev/shm/omabox-$UID" 2>/dev/null && command find . -mindepth 1 -maxdepth 1 \( -name "$P-*" -o -name ".new-*-$P-*" \) -printf '%P\n' | xargs)
+  if [ -z "$_shm" ]; then ok "S6: no RAM HOME of this run's boxes is left in /dev/shm (#528)"
+  else no "S6: no RAM HOME of this run's boxes is left in /dev/shm (#528)" "/dev/shm/omabox-$UID: $_shm"; fi
   # #336: what the host's events cannot show, from reads alone: your user manager's environment and
   # your runtime dir as they were at the start (session_scan).
   session_snap "${XDG_RUNTIME_DIR:-/run/user/$UID}" "$TMP/session1"
