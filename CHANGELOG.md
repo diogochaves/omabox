@@ -3,6 +3,94 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
+## 1.10.1 — UNRELEASED
+
+Fixes from the review of 1.10.0: `--home-ram`'s failure paths and its sweep, `record --frames-log`
+with a relative or linked path, `frames -- ACTION` and `scene` that could report what did not
+happen, `log missing` on a program named by its path, the session scripts refusing to run outside a
+box, and the bar widget's actions that never answered. The docs catch up with Omarchy 4.6's dock.
+
+### Changed
+- **`log missing` says whose hook it is**: the not-found hook is bash's, so where `sh` is dash an
+  `sh -c` whose stderr is thrown away is not seen (1.10.0's notes said any shell's). A shell's miss
+  of a program named by its path (`sh -c ~/.config/x/helper.sh`), which no hook sees, is now read
+  from its line in a log, and `~/missing.log` keeps its newest few MiB
+  ([#525](https://github.com/diogochaves/omabox/issues/525)).
+- **The guard's agent hook marks only commands that run omabox** (`omabox ...`, `bin/omabox ...`),
+  no longer every Bash command whose text holds the word (`cat crates/omabox/...`, a path through
+  `~/.cache/omabox`), which auto mode then refused once
+  ([#526](https://github.com/diogochaves/omabox/issues/526)).
+- **`./release.sh --upload` checks the tag and what the release has**: the tag here must be the one
+  pushed to origin, the upload goes to origin's repository wherever it is run from, and a release
+  that already has another sum for the tarball is refused unless `--force`
+  ([#527](https://github.com/diogochaves/omabox/issues/527)).
+- **The bar widget's actions and settings calls have a time limit**: an action (down, shot, peek,
+  clip, keys-to-box, a new box) is stopped after `actionTimeoutSec` (120 s) with what it started and
+  notified as "omabox CMD did not answer in N s"; the settings calls take `listTimeoutSec` (15 s).
+  One that never answered left every button "still busy" until the shell restarted
+  ([#527](https://github.com/diogochaves/omabox/issues/527)).
+
+### Fixed
+- **`record --frames-log` refused `..` or a folder reached through your own link**: the path is
+  resolved as `-o`'s is. A log that cannot be written at the stop is said and the stop goes on (the
+  sheet, the answer, exit 1), and a take longer than a log holds (131071 frames: 36 min at 60 fps)
+  is said before the second pass instead of after it
+  ([#523](https://github.com/diogochaves/omabox/issues/523)).
+- **`frames -- ACTION` could report an idle screen without running the action, exit 0**, when its
+  watcher was slow to start: it now waits 35 s, then says the action was not run and exits 1
+  ([#523](https://github.com/diogochaves/omabox/issues/523)).
+- **`scene` again took another window for a closed one**: Hyprland gives a closed window's address
+  to the next at once, so a scene's window was "kept" as the wrong app. A name's window is now known
+  by its address, stableId, pid and class
+  ([#523](https://github.com/diogochaves/omabox/issues/523)).
+- **`record sheet VIDEO` stopped by a signal left its copy of the video in the box**: removed on any
+  way out, and what a KILL left is swept by the next sheet
+  ([#523](https://github.com/diogochaves/omabox/issues/523)).
+- **`--home-ram`'s failure paths**: an `up` of a box already up says "already up" whatever RAM is
+  free; an `up` that fails before the launch frees its RAM HOME; a throwaway `run --home-ram` killed
+  while its box was being made leaves no holder or folder in `/dev/shm`; the sweep no longer ends the
+  RAM HOME of a box still running whose folder went; with `--systemd` the holder runs in a scope of
+  its own, so the box keeps its HOME when the caller's unit ends; and `/dev/shm/omabox-UID` stays
+  once made (empty), where removing it made another `up --home-ram` fail
+  ([#524](https://github.com/diogochaves/omabox/issues/524)).
+- **A desk box's autostart policy read a launcher's options with a value as the program**: `uwsm app
+  -s b -- hyprlock` is the lock, dropped (it ran); and the shell slot takes a bar started by
+  `systemd-run` without `--` or by `bash -l -c` (it ran beside the slot)
+  ([#525](https://github.com/diogochaves/omabox/issues/525)).
+- **The not-found hook broke a `set -e` script whose parent had exited**: bash's message and 127
+  come back, and the line is logged
+  ([#525](https://github.com/diogochaves/omabox/issues/525)).
+- **share/'s session scripts refuse to run outside a box**, as the input tools do: run from a host
+  shell they could restart your shell, ask your Hyprland for an output or end it
+  ([#525](https://github.com/diogochaves/omabox/issues/525)).
+- **A desk file whose name holds a control character** (a newline, a tab) is left out of a desk
+  box's copy and of `--desk-shell`'s seed, said, instead of forging lines of the copy's report
+  ([#526](https://github.com/diogochaves/omabox/issues/526)).
+- **`look page` on a file with `#`, `?`, `%` or a space in its name** shot Chromium's "file not
+  found" page: the path now goes into the URL encoded
+  ([#526](https://github.com/diogochaves/omabox/issues/526)).
+- **A Hyprland linked with an RPATH** was said to run omabox's aquamarine while its loader took the
+  RPATH's: such a Hyprland now runs, and is said to run, on that one
+  ([#526](https://github.com/diogochaves/omabox/issues/526)).
+- **A `down` while other commands ran on the box could miss another agent's use** of it: a box's
+  state files are written new and renamed, never truncated in place; and `shot --grid` without
+  ImageMagick says "not found in PATH" as every command does
+  ([#526](https://github.com/diogochaves/omabox/issues/526)).
+- **`install.sh`'s grim check** could fail on a grim that writes its help in more than one write
+  ([#527](https://github.com/diogochaves/omabox/issues/527)).
+- **The distribution runs** (`test/distros*.sh`) fail on a failing `setup` or `doctor`, take down a
+  stopped run's VM, and also run `--home-ram`, `scene` and `log missing`
+  ([#527](https://github.com/diogochaves/omabox/issues/527)).
+- **The suite's end check** also sees a RAM HOME's holder and fails on a RAM HOME of the run left in
+  `/dev/shm`; a run stopped midway no longer leaves its boxes in runtime dirs of their own running;
+  its floor of checks is 90% of a full run again, and a full run prints its counts beside the floors
+  ([#528](https://github.com/diogochaves/omabox/issues/528)).
+- **The docs**: Omarchy 4.6's dock (on every workspace by `dock.visibility`, a tucked one still
+  taking input on its edge), `OMABOX_AGENT` in the help, `dock --json`'s `visibility`, `record stop
+  --json` and `gpu`'s `sampled`/`source` in the JSON table, `setup --aquamarine`'s third source and
+  its ABI check, the versions tested, and SECURITY.md's proofs (a unit check now holds each test it
+  names to the suite) ([#529](https://github.com/diogochaves/omabox/issues/529)).
+
 ## 1.10.0 — 2026-12-04
 
 A box's HOME can live in RAM (`up --home-ram SIZE`) for runs that write a lot, `log missing` lists

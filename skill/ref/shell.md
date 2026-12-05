@@ -26,13 +26,17 @@ Both are the box's own shell's (never your desktop's).
 - **The notifications' layer** (4.5): a column the screen's height at the right, mapped while idle
   with no input at all; `windows` and `click --window` leave it out while it shows no toast, and with
   one up `windows` says it "is full height at the right edge, possibly over" the windows under it.
-- **The dock** (4.5): a strip along the bottom, shown only on a floating workspace with no fullscreen
-  window; elsewhere its layer stays mapped with no input at all, and `windows` and `click --window`
-  leave it out. `omabox dock` says per monitor whether it is shown (input on its icons), tucked away
-  (auto-hide on, or a maximised window: input only on the strip along its edge until the pointer
-  reaches it) or hidden; `--json` the same as an object. `omabox up --no-dock` (or `dock off`) disables
-  its service in the box's shell.json, its layer gone; `dock on` brings it back. An app's bottom bar
-  under a shown dock: `dock off`, or put the workspace back to tiling.
+- **The dock**: a strip along the bottom. Omarchy 4.5's shows only on a floating workspace with no
+  fullscreen window; elsewhere its layer stays mapped with no input at all, and `windows` and `click
+  --window` leave it out. 4.6's is on every workspace, as shell.json's `dock.visibility` says: `always`
+  shown, `first-app` (the default) shown on an empty workspace and tucked away on one with a window,
+  `hidden` tucked away, `off` no input; a fullscreen window hides it. Tucked away it still takes input
+  on the strip along its edge, so a click or drag near the bottom edge of a tiled workspace can go to
+  it. `omabox dock` says per monitor whether it is shown (input on its icons), tucked away (also under
+  a maximised window: input only on that strip until the pointer reaches it) or hidden; `--json` the
+  same as an object. `omabox up --no-dock` (or `dock off`) disables its service in the box's
+  shell.json, its layer gone; `dock on` brings it back. An app's bottom bar under the dock: `dock off`
+  (on 4.5, putting the workspace back to tiling also does).
 - A box with no shell (`--no-shell`) refuses both.
 - **What an app notified** (a "download finished" notice, an error, its actions): every box records
   what reaches its notification server from `up` on, whatever server that is (the shell's, a plain
@@ -125,8 +129,8 @@ most people will. Then:
   [--plugin PATH]` mounts every plugin in `~/.config/omarchy/plugins` (read-only; the `--plugin` of
   the same id wins: the working copy), puts in the desk's `shell.json` unfiltered (only idle held
   off) and copies the other files there the plugins read. Secrets never go in (`api-keys.env`, any
-  name or content that is a key, token, secret or password), nor hooks; `up` prints each file left
-  out and why, `ls --json` has `desk_shell`. A plugin the desk has off stays off, unwarned. Only when
+  name or content that is a key, token, secret or password), nor hooks, nor a name holding a
+  control character (a newline, a tab); `up` prints each file left out and why, `ls --json` has `desk_shell`. A plugin the desk has off stays off, unwarned. Only when
   asked to test against the desk: otherwise mount just the plugin under test.
 - **A config the plugin reads once at start**: `omabox up --plugin PATH --seed ./fixtures/config.json:.config/myplugin/config.json`
   copies it into the box HOME before the shell starts (no second shell start, no wrong state in between).
@@ -203,16 +207,18 @@ plugin that replaces it, a GTK or Qt agent) never registers in a plain box ("No 
 `omabox up --polkit` gives the box a system bus of its own with a stand-in authority on it (never
 your bus or polkitd) and a session, "omabox", for its processes. The agent registers as on a desk;
 `omabox polkit agents` lists it (subject, bus name, object path). Then make a request and drive the
-dialog, never faking its flow:
+dialog, never faking its flow. The block is one script (its `&` job and the `wait` at its end
+belong to one shell); run a command per call instead, and start `polkit ask` in your own tool's
+background, then read its file once `omabox wait layer omarchy-polkit --gone` has returned:
 
 ```bash
 omabox up --polkit --stock-bar          # or --plugin PATH for yours (your bar: only if its shell.json loads it)
 omabox polkit ask --action org.example.restart --message "Authentication is required to restart." \
-  --accept test-pw --json > /tmp/ask.json &   # waits for the request's end
+  --accept test-pw --json > ask.json &        # waits for the request's end
 omabox wait layer omarchy-polkit        # the dialog (omabox hyprctl -j layers names yours)
 omabox keys -t wrong Return             # FAILURE: the agent's wrong-password state
 omabox keys -t test-pw Return           # SUCCESS
-wait; cat /tmp/ask.json                 # {"result":"authenticated","tries":2,"wrong":1,...}
+wait; cat ask.json                      # {"result":"authenticated","tries":2,"wrong":1,...}
 ```
 
 The end is the agent's own, through polkit's real agent library and helper protocol, so the order of

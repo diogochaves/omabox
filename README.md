@@ -57,8 +57,8 @@ does not block for that is in [docs/trying-a-shell.md](docs/trying-a-shell.md).
 
 - **Agents check their own work.** An agent scripts a visual pass once; every later build runs it
   in a clean box and gets "same", or the regions that changed and the button that moved, by how
-  many pixels. `omabox tree` reads an app's controls as text, about 17 tokens where a screenshot
-  costs about 1.5k.
+  many pixels. `omabox tree` reads an app's controls as text, about 60 tokens where a screenshot
+  costs about 1.2k (a 1920x1080 screen at `--fit 1280`).
 
   <p><img src="docs/media/check-report.webp" alt="A check report: 1 of 1 changed, tree: moved +0,+6 button Save, the baseline beside this run with the Save button 6 pixels lower" width="480"></p>
 
@@ -83,7 +83,7 @@ does not block for that is in [docs/trying-a-shell.md](docs/trying-a-shell.md).
 
 ## Install
 
-You need **Hyprland 0.56 or later** with its Lua config (0.56.2 and 0.57.1 are tested) and a GPU
+You need **Hyprland 0.56 or later** with its Lua config (0.57.2 is tested) and a GPU
 render node: AMD and Intel iGPUs and NVIDIA RTX cards are tested. Where it runs:
 
 - **Omarchy 4.5 or later** (4.6's release candidate is tested): boxes are Omarchy's desktop. Omarchy
@@ -315,8 +315,8 @@ logs); and internal or undocumented forms, such as a box's name given to `peek`,
   [seeing a box yourself](docs/seeing-a-box.md), [the agent guard](docs/guard.md),
   [with ai-jail](docs/ai-jail.md), [network and mounts](docs/network.md),
   [how it works](docs/architecture.md), [known limitations](docs/limitations.md).
-- `omabox help` lists every command and flag; `omabox help CMD --long` one command in full;
-  `omabox help exit-codes` the exit codes.
+- `omabox help` lists every command, `omabox help --all` every flag; `omabox help CMD --long` one
+  command in full; `omabox help exit-codes` the exit codes.
 - [SECURITY.md](SECURITY.md): the rules that keep a box off your desktop, where each is enforced
   and the test that proves it; how to report a hole.
 - [CHANGELOG.md](CHANGELOG.md): what changed in each version.

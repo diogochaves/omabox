@@ -37,7 +37,7 @@ In the box
   restart-shell   reload the Omarchy shell (after plugin edits)
   reload          the box's Hyprland config again
   plugin          a shell plugin added or removed
-  dnd, dock       Do Not Disturb; Omarchy 4.5's dock
+  dnd, dock       Do Not Disturb; Omarchy's dock
   mode, monitor   the screen's mode; more monitors
   output          a screen dropped and back
 Measure and debug

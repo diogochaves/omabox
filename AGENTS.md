@@ -69,16 +69,18 @@ enforced and its test. A change that adds or weakens one updates its row there.
   "Reproduce on a fresh Omarchy install" section runnable: it becomes `install.sh`.
 - Report honestly what was verified in a real box vs. assumed.
 
-## Developed against (2026-09-23; updated 2026-11-06)
+## Developed against (2026-09-23; updated 2026-12-05)
 
-Hyprland 0.56.2 and 0.57.1 (Lua config, `hyprctl eval`, dispatch syntax `hl.dsp.*`): the dev machine
-runs Omarchy's 0.56.2; 0.57.1 is Arch's packages unpacked into a folder and run as `--hyprland DIR`
-/ `OMABOX_HYPRLAND` (finding 644; 0.57's changes, findings 647-651 and 653). aquamarine: the
-system's 0.15.1, and omabox's builds by the soname Hyprland links (`setup --aquamarine`,
-`install::AQ_SOURCES`, finding 655): 0.15.1@7bb8bdf4 (`.so.14`, for 0.56; headless NVIDIA boxes and
-confirm-close need it until a release has PR #415) and v0.16.0 (`.so.15`, for 0.57), each with
-omabox's patches for interactive boxes; everything else runs on the system's. labwc 0.20.2 as parent
-compositor, quickshell 0.3.1 (0.3.2 since). Distributions: Omarchy 4.5 on the dev machine; Arch
-without Omarchy, Debian sid and openSUSE Tumbleweed in rootless podman containers (`test/distros.sh
---boxes`, findings 646, 657); NixOS not (a box runs its programs from `/usr/bin`). The binary (since
-2026-10-25): Rust 1.99 (edition 2024, `rust-version` 1.85).
+Hyprland 0.57.2 (Lua config, `hyprctl eval`, dispatch syntax `hl.dsp.*`): the dev machine runs
+Omarchy 4.6's build of it, linked against Omarchy's own aquamarine 0.16.0 (0.57's changes, findings
+647-651 and 653). 1.0 to 1.6 ran on 0.56.2, with 0.57.1 (Arch's packages unpacked, `--hyprland
+DIR` / `OMABOX_HYPRLAND`, finding 644) as the second Hyprland for a release; that build no longer
+loads (libjxl), and nothing here runs 0.56 any more. aquamarine: omabox's builds by the soname
+Hyprland links and the aquamarine it loads (`setup --aquamarine`, `install::AQ_SOURCES`, findings
+655, 767): 0.15.1@7bb8bdf4 (`.so.14`, for 0.56), v0.16.0 (`.so.15`, for 0.57) and v0.16.0 on
+Omarchy's patches (for a Hyprland built against them, #504), each with omabox's patches for
+interactive boxes; a build whose ABI does not match is skipped (#503); everything else runs on the
+system's. labwc 0.20.3 as parent compositor, quickshell 0.3.2. Distributions: Omarchy 4.6 (rc) on
+the dev machine; Arch without Omarchy, Debian sid and openSUSE Tumbleweed in rootless podman
+containers (`test/distros.sh --boxes`, findings 646, 657); NixOS not (a box runs its programs from
+`/usr/bin`). The binary (since 2026-10-25): Rust 1.100 (edition 2024, `rust-version` 1.85).

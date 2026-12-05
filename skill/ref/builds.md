@@ -45,7 +45,8 @@ user about a bar, a theme or Omarchy's menus in a plain box: it has none.
   they show: where a shell's profile says it keeps them (DMS's `wallpaperPath`, Caelestia's
   `wallpaper/path.txt`), and the pictures your config's `swww`, `swaybg` or hyprpaper names; nothing
   else a copied file names (a `~/Downloads` in a bind stays out). Never a secret store or what looks
-  like a key; capped (a part stops at its cap, said in one line; the whole copy at 30 s); `up` says what
+  like a key, nor a file or folder whose name holds a control character (a newline, a tab: "a control
+  character in its name"); capped (a part stops at its cap, said in one line; the whole copy at 30 s); `up` says what
   it left out and box.json's `desk_copy` lists it, `shell_guess`/`shell_from` (and the box's
   `OMABOX_DESK_SHELL`) the shell found first. A shell's own idle timeouts are turned off in its copy
   where its profile says how (Caelestia). A write to the copy never reaches your files. A config the
@@ -74,8 +75,10 @@ user about a bar, a theme or Omarchy's menus in a plain box: it has none.
   off (an idle inhibitor, `tools/idlehold`), so your shell's own idle timeouts never lock or blank it
   between your steps; a shell's idle client that ignores inhibitors still goes idle.
 - **Its shell**, on a plain base, is the one your config starts (`dms run`, `qs -c noctalia-shell`,
-  `caelestia shell -d`, `waybar`, `qs -c NAME`, `qs -p DIR`; `env`, `setsid`, `uwsm app --`, `sh -c`
-  around it are seen through), taken into the same slot as `--shell CMD`'s (`take` in `log
+  `caelestia shell -d`, `waybar`, `qs -c NAME`, `qs -p DIR`; around it `uwsm app`/`uwsm-app`/`app2unit`
+  [options] [--], `systemd-run` [options] [--], `env` [-i] [-u NAME] [-C DIR] [VAR=x], `setsid`,
+  `nohup`, `exec` and `sh`/`bash -c` (other options before `-c` too) are seen through, one list read
+  the same by the autostart policy and the shell slot), taken into the same slot as `--shell CMD`'s (`take` in `log
   autostart`): `up` waits for its layer and says `its shell: CMD (PROFILE, from your config)`, and
   `ls` (`shell: CMD (from your config)`; `ls --json`'s `shell_cmd` and `shell_from`), `pid shell`,
   `log shell`, `restart-shell` and the crash notes work on it. A second shell the config starts is

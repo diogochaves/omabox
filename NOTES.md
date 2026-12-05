@@ -81,16 +81,21 @@ What it does, step by step (each is safe to repeat; `install.sh` is the source o
    install.sh names the command and stops, finding 646): labwc, wlr-randr, bubblewrap, util-linux, iproute2, passt, jq,
    grim, gnome-keyring, libsecret, python (the guard's Codex check), the tools' build deps (wayland,
    libxkbcommon, base-devel, pkgconf, libpng; at-spi2-core and glib2 for tools/tree, finding 317),
-   aquamarine's build deps, and what the box runs that Omarchy
-   already has (quickshell, gtk3, xdg-terminal-exec, dbus). `sudo pacman -S --needed` only for the
-   missing ones.
+   aquamarine's build deps, and what Omarchy already has: what the box runs (quickshell, gtk3,
+   xdg-terminal-exec, dbus) and what shot's options, check, clip and record use (imagemagick,
+   wl-clipboard, wf-recorder, ffmpeg). `sudo pacman -S --needed` only for the missing ones.
 2. Tools: `make -C tools/pointer`, `keyboard`, `wlfd`, `peek`, `still`, `burst`, `tree`, `relay`, `events`,
-   `polkit` (need `wayland-scanner`, and libsystemd for `polkit`; protocol XML is vendored). Then
+   `notices`, `polkit`, `fixture`, `idlehold` (need `wayland-scanner`, and libsystemd for `polkit`;
+   protocol XML is vendored), and `tools/qtext` where Qt 6 Quick's headers are (optional: without it
+   `tree` and `look plugin` read the bar by accessibility only, #467). Then
    omabox itself (finding 523): `cargo build --release --locked`, `install -Dm755 target/release/omabox build/omabox.new`, `mv -f
    build/omabox.new build/omabox` (`bin/omabox` is a link to it; Arch's `rust` when there is no cargo,
    a rustup with a default toolchain otherwise; the first build fetches its crates).
-3. aquamarine's fix into a private prefix, `omabox setup --aquamarine` (only headless NVIDIA boxes
-   and confirm-close need it, finding 125; a no-op once the system's aquamarine is past 0.15.1):
+3. aquamarine with omabox's patches into a private prefix, `omabox setup --aquamarine` (findings 125,
+   247: headless NVIDIA boxes and confirm-close need its fix while the system's lacks it, and
+   interactive boxes need omabox's own patches, which no system aquamarine has, so it builds unless
+   boxes already use this omabox's build; `omabox help setup --long` says the rest). For
+   Hyprland 0.56's `libaquamarine.so.14`:
    ```
    git clone https://github.com/hyprwm/aquamarine build/aquamarine
    git -C build/aquamarine checkout 7bb8bdf4      # "wayland: fix configure not applying sometimes (#415)"
@@ -98,11 +103,15 @@ What it does, step by step (each is safe to repeat; `install.sh` is the source o
    cmake -S build/aquamarine -B build/aquamarine/out -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$PWD/build/prefix -DCMAKE_INSTALL_LIBDIR=lib
    cmake --build build/aquamarine/out && cmake --install build/aquamarine/out
    ```
-   (installed beside the old one, then swapped in). That is the source for Hyprland 0.56's
-   `libaquamarine.so.14`; for 0.57's `.so.15` it is v0.16.0 (`b77d6764`) without the `+layout`
-   patch (`install::AQ_SOURCES`, finding 655). It must provide the soname the installed Hyprland
-   links (`ldd $(command -v Hyprland)`), or `up` skips it for the system's; only the nested Hyprland
-   loads it. Outside a checkout it goes to `~/.local/share/omabox/aquamarine`.
+   (installed beside the old one, then swapped in). For 0.57's `.so.15` it is v0.16.0 (`b77d6764`)
+   without the `+layout` patch (finding 655), and for a Hyprland built against Omarchy's aquamarine
+   (its own exports `IOutput::showsAdoptedPicture`, Omarchy 4.6) v0.16.0 with Omarchy's six patches
+   (`patches/aquamarine/omarchy/`) under omabox's (#504, finding 767): three sources,
+   `install::AQ_SOURCES`. A Hyprland that links another soname gets no build. It must provide the
+   soname the installed Hyprland links (`ldd $(command -v Hyprland)`) with the same ABI (an
+   `Aquamarine::` symbol left undefined, or a vtable of another size, finding 766, #503), or `up`
+   skips it for the system's and `setup`/`doctor` say no omabox build fits; only the nested
+   Hyprland loads it. Outside a checkout it goes to `~/.local/share/omabox/aquamarine`.
 4. `omabox setup` (finding 126): links `~/.local/bin/omabox` → `bin/omabox`; `skill/` as
    `skills/omabox` in `~/.agents` and `~/.claude` (and `~/.codex`, `~/.pi/agent`, `~/.hermes` when
    those exist; `skill-feedback/` as `skills/omabox-feedback` beside it only with `--feedback-skill`,
@@ -15729,7 +15738,7 @@ from them.
     `t_monitors_window`'s "stand-in's focus and workspace unchanged" fails there (the stand-in on
     workspace 11, or no window focused) while its windows stay on workspace 9 with their own
     classes: Omarchy's Hyprland or rc3's config, not this build, which changes nothing a nested box
-    uses. Open, under Open.
+    uses. Found and fixed the same day: finding 772.
 768. **`record --frames-log` took only an absolute path** (2026-12-03, #500). A relative one failed
     with "cannot write …: Invalid argument": the check and stop's write took it through
     `OutFile::resolved`, which holds the folder the path names and expects it resolved already, so
@@ -16230,7 +16239,8 @@ from them.
       thing not guarded.
     - **Gone on down:** `rm_box` (down, an up's undo) kills the holder (a pidfd opened while it is
       the recorded process: its start time, `_homeram DIR` its command line) and removes DIR, and
-      the `omabox-UID` folder once empty: nothing is left in /dev/shm; the memory goes once no box
+      the `omabox-UID` folder once empty: nothing is left in /dev/shm (since finding 822 the empty
+      `omabox-UID` stays); the memory goes once no box
       namespace has the mount. A box that crashed keeps its holder until `down`, so its logs stay.
       `up`'s sweep takes a DIR whose recorded box dir is gone (under that name's lock, as a disk
       HOME's), and one left half made (`.new-PID-NAME`, its process gone); a reboot empties
@@ -16701,11 +16711,6 @@ of them, nor wayvnc (finding 34). It needs labwc.
 
 Bugs, ideas and pending work live in the GitHub issues; the reasoning stays here. Known gaps:
 
-- Omarchy 4.6 (rc3) and `up --interactive --monitor` (finding 767): in a stand-in running Omarchy's
-  `hyprland 0.57.2-12`, `t_monitors_window` finds the stand-in's focus or workspace moved (workspace
-  11, or nothing focused) after the box's windows are made, though they land on workspace 9 as asked.
-  Not yet known whether the real desktop on 4.6 does the same; no baseline on this machine (the
-  0.57.1 test build no longer loads: libjxl). #505.
 - Desk boxes, step 1 (#321, finding 700), four questions for Diogo, each with step 1's cautious
   default: (1) a jailed agent starting a desk box: refused until step 2's copy of the desktop honours
   what a jail hides; (2) `config desktop desk`: refused until a desk box is complete; (3) a `$HOME`
@@ -16720,7 +16725,7 @@ Bugs, ideas and pending work live in the GitHub issues; the reasoning stays here
   run them.
 - Omarchy 4.5 on the host (#292, findings 415-423): the default stays workspace 9 (the first
   monitor's); `special:omabox` is offered for a place of omabox's own (finding 423). Boxes run no OWE
-  daemon: no video wallpapers or intros (an opt-in `up --owe` for footage would be #309).
+  daemon: no video wallpapers or intros (an opt-in `up --owe` for footage is not built).
 - 1.0.1 to 1.7 ran on Omarchy 4.0.x and 4.5 (finding 422); 1.8.0 drops 4.0 (#312, finding 781).
 
 - Visual checks (findings 357-363, #252): a checkpoint's speck comes from its --approve runs (3):

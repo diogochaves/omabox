@@ -137,6 +137,8 @@ with yours of the same name copied over it.
 [--keep-box] [UP OPTIONS]` (#463): Chromium in the box on it, an app window with its own profile
 in the box HOME, its sandbox kept (a FILE's folder is bound read-only, written as a path or a
 `file://` URL, with the `#fragment` or `?query` the page reads: `look page design/x.html#state=2`;
+a file's name may hold `#`, `?`, `%` or a space, which go into the URL encoded, but not `#` or `?`
+with a fragment after it, `a#b.html#x`, refused as no such file;
 a page that loads files from outside its folder needs `--ro-bind` of the folder above; an `http://`
 URL is reached as the box's network allows: `--net isolated --allow PORT` for a local server only,
 and a server nothing answers at is a problem, `nothing answers at HOST:PORT from the box`; one that

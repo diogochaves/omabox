@@ -109,3 +109,9 @@ the pointer is over the panel the list holds still: a box that goes stays greyed
 new one is counted in the header (`1 NEW`) until the pointer leaves. A list taller than the screen
 scrolls, the New button and the keys staying in view. If `omabox ls` fails, the panel says so. The
 widget only displays `omabox ls --json` and runs `omabox`; the CLI owns every rule.
+
+Each `omabox` the widget runs has a time limit, after which it is stopped with what it started: a
+list (`ls --json`) and the settings calls (`config --json`, `config KEY VALUE`) after
+`listTimeoutSec` (15 s), an action (down, shot, peek, clip, keys-to-box, a new box) after
+`actionTimeoutSec` (120 s), notified as "omabox CMD did not answer in N s". Neither is in the
+widget's settings: edit them by hand in its entry in your `shell.json`.

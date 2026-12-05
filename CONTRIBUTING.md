@@ -73,7 +73,11 @@ on `main`:
 2. `git tag -a vX.Y.Z -m "omabox X.Y.Z"`, then push `main` and the tag.
 3. `gh release create vX.Y.Z --title "omabox X.Y.Z"` with that CHANGELOG section as the notes, each
    paragraph and list item joined onto one line (GitHub shows every newline in release notes).
-4. `./release.sh --upload`: attaches `omabox-X.Y.Z.tar.gz` and `SHA256SUMS` to the release.
+4. `./release.sh --upload`: attaches `omabox-X.Y.Z.tar.gz` and `SHA256SUMS` to the release, on
+   origin's GitHub repository wherever it is run from. It first checks that the tag here is the one
+   pushed to origin (step 2). A release that already has `SHA256SUMS` with another sum for the
+   tarball, or the tarball without `SHA256SUMS`, is refused (a package pins the sum);
+   `./release.sh --upload --force` replaces them. The same sum uploads nothing.
 
 If you want to work on something bigger, open an issue first so we can talk it over. NOTES.md's
 "Open" list and [UPSTREAM.md](UPSTREAM.md) are good places to start.
