@@ -16355,11 +16355,11 @@ from them.
 821. **An up that fails after box.json, before the launch, frees its RAM HOME** (2026-12-04, #524).
     The undo keeps a box dir once box.json is written (finding 163: the logs up points at), and with
     it the holder and the tmpfs, a `--from` save's GBs perhaps, though no box ever ran on it: etc,
-    bwrap's arguments and launch.sh can each still fail there (a `--ro-bind` through a link refused,
+    bwrap's arguments and launch.sh can each still fail there (a mount refused as they are built,
     wlfd missing), before the reaper exists. Seen on 1.10.0: such an up left `/dev/shm/omabox-UID/NAME`
     and a live holder until `down`. The undo now ends the RAM HOME (`rm_if_free`) when nothing was
     launched (no launcher child, no interactive hand-off); the box dir stays as before. A box that
-    ran and crashed keeps its holder until down (794). Test: t_home_ram (a late `--ro-bind` refusal:
+    ran and crashed keeps its holder until down (794). Test: t_home_ram (a mount refused late:
     box.json kept, no RAM HOME, no holder).
 822. **`/dev/shm/omabox-UID` is never removed once made** (2026-12-04, #524). `remove` and the sweep
     ended with `rmdir` of the root when it was empty, and `make` made it, checked it and then made
