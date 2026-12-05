@@ -16332,7 +16332,9 @@ from them.
     shapes (also dash, zsh, fish (fish not installed here: its shape untested), GLib's g_spawn,
     Node's `spawn X ENOENT`, Go's `executable file not found`), drops a shell's line for a program
     the hook saw (it printed it), and groups by program. Not seen: a compiled program whose failed
-    exec prints nothing, Quickshell.execDetached; seccomp notify as an opt-in at `run` would add the
+    exec prints nothing, Quickshell.execDetached; a shell's miss of a program named by its path
+    (`sh -c ~/.config/x/helper.sh`: bash calls no hook for a name with a slash) was not seen either
+    until finding 832, and is seen only when the shell's stderr reaches a log; seccomp notify as an opt-in at `run` would add the
     first (not built: it bends "nothing added" and misses what matters most here). Tests:
     `missing::tests` (shapes and lookalikes, the hook's lines, no double count, plain text), and
     t_log_missing (a script, `2>/dev/null`, a QML Process and its `sh -c`, a Hyprland exec, a shell
@@ -16491,6 +16493,18 @@ from them.
     t_unit_desk_shell_lua through desk-shell.lua, and test/desk/unit.lua asks autostart.lua that
     every case with a profile is judged `run shell`, and that both Lua files' `VALUED` are the same.
     The one reader for all (shell-9) is left for 1.11.0.
+832. **`log missing` saw no shell miss of a program named by its path** (2026-12-04, #525; follows
+    797). Bash calls `command_not_found_handle` only for a name without a slash; for a path it prints
+    `sh: line 1: /home/sbx/.config/x/helper.sh: No such file or directory`, exit 127, which no shape
+    matched, so a plugin's `sh -c ~/.config/x/helper.sh` in a box whose HOME lacks it was answered
+    "nothing tried to run a missing program". `missing.rs` has two shapes for it now, `NAME: line N:
+    PATH: No such file or directory` and the interactive `bash: PATH: ...`, PATH holding a slash. A
+    failed redirection prints the very same line (`> /gone/dir/out.log`); one whose file ends as a
+    data file's (`.log`, `.json`, `.conf`, `.txt`... `may_be_program`) is left out, one with no such
+    end is counted as a program: the line alone cannot tell them apart. Tests: `scans_the_shapes`
+    (both forms, a relative `./x`, and as lookalikes `grep:`/`cat:` lines, `cd: PATH`, a name with
+    no slash, a `.log` and a `.JSON` target, `Permission denied`), t_log_missing (a job's `sh -c
+    /home/sbx/.config/nosuch/helper.sh` counted, a redirection to `/nosuch/out.log` not).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

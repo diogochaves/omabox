@@ -2,7 +2,8 @@
 //! weren't there. Two sources, both free until asked: the box's bash not-found hook (share/missing.sh,
 //! exported to everything the box starts: ~/missing.log, a line a try, with who tried), and the
 //! shapes these failures take in the box's logs (a shell's "command not found" from a shell that lost
-//! the hook, Quickshell's "Process failed to start", Python's FileNotFoundError from subprocess, GLib's
+//! the hook, a shell's "No such file or directory" for a program named by its path, which no hook
+//! sees (finding 832), Quickshell's "Process failed to start", Python's FileNotFoundError from subprocess, GLib's
 //! "Failed to execute child process", Node's "spawn X ENOENT", Go's "executable file not found").
 //! A program that fails silently without a shell between (a C execvp whose error nobody prints, a
 //! Python FileNotFoundError caught) is not seen: no unprivileged way catches it at no cost (the
@@ -31,7 +32,26 @@ pub struct Try {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Shape {
     Shell,
+    /// A shell's miss of a program named by its path (finding 832): bash calls no hook for a name
+    /// with a slash, so the log's line is the only trace. A failed redirection prints the same line,
+    /// so a path whose name ends as a data file's does (`> /gone/x.log`) is not counted.
+    Path,
     Other,
+}
+
+/// Whether PATH, from a shell's `PATH: No such file or directory`, may name a program: not a file
+/// whose extension says data (a redirection's target, a sourced config), as `out.log`, `x.json`.
+fn may_be_program(path: &[u8]) -> bool {
+    const DATA: &[&[u8]] = &[
+        b"log", b"txt", b"json", b"conf", b"cfg", b"toml", b"yaml", b"yml", b"ini", b"css", b"qml",
+        b"png", b"svg", b"jpg", b"jpeg", b"gif", b"webp", b"lock", b"pid", b"sock", b"tmp", b"csv",
+        b"md", b"xml", b"html", b"db", b"sqlite", b"state", b"cache", b"out", b"err", b"list",
+    ];
+    let name = path.rsplit(|&c| c == b'/').next().unwrap_or(path);
+    match name.iter().rposition(|&c| c == b'.') {
+        Some(i) if i > 0 => !DATA.contains(&name[i + 1..].to_ascii_lowercase().as_slice()),
+        _ => true,
+    }
 }
 
 /// The hook's log (share/missing.sh): epoch, the shell's pid, its parent's pid and name, the
@@ -83,6 +103,22 @@ fn shapes() -> Vec<(Re, usize, usize, &'static str, Shape)> {
             2,
             "",
             Shape::Shell,
+        ),
+        // bash, sh (bash), a program by its path: `NAME: line N: /X/Y: No such file or directory`,
+        // and the interactive form `bash: /X/Y: No such file or directory` (finding 832)
+        p(
+            r"(^|[ :])([^ :]+): line [0-9]+: ([^ :]*/[^ :]*): No such file or directory$",
+            3,
+            2,
+            "",
+            Shape::Path,
+        ),
+        p(
+            r"(^|[ :])(bash|sh): ([^ :]*/[^ :]*): No such file or directory$",
+            3,
+            2,
+            "",
+            Shape::Path,
         ),
         p(
             r"zsh: command not found: ([^ ]+)$",
@@ -161,6 +197,9 @@ fn scan_shaped(data: &[u8], from: &[u8]) -> Vec<(Try, Shape)> {
             let Some(p) = re.group(l, *prog) else {
                 continue;
             };
+            if *shape == Shape::Path && !may_be_program(&p) {
+                break;
+            }
             let w = if *who == 0 {
                 name.as_bytes().to_vec()
             } else {
@@ -377,9 +416,19 @@ exec: \"nosuch_l\": executable file not found in $PATH\n\
     raise child_exception_type(errno_num, err_msg, err_filename)\n\
 FileNotFoundError: [Errno 2] No such file or directory: 'nosuch_m'\n\
 2026-12-04 10:00:00 app[42]: bash: line 3: nosuch_n: command not found\n\
+sh: line 1: /home/sbx/.config/foo/nosuch_o.sh: No such file or directory\n\
+/home/u/run.sh: line 7: ./nosuch_p: No such file or directory\n\
+bash: /opt/x/nosuch_q: No such file or directory\n\
 FileNotFoundError: [Errno 2] No such file or directory: 'config.json'\n\
 error: the file x: not found\n\
-grep: nosuch: No such file or directory\n";
+grep: nosuch: No such file or directory\n\
+grep: /x/nosuch: No such file or directory\n\
+cat: /x/nosuch: No such file or directory\n\
+bash: line 1: cd: /x/nosuch: No such file or directory\n\
+bash: line 1: nosuch_dir: No such file or directory\n\
+bash: line 2: /gone/dir/out.log: No such file or directory\n\
+sh: line 1: /gone/state.JSON: No such file or directory\n\
+bash: line 1: /x/y: Permission denied\n";
         assert_eq!(
             progs(&scan(log.as_bytes(), b"shell")),
             [
@@ -397,6 +446,9 @@ grep: nosuch: No such file or directory\n";
                 ("nosuch_l", "go"),
                 ("nosuch_m", "python"),
                 ("nosuch_n", "bash"),
+                ("/home/sbx/.config/foo/nosuch_o.sh", "sh"),
+                ("./nosuch_p", "run.sh"),
+                ("/opt/x/nosuch_q", "bash"),
             ]
             .map(|(a, b)| (a.to_string(), b.to_string()))
         );
