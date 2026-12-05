@@ -14278,6 +14278,15 @@ t_unit_aq_runpath() {
   check_match "...for a jailed caller too: skipped, the system's used (#511)" "skipping the aquamarine in $P2: its $vt vtable.*"$'\n''system\|\|\|' "$out"
   cp "$d/full/$so" "$P2/$so"
   check_match "...matching vtable size: private build used" "^private\|$P2\|" "$(resolve)"
+  # #526: the same Hyprland linked with DT_RPATH, not RUNPATH: its loader searches the RPATH before
+  # LD_LIBRARY_PATH (where a private build goes), so the RPATH's aquamarine is the one it runs on.
+  if cc -o "$d/root/usr/bin/Hyprland" "$d/h.c" "$d/full/$so" -Wl,--disable-new-dtags,-rpath,"/usr/lib/own/lib:$d/full"; then
+    out=$(resolve)
+    check_match "an RPATH Hyprland with the soname there: no private build, the RPATH's (#526)" \
+      "skipping the private aquamarine builds: Hyprland's RPATH has $so \(in $d/root/usr/lib/own/lib\).*"$'\n'"system\|\|\|the system's, 0\.16\.0 \(in $d/root/usr/lib/own/lib, Hyprland's RUNPATH\)\|$d/root/usr/lib/own/lib$" "$out"
+  else
+    no "the stand-in RPATH Hyprland builds" "cc failed"
+  fi
 }
 
 # finding 271 (issue #182): a linked worktree with no build/prefix of its own runs its boxes on the main

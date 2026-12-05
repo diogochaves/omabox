@@ -16645,6 +16645,18 @@ from them.
     (`%`, `#`, `?`, a space, control bytes); a `#fragment` or `?query` after the file's name is passed
     as written. Tests: app.rs's `a_page_path_encoded_in_its_url`, and look_page_checks (`a #b.html`
     loaded, its title the page's).
+855. **A Hyprland with DT_RPATH was said to run omabox's private aquamarine while its loader took the
+    RPATH's** (2026-12-05, #526; follows 716, 774). `hypr_runpath_dirs` reads RUNPATH or RPATH as one
+    list, and a private build was picked before it. A private build reaches the box's Hyprland
+    through `LD_LIBRARY_PATH`, which the loader searches after an RPATH (before a RUNPATH); `ldd`
+    with and without the private dir resolves the RPATH's copy both times, so nothing noticed. Shown
+    with a small ELF (`-Wl,--disable-new-dtags`): with RPATH the library in the RPATH folder loads
+    over `LD_LIBRARY_PATH`'s, with RUNPATH the other; and `aq_resolve` on such a stand-in Hyprland
+    answered "private" (`aq.fixed` true, so `--confirm-close` allowed on an aquamarine without
+    omabox's patches). Now a Hyprland with an RPATH and no RUNPATH whose RPATH folder (under /usr, as
+    before) holds the soname runs on that one: "the system's, VERSION (in DIR, Hyprland's RUNPATH)",
+    the private builds skipped and said. No such Hyprland is known to ship (Arch's toolchain writes
+    RUNPATH). Test: t_unit_aq_runpath (that stand-in, linked for real); it fails on the old code.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
