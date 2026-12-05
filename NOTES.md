@@ -16239,7 +16239,8 @@ from them.
       thing not guarded.
     - **Gone on down:** `rm_box` (down, an up's undo) kills the holder (a pidfd opened while it is
       the recorded process: its start time, `_homeram DIR` its command line) and removes DIR, and
-      the `omabox-UID` folder once empty: nothing is left in /dev/shm; the memory goes once no box
+      the `omabox-UID` folder once empty: nothing is left in /dev/shm (since finding 822 the empty
+      `omabox-UID` stays); the memory goes once no box
       namespace has the mount. A box that crashed keeps its holder until `down`, so its logs stay.
       `up`'s sweep takes a DIR whose recorded box dir is gone (under that name's lock, as a disk
       HOME's), and one left half made (`.new-PID-NAME`, its process gone); a reboot empties
