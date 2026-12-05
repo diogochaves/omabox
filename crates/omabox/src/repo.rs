@@ -476,6 +476,7 @@ pub fn refuse_path(p: &[u8], look: bool) -> Option<Vec<u8>> {
         ("/.config", "opera"),
         ("/.config", "Code"),
         ("/.config", "shopify-cli-"),
+        ("/.config", "Grok"),
         ("", ".grok"),
     ] {
         let d = slash(&cat!(h, dir));
@@ -1399,6 +1400,7 @@ mod tests {
                     "/home/u/.copilot",
                     "/home/u/.grok",
                     "/home/u/.grokbot/x",
+                    "/home/u/.config/Grok Bot/Cookies",
                     "/home/u/.local/share/TelegramDesktop",
                     "/home/u/.local/share/kwalletd",
                     "/home/u/.local/share/pki",
