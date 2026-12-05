@@ -16502,6 +16502,18 @@ from them.
     (a command bash could not find). Not run: no container or VM was started; shellcheck-clean, and
     the trap was run alone with a stand-in `gone_vm` (TERM: 143, the VM's folder removed; with
     `--keep` kept).
+843. **One action of the bar widget that never answered left every button "still busy" until the
+    shell restarted** (2026-12-04, #527). Only `ls --json` had a limit (finding 170); `actionProc`
+    (down, shot, peek, clip, keys-to-box, a new box), `configProc` and `setProc` had none, and `run()`
+    refuses while an action runs, the settings file's watcher while a read runs. Reproduced in a box
+    (t_widget, a stub `down` hanging in a `$(sleep 600 | cat)`): no notice, the `sleep` left, the next
+    `s` never ran a shot. Now each has a limit and the same tree kill (`stopTree`: SIGTERM to the
+    tree, SIGKILL 2 s on, the process itself 3 s on): an action `actionTimeoutSec` (default 120 s:
+    `up --interactive --new` starts a box; hand-edited in the shell.json entry like
+    `listTimeoutSec`), notified as "omabox down did not answer in N s"; the two settings calls
+    `listTimeoutSec`, a set's error saying the same. Test: t_widget (the hanging down stopped and
+    notified, its `sleep` gone, the next shot runs; a hanging `config --json` stopped, the settings
+    file's next change read again); all but the last fail on the old widget.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

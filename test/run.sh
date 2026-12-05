@@ -18284,7 +18284,7 @@ t_widget() {
   # right, and a user's own layout may have the bar on a side, or the widget in a plugin of theirs.
   up_ok "$B" --net isolated --stock-bar --plugin "$ROOT/plugin" || { no "up" "$UP_OUT"; return; }
   local H; H=$(ob path "$B")/home
-  printf '#!/bin/sh\ncase "$1" in\n  ls) echo ls >> "$HOME/polls"; n=$(cat "$HOME/hang" 2>/dev/null || echo 0); if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$HOME/hang"; [ ! -e "$HOME/hang-deaf" ] || trap "" TERM; x=$(sleep 600 | cat); fi; cat "$HOME/list.json" ;;\n  shot) echo "$*" >> "$HOME/actions"; echo "$HOME/x.png" ;;\n  config) echo "$*" >> "$HOME/actions"; cat "$HOME/config.json" 2>/dev/null || echo "{}" ;;\n  up) echo "$*" >> "$HOME/actions"; echo box-9 ;;\n  clip) echo "$*" >> "$HOME/actions"; echo "omabox: handed text (text/plain;charset=utf-8, 3 bytes) from your clipboard to box ia" >&2 ;;\n  *) echo "$*" >> "$HOME/actions" ;;\nesac\n' > "$H/.local/bin/omabox"
+  printf '#!/bin/sh\ncase "$1" in\n  ls) echo ls >> "$HOME/polls"; n=$(cat "$HOME/hang" 2>/dev/null || echo 0); if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$HOME/hang"; [ ! -e "$HOME/hang-deaf" ] || trap "" TERM; x=$(sleep 600 | cat); fi; cat "$HOME/list.json" ;;\n  shot) echo "$*" >> "$HOME/actions"; echo "$HOME/x.png" ;;\n  config) echo "$*" >> "$HOME/actions"; [ ! -e "$HOME/hang-config" ] || x=$(sleep 600 | cat); cat "$HOME/config.json" 2>/dev/null || echo "{}" ;;\n  up) echo "$*" >> "$HOME/actions"; echo box-9 ;;\n  clip) echo "$*" >> "$HOME/actions"; echo "omabox: handed text (text/plain;charset=utf-8, 3 bytes) from your clipboard to box ia" >&2 ;;\n  down) echo "$*" >> "$HOME/actions"; [ ! -e "$HOME/hang-down" ] || x=$(sleep 600 | cat) ;;\n  *) echo "$*" >> "$HOME/actions" ;;\nesac\n' > "$H/.local/bin/omabox"
   printf '#!/bin/sh\necho "xdg-open $*" >> "$HOME/actions"; exec sleep 300\n' > "$H/.local/bin/xdg-open"
   printf '#!/bin/sh\necho "notify-send $*" >> "$HOME/actions"\n' > "$H/.local/bin/notify-send"
   chmod +x "$H/.local/bin/omabox" "$H/.local/bin/xdg-open" "$H/.local/bin/notify-send"
@@ -18298,10 +18298,11 @@ t_widget() {
   # that poll read the list as it is now (then a moment for the widget to take it in).
   polled() { local n; n=$(grep -c . "$H/polls" 2>/dev/null); until_ok 12 lines_over "$H/polls" "${n:-0}" .; sleep 0.3; }
   # The widget's own settings, in its shell.json entry (read live; finding 169): a poll each second,
-  # and 2 s for an `ls --json` to answer (finding 170's checks below).
+  # and 2 s for an `ls --json` (finding 170's checks below), an action or a settings call (#527) to
+  # answer.
   local sj=$H/.config/omarchy/shell.json
   local n; n=$(grep -c . "$H/polls" 2>/dev/null)
-  jq '.bar.layout[] |= map(if .id == "chaves.omabox" then . + {refreshIntervalSec: 1, listTimeoutSec: 2} else . end)' "$sj" > "$TMP/wg-shell.json" &&
+  jq '.bar.layout[] |= map(if .id == "chaves.omabox" then . + {refreshIntervalSec: 1, listTimeoutSec: 2, actionTimeoutSec: 2} else . end)' "$sj" > "$TMP/wg-shell.json" &&
     cat "$TMP/wg-shell.json" > "$sj"
   check "the widget reads its own settings: two polls in 4 s (finding 169; 5 s apart by default)" \
     until_ok 4 lines_over "$H/polls" "$((${n:-0} + 1))" .
@@ -18427,6 +18428,31 @@ t_widget() {
   ob run -b "$B" -- omarchy-shell chaves.omabox open; until_ok 3 panel
   ob keys -b "$B" Down s >/dev/null
   check "...and the list after them is read (shot -b after)" until_ok 3 grep -qx "shot -b after" "$H/actions"
+  # #527: an action that never answers (a `down` here, in a $(... | ...) as the ls above) is stopped
+  # after its limit (2 s here) with what it started, and said; the next action runs, not "still busy".
+  : > "$H/hang-down"
+  ob run -b "$B" -- omarchy-shell chaves.omabox open; until_ok 3 panel
+  ob keys -b "$B" Down d >/dev/null; sleep 0.6; ob keys -b "$B" d >/dev/null
+  check "an action that hangs (down) is stopped and notified (#527)" \
+    until_ok 10 grep -qx "notify-send -a omabox omabox down after omabox down did not answer in 2 s" "$H/actions"
+  check "...with what it started" until_ok 5 bash -c "! '$CLI' run -b '$B' -- pgrep -fx 'sleep 600'"
+  rm "$H/hang-down"
+  ob run -b "$B" -- omarchy-shell chaves.omabox open; until_ok 3 panel
+  n=$(grep -c "^shot -b after$" "$H/actions")
+  ob keys -b "$B" Down s >/dev/null
+  check "...and the next action runs (shot)" until_ok 3 lines_over "$H/actions" "$n" "^shot -b after$"
+  # ...and a settings read that hangs: stopped, so the next change of the settings file is read again.
+  # (the panel shut first: opening it reads the settings)
+  ob keys -b "$B" Escape >/dev/null; until_ok 3 bash -c "! '$CLI' hyprctl -b '$B' -j layers | grep -q omarchy-keyboard-panel"
+  : > "$H/hang-config"
+  reads=$(grep -c "^config --json$" "$H/actions")
+  ob run -b "$B" -- omarchy-shell chaves.omabox open; until_ok 3 panel
+  until_ok 5 lines_over "$H/actions" "$reads" "^config --json$"
+  ob keys -b "$B" Escape >/dev/null
+  check "...a config --json that hangs is stopped with what it started" until_ok 10 bash -c "! '$CLI' run -b '$B' -- pgrep -fx 'sleep 600'"
+  rm "$H/hang-config"; reads=$(grep -c "^config --json$" "$H/actions")
+  echo "bar-icon=always" > "$H/.config/omabox/config"
+  check "...and the settings file's next change is read again" until_ok 5 lines_over "$H/actions" "$reads" "^config --json$"
   # (Not with omabox installed on the host: the box sees its /usr/bin/omabox, so there is always one.)
   if [ ! -e /usr/bin/omabox ]; then
     # In a box (OMABOX_BOX) a list command that cannot run is no error (#207): the widget of a box
