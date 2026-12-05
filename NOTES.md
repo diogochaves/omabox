@@ -16597,6 +16597,16 @@ from them.
     `listTimeoutSec`, a set's error saying the same. Test: t_widget (the hanging down stopped and
     notified, its `sleep` gone, the next shot runs; a hanging `config --json` stopped, the settings
     file's next change read again); all but the last fail on the old widget.
+850. **The agent hook marked every Bash command holding the bytes "omabox"** (2026-12-05, #526;
+    follows 790). `hook_output` matched a substring, so in omabox's own checkout, or under any path
+    with the word (`~/.cache/omabox`, `omabox-site`), `cat crates/omabox/src/x.rs` and `git diff`
+    were rewritten and auto mode refused each once ("a hook changed this call's input"; seen in the
+    review). Now only `omabox` as a command word is marked: at the start or after a blank, `;`, `|`,
+    `&`, `(`, a quote or a backtick, or as a path's last part (`bin/omabox`), followed by a blank, the
+    end or one of those. A script that runs omabox inside is unmarked unless its own path ends in
+    the word (as any other script already was): it falls back to the directory. Test: the
+    `the_hook_marks_omabox_commands_only` unit (five paths through a folder of that name unmarked,
+    six command forms marked); the first fails on the old line.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

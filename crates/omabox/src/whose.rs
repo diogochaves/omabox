@@ -115,7 +115,7 @@ pub fn hook_output(input: &[u8]) -> Option<Vec<u8>> {
     }
     let mut ti = j.get("tool_input")?.as_object()?.clone();
     let cmd = ti.get("command")?.as_str()?;
-    if !cmd.contains("omabox") || cmd.contains(MARK) {
+    if !names_omabox(cmd) || cmd.contains(MARK) {
         return None;
     }
     let id = match j.get("agent_id") {
@@ -128,6 +128,22 @@ pub fn hook_output(input: &[u8]) -> Option<Vec<u8>> {
         "hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": ti}
     });
     serde_json::to_vec(&o).ok()
+}
+
+/// Whether CMD runs omabox: the word `omabox` as a command word, at the start or after a blank,
+/// `;`, `|`, `&`, `(`, a quote or a backtick, or as the last part of a path (`bin/omabox`), and
+/// followed by a blank, the end, or one of those. A path that only passes through a folder of that
+/// name (`cat crates/omabox/src/x.rs`) is not one: marking it made auto mode refuse the call once.
+fn names_omabox(cmd: &str) -> bool {
+    let b = cmd.as_bytes();
+    let w = b"omabox";
+    let before = |c: u8| c.is_ascii_whitespace() || b";|&(\"'`/".contains(&c);
+    let after = |c: u8| c.is_ascii_whitespace() || b";|&)\"'`".contains(&c);
+    (0..b.len().saturating_sub(w.len() - 1)).any(|i| {
+        b[i..].starts_with(w)
+            && (i == 0 || before(b[i - 1]))
+            && b.get(i + w.len()).is_none_or(|&c| after(c))
+    })
 }
 
 /// `omabox _agent-hook`: hook_output for the input on stdin; always exits 0 (a hook that fails only
@@ -519,6 +535,34 @@ mod tests {
         );
         assert!(run(serde_json::json!({"tool_name": "Bash", "agent_id": "a b", "tool_input": {"command": "omabox"}})).is_none());
         assert!(hook_output(b"not json omabox").is_none());
+        // a path through a folder named omabox is not a command naming it (#526)
+        for c in [
+            "cat crates/omabox/src/x.rs",
+            "git diff -- crates/omabox/src",
+            "ls ~/.cache/omabox-x",
+            "cd /w/omabox-site && ls",
+            "grep -r omaboxes .",
+        ] {
+            assert!(
+                run(serde_json::json!({"tool_name": "Bash", "tool_input": {"command": c}}))
+                    .is_none(),
+                "{c}"
+            );
+        }
+        for c in [
+            "bin/omabox ls",
+            "~/code/omabox/build/omabox up --json",
+            "x; omabox down",
+            "a=$(omabox path)",
+            "bash -c 'omabox ls'",
+            "true|omabox",
+        ] {
+            assert!(
+                run(serde_json::json!({"tool_name": "Bash", "tool_input": {"command": c}}))
+                    .is_some(),
+                "{c}"
+            );
+        }
     }
 
     #[test]
