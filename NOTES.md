@@ -16474,6 +16474,19 @@ from them.
     install.sh. Today's grim writes its help at once (latent). The help is now read whole (`|| true`)
     and searched from a here-string. Test: t_unit_install (that stand-in, exiting 1, passes on to
     cargo; one without `-T` is still refused); its first check fails on the old line.
+841. **`release.sh --upload` attached whatever the local tag held, to whichever repository gh found,
+    over whatever the release had** (2026-12-04, #527). The tag check was local only, the upload
+    `--clobber`, and both gh calls ran in the caller's directory (every git call was `git -C ROOT`).
+    Reproduced in a throwaway repo with a stub gh, run from `/`: a tag never pushed went to "attached
+    to release v1.2.3", gh asked with no `-R` from `/`. Now, with `--upload` and before the build:
+    origin's configured URL gives the repository (`gh -R OWNER/NAME`; an origin not on GitHub is
+    refused), and the tag object here must be the one `git ls-remote origin` shows ("not pushed",
+    or "here (abc1234) is not the one on origin"). Before the upload: the release's `SHA256SUMS`
+    already with this sum and the tarball there, nothing is uploaded; with another sum (a package
+    pins it; another git's gzip or another tree), or the tarball there with no `SHA256SUMS`, it is
+    refused unless `--force` (`./release.sh --upload --force`). Not run against GitHub: checked by a
+    stubbed script (a bare origin behind `insteadOf` a github.com URL, gh logging and answering),
+    15 cases, kept outside the suite (no release.sh check lives in it).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
