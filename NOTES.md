@@ -16466,6 +16466,14 @@ from them.
     outliving `down`, does not hold: `down` removes the box dir.) Tests:
     `kept_by_more_than_the_address`, t_scene (notes closed, another window opened at its address,
     the scene again: notes opened, the other left on its workspace).
+840. **install.sh's grim check died on a grim that can capture a window** (2026-12-04, #527).
+    `grim -h 2>&1 | grep -q -- '^ *-T '` under pipefail: `grep -q` exits at the first match, so a grim
+    that writes its help in more than one write gets SIGPIPE and the pipeline fails; so does a grim
+    whose `-h` exits non-zero. Reproduced with a stand-in grim (`-T` first, the rest 0.2 s later):
+    "this grim cannot capture a window". shellcheck 0.11+ reports it (SC2337), and CI runs it on
+    install.sh. Today's grim writes its help at once (latent). The help is now read whole (`|| true`)
+    and searched from a here-string. Test: t_unit_install (that stand-in, exiting 1, passes on to
+    cargo; one without `-T` is still refused); its first check fails on the old line.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

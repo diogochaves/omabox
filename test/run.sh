@@ -16806,6 +16806,16 @@ t_unit_install() {
   check_fails "...before anything ran omabox (built first: its aquamarine step comes after)" grep -q "nothing to build" <<<"$out"
   rm "$stub/make"
   : > "$stub/notoolchain"
+  # #527 (shell-8): grim's help is read whole, then searched. A grim that lists -T and writes the rest
+  # of its help later, exiting non-zero, once died here (grep -q's early exit, SIGPIPE, pipefail).
+  printf '#!/bin/sh\necho "  -T <id>  toplevel"\nsleep 0.2\ni=0; while [ $i -lt 2000 ]; do echo "  -x more help $i"; i=$((i+1)); done\nexit 1\n' > "$stub/grim"
+  chmod +x "$stub/grim"
+  out=$(HOME=$h PATH=$stub:$PATH "$c/install.sh" 2>&1)
+  check_fails "a grim with -T whose help comes in several writes, exiting non-zero: passes (#527)" grep -q "cannot capture a window" <<<"$out"
+  check_match "...on to cargo" "cargo is there but cannot build" "$out"
+  printf '#!/bin/sh\necho "usage: grim [-o output]"\n' > "$stub/grim"
+  check_match "...one without -T: refused" "this grim cannot capture a window \(no -T\)" "$(HOME=$h PATH=$stub:$PATH "$c/install.sh" 2>&1)"
+  rm "$stub/grim"
   out=$(HOME=$h PATH=$stub:$PATH "$c/install.sh" 2>&1); rc=$?
   check_match "a cargo that cannot build (rustup, no toolchain): said, how to set one" \
     "cargo is there but cannot build: error: rustup could not choose.*rustup default stable" "$out"
