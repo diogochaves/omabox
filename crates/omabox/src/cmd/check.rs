@@ -3031,7 +3031,7 @@ struct RunSum {
 impl RunSum {
     /// Its part of check run --json's object, in the object's order (an empty path null).
     fn json(&self) -> serde_json::Value {
-        let s = |v: &[u8]| serde_json::Value::String(String::from_utf8_lossy(v).into_owned());
+        let s = crate::json::bytes;
         let path = |v: &[u8]| {
             if v.is_empty() {
                 serde_json::Value::Null

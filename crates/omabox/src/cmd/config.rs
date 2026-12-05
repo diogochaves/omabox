@@ -214,7 +214,7 @@ fn json_line(ctx: &Ctx) -> String {
     for k in shown() {
         m.insert(
             k.replace('-', "_"),
-            Value::String(String::from_utf8_lossy(&conf::get(k.as_bytes())).into_owned()),
+            crate::json::bytes(&conf::get(k.as_bytes())),
         );
     }
     let avail = crate::install::confirm_close_available_in(ctx, &crate::paths::root(), b"/");
@@ -223,13 +223,13 @@ fn json_line(ctx: &Ctx) -> String {
         if v.is_empty() {
             Value::Null
         } else {
-            Value::String(String::from_utf8_lossy(&v).into_owned())
+            crate::json::bytes(&v)
         }
     };
     m.insert("confirm_close_available".into(), Value::Bool(avail));
     m.insert(
         "version".into(),
-        Value::String(String::from_utf8_lossy(&crate::cmd::version::version_text()).into_owned()),
+        crate::json::bytes(&crate::cmd::version::version_text()),
     );
     m.insert("gpus".into(), render::gpu_json());
     m.insert("gpu_auto".into(), slot(auto));

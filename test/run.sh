@@ -6655,6 +6655,8 @@ r seedmask \$O up $P-sm --seed $TMP/jsec/.secret:.config/leak
 r plugit \$O up $P-pg --plugin ./plug
 r plugdown \$O down $P-pg
 r cpu \$O cpu 1
+r gpu sh -c '"\$1" gpu 1 --json | jq -c "[.shared.gpu, .shared.desktop, .shared.elsewhere, [.shared.boxes[]?.box]]"' _ \$O
+r frames sh -c '"\$1" frames 1s --json | jq -c "[.shared.gpu, .shared.desktop, .shared.elsewhere, [.shared.boxes[]?.box]]"' _ \$O
 r omarchy \$O up $P-om --net isolated --omarchy ./omt --plugin ./plug
 r omrs \$O restart-shell -b $P-om
 r omdown \$O down $P-om
@@ -6716,6 +6718,11 @@ EOF
   check_match "up --plugin from the jail works (the host's validator, no git on the jail's path)" "box '$P-pg' up .*rc=0" "$(sect plugit)"
   check_fails "...no host marker: the plugin's core.fsmonitor never ran on the host" test -e "$TMP/jmark/pwned"
   check_match "cpu from the jail: its box's processes" "Hyprland.*rc=0" "$(sect cpu)"
+  # S9 (#526): what shared the GPU, told to a jail: the user's box on the same GPU, the desktop and the
+  # processes of no box of its are not named (other_boxes lists the jail's boxes only, jailed() drops
+  # the rest); the GPU itself is, so the measure ran.
+  check_match "gpu --json from the jail, the user's box on its GPU: neither it nor the desktop named" '^\["[^"]+",null,null,\[\]\] rc=0 $' "$(sect gpu)"
+  check_match "...frames --json the same" '^\["[^"]+",null,null,\[\]\] rc=0 $' "$(sect frames)"
   check_match "up --omarchy on a tree in the jail's project" "box '$P-om' up .*rc=0" "$(sect omarchy)"
   check_match "...restart-shell on it" "rc=0" "$(sect omrs)"
   check_fails "...the tree's omarchy-plugin-validate never ran on the host" test -e "$TMP/jmark/validate"
@@ -7353,6 +7360,12 @@ t_unit_agent_session() {
   check_eq "...an agent without an id: the hint, as before" \
     "omabox: no box '$P-as-$sid' is up; this session's box is '$P-q-$sid' (started from another directory): -b $P-q-$sid" \
     "$(se "$P-q-$sid" "$repo" env OMABOX_AGENT= "$CLI" run -- true)"
+  # (look app the same: a throwaway with only a sibling's box up, the hint with its own; #526)
+  check_match "...look app, only a sibling's box up: its throwaway asked for" "--net is connected" \
+    "$(se "$P-q-$sid" "$repo" env OMABOX_AGENT=a-x "$CLI" look app --net bogus -- true)"
+  check_eq "...look app, its own box up: the hint" \
+    "omabox: no box '$P-as-$sid' is up; this session's box is '$P-q-$sid' (started from another directory): -b $P-q-$sid" \
+    "$(se "$P-q-$sid" "$repo" env OMABOX_AGENT=a-q "$CLI" look app -- true)"
   for ag in r q; do echo '{}' > "$sr/omabox/$P-$ag-$sid/box.json"; done
   check_match "in another repo: the session's box named first" \
     "no box '$P-as-$sid' is up; this session's box is '$P-r-$sid' \(started from another directory\): -b $P-r-$sid" \
@@ -14265,6 +14278,15 @@ t_unit_aq_runpath() {
   check_match "...for a jailed caller too: skipped, the system's used (#511)" "skipping the aquamarine in $P2: its $vt vtable.*"$'\n''system\|\|\|' "$out"
   cp "$d/full/$so" "$P2/$so"
   check_match "...matching vtable size: private build used" "^private\|$P2\|" "$(resolve)"
+  # #526: the same Hyprland linked with DT_RPATH, not RUNPATH: its loader searches the RPATH before
+  # LD_LIBRARY_PATH (where a private build goes), so the RPATH's aquamarine is the one it runs on.
+  if cc -o "$d/root/usr/bin/Hyprland" "$d/h.c" "$d/full/$so" -Wl,--disable-new-dtags,-rpath,"/usr/lib/own/lib:$d/full"; then
+    out=$(resolve)
+    check_match "an RPATH Hyprland with the soname there: no private build, the RPATH's (#526)" \
+      "skipping the private aquamarine builds: Hyprland's RPATH has $so \(in $d/root/usr/lib/own/lib\).*"$'\n'"system\|\|\|the system's, 0\.16\.0 \(in $d/root/usr/lib/own/lib, Hyprland's RUNPATH\)\|$d/root/usr/lib/own/lib$" "$out"
+  else
+    no "the stand-in RPATH Hyprland builds" "cc failed"
+  fi
 }
 
 # finding 271 (issue #182): a linked worktree with no build/prefix of its own runs its boxes on the main
@@ -22715,6 +22737,8 @@ t_window() {
   local b; b=$(addr B)
   disp "hl.dsp.window.move({ workspace = '5', follow = false, window = 'address:$b' })"
   until_ok 5 bash -c "'$CLI' windows -b '$B' --json | jq -e '.[] | select(.title == \"B\") | .onscreen == false'"
+  # (#495: the workspace's number beside its name, which a named workspace no longer shows; #526)
+  check_eq "windows --json: each window's workspace_id" "1 5" "$(ob windows -b "$B" --json | jq -r '[.[] | select(.title == "A" or .title == "B")] | sort_by(.title) | map(.workspace_id | tostring) | join(" ")')"
   check_fails "--no-raise refuses a window off screen" ob click -b "$B" --window B --no-raise 1 1
   check_eq "...and switches nothing" 1 "$(ob hyprctl -b "$B" -j activeworkspace | jq .id)"
   ob click -b "$B" --window B 20 30 >/dev/null 2>&1
@@ -25823,6 +25847,11 @@ HTML
   # error page shot, "problems: none"); one of no file is refused before any box.
   out=$(cd "$TMP" && ob look page "file://$d/game.html#level=2" --net isolated --after 1s 2>&1); rc=$?
   check_match "look page file://FILE#fragment: the page itself, loaded (its title)" '^0 .*'$'\n''window: chromium "game" ' "$rc $out"
+  # #526: a file whose name holds # and a space: that file opened (its URL ended at the #: Chromium's
+  # "file not found" page, "problems: none")
+  cp "$d/game.html" "$d/a #b.html"
+  out=$(cd "$d" && ob look page "./a #b.html" --net isolated --after 1s 2>&1); rc=$?
+  check_match "look page FILE with # and a space in its name: that file, loaded (its title)" '^0 .*'$'\n''window: chromium "game" ' "$rc $out"
   rc=0; out=$(ob look page "file://$d/nope.html#x" 2>&1) || rc=$?
   check_eq "...of no file: refused, no box" "2 omabox: look page: no such file: file://$d/nope.html#x (a FILE, or an http:// or file:// URL) (omabox help look)" "$rc $out"
   left=$(ob ls --json | jq -r '.[].name' | grep -c '^look-' || true)

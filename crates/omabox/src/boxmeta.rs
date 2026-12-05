@@ -250,10 +250,7 @@ fn joined(vals: &[Value], ok: &mut bool) -> Map<String, Value> {
         }
         let s = crate::shell::strip_nl(&s);
         if !s.is_empty() {
-            out.insert(
-                k.clone(),
-                Value::String(String::from_utf8_lossy(&s).into_owned()),
-            );
+            out.insert(k.clone(), crate::json::bytes(&s));
         }
     }
     out

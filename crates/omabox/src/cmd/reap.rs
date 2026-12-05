@@ -595,7 +595,8 @@ fn poll(ctx: &mut Ctx, r: &mut Reap) -> Res<bool> {
     ));
     down(ctx, false)?;
     if !shell::path(&ctx.d).is_dir() {
-        let _ = std::fs::write(ctx.in_boxes(cat!(".expired-", name)), cat!(human, "\n"));
+        let _ =
+            crate::boxes::state_write(&ctx.in_boxes(cat!(".expired-", name)), &cat!(human, "\n"));
         prune_marks(ctx);
         return Ok(false);
     }
@@ -705,7 +706,7 @@ fn wait_pidns(ctx: &Ctx, created: &[u8]) -> bool {
 
 /// `jq --arg ns NS '.pidns = $ns'` on box.json, through edit_box_json: whether it was written.
 fn record_pidns(ctx: &Ctx, ns: &[u8]) -> bool {
-    let ns = serde_json::Value::String(String::from_utf8_lossy(ns).into_owned());
+    let ns = crate::json::bytes(ns);
     crate::boxes::set_box_json(ctx, vec![("pidns", ns)])
 }
 

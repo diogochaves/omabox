@@ -1039,7 +1039,8 @@ fn undefined_aq(o: &[u8]) -> Option<Vec<u8>> {
     })
 }
 
-/// The folders of build H's RUNPATH (or RPATH, when it has none) that a box sees as the host does:
+/// The folders of build H's RUNPATH (or RPATH, when it has none; aq_resolve tells them apart) that a
+/// box sees as the host does:
 /// absolute, under /usr (bound read-only into every box), no `..`, no `$ORIGIN`. Read, never run.
 /// Each under ROOT ("/", or a unit test's tree).
 pub fn hypr_runpath_dirs(h: &[u8], root: &[u8]) -> Vec<Vec<u8>> {
@@ -1126,6 +1127,28 @@ pub fn aq_resolve_in(
     };
     let runpath = hypr_runpath_dirs(&bin, root);
     let checked: &[u8] = if named && in_jail() { b"" } else { &bin };
+    // (#526: a private build reaches the box's Hyprland through LD_LIBRARY_PATH, which the loader
+    // searches after an RPATH (not a RUNPATH): one there with the soname is the one it loads)
+    let rpath_has = (elf_needed(&bin, "RUNPATH").is_none() && elf_needed(&bin, "RPATH").is_some())
+        .then(|| {
+            runpath
+                .iter()
+                .find(|d| shell::path(&cat!(d, "/", soname)).exists())
+        })
+        .flatten();
+    let dirs = match rpath_has {
+        Some(d) if !dirs.is_empty() => {
+            skip_say(cat!(
+                "skipping the private aquamarine builds: Hyprland's RPATH has ",
+                soname,
+                " (in ",
+                d,
+                "), which its loader takes before them"
+            ));
+            Vec::new()
+        }
+        _ => dirs,
+    };
     let mut aq = aq_pick_env(
         ctx,
         soname,

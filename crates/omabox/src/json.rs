@@ -46,6 +46,12 @@ pub fn field(file: &std::path::Path, key: &str) -> (Vec<u8>, bool) {
     (crate::shell::strip_nl(&out), ok)
 }
 
+/// Bytes as a JSON string, as `jq --arg` takes them: a byte that starts no UTF-8 character is
+/// U+FFFD.
+pub fn bytes(v: &[u8]) -> Value {
+    Value::String(String::from_utf8_lossy(v).into_owned())
+}
+
 /// A value as `jq -r` prints it: a string as it is, anything else as jq writes it.
 pub fn raw(v: &Value) -> String {
     match v {

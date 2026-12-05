@@ -7,7 +7,6 @@ use crate::exit::{Ctx, Res, say};
 use crate::jail::{in_jail, jail_id};
 use crate::procfs;
 use crate::shell::{self, env, env_or_empty};
-use std::process::Stdio;
 
 /// Whether $OMABOX names a box. `omabox run` marks its commands with OMABOX=1 and OMABOX_NAME: that 1
 /// is not a box named "1". A command under it that sets OMABOX=NAME does name one (issue #19).
@@ -56,14 +55,8 @@ pub fn default_name() -> Vec<u8> {
     if env_names_box() {
         return shell::strip_nl(&env_or_empty("OMABOX"));
     }
-    let top = crate::sig::command("git")
-        .args(["rev-parse", "--show-toplevel"])
-        .stderr(Stdio::null())
-        .output()
-        .ok()
-        .filter(|o| o.status.success());
-    let base = match top {
-        Some(o) => shell::basename(&shell::strip_nl(&o.stdout)),
+    let base = match crate::repo::toplevel() {
+        Some(t) => shell::basename(&t),
         None => b"default".to_vec(),
     };
     // An agent session gets a box of its own (finding 88): two agents in one repo would otherwise

@@ -235,7 +235,7 @@ pub(super) fn page(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
                 " (a FILE, or an http:// or file:// URL)"
             )));
         };
-        (cat!("file://", f, tail), Some(f))
+        (cat!("file://", percent_encode_path(&f), tail), Some(f))
     };
     let bind = file
         .as_ref()
@@ -326,6 +326,21 @@ pub(super) fn http_host_port(url: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
         && port.len() <= 5
         && port.iter().all(u8::is_ascii_digit);
     ok.then(|| (host.to_vec(), port.to_vec()))
+}
+
+/// A file's path as a `file://` URL's path (#526): `%`, `#`, `?`, a space and the control bytes as
+/// `%XX`, so Chromium opens that file (a `#` in its name had it load the part before, the shot its
+/// "file not found" page); anything else as written.
+pub(super) fn percent_encode_path(p: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(p.len());
+    for &c in p {
+        if c <= b' ' || c == 0x7f || b"%#?".contains(&c) {
+            out.extend(format!("%{c:02X}").bytes());
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// A URL path's `%XX` as bytes; anything else as written.
@@ -938,6 +953,21 @@ mod tests {
             look_exit_notes(b"exited with status 2", None, false, b"look-1", &cmd, b""),
             Vec::<Vec<u8>>::new()
         );
+    }
+
+    /// #526: a file's path goes into its file:// URL encoded, and comes back the same file.
+    #[test]
+    fn a_page_path_encoded_in_its_url() {
+        assert_eq!(
+            percent_encode_path(b"/w/C#/a b?%41.html"),
+            b"/w/C%23/a%20b%3F%2541.html"
+        );
+        assert_eq!(
+            percent_encode_path("/w/é.html".as_bytes()),
+            "/w/é.html".as_bytes()
+        );
+        let p = b"/w/x#1?q %.html";
+        assert_eq!(percent_decode(&percent_encode_path(p)), p);
     }
 
     /// #471: a page's window line names a selector that picks it, not the word chromium.

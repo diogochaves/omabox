@@ -239,7 +239,7 @@ pub fn run(boxes: Vec<u8>, words: &[Vec<u8>]) -> Res<()> {
                 if v.is_empty() {
                     serde_json::Value::Null
                 } else {
-                    serde_json::Value::String(String::from_utf8_lossy(&v).into_owned())
+                    crate::json::bytes(&v)
                 }
             };
             let j = serde_json::json!({

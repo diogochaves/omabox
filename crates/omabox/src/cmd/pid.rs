@@ -88,14 +88,8 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     if json {
         let mut m = Map::new();
         let num = |v: &[u8]| crate::shell::dec(v).map_or(Value::Null, |n| Value::Number(n.into()));
-        m.insert(
-            "box".into(),
-            Value::String(String::from_utf8_lossy(&ctx.name).into_owned()),
-        );
-        m.insert(
-            "process".into(),
-            Value::String(String::from_utf8_lossy(&what).into_owned()),
-        );
+        m.insert("box".into(), crate::json::bytes(&ctx.name));
+        m.insert("process".into(), crate::json::bytes(&what));
         m.insert("pid".into(), num(&host));
         m.insert("box_pid".into(), num(&inner));
         return out(cat!(crate::json::compact(&Value::Object(m)), "\n"));

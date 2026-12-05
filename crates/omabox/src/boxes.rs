@@ -1146,7 +1146,7 @@ pub fn take_over(ctx: &Ctx, held: bool) -> Res<bool> {
     if !box_alive(ctx)? {
         up = false;
     } else if dead_agent(&BoxMeta::load(d)) {
-        let start = serde_json::Value::String(String::from_utf8_lossy(&start).into_owned());
+        let start = crate::json::bytes(&start);
         let set = serde_json::from_slice::<serde_json::Value>(&pid)
             .is_ok_and(|pid| set_box_json(ctx, vec![("agent", pid), ("agent_start", start)]));
         if !set {
@@ -1164,20 +1164,105 @@ pub fn take_over(ctx: &Ctx, held: bool) -> Res<bool> {
 /// box_file PATH VALUE: VALUE written to a file in the box's runtime dir without opening what is
 /// there (a link, a FIFO: finding 74): a new file in the box dir, renamed over it.
 pub fn box_file(ctx: &Ctx, p: &std::path::Path, value: &[u8]) -> bool {
-    let Ok((mut f, tmp)) = shell::mktemp_in(&cat!(ctx.d, "/.write.XXXXXX")) else {
-        return false;
-    };
-    let ok = std::io::Write::write_all(&mut f, &cat!(value, "\n")).is_ok()
-        && std::fs::rename(shell::path(&tmp), p).is_ok();
-    if !ok {
-        let _ = std::fs::remove_file(shell::path(&tmp));
+    // (the new file made in the box dir, which the box cannot write, not in its run/ folder)
+    state_write_via(&shell::path(&ctx.d), p, &cat!(value, "\n")).is_ok()
+}
+
+/// BYTES as the whole of file P, a state file beside a box (`used`, `.taken-NAME`, a seen count):
+/// a new file of its own in P's folder (created, never opened through a link or a FIFO), written,
+/// then renamed over P. A reader sees the old content or the new, never a file truncated and not
+/// yet written (#526: `down` read an empty `used` while another command rewrote it, and missed the
+/// other agent's use).
+pub fn state_write(p: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    state_write_via(p.parent().unwrap_or(std::path::Path::new(".")), p, bytes)
+}
+
+/// state_write with the new file made in DIR (on P's filesystem).
+fn state_write_via(
+    dir: &std::path::Path,
+    p: &std::path::Path,
+    bytes: &[u8],
+) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let mut last = None;
+    for _ in 0..16 {
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = dir.join(format!(".write.{}.{n}", std::process::id()));
+        let f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o644)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(&tmp);
+        let mut f = match f {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                last = Some(e);
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        let r = std::io::Write::write_all(&mut f, bytes).and_then(|()| std::fs::rename(&tmp, p));
+        if r.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        return r;
     }
-    ok
+    Err(last.unwrap_or_else(|| std::io::Error::from(std::io::ErrorKind::AlreadyExists)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #526: a state file is replaced whole: a reader meanwhile never sees it empty, and a link at
+    /// its name is replaced, not written through.
+    #[test]
+    fn state_write_never_shows_an_empty_file() {
+        let d = std::env::temp_dir().join(format!("omabox-statew-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("used");
+        state_write(&p, b"first\n").unwrap();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let reader = {
+            let (p, stop) = (p.clone(), stop.clone());
+            std::thread::spawn(move || {
+                let mut empty = 0;
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    if std::fs::read(&p).unwrap().is_empty() {
+                        empty += 1;
+                    }
+                }
+                empty
+            })
+        };
+        for i in 0..3000 {
+            state_write(&p, format!("line {i}\n").as_bytes()).unwrap();
+        }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(reader.join().unwrap(), 0);
+        assert_eq!(std::fs::read(&p).unwrap(), b"line 2999\n");
+        std::fs::write(d.join("kept"), "kept\n").unwrap();
+        let l = d.join("link");
+        std::os::unix::fs::symlink(d.join("kept"), &l).unwrap();
+        state_write(&l, b"new\n").unwrap();
+        assert_eq!(std::fs::read(d.join("kept")).unwrap(), b"kept\n");
+        assert!(
+            !std::fs::symlink_metadata(&l)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        let left: Vec<_> = std::fs::read_dir(&d)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".write."))
+            .collect();
+        assert!(left.is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     /// Round-2 review: the gone line names no `up` for a throwaway (run's, look's), and keeps an
     /// interactive or desk box's options box.json recorded. Finding 758: box.json's `owner` decides,

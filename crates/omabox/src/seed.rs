@@ -1520,10 +1520,28 @@ const SECRET_FILES: &[&str] = &[
     "credentials.toml",
 ];
 
+/// A name holding a byte below 0x20 (a newline, a tab): the desk walks report what they copied and
+/// skipped in `copied REL` / `skipped REL<TAB>WHY` lines read back, which such a name would forge
+/// (#526).
+fn control_refused(name: &[u8]) -> Option<&'static str> {
+    name.iter()
+        .any(|&c| c < 0x20)
+        .then_some("a control character in its name")
+}
+
+/// V for one field of a walk's report line: each byte below 0x20 written `?` (a skipped name or a
+/// link's target never breaks its line, #526).
+pub fn one_line(v: &[u8]) -> Vec<u8> {
+    v.iter().map(|&c| if c < 0x20 { b'?' } else { c }).collect()
+}
+
 /// desk_name_refused NAME: why a desk file or folder stays out of a box by its name, or None: a
 /// secret's, a git dir (its config can hold credentials), a backup. Lowered as Unicode where the
 /// name is UTF-8 (`${1,,}` in a UTF-8 locale: the Kelvin sign is a `k`), else as ASCII.
 pub fn desk_name_refused(name: &[u8]) -> Option<&'static str> {
+    if let Some(why) = control_refused(name) {
+        return Some(why);
+    }
     let n: Vec<u8> = match std::str::from_utf8(name) {
         Ok(s) => s.to_lowercase().into_bytes(),
         Err(_) => name.to_ascii_lowercase(),
@@ -1577,6 +1595,9 @@ pub fn desk_name_refused(name: &[u8]) -> Option<&'static str> {
 /// token, secret, credential, passw, cookie, private and api[-_]key stay out, as do a repo's
 /// metadata dir and backups.
 pub fn desk_box_name_refused(name: &[u8]) -> Option<&'static str> {
+    if let Some(why) = control_refused(name) {
+        return Some(why);
+    }
     let n: Vec<u8> = match std::str::from_utf8(name) {
         Ok(s) => s.to_lowercase().into_bytes(),
         Err(_) => name.to_ascii_lowercase(),
@@ -1667,7 +1688,8 @@ struct DeskWalk<'a> {
 
 impl DeskWalk<'_> {
     fn skipped(&mut self, r: &[u8], why: &[u8]) {
-        self.out.extend(cat!("skipped ", r, "\t", why, "\n"));
+        self.out
+            .extend(cat!("skipped ", one_line(r), "\t", one_line(why), "\n"));
     }
 
     /// The entries of DESK/REL: `*`, then `.[!.]*`, then `..?*`, each in byte order (finding 446).
@@ -3303,6 +3325,18 @@ mod tests {
             desk_name_refused(b".git"),
             Some("a git dir (its config can hold credentials)")
         );
+        // (a newline or a tab would forge a line of the walks' report, #526)
+        for n in ["a\nb", "a\tb", "x\u{1b}[31m", "\r"] {
+            for f in [desk_name_refused, desk_box_name_refused] {
+                assert_eq!(
+                    f(n.as_bytes()),
+                    Some("a control character in its name"),
+                    "{n:?}"
+                );
+            }
+        }
+        assert_eq!(desk_box_name_refused("été ~x".as_bytes()), None);
+        assert_eq!(one_line(b"a\nb\tc\x7f"), b"a?b?c\x7f");
         for n in [
             "shell.json.bak",
             "x.bak-1",

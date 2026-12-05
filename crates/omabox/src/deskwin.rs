@@ -373,7 +373,9 @@ pub fn desk_relay(ctx: &Ctx, new: &[u8]) -> Res<Vec<u8>> {
             &clients,
         );
         if fl != b"true" {
-            if let Err(e) = std::fs::write(ctx.at("main-window"), cat!(main, " tiled\n")) {
+            if let Err(e) =
+                crate::boxes::state_write(&ctx.at("main-window"), &cat!(main, " tiled\n"))
+            {
                 return Err(ctx.die(cat!(
                     "monitor: ",
                     crate::shots::cant_write(&cat!(ctx.d, "/main-window"), &e)

@@ -169,16 +169,21 @@ fn pwd_physical() -> Option<Vec<u8>> {
         .map(|d| shell::bytes(&d).to_vec())
 }
 
+/// `git rev-parse --show-toplevel` in the current folder: the work tree's top, None outside one.
+pub fn toplevel() -> Option<Vec<u8>> {
+    let o = crate::sig::command("git")
+        .args(["rev-parse", "--show-toplevel"])
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    o.status.success().then(|| strip_nl(&o.stdout))
+}
+
 /// The repo the caller is in: git's top (outside a jail), or the jail's folder its cwd is in that a
 /// box may mount, with what the jail hides in it covered (#210).
 pub fn repo_top() -> Option<Vec<u8>> {
     if !in_jail() {
-        let o = crate::sig::command("git")
-            .args(["rev-parse", "--show-toplevel"])
-            .stderr(Stdio::null())
-            .output()
-            .ok()?;
-        return o.status.success().then(|| strip_nl(&o.stdout));
+        return toplevel();
     }
     let r = jail_cwd_root()?;
     std::path::Path::new(&r)

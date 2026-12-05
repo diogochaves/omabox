@@ -592,7 +592,7 @@ fn mark_read(ctx: &Ctx) -> Option<Value> {
 }
 
 fn mark_write(ctx: &Ctx, m: &Value) {
-    let _ = std::fs::write(ctx.at(MARK_FILE), m.to_string());
+    let _ = crate::boxes::state_write(&ctx.at(MARK_FILE), m.to_string().as_bytes());
 }
 
 /// The part of a log written since OLD's mark of it: all of it with no mark, or when it is shorter

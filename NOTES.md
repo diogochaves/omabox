@@ -16597,6 +16597,79 @@ from them.
     `listTimeoutSec`, a set's error saying the same. Test: t_widget (the hanging down stopped and
     notified, its `sleep` gone, the next shot runs; a hanging `config --json` stopped, the settings
     file's next change read again); all but the last fail on the old widget.
+850. **The agent hook marked every Bash command holding the bytes "omabox"** (2026-12-05, #526;
+    follows 790). `hook_output` matched a substring, so in omabox's own checkout, or under any path
+    with the word (`~/.cache/omabox`, `omabox-site`), `cat crates/omabox/src/x.rs` and `git diff`
+    were rewritten and auto mode refused each once ("a hook changed this call's input"; seen in the
+    review). Now only `omabox` as a command word is marked: at the start or after a blank, `;`, `|`,
+    `&`, `(`, a quote or a backtick, or as a path's last part (`bin/omabox`), followed by a blank, the
+    end or one of those. A script that runs omabox inside is unmarked unless its own path ends in
+    the word (as any other script already was): it falls back to the directory. Test: the
+    `the_hook_marks_omabox_commands_only` unit (five paths through a folder of that name unmarked,
+    six command forms marked); the first fails on the old line.
+851. **`shot --grid` without ImageMagick said "(os error 2)"** (2026-12-05, #526; follows 754).
+    grid's `draw` was the one spawn error left on `io::Error`'s Display: "cannot run magick: No such
+    file or directory (os error 2)" where every other command says "cannot run magick: not found in
+    PATH". It now takes `exec::cant_run`'s words. In the same pass, with no change in behaviour:
+    homelinks' own containment copy is `paths::at_or_under` (finding 759's one), the 24
+    `Value::String(String::from_utf8_lossy(..))` copies and their two helpers are `json::bytes`, and
+    `git rev-parse --show-toplevel` is run from one place, `repo::toplevel`. Test: grid's
+    `a_missing_magick_said_as_every_command_says_it` unit (a program not on PATH); it fails on the
+    old line.
+852. **A desk file's name with a newline forged lines of the desk walks' report** (2026-12-05, #526).
+    The walks say what they did in `copied REL`, `skipped REL<TAB>WHY` and `guess NAME<TAB>FROM`
+    lines that are read back (box.json's `desk_copy`, the shell slot's guess, up's skipped note), and
+    neither name check refused a control character. Reproduced by deskcopy's own walk on a HOME with
+    `~/.config/hypr/a<NL>skipped forged<TAB>forged why` and `b<NL>guess evilshell<TAB>forged`: both
+    copied, a false `skipped` entry, and the guess `evilshell` (from `forged`), which becomes
+    `OMABOX_DESK_SHELL` when the walk finds no shell of its own. Now both name checks
+    (`desk_name_refused`, `desk_box_name_refused`) refuse a name with a byte below 0x20 ("a control
+    character in its name"), and every skipped line writes such a byte as `?` (the name refused, a
+    link's target in its why). Your own HOME, no wall crossed. Tests: deskcopy's
+    `a_control_character_forges_no_line` (fails on the old code), and the name checks' unit.
+853. **Three changes no test held: S9's `shared` for a jail, look's #521 branch, `workspace_id`**
+    (2026-12-05, #526; review of 1.10.0). S9's proof that `gpu` and `frames` name only the jail's
+    boxes was the pure `jailed` function; no jailed caller ran either. `t_jail` now runs `gpu 1 --json`
+    and `frames 1s --json` from the jail while a box of the user's is up on the same GPU, and wants
+    the GPU named, `desktop` and `elsewhere` null and no box listed. Run with `other_boxes` listing
+    every box and `jailed` passing all through, both fail (the user's box and another run's listed);
+    the desktop half bites only where the desktop drives a screen from the boxes' GPU (here it is on
+    the other one). `t_unit_agent_session` gains `look app` beside #521's run cases (a throwaway
+    asked for with only a sibling agent's box up, the hint with its own; the first fails with look's
+    old `session_boxes` line). `t_window` asserts `windows --json`'s `workspace_id` (#495: 1 and 5).
+854. **`look page` on a file with `#` in its name shot Chromium's "file not found" page, "problems:
+    none"** (2026-12-05, #526; follows 763). `page_file` finds the file whole first, but `page` then
+    wrote its path into the `file://` URL as it was, so the URL's path ended at the `#` (or `?`; a
+    literal `%XX` was decoded again). Reproduced in a box: `look page "./a#b.html"` gave the window
+    title the URL and a shot of ERR_FILE_NOT_FOUND, exit 0. The path now goes in percent-encoded
+    (`%`, `#`, `?`, a space, control bytes); a `#fragment` or `?query` after the file's name is passed
+    as written. Still open: a name holding `#` or `?` with a fragment after it (`a#b.html#x`) is
+    not found (`page_file` cuts at the first `#`/`?`), refused as "no such file". Tests: app.rs's
+    `a_page_path_encoded_in_its_url`, and look_page_checks (`a #b.html` loaded, its title the
+    page's).
+855. **A Hyprland with DT_RPATH was said to run omabox's private aquamarine while its loader took the
+    RPATH's** (2026-12-05, #526; follows 716, 774). `hypr_runpath_dirs` reads RUNPATH or RPATH as one
+    list, and a private build was picked before it. A private build reaches the box's Hyprland
+    through `LD_LIBRARY_PATH`, which the loader searches after an RPATH (before a RUNPATH); `ldd`
+    with and without the private dir resolves the RPATH's copy both times, so nothing noticed. Shown
+    with a small ELF (`-Wl,--disable-new-dtags`): with RPATH the library in the RPATH folder loads
+    over `LD_LIBRARY_PATH`'s, with RUNPATH the other; and `aq_resolve` on such a stand-in Hyprland
+    answered "private" (`aq.fixed` true, so `--confirm-close` allowed on an aquamarine without
+    omabox's patches). Now a Hyprland with an RPATH and no RUNPATH whose RPATH folder (under /usr, as
+    before) holds the soname runs on that one: "the system's, VERSION (in DIR, Hyprland's RUNPATH)",
+    the private builds skipped and said. No such Hyprland is known to ship (Arch's toolchain writes
+    RUNPATH). Test: t_unit_aq_runpath (that stand-in, linked for real); it fails on the old code.
+856. **A box's `used` was truncated in place by every command, so a `down` meanwhile read it empty**
+    (2026-12-05, #526; follows 790-793). `mark_used` opened `used` with `O_TRUNC` and then wrote it;
+    `last_user` reading between the two got nothing, so `down` saw no other agent's use: no "may be
+    another agent's" warning, no `.taken-` note. Reproduced on a box: three loops of `omabox -b B
+    windows` (150 each) against a reader of `used` for 25 s: 8093 of 7.8 million reads empty. Now
+    `boxes::state_write` (a new file of its own in the folder, `O_EXCL|O_NOFOLLOW`, written, renamed
+    over the name) writes `used`, `.taken-NAME`, `.last-look`, `.expired-NAME`, look's mark, the
+    shell notes' seen counts and `main-window`; `box_file` is it with the new file made in the box
+    dir, as before. The same run with it: 0 of 7.8 million empty. Test: boxes.rs's
+    `state_write_never_shows_an_empty_file` (a reader beside 3000 rewrites; a link at the name
+    replaced, not written through; no temp file left).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
