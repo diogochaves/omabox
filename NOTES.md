@@ -16345,6 +16345,66 @@ from them.
       --all` ("Invalid environment assignments"), so units got no WAYLAND_DISPLAY. share/session-env.sh
       unsets the function before both imports: units and D-Bus-activated services don't carry the hook
       (they start no shells that matter here), the box's own processes still do.
+810. **`record --frames-log` refused a path with `..` or a linked folder on its way** (2026-12-04, #523).
+    Finding 768 only put getcwd's folder before a relative path; the check and stop's write then
+    held it with `OutFile::resolved`, which opens each part `O_NOFOLLOW` and refuses `..`: `--frames-log
+    ../out/f.tsv` failed with "Invalid argument" (#500's words again), and a folder reached through
+    the user's own link (`~/Videos` on another disk) with "Not a directory", while `-o` in the same
+    folder worked. The path is now resolved at parse time as `-o`'s folder is (`walk_folder`: `..`
+    taken, a link outside a box's folders followed, one in a box's folder refused, a missing folder
+    refused, never made) and stored resolved, so `resolved` holds it as it expects, at parse and at
+    stop. Tests: `frames_log_path_resolved_as_o_is`, t_record_frames_log (`../LINK/f.tsv` from a
+    sibling folder).
+811. **A frames log that could not be written ended `record stop` before its sheet, clean-up and
+    answer** (2026-12-04, #523). The log is written after the video and its marks; a failed write (its
+    folder removed, made read-only or full since the check at start) died there: no `--sheet`, the
+    box's raw.mkv, out.mp4 and overlay left until the next start, no size line, and stdout (or
+    `--json`) named no video although it was complete. It is now said as a sheet's failure is ("could
+    not write the frames log (the video is at ...)"), the stop goes on, and it exits 1 at the end.
+    Test: t_record_frames_log (stop --sheet --json with the log's folder made read-only: exit 1, the
+    JSON names the video and its sheet, the box's files removed).
+812. **A long take's `--frames-log` failed after the whole second pass, saying nothing of why**
+    (2026-12-04, #523). The stamps come back whole through a 16 MiB capture, 128 bytes a video frame,
+    so a log holds at most 131071 frames (36 min at 60 fps, 18 at 120); past it ffmpeg was cut by the
+    closed pipe after decoding all of raw.mkv, and stop said only "could not read the recording's
+    frames back". The take's frames are now counted from the encode's `-t` and the fps before the
+    pass; past the limit the pass is skipped and stop says "the take has N frames, more than a frames
+    log holds (131071): no log written" (and the same, with no number, if the capture fills anyway).
+    The video is untouched either way, exit 0 as before. Streaming the stamps would lift the limit;
+    not done here (the smaller change: the limit said, in time). Test:
+    `frames_log_limit_said_before_the_pass`.
+813. **`record sheet VIDEO` stopped by a signal left its copy of the video in the box** (2026-12-04,
+    #523). The video (up to REC_MAX, 16 GiB) is copied to `~/.cache/omabox-record/sheet-PID.mp4` and
+    its frames made in `sheet-PID/`; both were removed only on the normal ways out, and nothing armed
+    a trap on the VIDEO path, so a harness's TERM during ffmpeg left them until the box went down,
+    one more for each retry (memory, in a RAM HOME). A code trap (`on_exit_code`) is now armed before
+    the copy and removes both in the box on any way out, a signal's too (exit 143); it is forgotten
+    once they are removed. And each `record sheet` first sweeps the `sheet-PID` entries of an omabox
+    no longer running (listed in the box, the pid told dead here with `kill -0`, removed in the box),
+    for what a KILL left. Tests: `sheet_leftovers_of_gone_omaboxes_only`, t_record_sheet_frames (a
+    30-minute video's sheet sent TERM once its copy is there: 143, nothing left; a gone omabox's
+    leftovers swept, another name kept). The trap's case fails on a build without the trap.
+814. **`frames -- ACTION` could report without having run the action, exit 0** (2026-12-04, #523). The
+    CLI waited 20 s for the watcher's `ready`; omabox-burst may take 30 s to say it (two roundtrips
+    and the first frame, 10 s each). A late `ready` skipped the action without a word, the tied
+    watcher then ended cleanly at its stdin's end, and a clean report of an idle screen came out,
+    exit 0. Reproduced in a box (Hyprland 0.57.2): the box's Hyprland stopped while the watcher
+    connected, then the watcher (by its pid) until 22 s: `frames -- keys a` exited 0, "watched 0.00s:
+    no frame", the key never sent. The wait is now the tool's worst case and a margin (35 s), and an
+    action not run fails: "frames: the watcher of box 'B' was not ready in 35 s: the action was not
+    run", exit 1. Test: t_frames (the same stop, past 35 s: exit 1, said, the action's file not made).
+815. **`scene` kept a window by its address alone** (2026-12-04, #523). scene.json kept `{name:
+    address}`, and an entry whose address was among the clients was "kept". Hyprland gives a closed
+    window's address to the next window at once: in a box (0.57.2) foot and the fixture opened and
+    closed in turn got `0x55e3f64b6160` eight times out of eight. So a scene's `term` closed, a
+    fixture opened, the scene applied again: no terminal, the fixture floated, moved and sized as
+    `term`, "kept", exit 0. scene.json now keeps each name's window as `{address, stable_id, pid,
+    class}` (Hyprland's `stableId` is a count, `1800000a`, `...0b`, never reused) and keeps it only
+    when every one it has still matches; a bare address (a scene.json of an older omabox, which
+    lives only as long as its box) is matched as before. (The review's other part, scene.json
+    outliving `down`, does not hold: `down` removes the box dir.) Tests:
+    `kept_by_more_than_the_address`, t_scene (notes closed, another window opened at its address,
+    the scene again: notes opened, the other left on its workspace).
 820. **`up --home-ram` again on a box that is up: "already up", whatever RAM is free** (2026-12-04,
     #524; follows 794). The check against MemAvailable ran while the line was read, before up looked
     for the box, and a box's own writes into its tmpfs are Shmem, which MemAvailable does not count:
@@ -16420,66 +16480,6 @@ from them.
     earlier `-j 2` run with t_home_ram, where the up had passed that window when the run was killed.
     Test: t_home_ram_run (the suite's end checks for holders and RAM HOMEs too, #528).
 
-810. **`record --frames-log` refused a path with `..` or a linked folder on its way** (2026-12-04, #523).
-    Finding 768 only put getcwd's folder before a relative path; the check and stop's write then
-    held it with `OutFile::resolved`, which opens each part `O_NOFOLLOW` and refuses `..`: `--frames-log
-    ../out/f.tsv` failed with "Invalid argument" (#500's words again), and a folder reached through
-    the user's own link (`~/Videos` on another disk) with "Not a directory", while `-o` in the same
-    folder worked. The path is now resolved at parse time as `-o`'s folder is (`walk_folder`: `..`
-    taken, a link outside a box's folders followed, one in a box's folder refused, a missing folder
-    refused, never made) and stored resolved, so `resolved` holds it as it expects, at parse and at
-    stop. Tests: `frames_log_path_resolved_as_o_is`, t_record_frames_log (`../LINK/f.tsv` from a
-    sibling folder).
-811. **A frames log that could not be written ended `record stop` before its sheet, clean-up and
-    answer** (2026-12-04, #523). The log is written after the video and its marks; a failed write (its
-    folder removed, made read-only or full since the check at start) died there: no `--sheet`, the
-    box's raw.mkv, out.mp4 and overlay left until the next start, no size line, and stdout (or
-    `--json`) named no video although it was complete. It is now said as a sheet's failure is ("could
-    not write the frames log (the video is at ...)"), the stop goes on, and it exits 1 at the end.
-    Test: t_record_frames_log (stop --sheet --json with the log's folder made read-only: exit 1, the
-    JSON names the video and its sheet, the box's files removed).
-812. **A long take's `--frames-log` failed after the whole second pass, saying nothing of why**
-    (2026-12-04, #523). The stamps come back whole through a 16 MiB capture, 128 bytes a video frame,
-    so a log holds at most 131071 frames (36 min at 60 fps, 18 at 120); past it ffmpeg was cut by the
-    closed pipe after decoding all of raw.mkv, and stop said only "could not read the recording's
-    frames back". The take's frames are now counted from the encode's `-t` and the fps before the
-    pass; past the limit the pass is skipped and stop says "the take has N frames, more than a frames
-    log holds (131071): no log written" (and the same, with no number, if the capture fills anyway).
-    The video is untouched either way, exit 0 as before. Streaming the stamps would lift the limit;
-    not done here (the smaller change: the limit said, in time). Test:
-    `frames_log_limit_said_before_the_pass`.
-813. **`record sheet VIDEO` stopped by a signal left its copy of the video in the box** (2026-12-04,
-    #523). The video (up to REC_MAX, 16 GiB) is copied to `~/.cache/omabox-record/sheet-PID.mp4` and
-    its frames made in `sheet-PID/`; both were removed only on the normal ways out, and nothing armed
-    a trap on the VIDEO path, so a harness's TERM during ffmpeg left them until the box went down,
-    one more for each retry (memory, in a RAM HOME). A code trap (`on_exit_code`) is now armed before
-    the copy and removes both in the box on any way out, a signal's too (exit 143); it is forgotten
-    once they are removed. And each `record sheet` first sweeps the `sheet-PID` entries of an omabox
-    no longer running (listed in the box, the pid told dead here with `kill -0`, removed in the box),
-    for what a KILL left. Tests: `sheet_leftovers_of_gone_omaboxes_only`, t_record_sheet_frames (a
-    30-minute video's sheet sent TERM once its copy is there: 143, nothing left; a gone omabox's
-    leftovers swept, another name kept). The trap's case fails on a build without the trap.
-814. **`frames -- ACTION` could report without having run the action, exit 0** (2026-12-04, #523). The
-    CLI waited 20 s for the watcher's `ready`; omabox-burst may take 30 s to say it (two roundtrips
-    and the first frame, 10 s each). A late `ready` skipped the action without a word, the tied
-    watcher then ended cleanly at its stdin's end, and a clean report of an idle screen came out,
-    exit 0. Reproduced in a box (Hyprland 0.57.2): the box's Hyprland stopped while the watcher
-    connected, then the watcher (by its pid) until 22 s: `frames -- keys a` exited 0, "watched 0.00s:
-    no frame", the key never sent. The wait is now the tool's worst case and a margin (35 s), and an
-    action not run fails: "frames: the watcher of box 'B' was not ready in 35 s: the action was not
-    run", exit 1. Test: t_frames (the same stop, past 35 s: exit 1, said, the action's file not made).
-815. **`scene` kept a window by its address alone** (2026-12-04, #523). scene.json kept `{name:
-    address}`, and an entry whose address was among the clients was "kept". Hyprland gives a closed
-    window's address to the next window at once: in a box (0.57.2) foot and the fixture opened and
-    closed in turn got `0x55e3f64b6160` eight times out of eight. So a scene's `term` closed, a
-    fixture opened, the scene applied again: no terminal, the fixture floated, moved and sized as
-    `term`, "kept", exit 0. scene.json now keeps each name's window as `{address, stable_id, pid,
-    class}` (Hyprland's `stableId` is a count, `1800000a`, `...0b`, never reused) and keeps it only
-    when every one it has still matches; a bare address (a scene.json of an older omabox, which
-    lives only as long as its box) is matched as before. (The review's other part, scene.json
-    outliving `down`, does not hold: `down` removes the box dir.) Tests:
-    `kept_by_more_than_the_address`, t_scene (notes closed, another window opened at its address,
-    the scene again: notes opened, the other left on its workspace).
 830. **The autostart policy took a launcher option's value for the program** (2026-12-04, #525;
     follows 702). `share/autostart.lua`'s `unwrap` skipped a wrapper's words that start with `-`
     and stopped at the first that does not, so in `uwsm app -s b -- hyprlock` (uwsm's documented
