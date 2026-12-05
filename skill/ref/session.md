@@ -27,7 +27,9 @@ Sections:
   **`up --home-ram SIZE`** (512M, 2G; `run` takes it too) puts the HOME in RAM instead, a tmpfs of
   its own capped at SIZE (past it: "no space left" in the box), at `/dev/shm/omabox-UID/NAME/home`
   on the host; `path --home`, writing into it from the host and `log` after a crash work as usual,
-  `ls` shows what it holds, `down` frees it. `up` refuses a SIZE below 64M or above the RAM free now.
+  `ls` shows what it holds, `down` frees it. `up` refuses a SIZE below 64M, or above the RAM free now when it is about to make the HOME (an `up`
+  of a box already up says "already up", whatever is free). With `--systemd` its holder runs in a
+  scope of its own (`omabox-NAME-home-PID`), so the box keeps its HOME when the caller's unit ends.
   - **Use it** when a run will write hundreds of MB or more into HOME and needn't keep it: big test
     files, downloads, a build or package cache in the box, load made on purpose. Size it to what the
     run writes, plus a margin.

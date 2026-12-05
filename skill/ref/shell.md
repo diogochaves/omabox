@@ -129,8 +129,8 @@ most people will. Then:
   [--plugin PATH]` mounts every plugin in `~/.config/omarchy/plugins` (read-only; the `--plugin` of
   the same id wins: the working copy), puts in the desk's `shell.json` unfiltered (only idle held
   off) and copies the other files there the plugins read. Secrets never go in (`api-keys.env`, any
-  name or content that is a key, token, secret or password), nor hooks; `up` prints each file left
-  out and why, `ls --json` has `desk_shell`. A plugin the desk has off stays off, unwarned. Only when
+  name or content that is a key, token, secret or password), nor hooks, nor a name holding a
+  control character (a newline, a tab); `up` prints each file left out and why, `ls --json` has `desk_shell`. A plugin the desk has off stays off, unwarned. Only when
   asked to test against the desk: otherwise mount just the plugin under test.
 - **A config the plugin reads once at start**: `omabox up --plugin PATH --seed ./fixtures/config.json:.config/myplugin/config.json`
   copies it into the box HOME before the shell starts (no second shell start, no wrong state in between).

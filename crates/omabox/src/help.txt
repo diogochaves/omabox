@@ -370,12 +370,14 @@ the bar, theme and locale are stock. Not with --desk-shell.
 a run that writes hundreds of MB or more into HOME it needn't keep (big test files, downloads, a
 build or package cache, load made on purpose), so it wears no drive. Never the default: a HOME is
 on disk (~/.cache/omabox/NAME/home), and your agents' boxes' RAM adds up. At least 64M; refused when SIZE is more
-than the RAM free now (MemAvailable). Past SIZE the box gets "no space left", never more of your
+than the RAM free when the HOME is about to be made (MemAvailable; an `up` of a box already up says
+"already up", whatever is free). Past SIZE the box gets "no space left", never more of your
 memory. Not faster for ordinary use (the kernel buffers writes anyway); not for a HOME you'd inspect
 after a reboot. On the host it is /dev/shm/omabox-UID/NAME/home, a link into the tmpfs (`path
 --home`, a script writing into it, `log` after a crash work until `down`, which frees it; `ls` shows
-what it holds). Filler that only takes room can go in the box's /tmp or /dev/shm, RAM in every box.
-Not for an agent inside ai-jail.
+what it holds). With --systemd its holder runs in a scope of its own (omabox-NAME-home-PID), so the
+box keeps its HOME when the caller's unit ends. Filler that only takes room can go in the box's /tmp
+or /dev/shm, RAM in every box. Not for an agent inside ai-jail.
 @ up run check
 --clean: --stock plus the run-to-run freezes, a desktop where only what is tested moves, for shots
 compared across runs (`check`): a #ff00ff wallpaper (no theme has it: any of it inside a window or
@@ -545,7 +547,8 @@ workspace, floating, pinned, at, size`). A window that did not open within --tim
 its app does not take, a window rule) is named on stderr with what it is instead, the others still
 placed: exit 1; so is a show or focus that did not come.
 The same scene again opens nothing twice: the box remembers the window each name opened
-(`<box dir>/scene.json`), and while that window is mapped the name's command is not run, the
+(`<box dir>/scene.json`: its address, stableId, pid and class, so another window that got a closed
+one's address is not taken for it), and while that window is mapped the name's command is not run, the
 window only put back as the file says (moved by hand, unpinned). A name whose window was closed
 is opened again; a name with another command keeps its old window until that is closed (`stop`
 its job). Windows the scene does not name are left alone.
@@ -690,7 +693,8 @@ shortens the pause the viewer sees (the time before the call is in the video too
 most; --for and hold 60m). A bare number is seconds. `wait still` is no hold: it returns at once
 on a still screen and runs to its timeout under a clock or a spinner.
 `--frames-log FILE` (with stop, -- ACTION or --for; #488) writes which captured frame each frame of
-the video holds, and says the count ("92 frames: 61 new, 0 repeated, 30 skipped"). The recorder
+the video holds (FILE resolved as -o is: a relative path from your folder, `..` and a link outside a
+box's folders followed; its folder must be there), and says the count ("92 frames: 61 new, 0 repeated, 30 skipped"). The recorder
 captures the screen's frames as they come, each with the compositor's time; the video is those
 frames at a steady --fps, so a video frame with no new capture in its time repeats the one before,
 and captures that fell between two video frames are left out (a 60 Hz screen at --fps 30: every
@@ -703,7 +707,10 @@ moved in the same `holds` moved in the same frame of the screen. What it cannot 
 compositor drew between two captures was never recorded (a gap in drawn_ms longer than a refresh
 shows where; `omabox frames` beside a take says how the screen ran). "new" is a new capture, which
 the recorder takes whether the picture changed or not. One monitor's recording only (not --monitor
-all), not with --cut-idle, not for a jailed agent yet.
+all), not with --cut-idle, not for a jailed agent yet. A log holds at most 131071 video frames (36
+min at 60 fps, 18 at 120): a longer take gets none, said before the second pass (the video is
+untouched). A log that cannot be written at the stop (its folder gone, read-only or full) is said,
+the rest of the stop goes on (the sheet, the answer), and it exits 1.
 A recording's stop ends with what shared the box's GPU while it recorded, from start to stop (#517),
 as `frames` says it over its watch (`omabox help gpu`; on stderr: "record: shared the GPU (SLOT) over
 the 12.3s: box 'x' 4.1% ..."): another box drawing on the same card changes the frames a video gets.
@@ -1090,10 +1097,14 @@ line each, the most tried first: `  12x  xmllint  (qs, pid 41: sh -c xmllint --x
 tried: the process that started the shell, its pid and the shell's command line; or what the log
 line shows and which log: `(python, in the run 984 log: ./tool.py)`; `; N more callers` when others
 tried too). From two sources, both costing a box nothing until asked: bash's not-found hook, which
-every box exports to all it starts (~/missing.log: any bash or sh, a script, `sh -c` from a QML
-Process or a Hyprland exec, its stderr thrown away or not; a program that clears its environment
-loses it), and the box's logs (shell, apps, autostart, journal, systemd, its run -d jobs'): a
-shell's "command not found" (bash, sh, dash, zsh, fish), Quickshell's "Process failed to start",
+every box exports to all it starts (~/missing.log, its newest 2-4 MiB kept: any bash, and sh where
+sh is bash (dash has no such hook: its misses are seen only from its line in a log), a script, `sh
+-c` from a QML Process or a Hyprland exec, its stderr thrown away or not; a program that clears its
+environment loses it), and the box's logs (shell, apps, autostart, journal, systemd, its run -d
+jobs'): a shell's "command not found" (bash, sh, dash, zsh, fish) and its "No such file or
+directory" for a program named by its path (`sh -c ~/.config/x/helper.sh`, which no hook sees; a
+redirection's failure prints the same line, counted too unless its file ends as a data file's:
+.log, .json, .conf...), Quickshell's "Process failed to start",
 Python's FileNotFoundError from subprocess, GLib's "Failed to execute child process", Node's "spawn X
 ENOENT", Go's "executable file not found". Not seen: a compiled program's exec that fails and prints
 nothing (a C execvp, a caught FileNotFoundError, Quickshell.execDetached). --json: an object a
@@ -1153,7 +1164,10 @@ another, it builds nothing, says so and exits 0: boxes use the system's. A build
 match the aquamarine Hyprland itself loads (a symbol left undefined, a vtable of another size: an
 aquamarine patched downstream under the same soname) is skipped at `up`, boxes run on the system's,
 and `setup --aquamarine` and `doctor` say no omabox build fits (#503). `omabox --version` says which one new
-boxes use: a private build, or the system's (with the fix, patched with it, or without it). A git
+boxes use: a private build, or the system's (with the fix, patched with it, or without it; "in DIR,
+Hyprland's RUNPATH" when it is the one Hyprland's RUNPATH or RPATH names). A Hyprland with an RPATH
+and no RUNPATH whose RPATH folder (under /usr) holds the soname runs on that one whatever omabox
+builds, so its private builds are skipped and said. A git
 worktree of omabox with no build of its own uses its main checkout's build/prefix, and says so.
 OMABOX_AQUAMARINE=system: the system's aquamarine all the same (testing).
 @ doctor
@@ -1309,7 +1323,9 @@ returned (ms from the watch's first frame) and the late frames up to its return 
 Under it, the GPU that drew the box (as `gpu` names it). --json: the same as fields (frame_ms,
 late with during_action and during_hold, cadence, action_start_ms and action_end_ms, pauses,
 render, notes) and times_ms, each frame's time from the start of the watch, on the same clock as
-the action's marks. Exit 0 whatever it measured; with an action, the action's status.
+the action's marks. Exit 0 whatever it measured; with an action, the action's status. If the
+watcher is not ready in 35 s (a compositor that slow), the action is not run: frames says so and
+exits 1.
 What is measured: the compositor's frames of the whole output, not one client's. A compositor draws
 only when something changed, so the time between two frames is a frame time only while something
 keeps changing (an animation, a video, a drag). A longer one is a frame that came late or a moment
