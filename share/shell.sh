@@ -4,6 +4,10 @@
 # Launched by Hyprland, so it has the session env.
 # The file watcher stays off so a screenshot never catches a half-reloaded shell; `omabox restart-shell`
 # is the explicit reload.
+# Only in a box (finding 836): from a host shell this would stop and restart the user's own shell.
+# session.sh's check, tools/common/box.h's omabox_inside_box().
+{ [ ! -e /run/dbus/system_bus_socket ] && mountpoint -q /opt/omabox/share; } 2>/dev/null ||
+  { echo "shell.sh: not in a box, refusing (it would act on your own session)" >&2; exit 1; }
 # What Omarchy's autostart does: give the session bus (and the user manager's) the compositor's env.
 "$(dirname "${BASH_SOURCE[0]}")/session-env.sh"
 pidfile=$XDG_RUNTIME_DIR/omabox-shell.pid

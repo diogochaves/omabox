@@ -16533,6 +16533,22 @@ from them.
     expected; another, the miss expected unseen. The QML part is skipped with no_qs's reason, and
     where dash is installed a job's `dash -c X` is expected in its log (dash's shape) and `dash -c "X
     2>/dev/null"` unseen. The words "bash's hook" for help and the changelog are left to the docs.
+836. **share/'s session scripts acted on the real session when run from a host shell** (2026-12-04,
+    #525; as finding 177 for the tools). The C tools refuse outside a box (S8) and `share/bin/uwsm`
+    guards its `kill -1`, but session.sh, shell.sh, start-hyprland.sh, confirm-close.sh and
+    crash-dialog.sh checked nothing: by reading, `bash share/shell.sh` on an Omarchy host stops and
+    restarts the user's shell, confirm-close.sh asks the user's Hyprland for an output or ends it,
+    session.sh reaches its `kill -KILL -1` (every process of the user's) on some paths. Run in a box
+    (headless, nested in labwc), confirm-close.sh made an output WAYLAND-2 on the Hyprland it reached,
+    and with that Hyprland not answering it went to its `quit` (omabox.closed written, `hl.dsp.exit()`
+    sent); a DRM host's answer to `output create wayland` was not run. Each now starts with the shell
+    form of `omabox_inside_box()`: refuse (exit 1, "NAME: not in a box, refusing (it would act on
+    your own session)") when /run/dbus/system_bus_socket exists or /opt/omabox/share is not a mount
+    point (`mountpoint -q`, util-linux, a dependency already). Test: t_unit_inbox_refusals (each of
+    the five in a sandbox of its own pid and network namespaces, /run a tmpfs, a cleared
+    environment: with a bus, and with the share a plain folder, refused and said; with the share
+    bound and no bus, past the check); t_unit_cli's run of confirm-close.sh with a stub hyprctl
+    leaves the check out of its copy. Every box test runs the first three in a box.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

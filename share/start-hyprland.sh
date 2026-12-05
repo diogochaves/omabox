@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Only in a box (finding 836): session.sh's check, tools/common/box.h's omabox_inside_box().
+{ [ ! -e /run/dbus/system_bus_socket ] && mountpoint -q /opt/omabox/share; } 2>/dev/null ||
+  { echo "start-hyprland.sh: not in a box, refusing (it would act on your own session)" >&2; exit 1; }
 
 # The X display locks session.sh held while labwc started, so it made no Xwayland (#211): the box's X
 # displays are free again, for Hyprland's Xwayland (`up --xwayland`) or an X server run in the box.

@@ -5,6 +5,10 @@
 # is a yes (hyprland.lua exits on a close while omabox.close-asking exists); "Keep it running" or
 # Escape is a no.
 set -uo pipefail
+# Only in a box (finding 836): from a host shell this would ask the user's own Hyprland for an
+# output, or end it. session.sh's check, tools/common/box.h's omabox_inside_box().
+{ [ ! -e /run/dbus/system_bus_socket ] && mountpoint -q /opt/omabox/share; } 2>/dev/null ||
+  { echo "confirm-close.sh: not in a box, refusing (it would act on your own session)" >&2; exit 1; }
 # The box's own hyprctl and jq, by path: a test's stub of either in the box HOME's ~/.local/bin (first
 # on the session's PATH) must not end the box without asking (#113). omarchy-menu-select is Omarchy's,
 # through PATH: a test may stub that one.
