@@ -26,6 +26,11 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 - **A desk box reads a config's commands one way** (#530): the autostart policy and the shell slot
   share one reader, checked against one table of cases with the host's. The policy now sees what a
   subshell `( ... )` or a `$(...)` runs (a `(hypridle)` is dropped as idle, as `hypridle` is).
+- **A failed `record stop` cleans up as a finished one does** (#530): whatever step failed, the
+  box's recording state goes; its recording files go once the video is out (they stay for a retry
+  before that).
+- **The code behind `up`, `check`, `shot`, `record stop` and teardown is split at its seams** (#530):
+  no behaviour change; waits are bounded by the clock as they say, not by counting tries.
 
 ## 1.11.0 — 2026-12-07
 
