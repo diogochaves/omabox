@@ -7830,7 +7830,7 @@ t_mode_lock() {
 # the user, and for a box started before drawn_hidden, or whose window confirm-close replaced, that it
 # needs a restart (which ends their session in it).
 t_unit_shot_hidden() {
-  # (no frame from an interactive box, its words: shot.rs no_frame_as_bash; grim failing otherwise:
+  # (no frame from an interactive box, its words: cmd/shot/tests.rs no_frame_as_bash; grim failing otherwise:
   # the same; a box whose Hyprland does not answer: hypr.rs hypr_json_says_a_hung_box; #324.)
   # Issue #63: an -o that cannot be written is said so before anything is captured, in either mode:
   # before the box is even looked for.
