@@ -1817,7 +1817,7 @@ fn launch_script(ctx: &Ctx, u: &Up, args: &[Vec<u8>], protect: &net::Ports) -> R
     } else if netmode == Net::Host {
         // (bwrap's own child-pid is then the host's numbering, which box_pid reads: S6)
     } else {
-        let pasta = net::pasta_args(&netmode, &cat!(d, "/pasta.pid"), &net::ephemeral());
+        let pasta = net::pasta_args(&netmode, &cat!(d, "/pasta.pid"), net::eph_rule().as_deref());
         // pasta closes inherited fds: bwrap's info fd is opened inside it, as the go pipe (#210).
         let mut wrap = b"exec 3>\"$0\"; exec \"$@\"".to_vec();
         if !u.cover_srcs.is_empty() {

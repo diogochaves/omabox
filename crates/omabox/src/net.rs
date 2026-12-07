@@ -32,8 +32,9 @@ pub enum Net {
 }
 
 /// pasta's arguments for NET (connected or isolated), its pid written to PID_FILE; EPH the ephemeral range
-/// (`32768-60999`), which `auto` skips and so has rules of its own (finding 156).
-pub fn pasta_args(net: &Net, pid_file: &[u8], eph: &[u8]) -> Vec<Vec<u8>> {
+/// (`32768-60999`) when this pasta's `auto` skips it, which then has rules of its own (finding 156),
+/// None when `auto` covers it (pasta 2026_12_04 and later, which refuse the overlapping rule: #548).
+pub fn pasta_args(net: &Net, pid_file: &[u8], eph: Option<&[u8]>) -> Vec<Vec<u8>> {
     let mut a: Vec<Vec<u8>> = vec![b"-q".to_vec(), b"-P".to_vec(), pid_file.to_vec()];
     let mut add = |w: &[&[u8]]| a.extend(w.iter().map(|x| x.to_vec()));
     match net {
@@ -62,12 +63,11 @@ pub fn pasta_args(net: &Net, pid_file: &[u8], eph: &[u8]) -> Vec<Vec<u8>> {
                 .iter()
                 .flat_map(|p| format!("~{p},").into_bytes())
                 .collect();
-            let auto = cat!(ex, "auto");
-            let eph_auto = cat!(ex, eph, ",auto");
-            // (and out of the box-bound ones, #364: a box server on a protected port the host's
-            // service has let go of would take the host's 127.0.0.1:PORT, and its clients)
-            let lo_auto = cat!("127.0.0.1/", auto);
-            let lo_eph_auto = cat!("127.0.0.1/", eph_auto);
+            // (one weak `auto` rule; and, where `auto` skips the ephemeral range, a second one for it)
+            let mut specs = vec![cat!(ex, "auto")];
+            if let Some(eph) = eph {
+                specs.push(cat!(ex, eph, ",auto"));
+            }
             add(&[
                 b"--config-net",
                 b"--no-map-gw",
@@ -76,27 +76,53 @@ pub fn pasta_args(net: &Net, pid_file: &[u8], eph: &[u8]) -> Vec<Vec<u8>> {
                 b"-S",
                 b"none",
                 b"--host-lo-to-ns-lo",
-                b"-t",
-                &lo_auto,
-                b"-t",
-                &lo_eph_auto,
-                b"-u",
-                &lo_auto,
-                b"-u",
-                &lo_eph_auto,
-                b"-T",
-                &auto,
-                b"-T",
-                &eph_auto,
-                b"-U",
-                &auto,
-                b"-U",
-                &eph_auto,
             ]);
+            // (and out of the box-bound ones, #364: a box server on a protected port the host's
+            // service has let go of would take the host's 127.0.0.1:PORT, and its clients)
+            for o in [b"-t", b"-u"] {
+                for sp in &specs {
+                    add(&[o, &cat!("127.0.0.1/", sp)]);
+                }
+            }
+            for o in [b"-T", b"-U"] {
+                for sp in &specs {
+                    add(&[o, sp]);
+                }
+            }
         }
         Net::None | Net::Host => {}
     }
     a
+}
+
+/// The ephemeral range's own rule for pasta_args: None when the installed pasta's `auto` covers that
+/// range (#548), else the range.
+pub fn eph_rule() -> Option<Vec<u8>> {
+    let mut c = crate::sig::command("pasta");
+    c.arg("--version")
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let v = crate::sig::run_output(c)
+        .map(|(_, o)| o)
+        .unwrap_or_default();
+    (!auto_covers_ephemeral(&v)).then(ephemeral)
+}
+
+/// Whether the pasta that printed VERSION (`pasta --version`) forwards the ephemeral range with
+/// `auto` (#548): passt 8a72b30, released in 2026_12_04, made `auto` include it again, and since then
+/// an explicit rule for that range overlaps `auto`'s and pasta refuses to start ("Forwarding
+/// configuration conflict"). The release date is in the version as upstream's `2026_12_04` (Arch) or
+/// a packager's `git20261204` (Debian) or `0^20261204` (Fedora). No date read: the single rule, which
+/// starts with every pasta (an older one then leaves the ephemeral range out, as before finding 156).
+pub fn auto_covers_ephemeral(version: &[u8]) -> bool {
+    let l = version.split(|&c| c == b'\n').next().unwrap_or_default();
+    let date = crate::shell::re_group(r"(20[0-9]{2})_?([01][0-9])_?([0-3][0-9])", l, 0);
+    date.map(|d| {
+        d.into_iter()
+            .filter(u8::is_ascii_digit)
+            .collect::<Vec<u8>>()
+    })
+    .is_none_or(|d| d.as_slice() >= b"20261204".as_slice())
 }
 
 /// The ephemeral port range (`/proc/sys/net/ipv4/ip_local_port_range`, as `32768-60999`), that
@@ -1014,6 +1040,20 @@ mod tests {
         );
     }
 
+    #[test]
+    fn auto_covers_ephemeral_by_release() {
+        // (#548: the release that made `auto` include the ephemeral range, and packagers' spellings)
+        assert!(!auto_covers_ephemeral(
+            b"pasta 2026_10_02.cba3570\nCopyright Red Hat\n"
+        ));
+        assert!(!auto_covers_ephemeral(b"pasta 0.0~git20261117.abcdef0-1\n"));
+        assert!(auto_covers_ephemeral(b"pasta 2026_12_04.a39d958\n"));
+        assert!(auto_covers_ephemeral(b"pasta 0.0~git20261204.a39d958-1\n"));
+        assert!(auto_covers_ephemeral(b"pasta 0^20270110.g1234567-1.fc45\n"));
+        assert!(auto_covers_ephemeral(b"pasta unknown\n"));
+        assert!(auto_covers_ephemeral(b""));
+    }
+
     proptest! {
         // S5: an isolated box's pasta opens exactly its --allow ports (spliced, TCP only) and nothing
         // else; a connected box's every rule, host-bound and box-bound (#364), leaves out each
@@ -1022,7 +1062,7 @@ mod tests {
         fn pasta_opens_what_it_should(ports in prop::collection::btree_set(1u16..=65535, 0..6)) {
             let csv = ports.iter().map(u16::to_string).collect::<Vec<_>>().join(",");
             let set = Ports::parse(csv.as_bytes()).unwrap_or_default();
-            let a = pasta_args(&Net::Isolated { allow: set.clone() }, b"/p", b"32768-60999");
+            let a = pasta_args(&Net::Isolated { allow: set.clone() }, b"/p", Some(b"32768-60999"));
             let opt = |o: &[u8]| a.iter().position(|w| w == o).map(|i| a[i + 1].clone());
             prop_assert_eq!(opt(b"-t"), Some(b"none".to_vec()));
             prop_assert_eq!(opt(b"-u"), Some(b"none".to_vec()));
@@ -1031,7 +1071,8 @@ mod tests {
             prop_assert_eq!(opt(b"-T"), Some(want));
             prop_assert!(a.iter().any(|w| w == b"--splice-only"));
             prop_assert_eq!(a.iter().filter(|w| w.starts_with(b"-") && w.len() == 2 && w[1].is_ascii_alphabetic() && w.as_slice() != b"-q" && w.as_slice() != b"-P").count(), 4);
-            let c = pasta_args(&Net::Connected { protect: set.clone() }, b"/p", b"32768-60999");
+            for (eph, rules) in [(Some(b"32768-60999".as_slice()), 4), (None, 2)] {
+            let c = pasta_args(&Net::Connected { protect: set.clone() }, b"/p", eph);
             let (mut host_rules, mut box_rules) = (0, 0);
             for (i, w) in c.iter().enumerate() {
                 let to_box = w == b"-t" || w == b"-u";
@@ -1045,8 +1086,11 @@ mod tests {
                     }
                 }
             }
-            prop_assert_eq!(host_rules, 4);
-            prop_assert_eq!(box_rules, 4);
+            prop_assert_eq!(host_rules, rules);
+            prop_assert_eq!(box_rules, rules);
+            // (with no ephemeral rule, no two rules of one option overlap: #548)
+            prop_assert!(eph.is_some() || !c.iter().any(|w| w.windows(11).any(|x| x == b"32768-60999")));
+            }
         }
     }
 }

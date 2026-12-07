@@ -16825,6 +16825,21 @@ from them.
     `state_write_never_shows_an_empty_file` (a reader beside 3000 rewrites; a link at the name
     replaced, not written through; no temp file left).
 
+857. **pasta 2026_12_04 refused a connected box's rules: no connected box started** (2026-12-07,
+    #548; follows 156 and 364). The 1.10.1 release's Debian sid container (`passt
+    0.0~git20261204.a39d958-1`): every connected `up` failed with "the box's bwrap did not start",
+    its box.log pasta's "Forwarding configuration conflict: TCP [127.0.0.1]:32768-60999 ... (auto-scan)
+    versus TCP [127.0.0.1]:1-65535 ... (best effort)". passt 8a72b30 ("Restore forwarding of ephemeral
+    ports for -t auto, -u auto") made `auto` cover the ephemeral range again, so finding 156's second
+    rule (`$EPH,auto`) now overlaps the first, and that pasta refuses overlapping rules. Now
+    `net::eph_rule` reads `pasta --version` once per `up`: from 2026_12_04 (upstream's `2026_12_04`,
+    Debian's `git20261204`, Fedora's `0^20261204`) a box gets the single weak `auto` rule per
+    direction, which covers the ephemeral range and never stops at a lost port; an older pasta gets
+    both rules, as before; a version with no date read gets the single rule (it starts with every
+    pasta). Arch's passt (2026_10_02) is still older. Tests: net.rs's `auto_covers_ephemeral_by_release`,
+    `pasta_opens_what_it_should` (no ephemeral rule: half the rules, none of them the range);
+    `test/distros.sh --boxes debian:sid` for the real pasta.
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.

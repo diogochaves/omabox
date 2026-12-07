@@ -3,6 +3,16 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
+## 1.10.2 — UNRELEASED
+
+### Fixed
+- **Connected boxes start with pasta 2026_12_04 and later** (#548): that pasta forwards the
+  ephemeral port range with `auto` again and refuses omabox's extra rule for it ("Forwarding
+  configuration conflict"), so no connected box started (Debian sid has it; Arch will). omabox now
+  reads pasta's version and passes that rule only to an older pasta.
+- `test/distros-boxes.sh` reads a RAM HOME's mount without `findmnt`, which openSUSE's container
+  lacks (#549).
+
 ## 1.10.1 — 2026-12-07
 
 Fixes from the review of 1.10.0: `--home-ram`'s failure paths and its sweep, `record --frames-log`
