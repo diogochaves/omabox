@@ -247,13 +247,10 @@ fn listed(ctx: &mut Ctx, id: &[u8]) -> Option<serde_json::Value> {
 /// until WANT holds of ID's entry, up to 4 s (finding 539: the rescan returns before it is done).
 fn rescan_until(ctx: &mut Ctx, id: &[u8], want: bool) -> bool {
     let _ = session_out(ctx, &[b"omarchy-shell", b"-q", b"shell", b"rescanPlugins"]);
-    for _ in 0..20 {
-        if listed(ctx, id).is_some() == want {
-            return true;
-        }
-        crate::sig::sleep(Duration::from_millis(200));
-    }
-    false
+    crate::settle::poll(Duration::from_millis(200), Duration::from_secs(4), || {
+        (listed(ctx, id).is_some() == want).then_some(())
+    })
+    .is_some()
 }
 
 fn add(ctx: &mut Ctx, p: &Plugin) -> Res<()> {

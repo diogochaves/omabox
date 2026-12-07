@@ -195,12 +195,9 @@ fn hypr_lost_with<S: BoxSys + ?Sized>(sys: &S, ctx: &Ctx) -> Res<Option<Vec<u8>>
             // labwc said how it ended, and the box ends with it (session.sh's kill -1, then its
             // exit): up to 1 s for its PID 1 to go, so the box is down when this says it went down,
             // and the next call finds it dead, not half torn down (finding 527).
-            for _ in 0..10 {
-                if !sys.box_alive(ctx)? {
-                    break;
-                }
-                crate::sig::sleep(Duration::from_millis(100));
-            }
+            crate::settle::try_poll(Duration::from_millis(100), Duration::from_secs(1), || {
+                Ok((!sys.box_alive(ctx)?).then_some(()))
+            })?;
             return Ok(Some(hypr_down_text(ctx)));
         }
         crate::sig::sleep(Duration::from_millis(200));

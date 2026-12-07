@@ -609,14 +609,15 @@ pub fn monitors_place(ctx: &Ctx) -> Result<Vec<u8>, ()> {
     // places (finding 260): read until each is where the layout puts it, 1.5 s at most.
     let lay = box_layout(ctx, None).unwrap_or_default();
     let mut m = Vec::new();
-    for _ in 0..15 {
-        m = strip_nl(&hypr_json(ctx, &["monitors"]).map_err(|_| ())?);
-        if lay.is_empty() || placed_as(ctx, &m, &lay) {
-            break;
-        }
-        // (`sleep 0.1`, a foreground child as bash's: a trap's test for an INT to omabox alone)
-        crate::trap::sleep(b"0.1");
-    }
+    // (asleep in-process between reads, sig::sleep: a trap on its way parks main there)
+    crate::settle::try_poll(
+        Duration::from_millis(100),
+        Duration::from_millis(1500),
+        || {
+            m = strip_nl(&hypr_json(ctx, &["monitors"]).map_err(|_| ())?);
+            Ok((lay.is_empty() || placed_as(ctx, &m, &lay)).then_some(()))
+        },
+    )?;
     let r = Args::new(&["-r"])
         .kv("--argjson", "a", &m0)
         .arg(crate::jqprog::PLACE_MOVED_JQ)

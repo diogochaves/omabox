@@ -17105,6 +17105,20 @@ from them.
     capture-group closure written three times is `shell::Re::groups`; record_sheet.rs's two
     marks-from-fd and two sheet-to-fd blocks are `marks_from_fd` and `sheet_to_fd`. The longest
     function in the crate is now `cmd/wait.rs`'s run (683 lines): clippy.toml's threshold is 690.
+877. **Waits measured by the clock, a holder's end by its pidfd** (2026-12-07, #530 item 5). The
+    counted loops stated bounds they did not keep: "up to 4 s" was 20 x (a try + 200 ms), and a try
+    is often a hyprctl or a shell call. `settle::poll(every, for_, f)` (and `try_poll`, whose try
+    can fail and whose first error is the answer) tries F, then again EVERY apart, till it answers or
+    FOR_ has passed on the monotonic clock, its last try at the deadline, asleep through `sig::sleep`
+    in between. On it now: scene's three waits (they had deadlines already), mon's placed monitors
+    (1.5 s), plugin's and setup's rescans (4 s), run's and hypr's waits for a box's PID 1 (2 s, 1 s),
+    and settle's own tool (2 s). Each is now its stated bound plus one try at most, where it was N
+    tries more; the waits on hyprctl (mon, scene) and the shell's listPlugins (plugin, setup) are
+    the ones a slow try lengthened. `Pidfd::wait(d)` polls the pidfd (poll(2), in 20 ms slices that
+    park main for a trap as `sig::sleep` does) where a RAM HOME's `remove` sent `kill -0` every
+    10 ms for 2 s: it wakes as the holder exits (a zombie, its mount namespace already let go), not
+    once it is reaped, so `remove` returns the reaper's moment sooner. mon.rs's comment that called
+    its sleep "a foreground child as bash's" now says it is in-process.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

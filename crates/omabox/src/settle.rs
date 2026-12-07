@@ -60,6 +60,37 @@ pub fn past(d: std::time::Instant) -> bool {
     std::time::Instant::now() >= d
 }
 
+/// F tried, then again EVERY apart, till it answers or FOR_ has passed on the monotonic clock: its
+/// answer, or None (its last try made at the deadline, not before). A try's own time counts against
+/// FOR_ (design-8: a counted loop's "N x EVERY" was N x (the try + EVERY), a slow hyprctl's
+/// seconds more), so the wait is FOR_ and the last try at most. Asleep through sig::sleep in between:
+/// a trap on its way parks main there.
+pub fn poll<T>(every: Duration, for_: Duration, mut f: impl FnMut() -> Option<T>) -> Option<T> {
+    match try_poll(every, for_, || Ok::<_, std::convert::Infallible>(f())) {
+        Ok(v) => v,
+        Err(e) => match e {},
+    }
+}
+
+/// poll with a try that can fail: its first error ends the wait, and is the answer.
+pub fn try_poll<T, E>(
+    every: Duration,
+    for_: Duration,
+    mut f: impl FnMut() -> Result<Option<T>, E>,
+) -> Result<Option<T>, E> {
+    let end = Instant::now() + for_;
+    loop {
+        if let Some(v) = f()? {
+            return Ok(Some(v));
+        }
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Ok(None);
+        }
+        crate::sig::sleep(every.min(left));
+    }
+}
+
 /// geom_parse: a -g value as its X Y W H, from grim's "X,Y WxH" or X,Y,W,H and X,Y W,H (#27); each a
 /// number 64 bits hold (finding 448: bash's arithmetic wrapped past them).
 pub fn geom_parse(v: &[u8]) -> Option<[Vec<u8>; 4]> {
@@ -707,14 +738,10 @@ impl Settle {
         };
         t.input.take();
         drop(t.lines);
-        let mut gone = false;
-        for _ in 0..40 {
-            if t.thread.is_finished() {
-                gone = true;
-                break;
-            }
-            crate::sig::sleep(Duration::from_millis(50));
-        }
+        let gone = poll(Duration::from_millis(50), Duration::from_secs(2), || {
+            t.thread.is_finished().then_some(())
+        })
+        .is_some();
         if !gone {
             let p = t.pid.load(Ordering::SeqCst);
             if p > 0 {
@@ -1352,6 +1379,50 @@ impl Settle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// poll's bound is the clock's: tries slower than EVERY still end it at FOR_ (and the last
+    /// try), where a count of tries would have gone on; an answer ends it at once; an error too.
+    #[test]
+    fn poll_keeps_its_stated_bound() {
+        let t = Instant::now();
+        let mut tries = 0;
+        let r = poll(
+            Duration::from_millis(10),
+            Duration::from_millis(200),
+            || {
+                tries += 1;
+                crate::sig::sleep(Duration::from_millis(60));
+                None::<()>
+            },
+        );
+        let took = t.elapsed();
+        assert!(r.is_none(), "never answered");
+        assert!(
+            took >= Duration::from_millis(200) && took < Duration::from_millis(400),
+            "...out at 200 ms and one try ({took:?}, {tries} tries)"
+        );
+        assert!((3..=5).contains(&tries), "...{tries} tries of 70 ms");
+        let mut n = 0;
+        let r = poll(Duration::from_millis(1), Duration::from_secs(5), || {
+            n += 1;
+            (n == 3).then_some(n)
+        });
+        assert_eq!(r, Some(3), "the third try answers");
+        let t = Instant::now();
+        assert_eq!(
+            poll(Duration::from_secs(1), Duration::ZERO, || None::<()>),
+            None,
+            "no time: one try"
+        );
+        assert!(t.elapsed() < Duration::from_millis(100), "...and no sleep");
+        let mut n = 0;
+        let r: Result<Option<()>, &str> =
+            try_poll(Duration::from_millis(1), Duration::from_secs(5), || {
+                n += 1;
+                if n == 2 { Err("broke") } else { Ok(None) }
+            });
+        assert_eq!((r, n), (Err("broke"), 2), "an error ends it");
+    }
 
     /// #377: kill_tree ends a child of ours and what is under it, and leaves a pid that is no child
     /// of ours (as one reaped and taken since it was stored would be).

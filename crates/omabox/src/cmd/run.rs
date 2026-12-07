@@ -388,12 +388,10 @@ fn code(rc: i32) -> Res<()> {
 /// before its PID 1 is gone: waited for then only.
 fn run_gone(ctx: &Ctx, rc: i32) -> Res<i32> {
     if rc == 137 {
-        for _ in 0..10 {
-            if !box_alive(ctx)? {
-                break;
-            }
-            crate::sig::sleep(Duration::from_millis(200));
-        }
+        // (2 s at most)
+        crate::settle::try_poll(Duration::from_millis(200), Duration::from_secs(2), || {
+            Ok((!box_alive(ctx)?).then_some(()))
+        })?;
     }
     if rc != 0 && !box_alive(ctx)? {
         let n = &ctx.name;

@@ -171,13 +171,14 @@ fn shell_knows_widget() -> Option<bool> {
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     let _ = crate::sig::run_status(c);
-    for _ in 0..20 {
-        if shell_lists_widget()? {
-            return Some(true);
-        }
-        crate::sig::sleep(std::time::Duration::from_millis(200));
-    }
-    Some(false)
+    // (listed again every 200 ms, 4 s at most; a list that cannot be read: None)
+    crate::settle::try_poll(
+        std::time::Duration::from_millis(200),
+        std::time::Duration::from_secs(4),
+        || shell_lists_widget().ok_or(()).map(|l| l.then_some(())),
+    )
+    .ok()
+    .map(|r| r.is_some())
 }
 
 impl Setup {

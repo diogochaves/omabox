@@ -22,12 +22,13 @@ use crate::jail::in_jail;
 use crate::json;
 use crate::num::ms_duration;
 use crate::select::select_box;
+use crate::settle::try_poll;
 use crate::shell;
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Where a window goes: a numbered workspace, or a special one by its name.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -736,29 +737,33 @@ pub fn apply(ctx: &Ctx, sc: &Scene, timeout_ms: i64, report: Option<bool>) -> Re
                 Ok(job) => {
                     // The window this command opened: one the box did not have, its job's own
                     // when two came at once.
-                    let deadline =
-                        Instant::now() + Duration::from_millis(timeout_ms.unsigned_abs());
-                    loop {
-                        let cs = clients(ctx)?;
-                        let new: Vec<&Value> =
-                            cs.iter().filter(|c| !known.contains(addr_of(c))).collect();
-                        let hit = new
-                            .iter()
-                            .find(|c| job.is_some() && c.get("pid").and_then(Value::as_u64) == job)
-                            .or(new.first());
-                        if let Some(c) = hit {
-                            d.addr = addr_of(c).to_string();
-                            now = Some((*c).clone());
-                            break;
+                    let hit = try_poll(
+                        Duration::from_millis(100),
+                        Duration::from_millis(timeout_ms.unsigned_abs()),
+                        || {
+                            let cs = clients(ctx)?;
+                            let new: Vec<&Value> =
+                                cs.iter().filter(|c| !known.contains(addr_of(c))).collect();
+                            Ok(new
+                                .iter()
+                                .find(|c| {
+                                    job.is_some() && c.get("pid").and_then(Value::as_u64) == job
+                                })
+                                .or(new.first())
+                                .map(|c| (*c).clone()))
+                        },
+                    )?;
+                    match hit {
+                        Some(c) => {
+                            d.addr = addr_of(&c).to_string();
+                            now = Some(c);
                         }
-                        if Instant::now() >= deadline {
+                        None => {
                             d.problem = Some(format!(
                                 "opened no window in {} s (its job: omabox jobs, omabox log run)",
                                 timeout_ms as f64 / 1000.0
                             ));
-                            break;
                         }
-                        crate::sig::sleep(Duration::from_millis(100));
                     }
                 }
             }
@@ -786,20 +791,14 @@ pub fn apply(ctx: &Ctx, sc: &Scene, timeout_ms: i64, report: Option<bool>) -> Re
         done.push(d);
     }
     // As the box has them now: each as asked, 3 s at most for what was just moved to land.
-    let deadline = Instant::now() + Duration::from_secs(3);
-    let cs = loop {
-        let cs = clients(ctx)?;
-        let mut waiting = false;
-        for (e, d) in scene.iter().zip(done.iter()) {
-            if d.problem.is_none() && find(&cs, &d.addr).is_none_or(|c| problem(e, c).is_some()) {
-                waiting = true;
-            }
-        }
-        if !waiting || Instant::now() >= deadline {
-            break cs;
-        }
-        crate::sig::sleep(Duration::from_millis(100));
-    };
+    let mut cs = Vec::new();
+    try_poll(Duration::from_millis(100), Duration::from_secs(3), || {
+        cs = clients(ctx)?;
+        let waiting = scene.iter().zip(done.iter()).any(|(e, d)| {
+            d.problem.is_none() && find(&cs, &d.addr).is_none_or(|c| problem(e, c).is_some())
+        });
+        Ok((!waiting).then_some(()))
+    })?;
     for (e, d) in scene.iter().zip(done.iter_mut()) {
         if d.problem.is_none() {
             d.problem = match find(&cs, &d.addr) {
@@ -830,21 +829,18 @@ pub fn apply(ctx: &Ctx, sc: &Scene, timeout_ms: i64, report: Option<bool>) -> Re
         None => refocus(ctx, &was_active, &cs)?,
     }
     let mut ends: Vec<String> = Vec::new();
-    let deadline = Instant::now() + Duration::from_secs(2);
-    let (shown_now, active_now) = loop {
-        let s = shown_ws(ctx)?;
-        let a = String::from_utf8_lossy(&crate::win::jq_r(
+    let (mut shown_now, mut active_now) = (None, String::new());
+    try_poll(Duration::from_millis(100), Duration::from_secs(2), || {
+        shown_now = shown_ws(ctx)?;
+        active_now = String::from_utf8_lossy(&crate::win::jq_r(
             crate::jqprog::ACTIVE_ADDR_JQ,
             &hypr_json(ctx, &["activewindow"])?,
         ))
         .into_owned();
-        let as_asked =
-            sc.shown().is_none_or(|n| s == Some(n)) && focus_addr.as_ref().is_none_or(|f| *f == a);
-        if as_asked || Instant::now() >= deadline {
-            break (s, a);
-        }
-        crate::sig::sleep(Duration::from_millis(100));
-    };
+        let as_asked = sc.shown().is_none_or(|n| shown_now == Some(n))
+            && focus_addr.as_ref().is_none_or(|f| *f == active_now);
+        Ok(as_asked.then_some(()))
+    })?;
     if let Some(n) = sc.shown()
         && shown_now != Some(n)
     {
