@@ -13454,7 +13454,7 @@ start run other exec_cmd touch \"\$HOME/other-ran\"" "$(cat "$D/home/autostart.l
 DESK_SHELL_LUA='
 local share, op = arg[1], arg[2]
 hl = { exec_cmd = function(c) print("exec " .. c) end }
-local M = dofile(share .. "/desk-shell.lua")
+local M = assert(loadfile(share .. "/desk-shell.lua"))(dofile(share .. "/cmdline.lua"))
 M.dir = share .. "/desk-shells"
 if op == "match" then
   for l in io.lines() do local p = M.profile_for(l); print(p and p.name or "-") end
@@ -13470,9 +13470,9 @@ else
 end'
 
 # #321 step 4 (finding 703): share/desk-shell.lua, on the host's Lua with a stand-in `hl`: which
-# profile a command a config starts is (the cases deskshell.rs's profile_match has, read the same
-# way); take: the first shell into the slot (omabox-shell.cmd and omabox-desk-shell written, then
-# shell.sh started with its word), a second dropped, one already in the slot (a reload) dropped,
+# profile a command a config starts is (test/desk/cmdline-cases.tsv's SLOT, which deskshell.rs's
+# profile_match asks too, finding 874); take: the first shell into the slot (omabox-shell.cmd and
+# omabox-desk-shell written, then shell.sh started with its word), a second dropped, one already in the slot (a reload) dropped,
 # not a shell left to run; --shell's and --no-shell's; after_start: the guess, or none. Finding 701: a
 # shell whose program is not on PATH (the box's) never started, by take or as the guess: missing.
 t_unit_desk_shell_lua() {
@@ -13487,13 +13487,12 @@ t_unit_desk_shell_lua() {
   ln -s "$(command -v ls)" "$bin/ls"; ln -s "$(command -v ls)" "$bin/none/ls"; cp "$bin/qs" "$bin/none/qs"
   rtls() { local f l=""; for f in "$rt"/*; do [ -e "$f" ] && l+="${f##*/} "; done; echo "${l:--}"; }
   dl() { (cd / && env -u OMABOX_SHELL -u OMABOX_SHELL_CMD -u OMABOX_DESK_SHELL -u OMABOX_DESK_SHELL_MISSING XDG_RUNTIME_DIR="$rt" PATH="$bin" "$@" "$lua" "$TMP/$P-dsl.lua" "$ROOT/share" "${DL_ARGS[@]}"); }
-  # (profile_match's cases, from deskshell.rs's PROFILE_CASES: `("CMD", Some("NAME"))` or None)
-  cases=$(sed -n '/^    const PROFILE_CASES/,/^    \];/p' "$ROOT/crates/omabox/src/deskshell.rs" |
-    sed -n 's/^        ("\(.*\)", \(Some("\([a-z-]*\)")\|None\)),$/\1\t\3/p' | sed 's/\\"/"/g')
-  check_eq "profile_match's cases read (deskshell.rs)" 37 "$(grep -c . <<<"$cases")"
+  # (the one table's cases, test/desk/cmdline-cases.tsv: CMD and its SLOT, the third field)
+  cases=$(grep -v '^#' "$ROOT/test/desk/cmdline-cases.tsv" | grep -v '^$' | cut -f1,3)
+  check "the cases read (cmdline-cases.tsv)" test "$(grep -c '' <<<"$cases")" -ge 110
   DL_ARGS=(match)
   out=$(cut -f1 <<<"$cases" | dl)
-  check_eq "...each the profile deskshell.rs finds" "$(cut -f2 <<<"$cases" | sed 's/^$/-/')" "$out"
+  check_eq "...each the profile the table says (deskshell.rs finds the same)" "$(cut -f2 <<<"$cases")" "$out"
   rm -rf "$rt"; mkdir -p "$rt"
   DL_ARGS=(take "env A=1 dms run" "setsid -f waybar" hypridle "echo dms run" "sh -c 'sleep 1; waybar'" @after)
   out=$(dl)
@@ -13853,10 +13852,10 @@ t_desk_dms() {
   check_fails "no box process left" pgrep -f "$rt/omabox/"
 }
 
-# #321 step 3 (finding 702): share/autostart.lua's verdicts (each class of the table, wrappers, parts,
-# sh -c, a name never a substring; the box's flags), its log line, and desk.lua's wrappers around a
-# stub hl (dropped: never reaches Hyprland, os.execute says it ran, a popen "w" takes writes; a bind's
-# Lua after the start passes; omabox_exec unlogged). test/desk/unit.lua on the host's lua 5.4 or 5.5.
+# #321 step 3 (finding 702): share/autostart.lua's verdicts and cmdline.lua's reading (the cases of
+# test/desk/cmdline-cases.tsv, finding 874: each class, wrappers, parts, sh -c, a name never a
+# substring; the box's flags), its log line, and desk.lua's wrappers around a stub hl (dropped: never
+# reaches Hyprland, os.execute says it ran, a popen "w" takes writes; a bind's Lua after the start passes; omabox_exec unlogged). test/desk/unit.lua on the host's lua 5.4 or 5.5.
 t_unit_autostart() {
   local lua="" l v d=$TMP/$P-uas out rc name want got n=0
   for l in lua5.5 lua5.4 lua; do
@@ -13871,7 +13870,7 @@ t_unit_autostart() {
   while IFS=$'\t' read -r name want got; do
     check_eq "$name" "$want" "$got"; n=$((n + 1))
   done <<<"$out"
-  check "...every check of it read" test "$n" -ge 80
+  check "...every check of it read" test "$n" -ge 250
 }
 
 # The Hyprland options of box B that desk boxes keep or override: NAME VALUE a line.
@@ -13932,7 +13931,7 @@ t_desk_lua() {
   dl keys -b "$B" super+F8 >/dev/null 2>&1
   check "...a bind's Lua after it: later" until_ok 5 bash -c "tail -n 1 '$H/autostart.log' | grep -q '^later run idle exec_cmd '"
   # The copies hyprland.lua runs are share's, written again by omabox reload.
-  for f in desk autostart desk-shell plain omarchy; do
+  for f in desk cmdline autostart desk-shell plain omarchy; do
     check_eq "the box's omabox-$f.lua: share's" same \
       "$(dl run -b "$B" -- sh -c "cat \"\$XDG_RUNTIME_DIR/omabox-$f.lua\"" 2>/dev/null | cmp -s - "$ROOT/share/$f.lua" && echo same || echo differ)"
   done
@@ -17303,9 +17302,9 @@ t_config_kept() {
   check_eq "...a copy of omabox's" "$want" "$("${copy[@]}")"
   # (#247, #321: the desktops it runs, and what desk.lua loads, copied with it, every one in every box)
   # shellcheck disable=SC2016 # the box's XDG_RUNTIME_DIR
-  check_eq "...and of its desktops: omarchy, plain, desk, autostart, desk-shell" same \
-    "$(ob run -b "$B" -- sh -c 'for f in omarchy plain desk autostart desk-shell; do cat "$XDG_RUNTIME_DIR/omabox-$f.lua"; done' 2>/dev/null |
-      cmp -s - <(cat "$ROOT"/share/{omarchy,plain,desk,autostart,desk-shell}.lua) && echo same || echo differ)"
+  check_eq "...and of its desktops: omarchy, plain, desk, cmdline, autostart, desk-shell" same \
+    "$(ob run -b "$B" -- sh -c 'for f in omarchy plain desk cmdline autostart desk-shell; do cat "$XDG_RUNTIME_DIR/omabox-$f.lua"; done' 2>/dev/null |
+      cmp -s - <(cat "$ROOT"/share/{omarchy,plain,desk,cmdline,autostart,desk-shell}.lua) && echo same || echo differ)"
   ob lua -b "$B" 'omabox_t140 = 1' >/dev/null
   # shellcheck disable=SC2016
   ob run -b "$B" -- sh -c 'echo "-- changed" >> "$XDG_RUNTIME_DIR/omabox-hyprland.lua"'

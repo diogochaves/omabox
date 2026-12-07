@@ -3,11 +3,16 @@
 -- desk.lua asks judge() for each command it would run (hl.exec_cmd, os.execute, io.popen) and logs
 -- the answer to ~/autostart.log with line().
 --
--- A command is split into its parts (&& || ; | & and newlines, outside quotes); each part is read as
--- its words, past what only wraps another command: VAR=x, exec, env, setsid, nohup, uwsm-app --,
--- `uwsm app --`, app2unit --, systemd-run --user ... --; `sh -c '...'` (bash, dash, zsh) is judged
--- by what it runs. The program is told by its name (argv0's basename), never by a substring: a
--- `myhypridle-watcher` is not hypridle. Any part dropped drops the whole command; the log names it.
+-- A command is read by cmdline.lua, the reader the shell slot (desk-shell.lua) uses too: split into
+-- its parts (; | & && || newlines and parentheses, outside quotes), each read as its words past what
+-- only wraps another command (VAR=x, exec, env, setsid, nohup, uwsm-app, `uwsm app`, app2unit,
+-- systemd-run, with their options); `sh -c '...'` (bash, dash, zsh) is judged by what it runs. The
+-- program is told by its name (argv0's basename), never by a substring: a `myhypridle-watcher` is not
+-- hypridle. Any part dropped drops the whole command; the log names it.
+--
+-- Loaded with cmdline.lua's module as its argument (desk.lua: loadfile(...)(cmdline)); with none, the
+-- box's copy of it.
+local C = ... or dofile((os.getenv("XDG_RUNTIME_DIR") or "") .. "/omabox-cmdline.lua")
 local M = {}
 
 -- What a box drops, and why, by class.
@@ -42,117 +47,7 @@ name("shell", nil, "qs", "quickshell", "noctalia-shell", "waybar", "ags", "astal
 name("look", nil, "hyprpaper", "swaybg", "swww-daemon", "swww", "awww-daemon", "mpvpaper", "wpaperd", "hyprsunset",
   "mako", "dunst", "swaync", "fnott", "hyprctl")
 
--- The words of a part as a shell reads them: quotes and backslashes taken off. Good enough for a
--- config's commands; not a shell (no expansion, no redirections understood).
-local function words(s)
-  local out, cur, have, i, n = {}, {}, false, 1, #s
-  while i <= n do
-    local c = s:sub(i, i)
-    if c == "'" then
-      local j = s:find("'", i + 1, true) or (n + 1)
-      table.insert(cur, s:sub(i + 1, j - 1)); have = true; i = j + 1
-    elseif c == '"' then
-      local j = i + 1
-      while j <= n and s:sub(j, j) ~= '"' do
-        if s:sub(j, j) == "\\" then j = j + 1 end
-        table.insert(cur, s:sub(j, j)); j = j + 1
-      end
-      have = true; i = j + 1
-    elseif c == "\\" then
-      table.insert(cur, s:sub(i + 1, i + 1)); have = true; i = i + 2
-    elseif c:match("%s") then
-      if have then table.insert(out, table.concat(cur)); cur, have = {}, false end
-      i = i + 1
-    else
-      table.insert(cur, c); have = true; i = i + 1
-    end
-  end
-  if have then table.insert(out, table.concat(cur)) end
-  return out
-end
-M.words = words
-
--- The parts of a command line: split on && || ; | & and newlines outside quotes (and outside a
--- $(...) or `...`, kept whole), each trimmed, the empty ones left out.
-local function parts(s)
-  local out, start, i, n, q, depth = {}, 1, 1, #s, nil, 0
-  local function cut(at, skip)
-    local p = s:sub(start, at - 1):match("^%s*(.-)%s*$")
-    if p ~= "" then table.insert(out, p) end
-    start = at + skip
-  end
-  while i <= n do
-    local c = s:sub(i, i)
-    if q then
-      if c == "\\" and q == '"' then i = i + 1
-      elseif c == q then q = nil end
-    elseif c == "\\" then i = i + 1
-    elseif c == "'" or c == '"' or c == "`" then q = c
-    elseif s:sub(i, i + 1) == "$(" then depth = depth + 1; i = i + 1
-    elseif c == ")" and depth > 0 then depth = depth - 1
-    elseif depth == 0 then
-      local two = s:sub(i, i + 1)
-      if two == "&&" or two == "||" then cut(i, 2); i = i + 1
-      elseif c == ";" or c == "|" or c == "&" or c == "\n" then cut(i, 1) end
-    end
-    i = i + 1
-  end
-  cut(n + 1, 0)
-  return out
-end
-M.parts = parts
-
-local function base(w) return (w or ""):match("([^/]*)$") end
-
--- The wrappers' options that take the next word as their value: `uwsm app -s b -- X` runs X, not b
--- (finding 830). desk-shell.lua's VALUED holds the same lists (t_unit_autostart compares them).
-local VALUED = {
-  launcher = { ["-s"] = true, ["-t"] = true, ["-a"] = true, ["-u"] = true, ["-d"] = true, ["-p"] = true, ["-S"] = true },
-  env = { ["-u"] = true, ["--unset"] = true, ["-C"] = true, ["--chdir"] = true },
-  ["systemd-run"] = { ["-p"] = true, ["-u"] = true, ["-E"] = true, ["-H"] = true, ["-M"] = true, ["-C"] = true,
-    ["--unit"] = true, ["--property"] = true, ["--setenv"] = true, ["--slice"] = true, ["--description"] = true,
-    ["--uid"] = true, ["--gid"] = true, ["--nice"] = true, ["--working-directory"] = true, ["--host"] = true,
-    ["--machine"] = true, ["--service-type"] = true, ["--capsule"] = true },
-}
-M.VALUED = VALUED
-
--- A part's words past its wrappers: what actually runs. VAR=x, exec, env [options] [VAR=x...], nohup,
--- setsid [options], uwsm-app [options] [--], `uwsm app [options] [--]`, app2unit [options] [--],
--- systemd-run [options] [--]; one inside another as often as written.
-local function unwrap(w)
-  local i = 1
-  -- (a launcher's options (DASHDASH): up to its `--` when the words have one. Else options up to the
-  -- first word that is none, or past a `--`; one of VALUED takes its value along; with ASSIGN, VAR=x
-  -- words among them too, as env's.)
-  local function opts(valued, assign, dashdash)
-    if dashdash then
-      for k = i, #w do
-        if w[k] == "--" then i = k + 1; return end
-      end
-    end
-    while w[i] and (w[i]:sub(1, 1) == "-" or (assign and w[i]:match("^[%a_][%w_]*="))) do
-      local o = w[i]
-      i = i + 1
-      if o == "--" then return end
-      if valued[o] and w[i] then i = i + 1 end
-    end
-  end
-  while w[i] do
-    local b = base(w[i])
-    if w[i]:match("^[%a_][%w_]*=") then i = i + 1
-    elseif b == "exec" or b == "nohup" then i = i + 1
-    elseif b == "env" then i = i + 1; opts(VALUED.env, true)
-    elseif b == "setsid" then i = i + 1; opts({})
-    elseif b == "uwsm-app" or b == "app2unit" then i = i + 1; opts(VALUED.launcher, false, true)
-    elseif b == "uwsm" and w[i + 1] == "app" then i = i + 2; opts(VALUED.launcher, false, true)
-    elseif b == "systemd-run" then i = i + 1; opts(VALUED["systemd-run"], false, true)
-    else break end
-  end
-  local out = {}
-  for j = i, #w do table.insert(out, w[j]) end
-  return out
-end
-M.unwrap = unwrap
+local base = C.base
 
 -- The class of one part's program (words past wrappers), and why it drops (nil: it runs).
 local function classify(w, env)
@@ -214,19 +109,12 @@ function M.judge(cmd, via, env, depth)
   depth = depth or 0
   if type(cmd) ~= "string" then return "run", "other", nil, nil end
   local slot = env.OMABOX_SHELL_CMD or ""
-  local slot_key = slot ~= "" and key(unwrap(words(slot))) or nil
+  local slot_key = slot ~= "" and key(C.argv(C.parts(slot)[1] or {})) or nil
   local class
-  for _, p in ipairs(parts(cmd)) do
-    local w = unwrap(words(p))
-    local b = base(w[1])
+  for _, pw in ipairs(C.parts(cmd)) do
+    local w, p = C.argv(pw), pw.text
     -- sh -c 'CMD': judged by CMD (an option before -c, as `sh -ec`, is fine).
-    local inner
-    if (b == "sh" or b == "bash" or b == "dash" or b == "zsh") and depth < 4 then
-      for j = 2, #w do
-        if w[j]:match("^%-%a*c%a*$") then inner = w[j + 1]; break end
-        if w[j]:sub(1, 1) ~= "-" then break end
-      end
-    end
+    local inner = depth < 4 and C.script(w) or nil
     local v, c, why, part
     if inner then
       v, c, why, part = M.judge(inner, via, env, depth + 1)

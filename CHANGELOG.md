@@ -23,6 +23,9 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 ### Changed
 - **The lint ratchet** (#530): clippy now refuses new long functions, repeated match arms, and sleeps
   or child processes that bypass omabox's signal handling; the suite runs clippy as CI does.
+- **A desk box reads a config's commands one way** (#530): the autostart policy and the shell slot
+  share one reader, checked against one table of cases with the host's. The policy now sees what a
+  subshell `( ... )` or a `$(...)` runs (a `(hypridle)` is dropped as idle, as `hypridle` is).
 
 ## 1.11.0 — 2026-12-07
 

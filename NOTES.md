@@ -17042,6 +17042,30 @@ from them.
     Tables keyed by command or setting (cmd_opts, conf::default, cmdlog::is_read,
     broker_side::refusal) keep a row per key under an `#[expect(match_same_arms)]`; elsewhere the
     repeated arms were merged. Tests may sleep and run children by hand (`cfg_attr(test, allow)`).
+874. **One reader of what a command line runs** (2026-12-07, #530 item 2; follows 830, 831). A
+    desk box read a config's command three ways: autostart.lua's `words`/`parts`/`unwrap` (the
+    policy), desk-shell.lua's `parts`/`strip` (the slot) and deskshell.rs's twin of the slot's (the
+    desk copy, on the host); 830 and 831 were that drift. The two Lua readers are now one module,
+    `share/cmdline.lua` (`parts`, `argv`, `script`, `strip`, `runs`, `VALUED`), copied into the
+    box as `omabox-cmdline.lua` with the others (start-hyprland.sh, reload's `DESKTOP_FILES`) and
+    handed by desk.lua to both (`loadfile(f)(cmdline)`; with no argument a file loads the box's
+    copy). One table, `test/desk/cmdline-cases.tsv` (120 cases: the policy's 78 and PROFILE_CASES'
+    37, 112 once merged, and 8 new), says for each command what it runs past its wrappers, the
+    profile the slot takes it for and the policy's verdict; deskshell.rs's `profile_match` asks the Rust reader
+    the first two, test/desk/unit.lua asks cmdline.lua and autostart.lua the first and the last,
+    t_unit_desk_shell_lua asks desk-shell.lua the second, and `valued_as_cmdline_lua` reads the
+    Rust `VALUED_*` lists against cmdline.lua's. The suite no longer reads cases out of Rust source
+    (rustfmt's wrap of one had made it read 36 of 37). Where the readers disagreed, the slot's
+    reading wins, the one the Rust twin already shared and the one sh has: (a) parentheses split
+    parts, so `(hypridle)` and `(sleep 1; hypridle) &` drop idle (the policy read `(hypridle)` and
+    `hypridle)` as unknown programs and ran them); (b) a `$(...)` or backticks are no longer one
+    word: `echo $(hypridle)` drops idle (it does run hypridle); `waybar -c $(cat x)` is still a
+    shell; (c) in double quotes a backslash escapes only `\ " $` and a backquote, so `"hypr\idle"`
+    is `hypr\idle` (runs, as sh would run that name; the policy dropped it as hypridle); (d) a
+    backslash-newline joins the lines (`hypr\` newline `idle` is hypridle: drops). (e) The policy's
+    `OMABOX_SHELL_CMD` key is now read from that command's first part (it read the whole line as
+    one part's words: the same for every real `--shell`). None of the 112 cases tested before
+    changed in any reader (checked against the old files on the host's Lua 5.5).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

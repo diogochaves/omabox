@@ -41,7 +41,7 @@ cat /opt/omabox/share/hyprland.lua > "$cfg.new" && mv -f "$cfg.new" "$cfg"
 # The desktops hyprland.lua runs (#247, #321: omarchy.lua, plain.lua, desk.lua and what desk.lua
 # loads), copied with it for the same reason, all of them every time: an omabox update under a running
 # box must not mix this copy of hyprland.lua with a newer one of them.
-for f in omarchy plain desk autostart desk-shell; do
+for f in omarchy plain desk cmdline autostart desk-shell; do
   cat "/opt/omabox/share/$f.lua" > "$XDG_RUNTIME_DIR/omabox-$f.lua.new" &&
     mv -f "$XDG_RUNTIME_DIR/omabox-$f.lua.new" "$XDG_RUNTIME_DIR/omabox-$f.lua"
 done

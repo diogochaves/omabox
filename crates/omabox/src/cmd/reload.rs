@@ -17,7 +17,14 @@ const WRITE_SH: &str = r#"cfg=$XDG_RUNTIME_DIR/$1; cat > "$cfg.new" &&
 
 /// What share/hyprland.lua runs before itself (its desktop, and what desk.lua loads): share/F.lua each,
 /// copied to the runtime dir as omabox-F.lua (start-hyprland.sh's list).
-const DESKTOP_FILES: [&str; 5] = ["omarchy", "plain", "desk", "autostart", "desk-shell"];
+const DESKTOP_FILES: [&str; 6] = [
+    "omarchy",
+    "plain",
+    "desk",
+    "cmdline",
+    "autostart",
+    "desk-shell",
+];
 
 /// share/FILE written to the box's copy COPY: whether it was.
 fn write_copy(ctx: &mut Ctx, file: &str, copy: &str) -> Res<bool> {

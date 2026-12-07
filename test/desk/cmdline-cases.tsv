@@ -1,0 +1,135 @@
+# What a command line runs (finding 874): one table asked of every reader of one. CMD, then after
+# a tab what each reader must make of it: RUNS, every argv the command runs past its wrappers (words
+# joined by a space, argvs by " | ", - for none: share/cmdline.lua's runs, deskshell.rs's parts and
+# strip); SLOT, the desk-shells profile the shell slot takes it for (- for none: desk-shell.lua's
+# profile_for, deskshell.rs's); POLICY, the autostart policy's verdict and class, with no flags of
+# the box's (autostart.lua's judge, via exec_cmd). Asked by deskshell.rs's unit test (RUNS, SLOT),
+# test/desk/unit.lua in t_unit_autostart (RUNS, POLICY) and t_unit_desk_shell_lua (SLOT).
+# A case a line, fields split on tabs; # lines and empty lines skipped; a CMD has no tab or newline.
+#
+# Each class of the policy's table (finding 702).
+qs -c bar	qs -c bar	quickshell	run shell
+quickshell -p /x	quickshell -p /x	quickshell-path	run shell
+dms run	dms run	dms	run shell
+caelestia shell -d	caelestia shell -d	caelestia	run shell
+noctalia-shell	noctalia-shell	-	run shell
+waybar	waybar	waybar	run shell
+ags run	ags run	-	run shell
+hyprpanel	hyprpanel	-	run shell
+eww daemon	eww daemon	-	run shell
+ironbar	ironbar	-	run shell
+omarchy-launch-shell	omarchy-launch-shell	-	run shell
+hypridle	hypridle	-	drop idle
+swayidle -w	swayidle -w	-	drop idle
+xidlehook --timer 1 x ''	xidlehook --timer 1 x 	-	drop idle
+hyprlock	hyprlock	-	drop lock
+swaylock -f	swaylock -f	-	drop lock
+gtklock	gtklock	-	drop lock
+loginctl lock-session	loginctl lock-session	-	drop lock
+systemctl --user start hyprpolkitagent	systemctl --user start hyprpolkitagent	-	drop session
+uwsm finalize	uwsm finalize	-	drop session
+uwsm start hyprland.desktop	uwsm start hyprland.desktop	-	drop session
+dbus-update-activation-environment --systemd --all	dbus-update-activation-environment --systemd --all	-	drop session
+/usr/lib/polkit-kde-authentication-agent-1	/usr/lib/polkit-kde-authentication-agent-1	-	drop sysbus
+nm-applet --indicator	nm-applet --indicator	-	drop sysbus
+blueman-applet	blueman-applet	-	drop sysbus
+udiskie --automount	udiskie --automount	-	drop sysbus
+omarchy-powerprofiles-init	omarchy-powerprofiles-init	-	drop sysbus
+kdeconnectd	kdeconnectd	-	drop sysbus
+gnome-keyring-daemon --start	gnome-keyring-daemon --start	-	drop box
+pipewire	pipewire	-	drop box
+wireplumber	wireplumber	-	drop box
+/usr/lib/xdg-desktop-portal-hyprland	/usr/lib/xdg-desktop-portal-hyprland	-	drop box
+hyprpm reload -n	hyprpm reload -n	-	drop box
+omarchy-provision-first-run	omarchy-provision-first-run	-	drop omarchy
+omarchy-hyprland-monitor-watch	omarchy-hyprland-monitor-watch	-	drop omarchy
+omarchy-hook post-boot	omarchy-hook post-boot	-	drop omarchy
+herdr server	herdr server	-	drop omarchy
+hyprpaper	hyprpaper	-	run look
+swww-daemon	swww-daemon	-	run look
+mako	mako	-	run look
+swaync	swaync	-	run look
+wl-paste --type text --watch cliphist store	wl-paste --type text --watch cliphist store	-	run look
+hyprctl setcursor Bibata 24	hyprctl setcursor Bibata 24	-	run look
+firefox	firefox	-	run other
+systemctl suspend	systemctl suspend	-	run other
+omarchy-hook other	omarchy-hook other	-	run other
+# Wrappers, parts and shells (finding 702).
+uwsm-app -- hypridle	hypridle	-	drop idle
+FOO=1 setsid -f nm-applet	nm-applet	-	drop sysbus
+sleep 2 && omarchy-hook post-boot	sleep 2 | omarchy-hook post-boot	-	drop omarchy
+sh -c 'hypridle & waybar'	hypridle | waybar	waybar	drop idle
+myhypridle	myhypridle	-	run other
+myhypridle-watcher --x	myhypridle-watcher --x	-	run other
+/opt/x/hypridle	/opt/x/hypridle	-	drop idle
+env A=1 nohup hypridle	hypridle	-	drop idle
+exec hyprlock	hyprlock	-	drop lock
+systemd-run --user -u x -- hypridle	hypridle	-	drop idle
+app2unit -- swayidle	swayidle	-	drop idle
+uwsm app -- waybar	waybar	waybar	run shell
+sleep 1; waybar	sleep 1 | waybar	waybar	run shell
+echo 'a && hypridle'	echo a && hypridle	-	run other
+bash -lc "sleep 1 | hyprlock"	sleep 1 | hyprlock	-	drop lock
+true || hypridle	true | hypridle	-	drop idle
+# A wrapper's option with a value is not the program (finding 830).
+uwsm app -s b -- hyprlock	hyprlock	-	drop lock
+uwsm-app -s b -- hyprlock	hyprlock	-	drop lock
+uwsm-app -t service -- hypridle	hypridle	-	drop idle
+app2unit -s b -- hypridle	hypridle	-	drop idle
+uwsm app -s b hyprlock	hyprlock	-	drop lock
+env -u WAYLAND_DEBUG hypridle	hypridle	-	drop idle
+env --unset NAME hypridle	hypridle	-	drop idle
+env -i hypridle	hypridle	-	drop idle
+env -C /tmp A=1 hypridle	hypridle	-	drop idle
+env -- hypridle	hypridle	-	drop idle
+uwsm app -s b -- dbus-update-activation-environment --systemd --all	dbus-update-activation-environment --systemd --all	-	drop session
+uwsm app -s s -- /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1	/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1	-	drop sysbus
+uwsm app -s b -- nm-applet	nm-applet	-	drop sysbus
+systemd-run --user -d hypridle	hypridle	-	drop idle
+systemd-run --user --unit bar -p X=1 hypridle	hypridle	-	drop idle
+uwsm app -s b -- firefox	firefox	-	run other
+# The slot's profiles (findings 703, 831): systemd-run without its --, -c past other options.
+env A=1 dms run	dms run	dms	run shell
+A=1 B=2 exec dms run --session	dms run --session	dms	run shell
+uwsm app -- dms run	dms run	dms	run shell
+uwsm-app -- dms run	dms run	dms	run shell
+uwsm app -s b -- qs -c x	qs -c x	quickshell	run shell
+app2unit -- waybar	waybar	waybar	run shell
+systemd-run --user --scope -- waybar -c x	waybar -c x	waybar	run shell
+/usr/bin/waybar	/usr/bin/waybar	waybar	run shell
+setsid -f qs -c noctalia-shell	qs -c noctalia-shell	noctalia	run shell
+nohup quickshell -c noctalia-shell &	quickshell -c noctalia-shell	noctalia	run shell
+qs -c caelestia	qs -c caelestia	caelestia	run shell
+qs -c mybar	qs -c mybar	quickshell	run shell
+qs -p /home/me/bar	qs -p /home/me/bar	quickshell-path	run shell
+sh -c 'sleep 1 && dms run'	sleep 1 | dms run	dms	run shell
+bash -lc "env -u X waybar"	waybar	waybar	run shell
+sleep 2; waybar	sleep 2 | waybar	waybar	run shell
+echo dms run	echo dms run	-	run other
+dms	dms	-	run other
+dmsx run	dmsx run	-	run other
+qs	qs	-	run shell
+qs -c	qs -c	-	run shell
+systemd-run --user waybar	waybar	waybar	run shell
+systemd-run --user --unit=bar waybar	waybar	waybar	run shell
+systemd-run -u bar --slice a waybar	waybar	waybar	run shell
+bash -l -c 'waybar'	waybar	waybar	run shell
+sh -e -c "sleep 1; dms run"	sleep 1 | dms run	dms	run shell
+bash -l waybar	bash -l waybar	-	run other
+uwsm app -s b -- waybar	waybar	waybar	run shell
+uwsm-app -t service -a bar waybar	waybar	waybar	run shell
+app2unit -s b -- qs -c x	qs -c x	quickshell	run shell
+env -u NAME waybar	waybar	waybar	run shell
+env --chdir /tmp A=1 -i waybar	waybar	waybar	run shell
+setsid -f -- waybar	waybar	waybar	run shell
+	-	-	run other
+# One reader for all (finding 874): a subshell's and a $(...)'s commands run too; a backslash in
+# double quotes stays unless it escapes \ " $ or `; redirections are not understood.
+(hypridle)	hypridle	-	drop idle
+(sleep 1; hypridle) &	sleep 1 | hypridle	-	drop idle
+echo $(hypridle)	echo $ | hypridle	-	drop idle
+waybar -c $(cat x)	waybar -c $ | cat x	waybar	run shell
+"hypr\idle"	hypr\idle	-	run other
+waybar 2>&1	waybar 2> | 1	waybar	run shell
+uwsm app -- sh -c 'waybar'	waybar	waybar	run shell
+qs -c x & hypridle	qs -c x | hypridle	quickshell	drop idle

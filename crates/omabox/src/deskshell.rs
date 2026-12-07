@@ -160,8 +160,9 @@ pub fn all(dir: &[u8]) -> Result<Vec<Profile>, String> {
 }
 
 /// parts CMD: the shell command CMD split into its parts (on `&&`, `||`, `;`, `|`, `&`, newlines and
-/// parentheses), each its words with quotes taken off as sh takes them. share/desk-shell.lua's
-/// M.parts, which takes the commands in the box: the two read a command the same way.
+/// parentheses), each its words with quotes taken off as sh takes them. share/cmdline.lua's
+/// M.parts, the box's reader (its autostart policy's and its shell slot's): the two read a command
+/// the same way, as test/desk/cmdline-cases.tsv says (finding 874).
 pub fn parts(s: &[u8]) -> Vec<Vec<Vec<u8>>> {
     let (mut parts, mut words, mut w, mut have) = (Vec::new(), Vec::new(), Vec::new(), false);
     let n = s.len();
@@ -247,8 +248,8 @@ fn assign(w: &[u8]) -> bool {
     }
 }
 
-/// The wrappers' options that take the next word as their value (desk-shell.lua's M.VALUED and
-/// autostart.lua's VALUED, the same lists): `systemd-run --user -u bar waybar` runs waybar.
+/// The wrappers' options that take the next word as their value (share/cmdline.lua's M.VALUED,
+/// the same lists: valued_as_cmdline_lua): `systemd-run --user -u bar waybar` runs waybar.
 const VALUED_LAUNCHER: &[&[u8]] = &[b"-s", b"-t", b"-a", b"-u", b"-d", b"-p", b"-S"];
 const VALUED_ENV: &[&[u8]] = &[b"-u", b"--unset", b"-C", b"--chdir"];
 const VALUED_SYSTEMD_RUN: &[&[u8]] = &[
@@ -276,7 +277,7 @@ const VALUED_SYSTEMD_RUN: &[&[u8]] = &[
 /// strip WORDS: what a part runs once what only starts it is taken off: `A=B` words, exec, env (its
 /// options, -u NAME, A=B), setsid and nohup, `uwsm app` / uwsm-app / app2unit and systemd-run (to
 /// their --, else past their options); `sh -c` / `bash -c` 'SCRIPT' (other options before the -c
-/// too, as `bash -l -c`) is SCRIPT's parts, each stripped. desk-shell.lua's M.strip.
+/// too, as `bash -l -c`) is SCRIPT's parts, each stripped. share/cmdline.lua's M.strip.
 pub fn strip(words: &[Vec<u8>]) -> Vec<Vec<Vec<u8>>> {
     let mut i = 0;
     // (a launcher's options (DASHDASH): up to its `--` when the words have one, as `uwsm app -s b --
@@ -587,17 +588,57 @@ mod tests {
         assert_eq!(qs.config, w(&[".config/quickshell/{name}"]));
     }
 
-    /// #321 step 4: which profile a command a config starts is, once what only starts it is off;
-    /// as share/desk-shell.lua reads it (t_unit_desk_shell_lua runs the same cases there).
+    /// The one table of cases (finding 874), test/desk/cmdline-cases.tsv: CMD, RUNS, SLOT, POLICY a
+    /// line, split on tabs, `#` and empty lines skipped.
+    fn cases() -> Vec<[String; 4]> {
+        let f = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../test/desk/cmdline-cases.tsv"
+        );
+        std::fs::read_to_string(f)
+            .unwrap()
+            .lines()
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .map(|l| {
+                let f: Vec<&str> = l.split('\t').collect();
+                assert_eq!(f.len(), 4, "{l:?}");
+                [f[0], f[1], f[2], f[3]].map(str::to_owned)
+            })
+            .collect()
+    }
+
+    /// #321 step 4: what a command a config starts runs, once what only starts it is off, and which
+    /// profile it is; as share/cmdline.lua and desk-shell.lua read it (test/desk/unit.lua and
+    /// t_unit_desk_shell_lua ask them the same table).
     #[test]
     fn profile_match() {
         let d = concat!(env!("CARGO_MANIFEST_DIR"), "/../../share/desk-shells");
         let ps = all(d.as_bytes()).unwrap();
-        let of = |c: &str| {
-            profile_for(c.as_bytes(), &ps).map(|p| String::from_utf8_lossy(&p.name).into_owned())
-        };
-        for (cmd, want) in PROFILE_CASES {
-            assert_eq!(of(cmd).as_deref(), *want, "{cmd:?}");
+        let cases = cases();
+        assert!(cases.len() >= 110, "{} cases", cases.len());
+        for [cmd, want_runs, want_slot, _] in &cases {
+            let runs: Vec<String> = parts(cmd.as_bytes())
+                .iter()
+                .flat_map(|p| strip(p))
+                .map(|argv| {
+                    let w: Vec<String> = argv
+                        .iter()
+                        .map(|w| String::from_utf8_lossy(w).into_owned())
+                        .collect();
+                    w.join(" ")
+                })
+                .collect();
+            let runs = if runs.is_empty() {
+                "-".to_owned()
+            } else {
+                runs.join(" | ")
+            };
+            assert_eq!(&runs, want_runs, "runs {cmd:?}");
+            let slot = profile_for(cmd.as_bytes(), &ps).map_or_else(
+                || "-".to_owned(),
+                |p| String::from_utf8_lossy(&p.name).into_owned(),
+            );
+            assert_eq!(&slot, want_slot, "slot {cmd:?}");
         }
         // The words as sh takes them.
         let words = |c: &str| -> Vec<Vec<String>> {
@@ -619,48 +660,37 @@ mod tests {
                 vec!["j"]
             ]
         );
+        assert_eq!(words("hypr\\\nidle\nx"), vec![vec!["hypridle"], vec!["x"]]);
     }
 
-    /// profile_match's cases (t_unit_desk_shell_lua runs them, and more, through desk-shell.lua).
-    const PROFILE_CASES: &[(&str, Option<&str>)] = &[
-        ("dms run", Some("dms")),
-        ("env A=1 dms run", Some("dms")),
-        ("A=1 B=2 exec dms run --session", Some("dms")),
-        ("uwsm app -- dms run", Some("dms")),
-        ("uwsm-app -- dms run", Some("dms")),
-        ("uwsm app -s b -- qs -c x", Some("quickshell")),
-        ("app2unit -- waybar", Some("waybar")),
-        ("systemd-run --user --scope -- waybar -c x", Some("waybar")),
-        ("/usr/bin/waybar", Some("waybar")),
-        ("setsid -f qs -c noctalia-shell", Some("noctalia")),
-        ("nohup quickshell -c noctalia-shell &", Some("noctalia")),
-        ("qs -c caelestia", Some("caelestia")),
-        ("caelestia shell -d", Some("caelestia")),
-        ("qs -c mybar", Some("quickshell")),
-        ("qs -p /home/me/bar", Some("quickshell-path")),
-        ("sh -c 'sleep 1 && dms run'", Some("dms")),
-        ("bash -lc \"env -u X waybar\"", Some("waybar")),
-        ("sleep 2; waybar", Some("waybar")),
-        ("echo dms run", None),
-        ("dms", None),
-        ("dmsx run", None),
-        ("qs", None),
-        ("qs -c", None),
-        ("hypridle", None),
-        // finding 831: systemd-run without its --, the options with a value; -c past other options;
-        // a launcher's and env's options with a value (test/desk/unit.lua asks autostart.lua these).
-        ("systemd-run --user waybar", Some("waybar")),
-        ("systemd-run --user --unit=bar waybar", Some("waybar")),
-        ("systemd-run -u bar --slice a waybar", Some("waybar")),
-        ("bash -l -c 'waybar'", Some("waybar")),
-        ("sh -e -c \"sleep 1; dms run\"", Some("dms")),
-        ("bash -l waybar", None),
-        ("uwsm app -s b -- waybar", Some("waybar")),
-        ("uwsm-app -t service -a bar waybar", Some("waybar")),
-        ("app2unit -s b -- qs -c x", Some("quickshell")),
-        ("env -u NAME waybar", Some("waybar")),
-        ("env --chdir /tmp A=1 -i waybar", Some("waybar")),
-        ("setsid -f -- waybar", Some("waybar")),
-        ("", None),
-    ];
+    /// VALUED_*: share/cmdline.lua's M.VALUED, the same lists (its file holds them a list a key,
+    /// `NAME = {` then its options on the lines up to `},`).
+    #[test]
+    fn valued_as_cmdline_lua() {
+        let f = concat!(env!("CARGO_MANIFEST_DIR"), "/../../share/cmdline.lua");
+        let src = std::fs::read_to_string(f).unwrap();
+        let list = |key: &str| -> Vec<String> {
+            let head = format!("\n  {key} = {{\n");
+            let body = &src[src.find(&head).expect(key) + head.len()..];
+            let body = &body[..body.find("\n  },").expect(key)];
+            let mut l: Vec<String> = body
+                .split("[\"")
+                .skip(1)
+                .map(|x| x[..x.find("\"]").unwrap()].to_owned())
+                .collect();
+            l.sort();
+            l
+        };
+        let rs = |v: &[&[u8]]| -> Vec<String> {
+            let mut l: Vec<String> = v
+                .iter()
+                .map(|o| String::from_utf8_lossy(o).into_owned())
+                .collect();
+            l.sort();
+            l
+        };
+        assert_eq!(list("launcher"), rs(VALUED_LAUNCHER));
+        assert_eq!(list("env"), rs(VALUED_ENV));
+        assert_eq!(list("[\"systemd-run\"]"), rs(VALUED_SYSTEMD_RUN));
+    }
 }

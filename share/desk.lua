@@ -17,10 +17,12 @@
 local run = os.getenv("XDG_RUNTIME_DIR") or ""
 local home = os.getenv("HOME") or ""
 local base = os.getenv("OMABOX_DESK_BASE") == "omarchy" and "omarchy" or "plain"
-local policy = dofile(run .. "/omabox-autostart.lua")
+-- Both it and the shell's slot read a command with cmdline.lua (finding 874), handed to each.
+local cmdline = dofile(run .. "/omabox-cmdline.lua")
+local policy = assert(loadfile(run .. "/omabox-autostart.lua"))(cmdline)
 -- The desk shell's slot (#321 step 4): take(cmd) for a shell's command (true: the slot runs it, the
 -- config does not), after_start() once the config's start handlers have run.
-local deskshell = dofile(run .. "/omabox-desk-shell.lua")
+local deskshell = assert(loadfile(run .. "/omabox-desk-shell.lua"))(cmdline)
 -- (the slot's shell.sh is omabox's own start: the raw exec, never the policy's)
 deskshell.exec = omabox_exec or hl.exec_cmd
 local conf = os.getenv("XDG_CONFIG_HOME") or (home .. "/.config")

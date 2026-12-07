@@ -4,89 +4,50 @@
 -- is not there). Prints a line per check: NAME, a tab, what was wanted, a tab, what came.
 -- lua unit.lua SHARE TMP
 local share, tmp = arg[1], arg[2]
-local A = dofile(share .. "/autostart.lua")
+local C = dofile(share .. "/cmdline.lua")
+local A = assert(loadfile(share .. "/autostart.lua"))(C)
 local function out(name, want, got) print(name .. "\t" .. tostring(want) .. "\t" .. tostring(got)) end
 
--- The table: each command's verdict and class, with no flags of the box's.
-local rows = {
-  { "qs -c bar", "run shell" }, { "quickshell -p /x", "run shell" }, { "dms run", "run shell" },
-  { "caelestia shell -d", "run shell" }, { "noctalia-shell", "run shell" }, { "waybar", "run shell" },
-  { "ags run", "run shell" }, { "hyprpanel", "run shell" }, { "eww daemon", "run shell" }, { "ironbar", "run shell" },
-  { "omarchy-launch-shell", "run shell" },
-  { "hypridle", "drop idle" }, { "swayidle -w", "drop idle" }, { "xidlehook --timer 1 x ''", "drop idle" },
-  { "hyprlock", "drop lock" }, { "swaylock -f", "drop lock" }, { "gtklock", "drop lock" },
-  { "loginctl lock-session", "drop lock" },
-  { "systemctl --user start hyprpolkitagent", "drop session" }, { "uwsm finalize", "drop session" },
-  { "uwsm start hyprland.desktop", "drop session" },
-  { "dbus-update-activation-environment --systemd --all", "drop session" },
-  { "/usr/lib/polkit-kde-authentication-agent-1", "drop sysbus" }, { "nm-applet --indicator", "drop sysbus" },
-  { "blueman-applet", "drop sysbus" }, { "udiskie --automount", "drop sysbus" },
-  { "omarchy-powerprofiles-init", "drop sysbus" }, { "kdeconnectd", "drop sysbus" },
-  { "gnome-keyring-daemon --start", "drop box" }, { "pipewire", "drop box" }, { "wireplumber", "drop box" },
-  { "/usr/lib/xdg-desktop-portal-hyprland", "drop box" }, { "hyprpm reload -n", "drop box" },
-  { "omarchy-provision-first-run", "drop omarchy" }, { "omarchy-hyprland-monitor-watch", "drop omarchy" },
-  { "omarchy-hook post-boot", "drop omarchy" }, { "herdr server", "drop omarchy" },
-  { "hyprpaper", "run look" }, { "swww-daemon", "run look" }, { "mako", "run look" }, { "swaync", "run look" },
-  { "wl-paste --type text --watch cliphist store", "run look" }, { "hyprctl setcursor Bibata 24", "run look" },
-  { "firefox", "run other" }, { "systemctl suspend", "run other" }, { "omarchy-hook other", "run other" },
-  -- Wrappers, parts and shells (the plan's cases).
-  { "uwsm-app -- hypridle", "drop idle" }, { "FOO=1 setsid -f nm-applet", "drop sysbus" },
-  { "sleep 2 && omarchy-hook post-boot", "drop omarchy" }, { "sh -c 'hypridle & waybar'", "drop idle" },
-  { "myhypridle", "run other" }, { "myhypridle-watcher --x", "run other" }, { "/opt/x/hypridle", "drop idle" },
-  { "env A=1 nohup hypridle", "drop idle" }, { "exec hyprlock", "drop lock" },
-  { "systemd-run --user -u x -- hypridle", "drop idle" }, { "app2unit -- swayidle", "drop idle" },
-  { "uwsm app -- waybar", "run shell" }, { "sleep 1; waybar", "run shell" },
-  { "echo 'a && hypridle'", "run other" }, { 'bash -lc "sleep 1 | hyprlock"', "drop lock" },
-  { "true || hypridle", "drop idle" },
-  -- Finding 830: a wrapper's option with a value is not the program.
-  { "uwsm app -s b -- hyprlock", "drop lock" }, { "uwsm-app -s b -- hyprlock", "drop lock" },
-  { "uwsm-app -t service -- hypridle", "drop idle" }, { "app2unit -s b -- hypridle", "drop idle" },
-  { "uwsm app -s b hyprlock", "drop lock" }, { "env -u WAYLAND_DEBUG hypridle", "drop idle" },
-  { "env --unset NAME hypridle", "drop idle" }, { "env -i hypridle", "drop idle" },
-  { "env -C /tmp A=1 hypridle", "drop idle" }, { "env -- hypridle", "drop idle" },
-  { "uwsm app -s b -- dbus-update-activation-environment --systemd --all", "drop session" },
-  { "uwsm app -s s -- /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1", "drop sysbus" },
-  { "uwsm app -s b -- nm-applet", "drop sysbus" }, { "systemd-run --user -d hypridle", "drop idle" },
-  { "systemd-run --user --unit bar -p X=1 hypridle", "drop idle" }, { "uwsm app -s b -- firefox", "run other" },
-}
-for _, r in ipairs(rows) do
-  local v, c = A.judge(r[1], "exec_cmd", {})
-  out("judge " .. r[1], r[2], v .. " " .. c)
+-- The one table of cases (finding 874), test/desk/cmdline-cases.tsv: each command's RUNS as
+-- cmdline.lua reads it and POLICY as autostart.lua judges it, with no flags of the box's.
+-- (deskshell.rs's unit test asks its RUNS and SLOT of the Rust reader, t_unit_desk_shell_lua its SLOT
+-- of desk-shell.lua.)
+local cases = {}
+for line in io.lines(share .. "/../test/desk/cmdline-cases.tsv") do
+  if line ~= "" and line:sub(1, 1) ~= "#" then
+    local f = {}
+    for x in (line .. "\t"):gmatch("([^\t]*)\t") do f[#f + 1] = x end
+    cases[#cases + 1] = { cmd = f[1], runs = f[2], slot = f[3], policy = f[4] }
+  end
 end
+out("cmdline-cases.tsv read", "true", tostring(#cases >= 110))
+local function runs(cmd)
+  local r = {}
+  for _, argv in ipairs(C.runs(cmd)) do r[#r + 1] = table.concat(argv, " ") end
+  return #r > 0 and table.concat(r, " | ") or "-"
+end
+for _, k in ipairs(cases) do
+  out("runs " .. k.cmd, k.runs, runs(k.cmd))
+  local v, c = A.judge(k.cmd, "exec_cmd", {})
+  out("judge " .. k.cmd, k.policy, v .. " " .. c)
+end
+-- Each command the slot takes as a shell and the policy runs, the policy's shell too (else the shell
+-- would run beside the slot, or the slot miss it: finding 831).
+local bad = {}
+for _, k in ipairs(cases) do
+  if k.slot ~= "-" and k.policy:match("^run ") and k.policy ~= "run shell" then table.insert(bad, k.cmd .. " => " .. k.policy) end
+end
+out("each command the slot takes as a shell: the policy's shell too", "", table.concat(bad, "|"))
 local v, c = A.judge("cat /etc/hostname", "popen", {})
 out("judge a popen read: query", "run query", v .. " " .. c)
 v, c = A.judge("hypridle", "popen", {})
 out("judge a popen of hypridle: dropped", "drop idle", v .. " " .. c)
-
--- One table both readers are asked (finding 831): deskshell.rs's PROFILE_CASES, which
--- t_unit_desk_shell_lua runs through desk-shell.lua. Each command the slot takes as a shell, the
--- policy judges a shell too (else the shell would run beside the slot, or the slot miss it).
-local rs = assert(io.open(share .. "/../crates/omabox/src/deskshell.rs")); local src = rs:read("a"); rs:close()
-local block = src:match("const PROFILE_CASES[^\n]*\n(.-)\n    %];") or ""
-local shells, n_cases = {}, 0
-for line in block:gmatch("[^\n]+") do
-  local cmd, rest = line:match('^        %("(.*)", (.*)%),$')
-  if cmd then
-    n_cases = n_cases + 1
-    cmd = cmd:gsub('\\"', '"')
-    if rest:match("^Some") then table.insert(shells, cmd) end
-  end
-end
-out("PROFILE_CASES read (deskshell.rs)", "true", tostring(n_cases >= 30 and #shells >= 20))
-local bad = {}
-for _, cmd in ipairs(shells) do
-  local verdict, class = A.judge(cmd, "exec_cmd", {})
-  if verdict .. " " .. class ~= "run shell" then table.insert(bad, cmd .. " => " .. verdict .. " " .. class) end
-end
-out("each command the slot takes as a shell: the policy's shell too", "", table.concat(bad, "|"))
--- ...and desk-shell.lua's lists of options with a value, autostart.lua's.
-local D = dofile(share .. "/desk-shell.lua")
-local function flat(t)
-  local l = {}
-  for k, s in pairs(t) do for o in pairs(s) do table.insert(l, k .. ":" .. o) end end
-  table.sort(l); return table.concat(l, " ")
-end
-out("VALUED: desk-shell.lua's, autostart.lua's", flat(A.VALUED), flat(D.VALUED))
+-- (a newline: the table's CMD has none)
+out("judge a backslash-newline: one word, as sh joins it", "drop idle", table.concat({ A.judge("hypr\\\nidle", "exec_cmd", {}) }, " ", 1, 2))
+out("judge a newline: two parts", "drop idle", table.concat({ A.judge("sleep 1\nhypridle", "exec_cmd", {}) }, " ", 1, 2))
+-- One reader (finding 874): desk-shell.lua's parts and strip are cmdline.lua's.
+local D = assert(loadfile(share .. "/desk-shell.lua"))(C)
+out("desk-shell.lua reads with cmdline.lua", "true true", tostring(D.parts == C.parts) .. " " .. tostring(D.strip == C.strip))
 
 -- The box's flags change verdicts.
 local function vc(cmd, env) local a, b = A.judge(cmd, "exec_cmd", env); return a .. " " .. b end
@@ -112,7 +73,7 @@ out("line: one line for a command of two", "load run other exec_cmd a\\nb", A.li
 -- desk.lua's wrappers around a stub hl, in a stand-in runtime dir and HOME.
 local run, home = tmp .. "/run", tmp .. "/home"
 os.execute("mkdir -p '" .. run .. "' '" .. home .. "/.config/hypr'")
-for _, f in ipairs({ "autostart", "desk-shell", "plain", "omarchy" }) do
+for _, f in ipairs({ "cmdline", "autostart", "desk-shell", "plain", "omarchy" }) do
   local i = assert(io.open(share .. "/" .. f .. ".lua")); local s = i:read("a"); i:close()
   local o = assert(io.open(run .. "/omabox-" .. f .. ".lua", "w")); o:write(s); o:close()
 end

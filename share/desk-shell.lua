@@ -24,6 +24,10 @@
 --
 -- M.dir: the profiles' folder (the suite's unit test points it at its own); M.exec: what starts the
 -- slot, desk.lua's own unwrapped exec when it sets one (hl.exec_cmd otherwise).
+--
+-- Loaded with cmdline.lua's module as its argument (desk.lua: loadfile(...)(cmdline)); with none, the
+-- box's copy of it.
+local C = ... or dofile((os.getenv("XDG_RUNTIME_DIR") or "") .. "/omabox-cmdline.lua")
 local M = { dir = "/opt/omabox/share/desk-shells", exec = nil }
 -- (io.popen as it was when this loaded: desk.lua loads it before it wraps io.popen in its policy, so
 -- reading the profiles' folder is omabox's own, never a line of the user's autostart.log)
@@ -36,137 +40,11 @@ local function run_dir()
   return os.getenv("XDG_RUNTIME_DIR") or ""
 end
 
--- words(s): the shell command s split into its parts (on && || ; | & and newlines), each a list of
--- its words, quotes taken off as sh takes them (single, double, a backslash). Enough to read what a
--- config starts; anything stranger reads as words that match no profile.
-function M.parts(s)
-  local parts, words, w, have = {}, {}, {}, false
-  local i, n = 1, #s
-  local function word()
-    if have then words[#words + 1] = table.concat(w) end
-    w, have = {}, false
-  end
-  local function part()
-    word()
-    if #words > 0 then parts[#parts + 1] = words end
-    words = {}
-  end
-  while i <= n do
-    local c = s:sub(i, i)
-    if c == "'" then
-      local j = s:find("'", i + 1, true) or (n + 1)
-      w[#w + 1] = s:sub(i + 1, j - 1)
-      have, i = true, j + 1
-    elseif c == '"' then
-      i = i + 1
-      while i <= n and s:sub(i, i) ~= '"' do
-        local d = s:sub(i, i)
-        if d == "\\" and i < n and s:sub(i + 1, i + 1):match('[\\"$`]') then
-          i = i + 1
-          d = s:sub(i, i)
-        end
-        w[#w + 1] = d
-        i = i + 1
-      end
-      have, i = true, i + 1
-    elseif c == "\\" then
-      if i < n and s:sub(i + 1, i + 1) ~= "\n" then w[#w + 1] = s:sub(i + 1, i + 1); have = true end
-      i = i + 2
-    elseif c == ";" or c == "|" or c == "&" or c == "\n" or c == "(" or c == ")" then
-      part()
-      i = i + 1
-    elseif c:match("%s") then
-      word()
-      i = i + 1
-    else
-      w[#w + 1] = c
-      have, i = true, i + 1
-    end
-  end
-  part()
-  return parts
-end
-
-local function base(w)
-  return (w:gsub("^.*/", ""))
-end
-
--- The wrappers' options that take the next word as their value (autostart.lua's VALUED, the same
--- lists: t_unit_autostart compares them): `systemd-run --user -u bar waybar` runs waybar.
-M.VALUED = {
-  launcher = { ["-s"] = true, ["-t"] = true, ["-a"] = true, ["-u"] = true, ["-d"] = true, ["-p"] = true, ["-S"] = true },
-  env = { ["-u"] = true, ["--unset"] = true, ["-C"] = true, ["--chdir"] = true },
-  ["systemd-run"] = { ["-p"] = true, ["-u"] = true, ["-E"] = true, ["-H"] = true, ["-M"] = true, ["-C"] = true,
-    ["--unit"] = true, ["--property"] = true, ["--setenv"] = true, ["--slice"] = true, ["--description"] = true,
-    ["--uid"] = true, ["--gid"] = true, ["--nice"] = true, ["--working-directory"] = true, ["--host"] = true,
-    ["--machine"] = true, ["--service-type"] = true, ["--capsule"] = true },
-}
-
--- strip(words): what a part runs once what only starts it is taken off: A=B words, exec, env (its
--- options, -u NAME, and A=B), setsid and nohup, uwsm app / uwsm-app / app2unit and systemd-run (to
--- their --, else past their options). A list of parts: sh -c / bash -c 'SCRIPT' (other options
--- before the -c too, as `bash -l -c`) is SCRIPT's parts, each stripped.
-function M.strip(words)
-  local i = 1
-  -- (a launcher's options (DASHDASH): up to its `--` when the words have one, as `uwsm app -s b --
-  -- CMD`. Else options up to the first word that is none, or past a `--`; one of VALUED takes its
-  -- value along; with ASSIGN, A=B words among them too, as env's.)
-  local function opts(valued, assign, dashdash)
-    if dashdash then
-      for k = i, #words do
-        if words[k] == "--" then i = k + 1; return end
-      end
-    end
-    while words[i] and (words[i]:sub(1, 1) == "-" or (assign and words[i]:match("^[%a_][%w_]*="))) do
-      local o = words[i]
-      i = i + 1
-      if o == "--" then return end
-      if valued[o] and words[i] then i = i + 1 end
-    end
-  end
-  while words[i] do
-    local w = words[i]
-    local b = base(w)
-    if w:match("^[%a_][%w_]*=") then
-      i = i + 1
-    elseif b == "exec" or b == "nohup" then
-      i = i + 1
-    elseif b == "setsid" then
-      i = i + 1
-      opts({})
-    elseif b == "env" then
-      i = i + 1
-      opts(M.VALUED.env, true)
-    elseif b == "uwsm" and words[i + 1] == "app" then
-      i = i + 2
-      opts(M.VALUED.launcher, false, true)
-    elseif b == "uwsm-app" or b == "app2unit" then
-      i = i + 1
-      opts(M.VALUED.launcher, false, true)
-    elseif b == "systemd-run" then
-      i = i + 1
-      opts(M.VALUED["systemd-run"], false, true)
-    elseif b == "sh" or b == "bash" or b == "dash" or b == "zsh" then
-      local script
-      for j = i + 1, #words do
-        if words[j]:match("^%-%a*c%a*$") then script = words[j + 1]; break end
-        if words[j]:sub(1, 1) ~= "-" then break end
-      end
-      if not script then break end
-      local out = {}
-      for _, p in ipairs(M.parts(script)) do
-        for _, q in ipairs(M.strip(p)) do out[#out + 1] = q end
-      end
-      return out
-    else
-      break
-    end
-  end
-  local rest = {}
-  for k = i, #words do rest[#rest + 1] = words[k] end
-  if #rest == 0 then return {} end
-  return { rest }
-end
+-- parts(s) and strip(words): cmdline.lua's, the one reader the autostart policy uses too: a command
+-- line's parts, each its words; what a part runs once what only starts it is taken off, a list of
+-- argvs (`sh -c SCRIPT`: SCRIPT's parts, each stripped).
+M.parts, M.strip = C.parts, C.strip
+local base = C.base
 
 -- The profiles, read once: { name, start, pats = { {words}, wild } } in name order.
 local loaded
@@ -210,10 +88,7 @@ end
 -- a pattern with no `{...}` first, so a named Quickshell config's own profile wins over the generic
 -- one. nil: none.
 function M.profile_for(cmd)
-  local runs = {}
-  for _, p in ipairs(M.parts(cmd)) do
-    for _, q in ipairs(M.strip(p)) do runs[#runs + 1] = q end
-  end
+  local runs = C.runs(cmd)
   local function fits(argv, pat)
     if #argv < #pat or base(argv[1]) ~= pat[1] then return false end
     for k = 2, #pat do
