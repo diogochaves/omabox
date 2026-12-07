@@ -17135,6 +17135,17 @@ from them.
     in place of the `i` / `args[i + 1]` / `i += 1` bookkeeping; adopted by `name_arg` (env, brief,
     reload, restart-shell...), scene, jobs, stop, dnd and lua, with no message changed; the other
     parsers keep their loops.
+879. **`up`'s checks at their seams, the lock's decisions in one place** (2026-12-07, #530 item 7,
+    design-2). `cmd/up.rs`'s `checks` was one 735-line body of refusals, host probes and the
+    lock-guarded "up already" decision, where an early return slipped between them is checked by
+    nobody. It is now twelve calls and the lock, as pure moves (same checks, order, messages and
+    exits): `check_desktop`, `check_mounts`, `check_name`, `check_jail`, `check_shell`,
+    `check_binds`, `check_settings`, `check_net`, `check_save`, `check_host` (no_new_privs, pasta,
+    ip, nft, namespaces, tun; false when a no_new_privs caller finds the box up, without the lock,
+    as before), `check_render`; then the box's lock, the jail's box again, a down that came, the box
+    up already (take_over), all still in `checks`; then `check_needs` (--systemd, --audio,
+    --polkit, the plugins' folders) and `mounts` under the lock. The longest function is now
+    wait.rs's `run` (683 lines): clippy.toml's threshold 690 → 684.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

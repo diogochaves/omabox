@@ -796,8 +796,88 @@ fn plain_shell(ctx: &Ctx, u: &mut Up) -> Res<()> {
 }
 
 /// Everything cmd_up checks before it makes anything: false when the box is up already (said).
+/// The check_* before the lock refuse and probe and leave nothing behind (but --new's name lock);
+/// the box's own lock is taken here, and what is decided under it (the jail's box, a down that
+/// came, the box up already) stays here, before check_needs and the mounts.
 fn checks(ctx: &mut Ctx, u: &mut Up) -> Res<bool> {
     let jailed = in_jail();
+    check_desktop(ctx, u, jailed)?;
+    check_mounts(ctx, u, jailed)?;
+    check_name(ctx, u)?;
+    check_jail(ctx, u, jailed)?;
+    check_shell(ctx, u)?;
+    check_binds(ctx, u)?;
+    check_settings(ctx, u)?;
+    check_net(ctx, u)?;
+    check_save(ctx, u)?;
+    if !check_host(ctx, u, jailed)? {
+        return Ok(false);
+    }
+    check_render(ctx, u)?;
+    // One `up` or `down` per name at a time.
+    let _ = std::fs::create_dir_all(shell::path(&ctx.boxes));
+    u.lock = boxes::lock_file(
+        &ctx.in_boxes(cat!(".lock-", ctx.name)),
+        Duration::from_secs(60),
+    );
+    if u.lock.is_none() {
+        return Err(ctx.die(cat!(
+            "box '",
+            ctx.name,
+            "' is busy (another up or down); try again"
+        )));
+    }
+    // A jailed caller's box is checked again under the lock: select_box passed a name whose up (the
+    // user's, or another jail's) had not written its box.json yet; that up has finished since, and
+    // its box is not this caller's to be told about.
+    if crate::jail::in_jail()
+        && ctx.at("box.json").is_file()
+        && BoxMeta::load(&ctx.d).jail != crate::jail::jail_id()
+    {
+        return Err(ctx.die(cat!(
+            "box '",
+            ctx.name,
+            "' is not this jail's: an agent inside ai-jail drives only the boxes it started"
+        )));
+    }
+    // A down started since this up was, before it held the lock, found no box and left its start
+    // (finding 147): the box it asked to have gone is this one. A jailed down's (its jail on a
+    // second line) only for an up of that jail: a jail does not cancel the user's up.
+    let mpath = ctx.in_boxes(cat!(".down-", ctx.name));
+    let dmark = std::fs::read(&mpath).unwrap_or_default();
+    let (dline, djail) = down_marker(&dmark);
+    let mine = djail.is_none_or(|j| crate::jail::in_jail() && j == crate::jail::jail_id());
+    // (a broker's caller's pid is one of this process's pid namespace: SO_PEERCRED's, as the kernel
+    // hands it to the listener; it was made before this process, so its made_us holds for it too)
+    let me = UpSelf {
+        pid: num(&up_origin().0).unwrap_or_else(|| i64::from(std::process::id())),
+        pidns: procfs::pidns(b"self"),
+        call_us: num(&crate::call_us()),
+        pid_max: procfs::pid_max(),
+        made_us: crate::made_us(),
+        timens: procfs::timens(),
+    };
+    if let (true, Some(d), Some(t0)) = (mine, DownLine::read(&dline), num(&u.t0))
+        && down_came(&d, t0, &me)
+    {
+        return Err(ctx.die(cat!(
+            "up: cancelled: omabox down ",
+            ctx.name,
+            " came while it was starting"
+        )));
+    }
+    // No down can come first here (this holds the lock): only a box that just died starts again.
+    if box_alive(ctx)? && boxes::take_over(ctx, true)? {
+        up_already(ctx, u)?;
+        return Ok(false);
+    }
+    check_needs(ctx, u)?;
+    mounts(ctx, u)?;
+    Ok(true)
+}
+
+/// The desktop and its base (#247, #321), --stock and --clean, and their refusals.
+fn check_desktop(ctx: &Ctx, u: &mut Up, jailed: bool) -> Res<()> {
     // --desktop plain (#247): Omarchy's tree is hidden in the box, so what needs it is refused, and
     // the box has no shell unless --shell names one. An Omarchy box runs Omarchy's own.
     // Without --desktop: the config's (omabox config desktop), else Omarchy's where it is installed
@@ -903,6 +983,12 @@ fn checks(ctx: &mut Ctx, u: &mut Up) -> Res<bool> {
             ctx.die("up: --keep goes with --clean (what of the clean desktop to keep as it is)")
         );
     }
+    Ok(())
+}
+
+/// --plugin and --desk-shell's plugins, a jailed caller's --hyprland, --quickshell and --omarchy,
+/// and --theme.
+fn check_mounts(ctx: &Ctx, u: &mut Up, jailed: bool) -> Res<()> {
     // A plugin that cannot be mounted (not there, or a manifest id that is not a name: finding 175)
     // is refused before any lock or box dir is made. A jailed caller's (finding 99): a folder of the
     // jail's, whole, or one inside a folder the box has (finding 241), its manifest.json followed
@@ -985,6 +1071,11 @@ fn checks(ctx: &mut Ctx, u: &mut Up) -> Res<bool> {
     if !u.theme.is_empty() {
         u.theme = crate::plugins::theme_named(ctx, &u.theme, &u.tree(), &u.theme_dirs, &jail_path)?;
     }
+    Ok(())
+}
+
+/// The box's name (--new's pick, the session's box) and the agent it goes with.
+fn check_name(ctx: &mut Ctx, u: &mut Up) -> Res<()> {
     if u.new {
         // A name no box has (finding 73): box-1, box-2, ... The choice holds a lock until the box's
         // dir exists, so two at once never pick the same one. Printed on stdout.
@@ -1018,6 +1109,11 @@ fn checks(ctx: &mut Ctx, u: &mut Up) -> Res<bool> {
             .map(|(p, s)| cat!(p, " ", s))
             .unwrap_or_default();
     }
+    Ok(())
+}
+
+/// What a box is not for an agent inside ai-jail, and its jail's network.
+fn check_jail(ctx: &Ctx, u: &mut Up, jailed: bool) -> Res<()> {
     // A jailed agent's box goes with its jail, and sees no more than the jail does (finding 99).
     if jailed {
         if u.interactive {
@@ -1055,6 +1151,11 @@ fn checks(ctx: &mut Ctx, u: &mut Up) -> Res<bool> {
             u.net = b"isolated".to_vec();
         }
     }
+    Ok(())
+}
+
+/// Seeds onto the box, and what is asked of the box's shell (--dnd, --no-dock).
+fn check_shell(ctx: &Ctx, u: &Up) -> Res<()> {
     seeds_onto(ctx, u)?;
     // --dnd, --no-dock (#309): asked of the box's shell once it is up, so refused before it starts
     // when there is none to ask, or its Omarchy has none of it.
@@ -1081,6 +1182,11 @@ fn checks(ctx: &mut Ctx, u: &mut Up) -> Res<bool> {
             " has no dock (Omarchy 4.5 brought it)"
         )));
     }
+    Ok(())
+}
+
+/// --hyprland's, --quickshell's and --omarchy's folders, read-only at their own paths.
+fn check_binds(ctx: &Ctx, u: &mut Up) -> Res<()> {
     // --hyprland (finding 116): the build's folder, read-only at its own path, refused as --ro-bind's
     // are. Not one under /usr: the box has it.
     // A --hyprland folder (#424) is mounted whole: its libraries and hyprctl with the binary.
@@ -1142,6 +1248,11 @@ fn checks(ctx: &mut Ctx, u: &mut Up) -> Res<bool> {
     if !u.omarchy.is_empty() && u.omarchy_bind {
         u.robinds.push((u.omarchy.clone(), u.omarchy.clone()));
     }
+    Ok(())
+}
+
+/// Size and scale, idle, the host's config, the ready timeout, and the interactive settings.
+fn check_settings(ctx: &Ctx, u: &mut Up) -> Res<()> {
     // (bash's `read -r size scale < <(split_scale ...)` said the refusal and went on with no size,
     // which parse_mode refused again: one refusal here, finding 456)
     (u.size, u.scale) = crate::mon::split_scale(ctx, "--size", &u.size)?;
@@ -1190,6 +1301,11 @@ fn checks(ctx: &mut Ctx, u: &mut Up) -> Res<bool> {
         u.confirm = confirm_conf();
         u.confirm_from = "config";
     }
+    Ok(())
+}
+
+/// --net, --allow, --addr and the protected ports.
+fn check_net(ctx: &Ctx, u: &mut Up) -> Res<()> {
     // host (#313, finding 706): the host's network namespace, asked for by name only (no config key
     // picks it). It was connected's old name until 1.4.0 (finding 89).
     match u.net.as_slice() {
@@ -1263,6 +1379,11 @@ fn checks(ctx: &mut Ctx, u: &mut Up) -> Res<bool> {
             ": a protected port (protect-ports in ~/.config/omabox/config), which no box reaches"
         )));
     }
+    Ok(())
+}
+
+/// --from: the save's dir, and what it was made on.
+fn check_save(ctx: &Ctx, u: &mut Up) -> Res<()> {
     // The save's dir, resolved once (finding 163).
     if !u.from.is_empty() {
         u.from_dir = upspec::save_dir(ctx, &u.from)?;
@@ -1307,6 +1428,12 @@ fn checks(ctx: &mut Ctx, u: &mut Up) -> Res<bool> {
             say(note);
         }
     }
+    Ok(())
+}
+
+/// The host's side of a box's start: no_new_privs, pasta, ip, nft, namespaces, tun. False when
+/// the box is up already (said): found without the lock, as a no_new_privs caller cannot start one.
+fn check_host(ctx: &mut Ctx, u: &mut Up, jailed: bool) -> Res<bool> {
     // Nor does a box behind pasta start from a process with no_new_privs: bwrap cannot write its uid
     // map there (finding 89). A connected box falls back to none; an isolated one is refused. A box
     // that is up already is still found up (without the lock below). A host box has no pasta (#313).
@@ -1338,7 +1465,7 @@ fn checks(ctx: &mut Ctx, u: &mut Up) -> Res<bool> {
     // never the caller's PATH (#364, #439): one only on the caller's would leave it "bwrap did not
     // start" after 10 s.
     if u.net == b"connected"
-        && !protect.is_empty()
+        && !u.protect.is_empty()
         && let Err(why) = crate::exec::nft()
     {
         return Err(ctx.die(cat!(
@@ -1359,6 +1486,12 @@ fn checks(ctx: &mut Ctx, u: &mut Up) -> Res<bool> {
             "a box's network needs /dev/net/tun (the tun kernel module); --net isolated does without, and has no internet",
         ));
     }
+    Ok(true)
+}
+
+/// The render node and its VRAM, the install (aquamarine), --quickshell's build, the user's
+/// Omarchy theme, and what needs aquamarine's fix (--monitor, --confirm-close).
+fn check_render(ctx: &Ctx, u: &mut Up) -> Res<()> {
     // The render node, resolved once, before anything is made (finding 163).
     let render = render::render_node(ctx)?;
     // A node that renders in software only, which nobody asked for (#396, finding 637): said now,
@@ -1441,63 +1574,11 @@ fn checks(ctx: &mut Ctx, u: &mut Up) -> Res<bool> {
         }
     }
     u.render = Some(render);
-    // One `up` or `down` per name at a time.
-    let _ = std::fs::create_dir_all(shell::path(&ctx.boxes));
-    u.lock = boxes::lock_file(
-        &ctx.in_boxes(cat!(".lock-", ctx.name)),
-        Duration::from_secs(60),
-    );
-    if u.lock.is_none() {
-        return Err(ctx.die(cat!(
-            "box '",
-            ctx.name,
-            "' is busy (another up or down); try again"
-        )));
-    }
-    // A jailed caller's box is checked again under the lock: select_box passed a name whose up (the
-    // user's, or another jail's) had not written its box.json yet; that up has finished since, and
-    // its box is not this caller's to be told about.
-    if crate::jail::in_jail()
-        && ctx.at("box.json").is_file()
-        && BoxMeta::load(&ctx.d).jail != crate::jail::jail_id()
-    {
-        return Err(ctx.die(cat!(
-            "box '",
-            ctx.name,
-            "' is not this jail's: an agent inside ai-jail drives only the boxes it started"
-        )));
-    }
-    // A down started since this up was, before it held the lock, found no box and left its start
-    // (finding 147): the box it asked to have gone is this one. A jailed down's (its jail on a
-    // second line) only for an up of that jail: a jail does not cancel the user's up.
-    let mpath = ctx.in_boxes(cat!(".down-", ctx.name));
-    let dmark = std::fs::read(&mpath).unwrap_or_default();
-    let (dline, djail) = down_marker(&dmark);
-    let mine = djail.is_none_or(|j| crate::jail::in_jail() && j == crate::jail::jail_id());
-    // (a broker's caller's pid is one of this process's pid namespace: SO_PEERCRED's, as the kernel
-    // hands it to the listener; it was made before this process, so its made_us holds for it too)
-    let me = UpSelf {
-        pid: num(&up_origin().0).unwrap_or_else(|| i64::from(std::process::id())),
-        pidns: procfs::pidns(b"self"),
-        call_us: num(&crate::call_us()),
-        pid_max: procfs::pid_max(),
-        made_us: crate::made_us(),
-        timens: procfs::timens(),
-    };
-    if let (true, Some(d), Some(t0)) = (mine, DownLine::read(&dline), num(&u.t0))
-        && down_came(&d, t0, &me)
-    {
-        return Err(ctx.die(cat!(
-            "up: cancelled: omabox down ",
-            ctx.name,
-            " came while it was starting"
-        )));
-    }
-    // No down can come first here (this holds the lock): only a box that just died starts again.
-    if box_alive(ctx)? && boxes::take_over(ctx, true)? {
-        up_already(ctx, u)?;
-        return Ok(false);
-    }
+    Ok(())
+}
+
+/// Under the lock: what --systemd, --audio and --polkit need, and the plugins' folders.
+fn check_needs(ctx: &Ctx, u: &Up) -> Res<()> {
     if u.systemd && !user_manager_ok() {
         return Err(ctx.die(
             "--systemd needs your systemd user manager (systemctl --user) to delegate the box a cgroup",
@@ -1528,8 +1609,7 @@ fn checks(ctx: &mut Ctx, u: &mut Up) -> Res<bool> {
             )));
         }
     }
-    mounts(ctx, u)?;
-    Ok(true)
+    Ok(())
 }
 
 /// A down marker's first line (down.rs's down_mark): its start in clock ticks, then, from a Rust
