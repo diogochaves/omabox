@@ -9,6 +9,13 @@ edition = "2024"
 rust-version = "1.85"
 license = "MIT"
 
+# The lint ratchet (#530; thresholds in clippy.toml): CI's clippy -D warnings fails on them, and so
+# does the suite's unit tier.
+[workspace.lints.clippy]
+too_many_lines = "warn"
+match_same_arms = "warn"
+disallowed_methods = "warn"
+
 [profile.release]
 lto = "thin"
 strip = true

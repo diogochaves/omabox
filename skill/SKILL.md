@@ -57,8 +57,7 @@ omabox down
 ```
 
 Look, act once, look again: exit 0 from `keys`/`click` means sent, not landed; never resend input
-you have not seen land (`--wait --json` says it: `delivered` none, sent or verified; `retry` safe
-only for none, as a refusal's "(nothing sent)"). ref: loop.md.
+you have not seen land. ref: loop.md.
 
 No image input (a text-only model, or a Read that shows nothing): use `tree --find`, `look`'s
 report and `pixel`, and never say a shot looked right when you could not see it.

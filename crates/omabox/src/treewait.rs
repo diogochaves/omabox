@@ -405,7 +405,7 @@ pub fn expect(ctx: &Ctx, w: &TreeWant, left_ms: i64) -> Res<(bool, Vec<u8>)> {
         if mono_ms() - t0 >= left_ms {
             return Ok((false, instead(&mut c, w, &why)));
         }
-        std::thread::sleep(Duration::from_millis(100));
+        crate::sig::sleep(Duration::from_millis(100));
     }
 }
 

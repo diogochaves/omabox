@@ -475,7 +475,7 @@ fn poll_until(
             touch(&ctx.at("used"));
             used = std::time::Instant::now();
         }
-        std::thread::sleep(Duration::from_millis(100));
+        crate::sig::sleep(Duration::from_millis(100));
     }
     // A window or layer that never came: a run -d job that ended meanwhile is said now, as the next
     // command would (job_note), not after it (#335: its app may have died of a protocol error).
@@ -1594,7 +1594,7 @@ impl Base {
                 touch(&ctx.at("used"));
                 used = std::time::Instant::now();
             }
-            std::thread::sleep(Duration::from_millis(200));
+            crate::sig::sleep(Duration::from_millis(200));
         }
     }
 

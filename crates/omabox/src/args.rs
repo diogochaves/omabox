@@ -8,6 +8,7 @@ use crate::shell::strip_nl;
 /// Each command's options, as bash's CMD_OPTS had them (t_unit_cli_opts checks each against the
 /// command's help, `_rust-opts CMD`): `=` takes a value, `?` may take one. One table for eq_split, unknown_opt and its nearest. None
 /// for a command that takes none (help, guard, host, broker, version as such).
+#[expect(clippy::match_same_arms, reason = "a table: one row per key")]
 pub fn cmd_opts(cmd: &[u8]) -> Option<&'static str> {
     match cmd {
         b"up" => Some(concat!(

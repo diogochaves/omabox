@@ -340,7 +340,7 @@ fn remove(ctx: &mut Ctx, o: &[u8], interactive: bool) -> Res<()> {
                 " still listed 5 s after its removal"
             )));
         }
-        std::thread::sleep(Duration::from_millis(50));
+        crate::sig::sleep(Duration::from_millis(50));
     }
     // An interactive box's windows: the picture laid out again without it (#174).
     if interactive {
@@ -590,7 +590,7 @@ pub(crate) fn monitor_add(ctx: &mut Ctx, spec: &[u8], given: &[u8]) -> Res<Vec<u
                 " hyprland)"
             )));
         }
-        std::thread::sleep(Duration::from_millis(50));
+        crate::sig::sleep(Duration::from_millis(50));
     }
     // Kept with its mode and scale as Hyprland made them (a scale may be rounded): the next one is
     // placed by those.

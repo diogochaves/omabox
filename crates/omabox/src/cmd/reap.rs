@@ -395,7 +395,7 @@ fn guard_set(d: &[u8], addrs: &crate::net::HostAddrs) -> Result<(), Vec<u8>> {
         match ch.try_wait() {
             Ok(Some(s)) => break s,
             Ok(None) if std::time::Instant::now() < end => {
-                std::thread::sleep(Duration::from_millis(10));
+                crate::sig::sleep(Duration::from_millis(10));
             }
             Ok(None) => {
                 let _ = ch.kill();

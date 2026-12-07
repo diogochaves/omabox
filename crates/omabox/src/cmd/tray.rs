@@ -1054,7 +1054,7 @@ fn click(ctx: &mut Ctx, id: &str, label: &str, index: Option<usize>) -> Res<()> 
         if now != rev || Instant::now() >= deadline {
             break;
         }
-        std::thread::sleep(Duration::from_millis(50));
+        crate::sig::sleep(Duration::from_millis(50));
     }
     match by_id(&it.rows, f.row.id) {
         Some(r) => out(cat!(row_line(r), "\n")),

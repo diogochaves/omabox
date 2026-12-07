@@ -92,6 +92,7 @@ pub const KEYS: &[&str] = &[
 ];
 
 /// conf_default KEY: None for a key there is not. protect-ports' is empty: no port protected.
+#[expect(clippy::match_same_arms, reason = "a table: one row per key")]
 pub fn default(key: &[u8]) -> Option<&'static [u8]> {
     Some(match key {
         b"workspace" => b"9",

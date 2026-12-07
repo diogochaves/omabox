@@ -915,6 +915,10 @@ pub fn png_crop(f: &[u8], [x, y, w, h]: [i64; 4]) -> bool {
     let Some(src) = open_regular(f) else {
         return false;
     };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "before the ratchet; may run off main, where sig's foreground lock would queue it (#530)"
+    )]
     let r = crate::sig::command("magick")
         .arg("png:-")
         .args(["-crop", &format!("{w}x{h}+{x}+{y}"), "+repage"])
@@ -1157,6 +1161,10 @@ fn magick_diff(a: &[u8], b: &[u8], masks: &[Vec<u8>], rest: &[&str]) -> Option<V
         .args(rest)
         .stdin(Stdio::null())
         .stderr(Stdio::null());
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "before the ratchet; may run off main, where sig's foreground lock would queue it (#530)"
+    )]
     let o = c.output().ok()?;
     o.status.success().then_some(o.stdout)
 }

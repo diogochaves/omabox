@@ -856,10 +856,9 @@ fn lua_code(line: &[u8]) -> &[u8] {
         match q {
             Some(_) if c == b'\\' => i += 1,
             Some(o) if c == o => q = None,
-            Some(_) => {}
             None if c == b'"' || c == b'\'' => q = Some(c),
             None if c == b'-' && line.get(i + 1) == Some(&b'-') => return &line[..i],
-            None => {}
+            Some(_) | None => {}
         }
         i += 1;
     }

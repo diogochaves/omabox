@@ -481,7 +481,7 @@ pub fn remove(name: &[u8]) {
             if !fd.alive() {
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            crate::sig::sleep(std::time::Duration::from_millis(10));
         }
     }
     if shell::path(&d).is_dir() {

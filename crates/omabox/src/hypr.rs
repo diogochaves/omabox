@@ -199,11 +199,11 @@ fn hypr_lost_with<S: BoxSys + ?Sized>(sys: &S, ctx: &Ctx) -> Res<Option<Vec<u8>>
                 if !sys.box_alive(ctx)? {
                     break;
                 }
-                std::thread::sleep(Duration::from_millis(100));
+                crate::sig::sleep(Duration::from_millis(100));
             }
             return Ok(Some(hypr_down_text(ctx)));
         }
-        std::thread::sleep(Duration::from_millis(200));
+        crate::sig::sleep(Duration::from_millis(200));
     }
     // (one still exiting after 10 s: going all the same)
     if hp.is_some() && !going {

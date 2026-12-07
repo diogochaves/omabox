@@ -338,7 +338,7 @@ fn park_if_stopping() {
     // (at rest there: a trap's undo waits for main to rest, sig::main_rests)
     crate::sig::resting(|| {
         while crate::sig::STOPPING.load(std::sync::atomic::Ordering::SeqCst) {
-            std::thread::sleep(std::time::Duration::from_millis(50));
+            crate::sig::sleep(std::time::Duration::from_millis(50));
         }
     });
 }

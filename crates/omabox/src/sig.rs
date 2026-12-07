@@ -2,6 +2,10 @@
 //! (its EXIT trap: on the way out, and on INT, TERM or HUP), and a follower's processes ended with
 //! it (follow_start's: exit 130, 143 or 129). Also how this half starts bin/omabox for what it has
 //! not taken over (up, down).
+//!
+//! The one place that sleeps and runs a child by hand; the rest of omabox goes through here
+//! (clippy.toml's disallowed-methods, #530).
+#![allow(clippy::disallowed_methods)]
 
 use crate::cat;
 use crate::exit::say;
@@ -178,6 +182,20 @@ pub fn run_output(mut c: Command) -> std::io::Result<(i32, Vec<u8>)> {
         out
     })
     .map(|(out, (rc, _))| (rc, out))
+}
+
+/// run_child for its stderr read whole (a pipe of its own; stdout as C has it), and its status: a
+/// tool's last words for a refusal.
+pub fn run_stderr(mut c: Command) -> std::io::Result<(i32, Vec<u8>)> {
+    c.stderr(std::process::Stdio::piped());
+    run_child(c, false, |ch| {
+        let mut err = Vec::new();
+        if let Some(mut e) = ch.stderr.take() {
+            let _ = std::io::Read::read_to_end(&mut e, &mut err);
+        }
+        err
+    })
+    .map(|(err, (rc, _))| (rc, err))
 }
 
 /// Main waits here while a trap is on its way (it ends this process, or lets main go on); another

@@ -210,7 +210,7 @@ pub fn switch(ctx: &mut Ctx, on: bool, say_it: bool) -> Res<()> {
                 " shell)"
             )));
         }
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        crate::sig::sleep(std::time::Duration::from_millis(100));
     }
     if !say_it {
         return Ok(());

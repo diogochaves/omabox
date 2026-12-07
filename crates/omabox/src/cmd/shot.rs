@@ -509,7 +509,7 @@ impl Grab {
                 self.no_anim(true);
             }
             let _ = std::fs::File::create(shell::path(&self.err));
-            std::thread::sleep(Duration::from_millis(if resizing { 20 } else { 100 }));
+            crate::sig::sleep(Duration::from_millis(if resizing { 20 } else { 100 }));
             before = if resizing { self.win_size() } else { after };
             rc = grab();
             tries += 1;
@@ -1473,7 +1473,7 @@ fn capture(ctx: &mut Ctx, s: &mut Shot, _long: i64, lw: i64, lh: i64, scaled: bo
                         kill_tree(n(i64::from(p)).as_slice());
                     }
                 }
-                std::thread::sleep(Duration::from_millis(20));
+                crate::sig::sleep(Duration::from_millis(20));
             }
             let _ = std::fs::remove_file(shell::path(&err));
             if unput {
@@ -1549,7 +1549,7 @@ fn capture(ctx: &mut Ctx, s: &mut Shot, _long: i64, lw: i64, lh: i64, scaled: bo
                     Err(_) => 1,
                 });
                 if rc == 0 {
-                    std::thread::sleep(Duration::from_millis(100));
+                    crate::sig::sleep(Duration::from_millis(100));
                 }
             }
             if rc == 0 {
@@ -1565,7 +1565,7 @@ fn capture(ctx: &mut Ctx, s: &mut Shot, _long: i64, lw: i64, lh: i64, scaled: bo
                 && !nonempty(&file)
                 && !g.stop.load(Ordering::SeqCst)
             {
-                std::thread::sleep(Duration::from_millis(100));
+                crate::sig::sleep(Duration::from_millis(100));
                 rc = put();
             }
             g.anim_back();
@@ -1600,7 +1600,7 @@ fn capture(ctx: &mut Ctx, s: &mut Shot, _long: i64, lw: i64, lh: i64, scaled: bo
                     {
                         break;
                     }
-                    std::thread::sleep(Duration::from_millis(20));
+                    crate::sig::sleep(Duration::from_millis(20));
                 }
                 let _ = std::fs::remove_file(shell::path(&gerr));
                 unput(s);
@@ -2719,7 +2719,7 @@ fn burst_run(
             if every > 0 && k < nf {
                 let next = t0 + k * every - crate::settle::mono_ms();
                 if next > 0 {
-                    std::thread::sleep(Duration::from_millis(u64::try_from(next).unwrap_or(0)));
+                    crate::sig::sleep(Duration::from_millis(u64::try_from(next).unwrap_or(0)));
                 }
             }
         }
@@ -2815,12 +2815,11 @@ fn burst_run(
                 s.out,
                 "/sheet.png"
             )))
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped());
-        match c.output() {
-            Ok(o) if o.status.success() => {}
-            Ok(o) => {
-                let why = crate::grid::last_line(&o.stderr);
+            .stdout(std::process::Stdio::null());
+        match crate::sig::run_stderr(c) {
+            Ok((0, _)) => {}
+            Ok((_, err)) => {
+                let why = crate::grid::last_line(&err);
                 return Err(ctx.die(cat!(
                     "shot --burst: the contact sheet failed (magick montage",
                     if why.is_empty() {

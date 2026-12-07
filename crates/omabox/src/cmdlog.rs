@@ -310,6 +310,7 @@ fn nested(r: &mut Redacted, rest: &[Vec<u8>]) {
 }
 
 /// Whether CMD (its words redacted as R) only reads the box: looks at it, waits on it, reads its logs.
+#[expect(clippy::match_same_arms, reason = "a table: one row per key")]
 pub fn is_read(cmd: &[u8], r: &Redacted) -> bool {
     let first = r.first.as_deref();
     let has = |o: &[u8]| r.opts.iter().any(|x| x == o);

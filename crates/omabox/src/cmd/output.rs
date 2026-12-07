@@ -210,7 +210,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     for i in 1..=total {
         let g = gap.unwrap_or(OUTPUT_GAPS[usize::try_from((i - 1) % 8).unwrap_or(0)]);
         let dropped = output_drop(ctx, &outn)?;
-        std::thread::sleep(Duration::from_millis(u64::try_from(g).unwrap_or(0)));
+        crate::sig::sleep(Duration::from_millis(u64::try_from(g).unwrap_or(0)));
         // (`screen=$(output_back ...)`: its lines, as the capture keeps them)
         let mut lines = Vec::new();
         output_back(ctx, &dropped, &mut |l| {
@@ -218,7 +218,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             Ok(())
         })?;
         let screen = strip_nl(&lines);
-        std::thread::sleep(Duration::from_secs(1));
+        crate::sig::sleep(Duration::from_secs(1));
         if !box_alive(ctx)? {
             return Err(ctx.die(cat!(
                 "output: box '",
@@ -432,7 +432,7 @@ pub fn output_drop(ctx: &Ctx, given: &[u8]) -> Res<Vec<u8>> {
                 " still listed 5 s after its removal"
             )));
         }
-        std::thread::sleep(Duration::from_millis(50));
+        crate::sig::sleep(Duration::from_millis(50));
     }
     Ok(outn)
 }
@@ -613,7 +613,7 @@ fn output_back_one(ctx: &Ctx, rec: &[u8]) -> Res<Vec<u8>> {
             output_place_one(ctx, o, mode, pos, scale, &mut res);
             again = after(1);
         }
-        std::thread::sleep(Duration::from_millis(50));
+        crate::sig::sleep(Duration::from_millis(50));
     }
     Ok(line)
 }

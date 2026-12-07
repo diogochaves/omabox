@@ -1,6 +1,8 @@
 //! omabox (#324): one binary, built from this crate into build/omabox, which bin/omabox links to (an
 //! install has it at bin/omabox). It runs the front itself (front.rs): `-b NAME`, `--opt=value`,
 //! `--help`, the relay and the broker.
+// (tests may sleep and run children by hand: the ratchet holds what ships, #530)
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 mod anr;
 mod args;
 mod boxes;

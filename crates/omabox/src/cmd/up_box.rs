@@ -861,7 +861,7 @@ fn launched_wait(ctx: &Ctx, child: &mut Option<std::process::Child>) {
         if shown || gone || crate::settle::past(end) {
             return;
         }
-        std::thread::sleep(Duration::from_millis(20));
+        crate::sig::sleep(Duration::from_millis(20));
     }
 }
 

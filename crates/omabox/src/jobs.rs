@@ -987,7 +987,7 @@ pub fn job_stop(ctx: &Ctx, recs: &[std::path::PathBuf]) -> crate::exit::Res<Stop
     let (mut end, mut killed) = (t0 + 5000, false);
     signal_procs(ctx, &procs, &snap, libc::SIGTERM);
     loop {
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        crate::sig::sleep(std::time::Duration::from_millis(100));
         snap = box_procs(ctx);
         procs = job_live_with(ctx, recs, &snap);
         if procs.is_empty() {
@@ -1026,7 +1026,7 @@ pub fn job_stop(ctx: &Ctx, recs: &[std::path::PathBuf]) -> crate::exit::Res<Stop
             if std::time::Instant::now() >= until {
                 return Ok(Stop::Window(still));
             }
-            std::thread::sleep(std::time::Duration::from_millis(100));
+            crate::sig::sleep(std::time::Duration::from_millis(100));
         }
         n = wins.iter().filter(|w| !w.is_empty()).count();
     }
@@ -1311,7 +1311,7 @@ pub fn job_ended(
         }
         st.clear();
         if i != 10 {
-            std::thread::sleep(std::time::Duration::from_millis(100));
+            crate::sig::sleep(std::time::Duration::from_millis(100));
         }
     }
     let base = ex.rsplit(|&c| c == b'/').next().unwrap_or(ex).to_vec();

@@ -198,7 +198,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
                 size_text(screen_parts(&screen).1, &l)
             )));
         }
-        std::thread::sleep(Duration::from_millis(100));
+        crate::sig::sleep(Duration::from_millis(100));
     }
     // As Hyprland made it: it may round a scale to one that divides the screen into whole pixels.
     if live != sc {

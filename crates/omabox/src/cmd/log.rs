@@ -1012,7 +1012,7 @@ fn commands(
             Some(t) if t.elapsed() >= std::time::Duration::from_secs(2) => break,
             _ => {}
         }
-        std::thread::sleep(std::time::Duration::from_millis(250));
+        crate::sig::sleep(std::time::Duration::from_millis(250));
     }
     say(cat!("box '", ctx.name, "' went down"));
     Ok(())

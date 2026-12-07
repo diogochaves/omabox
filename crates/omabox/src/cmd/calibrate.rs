@@ -42,8 +42,8 @@ fn awk(vars: &[(&str, &[u8])], prog: &str) -> (Vec<u8>, bool) {
         c.arg("-v").arg(OsStr::from_bytes(&cat!(k, "=", v)));
     }
     c.arg(prog).stdin(Stdio::null()).stderr(Stdio::inherit());
-    match c.output() {
-        Ok(o) => (o.stdout, o.status.success()),
+    match crate::sig::run_output(c) {
+        Ok((rc, out)) => (out, rc == 0),
         Err(_) => (Vec::new(), false),
     }
 }
@@ -109,13 +109,13 @@ fn calib_card(file: &[u8], w: &[u8], h: &[u8], marks: &[u8]) -> Option<bool> {
         comment = cat!(comment, " ", l, " ", xs, " ", ys);
     }
     // A bold sans the system has (a path: magick's own font names vary); magick's default without one.
-    let font = crate::sig::command("fc-match")
-        .args(["-f", "%{file}", "sans:bold"])
-        .stderr(Stdio::null())
-        .output()
+    let mut fc = crate::sig::command("fc-match");
+    fc.args(["-f", "%{file}", "sans:bold"])
+        .stderr(Stdio::null());
+    let font = crate::sig::run_output(fc)
         .ok()
-        .filter(|o| o.status.success())
-        .map(|o| strip_nl(&o.stdout))
+        .filter(|(rc, _)| *rc == 0)
+        .map(|(_, out)| strip_nl(&out))
         .filter(|f| shell::path(f).is_file())
         .unwrap_or_default();
     let mut c = crate::sig::command("magick");
@@ -145,16 +145,15 @@ fn calib_card(file: &[u8], w: &[u8], h: &[u8], marks: &[u8]) -> Option<bool> {
 /// name: magick takes a name's `coder:` prefix (`msl:`, `ephemeral:`, `text:`, `@FILE`) at its word.
 fn calib_read(file: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
     let f = crate::shots::open_regular(file)?;
-    let o = crate::sig::command("magick")
-        .args(["identify", "-format", "%c", "png:-"])
+    let mut m = crate::sig::command("magick");
+    m.args(["identify", "-format", "%c", "png:-"])
         .stdin(Stdio::from(f))
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    if !o.status.success() {
+        .stderr(Stdio::null());
+    let (rc, out) = crate::sig::run_output(m).ok()?;
+    if rc != 0 {
         return None;
     }
-    let c = shell::subst(&o.stdout);
+    let c = shell::subst(&out);
     let re =
         shell::Re::new(r"^omabox-calibrate\ 1\ ([0-9]+\ [0-9]+)((\ [A-Z]\ [0-9]+\ [0-9]+)+)$")?;
     let size = re.group(&c, 1)?;
@@ -562,11 +561,10 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         c.args(["hyprctl", "-j", "monitors"])
             .stdin(Stdio::inherit())
             .stderr(Stdio::null());
-        let mons = c
-            .output()
+        let mons = crate::sig::run_output(c)
             .ok()
-            .filter(|o| o.status.success())
-            .map(|o| shell::subst(&o.stdout));
+            .filter(|(rc, _)| *rc == 0)
+            .map(|(_, out)| shell::subst(&out));
         let got = mons.and_then(|m| {
             let r = jq::jq(
                 &["-er", &format!("{JQ_MON}{}", crate::jqprog::CALIB_SIZE_JQ)],

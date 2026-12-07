@@ -59,9 +59,8 @@ pub fn template_keys(templates: &[u8]) -> Vec<String> {
             Some(&("mix" | "mix_strip" | "mix_rgb")) => {
                 words.iter().skip(1).take(2).copied().collect()
             }
-            Some(&("hypr_gradient" | "gradient_start" | "shell_gradient")) => vec![],
+            Some(&("hypr_gradient" | "gradient_start" | "shell_gradient")) | None => vec![],
             Some(w) => vec![*w],
-            None => vec![],
         };
         for w in args {
             let k = w
@@ -182,6 +181,10 @@ pub struct Bg {
 pub fn measure(file: &[u8]) -> Option<Bg> {
     let mut f = file.to_vec();
     f.extend_from_slice(b"[0]");
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "before the ratchet; may run off main, where sig's foreground lock would queue it (#530)"
+    )]
     let o = std::process::Command::new("magick")
         .arg(OsStr::from_bytes(&f))
         .args([
@@ -266,6 +269,10 @@ pub fn check_layered(dirs: &[Vec<u8>], screen: (i64, i64)) -> Vec<String> {
     let Some(colors) = colors else {
         return vec!["no colors.toml: Omarchy reads its palette from it".to_string()];
     };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "before the ratchet; may run off main, where sig's foreground lock would queue it (#530)"
+    )]
     let run = |what: &str| {
         std::process::Command::new("omarchy-theme-color")
             .arg("--file")

@@ -708,10 +708,8 @@ fn record(ctx: &mut Ctx, relay: &[u8], mut env: Env, args: &[Vec<u8>]) -> Res<()
         }
     }
     match sub.as_slice() {
-        b"start" | b"stop" | b"sheet" if dash => return Err(pass(ctx)),
-        b"start" | b"stop" | b"sheet" => {}
-        b"" if !dash && forv.is_none() => return Err(pass(ctx)),
-        b"" => {}
+        b"start" | b"stop" | b"sheet" if !dash => {}
+        b"" if dash || forv.is_some() => {}
         _ => return Err(pass(ctx)),
     }
     crate::select::select_box(ctx, &name)?;

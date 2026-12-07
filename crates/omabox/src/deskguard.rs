@@ -157,7 +157,7 @@ pub fn after_ready(ctx: &mut Ctx, _u: &Up) -> Res<()> {
                 warn(&crate::term::plain(&first[..first.len().min(200)]));
                 return Ok(());
             }
-            None => std::thread::sleep(std::time::Duration::from_millis(50)),
+            None => crate::sig::sleep(std::time::Duration::from_millis(50)),
         }
     }
     warn(&cat!(

@@ -264,7 +264,7 @@ pub fn win_raise(ctx: &Ctx, w: &[u8]) -> Res<()> {
                 ")"
             )));
         }
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        crate::sig::sleep(std::time::Duration::from_millis(50));
     }
 }
 

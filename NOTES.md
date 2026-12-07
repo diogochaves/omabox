@@ -17008,6 +17008,20 @@ from them.
     t_unit_json, t_json, exit.rs error_objects, front.rs json_asked_in_an_options_place,
     settle.rs facts_as_bash.
 
+873. **A lint ratchet** (2026-12-07, #530 item 1). Long functions, repeated match arms and sleeps
+    or children that bypass `sig` grew back each release. `[workspace.lints.clippy]` turns on
+    `too_many_lines` (clippy.toml's threshold 740, above today's longest: lower it as functions are
+    cut), `match_same_arms` and `disallowed_methods` (`Command::output`, `thread::sleep`); CI's
+    clippy -D warnings fails on them, and t_unit_rust_ignored now runs clippy and fmt --check as CI
+    does. Every production `thread::sleep` became `sig::sleep` (the same off main; on main it parks
+    while a trap is on its way, which a plain sleep cannot); sig.rs alone sleeps by hand. Five
+    `.output()` sites on main went through `sig::run_output` (one, the contact sheet's, through the
+    new `sig::run_stderr`, which keeps magick's last words); six that may run off main, where
+    sig's foreground lock would queue them behind main's child, carry an `#[expect]` saying so.
+    Tables keyed by command or setting (cmd_opts, conf::default, cmdlog::is_read,
+    broker_side::refusal) keep a row per key under an `#[expect(match_same_arms)]`; elsewhere the
+    repeated arms were merged. Tests may sleep and run children by hand (`cfg_attr(test, allow)`).
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.

@@ -171,6 +171,10 @@ fn pwd_physical() -> Option<Vec<u8>> {
 
 /// `git rev-parse --show-toplevel` in the current folder: the work tree's top, None outside one.
 pub fn toplevel() -> Option<Vec<u8>> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "before the ratchet; may run off main, where sig's foreground lock would queue it (#530)"
+    )]
     let o = crate::sig::command("git")
         .args(["rev-parse", "--show-toplevel"])
         .stderr(Stdio::null())

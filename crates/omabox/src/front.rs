@@ -236,9 +236,8 @@ pub fn json_asked(cmd: &[u8], args: &[Vec<u8>]) -> bool {
             match kind(a) {
                 Some(b'=') => i += 1,
                 Some(b'?') if args.get(i).is_some_and(|v| !v.starts_with(b"-")) => i += 1,
-                Some(_) => {}
                 None if front => return false,
-                None => {}
+                Some(_) | None => {}
             }
             continue;
         }

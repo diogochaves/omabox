@@ -468,7 +468,7 @@ fn gpu_release_wait(ctx: &Ctx) -> Res<()> {
                             "' still busy after 60 s; nothing taken down"
                         )));
                     }
-                    std::thread::sleep(Duration::from_millis(20));
+                    crate::sig::sleep(Duration::from_millis(20));
                 }
             }
             drop(file);

@@ -1306,7 +1306,7 @@ mod tests {
             if settled(&got) {
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(50));
+            crate::sig::sleep(std::time::Duration::from_millis(50));
             got = run();
         }
         let pids: Vec<&str> = got.lines().collect();
@@ -1327,7 +1327,7 @@ mod tests {
             if run().is_empty() {
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            crate::sig::sleep(std::time::Duration::from_millis(20));
         }
         assert_eq!(run(), "", "...none once it is gone");
     }

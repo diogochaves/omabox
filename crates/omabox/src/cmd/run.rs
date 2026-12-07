@@ -392,7 +392,7 @@ fn run_gone(ctx: &Ctx, rc: i32) -> Res<i32> {
             if !box_alive(ctx)? {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(200));
+            crate::sig::sleep(Duration::from_millis(200));
         }
     }
     if rc != 0 && !box_alive(ctx)? {
@@ -531,7 +531,7 @@ fn detached(
                 }
                 break;
             }
-            std::thread::sleep(Duration::from_millis(50));
+            crate::sig::sleep(Duration::from_millis(50));
         }
     }
     // (its pid, as `jobs` lists it: what `stop` and `wait job` take, #299)

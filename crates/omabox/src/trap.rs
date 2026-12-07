@@ -223,7 +223,7 @@ pub(crate) fn foreground_over() -> Option<std::sync::MutexGuard<'static, ()>> {
             if std::time::Instant::now() >= end {
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            crate::sig::sleep(std::time::Duration::from_millis(20));
         }
         if let Some(s) = [libc::SIGTERM, libc::SIGKILL].get(i) {
             crate::sig::signal_foreground(*s);
@@ -259,7 +259,7 @@ fn main_at_rest() {
         if t0.elapsed() >= FG_GRACE[0] {
             return;
         }
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        crate::sig::sleep(std::time::Duration::from_millis(5));
     }
 }
 
@@ -385,7 +385,7 @@ fn arm() {
                 libc::pthread_sigmask(libc::SIG_UNBLOCK, &set, std::ptr::null_mut());
                 libc::kill(libc::getpid(), sig);
             }
-            std::thread::sleep(std::time::Duration::from_secs(5));
+            crate::sig::sleep(std::time::Duration::from_secs(5));
             std::process::exit(128 + sig);
         }
     });
@@ -430,7 +430,7 @@ mod tests {
                 undoing(|| *s.lock().unwrap() = Some(a.load(Ordering::SeqCst)));
             });
             // (the other thread asks for the undo meanwhile)
-            std::thread::sleep(std::time::Duration::from_millis(100));
+            crate::sig::sleep(std::time::Duration::from_millis(100));
             armed.store(true, Ordering::SeqCst);
             t
         })

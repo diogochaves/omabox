@@ -413,7 +413,7 @@ pub fn grab(ctx: &Ctx, label: &str, r: &ShotRef) -> Res<Result<Vec<u8>, Vec<u8>>
     let gone = shell::Rm(tmp.clone());
     for k in 0..if win { 2 } else { 1 } {
         if k == 1 {
-            std::thread::sleep(std::time::Duration::from_millis(100));
+            crate::sig::sleep(std::time::Duration::from_millis(100));
         }
         let g = on_box(ctx, &grim, true, Out::Capture(None), ErrTo::Null);
         if g.refused {

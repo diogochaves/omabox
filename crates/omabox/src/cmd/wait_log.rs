@@ -256,7 +256,7 @@ pub fn log_wait(ctx: &mut Ctx, w: &LogWait, tmo: i64, json: bool) -> Res<()> {
         let before = prev.clone();
         let mut gap_said = false;
         loop {
-            std::thread::sleep(Duration::from_millis(250));
+            crate::sig::sleep(Duration::from_millis(250));
             let roll = rolling(ctx);
             if roll.is_empty() && !box_alive(ctx)? {
                 return gone(ctx, t0);
@@ -427,7 +427,7 @@ pub fn log_wait(ctx: &mut Ctx, w: &LogWait, tmo: i64, json: bool) -> Res<()> {
             }
             alive_at = Instant::now();
         }
-        std::thread::sleep(Duration::from_millis(100));
+        crate::sig::sleep(Duration::from_millis(100));
     }
 }
 
@@ -442,7 +442,7 @@ pub fn for_wait(ctx: &Ctx, ms: i64, json: bool) -> Res<()> {
         if left <= 0 {
             break;
         }
-        std::thread::sleep(Duration::from_millis(
+        crate::sig::sleep(Duration::from_millis(
             u64::try_from(left.min(1000)).unwrap_or(1),
         ));
         if up && used.elapsed() >= Duration::from_secs(30) {

@@ -477,7 +477,7 @@ fn smi_answer(mut c: std::process::Child) -> Option<(u64, u64)> {
                 return st.success().then(|| smi_vram(&out)).flatten();
             }
             Ok(None) if std::time::Instant::now() < until => {
-                std::thread::sleep(std::time::Duration::from_millis(10));
+                crate::sig::sleep(std::time::Duration::from_millis(10));
             }
             _ => {
                 let _ = c.kill();
@@ -582,6 +582,10 @@ fn lspci_name(slot: &[u8]) -> Vec<u8> {
         .arg(std::ffi::OsStr::from_bytes(slot))
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "before the ratchet; may run off main, where sig's foreground lock would queue it (#530)"
+    )]
     let o = c.output().map(|o| o.stdout).unwrap_or_default();
     // (awk -F'"' 'NR == 1 { print $6 }')
     let first = o.split(|&c| c == b'\n').next().unwrap_or_default();

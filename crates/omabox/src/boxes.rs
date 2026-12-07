@@ -907,7 +907,7 @@ pub fn lock_file(p: &Path, wait: Duration) -> Option<Lock> {
             if Instant::now() >= end {
                 return None;
             }
-            std::thread::sleep(Duration::from_millis(20));
+            crate::sig::sleep(Duration::from_millis(20));
         }
         let held = f.metadata().ok().map(|m| (m.dev(), m.ino()));
         let there = std::fs::symlink_metadata(p)
@@ -1620,7 +1620,7 @@ mod tests {
             let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(bj).ok()?).ok()?;
             let n = v.get(k).and_then(serde_json::Value::as_u64).unwrap_or(0);
             // Widen the window between the read and the write.
-            std::thread::sleep(Duration::from_micros(200));
+            crate::sig::sleep(Duration::from_micros(200));
             json::set(&mut v, vec![(k, serde_json::Value::from(n + 1))]);
             Some(json::pretty(&v).into_bytes())
         })
@@ -1793,11 +1793,11 @@ mod tests {
         std::thread::scope(|s| {
             s.spawn(|| {
                 let _h = lock_file(&f, Duration::from_secs(5)).unwrap();
-                std::thread::sleep(Duration::from_secs(1));
+                crate::sig::sleep(Duration::from_secs(1));
                 std::fs::remove_file(&f).unwrap();
-                std::thread::sleep(Duration::from_millis(500));
+                crate::sig::sleep(Duration::from_millis(500));
             });
-            std::thread::sleep(Duration::from_millis(300));
+            crate::sig::sleep(Duration::from_millis(300));
             let w = lock_file(&f, Duration::from_secs(10)).unwrap();
             assert_eq!(
                 w.metadata().unwrap().ino(),

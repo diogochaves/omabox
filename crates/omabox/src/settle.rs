@@ -713,7 +713,7 @@ impl Settle {
                 gone = true;
                 break;
             }
-            std::thread::sleep(Duration::from_millis(50));
+            crate::sig::sleep(Duration::from_millis(50));
         }
         if !gone {
             let p = t.pid.load(Ordering::SeqCst);
@@ -863,7 +863,7 @@ impl Settle {
                     let gone = mono_ms() - self.t0;
                     let end = after(2);
                     while sys.box_alive(ctx)? && !past(end) {
-                        std::thread::sleep(Duration::from_millis(200));
+                        crate::sig::sleep(Duration::from_millis(200));
                     }
                     if !sys.box_alive(ctx)? {
                         cat!("box '", n, "' went down after ", ms_s(gone.to_string()))
@@ -1373,13 +1373,13 @@ mod tests {
         let gc = line.trim().as_bytes().to_vec();
         let running = |p: &[u8]| procfs::running(p);
         kill_tree(&gc);
-        std::thread::sleep(Duration::from_millis(200));
+        crate::sig::sleep(Duration::from_millis(200));
         let left = running(&gc);
         kill_tree(sh.id().to_string().as_bytes());
         let _ = sh.wait();
         let end = Instant::now() + Duration::from_secs(3);
         while running(&gc) && Instant::now() < end {
-            std::thread::sleep(Duration::from_millis(20));
+            crate::sig::sleep(Duration::from_millis(20));
         }
         let ended = !running(&gc);
         assert!(left, "a pid that is no child of ours: left");
@@ -1612,7 +1612,7 @@ mod tests {
             let mut f = std::fs::File::from(w);
             for (i, p) in parts.iter().enumerate() {
                 if i > 0 {
-                    std::thread::sleep(pause);
+                    crate::sig::sleep(pause);
                 }
                 let _ = std::io::Write::write_all(&mut f, p.as_bytes());
             }

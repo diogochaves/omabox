@@ -758,7 +758,7 @@ pub fn apply(ctx: &Ctx, sc: &Scene, timeout_ms: i64, report: Option<bool>) -> Re
                             ));
                             break;
                         }
-                        std::thread::sleep(Duration::from_millis(100));
+                        crate::sig::sleep(Duration::from_millis(100));
                     }
                 }
             }
@@ -798,7 +798,7 @@ pub fn apply(ctx: &Ctx, sc: &Scene, timeout_ms: i64, report: Option<bool>) -> Re
         if !waiting || Instant::now() >= deadline {
             break cs;
         }
-        std::thread::sleep(Duration::from_millis(100));
+        crate::sig::sleep(Duration::from_millis(100));
     };
     for (e, d) in scene.iter().zip(done.iter_mut()) {
         if d.problem.is_none() {
@@ -843,7 +843,7 @@ pub fn apply(ctx: &Ctx, sc: &Scene, timeout_ms: i64, report: Option<bool>) -> Re
         if as_asked || Instant::now() >= deadline {
             break (s, a);
         }
-        std::thread::sleep(Duration::from_millis(100));
+        crate::sig::sleep(Duration::from_millis(100));
     };
     if let Some(n) = sc.shown()
         && shown_now != Some(n)

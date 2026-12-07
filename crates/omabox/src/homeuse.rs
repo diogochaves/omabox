@@ -321,7 +321,7 @@ mod tests {
                 held = None;
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(50));
+            crate::sig::sleep(std::time::Duration::from_millis(50));
         }
         let u = Users::scan();
         assert!(!u.uses(&free), "a dir nothing holds is not used");

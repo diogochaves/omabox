@@ -521,6 +521,7 @@ fn set_jail(pol: &Value) {
 /// jailed agent may ask of the broker: not the user's desktop (host, peek, interactive boxes), nor
 /// omabox's own settings, the guard, the broker, the user's saves, or omabox's own `_` commands; the
 /// boxes' own commands, and `up`'s mounts and network, are checked where they are used.
+#[expect(clippy::match_same_arms, reason = "a table: one row per key")]
 pub fn refusal(cmd: &[u8], args: &[Vec<u8>]) -> Option<Vec<u8>> {
     match cmd {
         b"up" | b"run" | b"shot" | b"screenshot" | b"pixel" | b"find" | b"windows" | b"window"

@@ -499,7 +499,7 @@ mod tests {
                 if matches!(c.try_wait(), Ok(Some(_))) {
                     return true;
                 }
-                std::thread::sleep(std::time::Duration::from_millis(20));
+                crate::sig::sleep(std::time::Duration::from_millis(20));
             }
             false
         };
@@ -609,7 +609,7 @@ mod tests {
         put(&lk, "");
         let mut f = Fake::new(true);
         f.start = Some(Box::new(|| {
-            std::thread::sleep(std::time::Duration::from_millis(500));
+            crate::sig::sleep(std::time::Duration::from_millis(500));
             Some(b"12345".to_vec())
         }));
         let got = std::thread::scope(|s| {
@@ -619,7 +619,7 @@ mod tests {
             while crate::boxes::lock_file(p, std::time::Duration::ZERO).is_some()
                 && std::time::Instant::now() < end
             {
-                std::thread::sleep(std::time::Duration::from_millis(20));
+                crate::sig::sleep(std::time::Duration::from_millis(20));
             }
             let _w = crate::boxes::lock_file(p, std::time::Duration::from_secs(10));
             std::fs::read_to_string(format!("{b}/.down-raced"))

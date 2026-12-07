@@ -565,7 +565,7 @@ pub(super) fn launch(
             ended = job_end(name, pid);
             break;
         }
-        std::thread::sleep(Duration::from_millis(150));
+        crate::sig::sleep(Duration::from_millis(150));
     }
     if win.is_none() {
         l.problem(match &ended {
@@ -681,7 +681,7 @@ pub(super) fn sheet_shots(
     std::thread::scope(|sc| {
         let k = (!a.keys.is_empty()).then(|| sc.spawn(|| ob(&keys)));
         for n in 0..a.shots {
-            std::thread::sleep(step);
+            crate::sig::sleep(step);
             let o = a.out.as_ref().map(|o| suffixed(o, &format!("{}", n + 1)));
             let mut sh: Vec<&[u8]> = vec![b"shot", b"-b", name, b"--window", sel];
             if let Some(o) = &o {

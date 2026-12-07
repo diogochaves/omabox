@@ -2343,7 +2343,7 @@ mod tests {
         assert!(!alive(one), "...PID 1 gone");
         let end = Instant::now() + Duration::from_secs(5);
         while alive(pasta) && Instant::now() < end {
-            std::thread::sleep(Duration::from_millis(50));
+            crate::sig::sleep(Duration::from_millis(50));
         }
         assert!(!alive(pasta), "...pasta gone");
     }
@@ -2359,7 +2359,7 @@ mod tests {
         let end = Instant::now() + Duration::from_secs(5);
         while !f() {
             assert!(Instant::now() < end, "waited 5 s for {what}");
-            std::thread::sleep(Duration::from_millis(20));
+            crate::sig::sleep(Duration::from_millis(20));
         }
     }
 
@@ -2426,7 +2426,7 @@ mod tests {
         unsafe { libc::kill(job.id() as i32, libc::SIGSTOP) };
         until("the job stopped", || state(job.id()) == "T");
         continue_entered(&entered);
-        std::thread::sleep(Duration::from_millis(200));
+        crate::sig::sleep(Duration::from_millis(200));
         let st = state(job.id());
         let _ = job.kill();
         let _ = job.wait();
@@ -2484,7 +2484,7 @@ mod tests {
                 if Instant::now() >= end {
                     return false;
                 }
-                std::thread::sleep(Duration::from_millis(20));
+                crate::sig::sleep(Duration::from_millis(20));
             }
         };
         let (ms, ts) = (start(mine.id()), start(theirs.id()));

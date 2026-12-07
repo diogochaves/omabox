@@ -557,12 +557,10 @@ pub fn code(rc: i32) -> Res<()> {
 
 /// `f=$(mktemp)`, opened and unlinked: mktemp's own words on stderr when it cannot.
 fn temp_file() -> Option<std::fs::File> {
-    let o = crate::sig::command("mktemp")
-        .stderr(std::process::Stdio::inherit())
-        .output()
-        .ok()
-        .filter(|o| o.status.success())?;
-    let p = shell::path(&shell::strip_nl(&o.stdout));
+    let mut c = crate::sig::command("mktemp");
+    c.stderr(std::process::Stdio::inherit());
+    let (_, out) = crate::sig::run_output(c).ok().filter(|(rc, _)| *rc == 0)?;
+    let p = shell::path(&shell::strip_nl(&out));
     let f = std::fs::OpenOptions::new()
         .read(true)
         .write(true)

@@ -358,7 +358,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     let deadline = after(2);
     let mut last: Vec<u8> = Vec::new();
     let now = loop {
-        std::thread::sleep(Duration::from_millis(100));
+        crate::sig::sleep(Duration::from_millis(100));
         let wins = box_windows(ctx, None)?;
         let hits = crate::win::win_hits(&wins, &sel).unwrap_or_default();
         if jq_length(&hits) != b"1" {

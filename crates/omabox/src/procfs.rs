@@ -367,7 +367,7 @@ mod tests {
         let until = |done: &dyn Fn() -> bool| {
             let end = Instant::now() + Duration::from_secs(20);
             while !done() && Instant::now() < end {
-                std::thread::sleep(Duration::from_millis(10));
+                crate::sig::sleep(Duration::from_millis(10));
             }
         };
         until(&|| read(&sh, "comm").as_deref() == Some(b"sleep"));

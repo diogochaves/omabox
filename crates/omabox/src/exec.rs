@@ -500,7 +500,7 @@ fn ns_said_with(
                     return Err(code);
                 }
             }
-            std::thread::sleep(Duration::from_millis(200));
+            crate::sig::sleep(Duration::from_millis(200));
         }
     }
     say_to(err, buf, &said_text(held, rc, killed));
@@ -1705,7 +1705,7 @@ fn drain(outs: Vec<Child>) {
                     libc::kill(c.id() as libc::pid_t, libc::SIGURG);
                 }
             }
-            std::thread::sleep(Duration::from_millis(10));
+            crate::sig::sleep(Duration::from_millis(10));
         }
     }
 }
@@ -2173,7 +2173,7 @@ mod tests {
         assert_eq!(out, b"hi\n", "...what the leftover writes later is dropped");
         let end = std::time::Instant::now() + Duration::from_secs(5);
         while !alive.exists() && std::time::Instant::now() < end {
-            std::thread::sleep(Duration::from_millis(50));
+            crate::sig::sleep(Duration::from_millis(50));
         }
         assert!(alive.exists(), "...and it lives on, its writes not failing");
         let ri = open("rnd");

@@ -5102,6 +5102,16 @@ t_unit_rust_ignored() {
   # one failing, which no run of this suite had asked for; the package would not build).
   rc=0; out=$(cargo test --locked --manifest-path "$ROOT/Cargo.toml" 2>&1) || rc=$?
   check_eq "cargo test, as a package's check() runs it: all pass" 0 "$rc$([ "$rc" = 0 ] || printf ' %s' "$(grep -E 'FAILED|panicked' <<<"$out" | head -5)")"
+  # The lint ratchet (#530): CI's fmt and clippy, here too, so a long function, a repeated arm or a
+  # sleep or child that bypasses sig is caught before a push. Skipped where clippy is not installed.
+  if cargo clippy --version >/dev/null 2>&1; then
+    rc=0; out=$(cargo clippy --locked --all-targets --manifest-path "$ROOT/Cargo.toml" -- -D warnings 2>&1) || rc=$?
+    check_eq "cargo clippy -D warnings, as CI runs it (clippy.toml's ratchet)" 0 "$rc$([ "$rc" = 0 ] || printf ' %s' "$(grep -E -A3 '^error' <<<"$out" | grep -- '-->' | head -5)")"
+  else
+    skip "cargo clippy, as CI runs it" "no clippy here"
+  fi
+  rc=0; out=$(cargo fmt --all --check --manifest-path "$ROOT/Cargo.toml" 2>&1) || rc=$?
+  check_eq "cargo fmt --check, as CI runs it" 0 "$rc$([ "$rc" = 0 ] || printf ' %s' "$(head -3 <<<"$out")")"
 }
 # A jailed caller's omabox (#324 wave 6-front, A4; S9, findings 503, GHSA-925j), which cannot make a
 # user namespace (a stand-in unshare that fails) and finds the broker's socket, so hands its command
