@@ -698,6 +698,7 @@ fn job_files(ctx: &Ctx) -> Vec<std::path::PathBuf> {
 /// job_others ARGV...: the live `run -d` jobs of ARGV's program, by pid: each pid, and the job as
 /// "ARGV0 (pid PID, ARGS)".
 fn job_others(ctx: &Ctx, argv: &[Vec<u8>]) -> Vec<(String, String)> {
+    let argv = core_words(argv);
     let a0 = argv.first().cloned().unwrap_or_default();
     job_others_with(ctx, argv, &job_exe(&a0), |f| {
         !job_live(ctx, std::slice::from_ref(&f.to_path_buf())).is_empty()
@@ -717,13 +718,21 @@ fn job_others_with(
     let mut out: Vec<(Vec<u8>, String, String)> = Vec::new();
     for f in job_files(ctx) {
         let Some(v) = record(&f) else { continue };
-        let first = v
-            .get("argv")
+        // (a job under `env NAME=VALUE`: its program is the one after them, #536)
+        let (core, wrapped) = match v.get("argv") {
+            Some(Value::Array(a)) => {
+                let c = core_values(a);
+                (Some(Value::Array(c.to_vec())), c.len() != a.len())
+            }
+            other => (other.cloned(), false),
+        };
+        let first = core
+            .as_ref()
             .and_then(|a| a.get(0))
             .cloned()
             .unwrap_or(Value::Null);
         let mine = match v.get("exe") {
-            Some(e) if !matches!(e, Value::Null | Value::Bool(false)) => {
+            Some(e) if !wrapped && !matches!(e, Value::Null | Value::Bool(false)) => {
                 *e == Value::String(exe.clone())
             }
             _ => first == Value::String(a0.clone()) || first == Value::String(exe.clone()),
@@ -731,7 +740,7 @@ fn job_others_with(
         if !mine || !live(&f) {
             continue;
         }
-        let args = match v.get("argv") {
+        let args = match core.as_ref() {
             Some(Value::Array(a)) if a.len() > 1 => {
                 let parts: Option<Vec<String>> = a[1..]
                     .iter()
@@ -769,14 +778,61 @@ fn now_ms() -> i64 {
     now_us() / 1000
 }
 
+/// The command under a leading `env [NAME=VALUE...]` (#536): `env QSG_INFO=1 qml F` is `qml F`'s job
+/// for --replace and its hint, as `run --env` would have kept it. The words as they are otherwise, or
+/// when nothing follows the assignments.
+fn env_core<T>(argv: &[T], word: impl Fn(&T) -> Option<&[u8]>) -> &[T] {
+    let is_env = argv
+        .first()
+        .and_then(&word)
+        .is_some_and(|w| w == b"env" || w.ends_with(b"/env"));
+    if !is_env {
+        return argv;
+    }
+    let assign = |w: &[u8]| {
+        w.iter().position(|&c| c == b'=').is_some_and(|i| {
+            i > 0
+                && !w[0].is_ascii_digit()
+                && w[..i]
+                    .iter()
+                    .all(|c| c.is_ascii_alphanumeric() || *c == b'_')
+        })
+    };
+    let n = 1 + argv[1..]
+        .iter()
+        .take_while(|a| word(a).is_some_and(assign))
+        .count();
+    // (env's own options, `-u NAME`, `-i`: not read; the words as they are)
+    match argv.get(n).and_then(&word) {
+        Some(w) if !w.starts_with(b"-") => &argv[n..],
+        _ => argv,
+    }
+}
+
+fn core_words(argv: &[Vec<u8>]) -> &[Vec<u8>] {
+    env_core(argv, |a| Some(a.as_slice()))
+}
+
+fn core_values(argv: &[Value]) -> &[Value] {
+    env_core(argv, |v| v.as_str().map(str::as_bytes))
+}
+
 /// run -d --replace (issue #29): stop the jobs `run -d` started in this box with these same words,
 /// and wait until they and their windows are gone (job_stop). Refuses, before anything is started,
 /// when one cannot be stopped or a window of it stays.
 pub fn job_replace(ctx: &Ctx, quiet: bool, argv: &[Vec<u8>]) -> crate::exit::Res<()> {
-    let want = Value::Array(argv.iter().map(|a| crate::json::bytes(a)).collect());
+    let want: Vec<Value> = core_words(argv)
+        .iter()
+        .map(|a| crate::json::bytes(a))
+        .collect();
     let recs: Vec<std::path::PathBuf> = job_files(ctx)
         .into_iter()
-        .filter(|f| record(f).is_some_and(|v| v.get("argv") == Some(&want)))
+        .filter(|f| {
+            record(f).is_some_and(|v| match v.get("argv") {
+                Some(Value::Array(a)) => core_values(a) == want.as_slice(),
+                _ => false,
+            })
+        })
         .collect();
     let live = !recs.is_empty() && !job_live(ctx, &recs).is_empty();
     if !live {
@@ -1577,6 +1633,40 @@ pub fn run_mark_end(ctx: &Ctx, mark: Option<(i64, bool)>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn env_prefix_is_looked_through() {
+        // (#536: the command under `env NAME=VALUE...`, for --replace and its hint)
+        let w = |v: &[&str]| v.iter().map(|x| x.as_bytes().to_vec()).collect::<Vec<_>>();
+        assert_eq!(
+            core_words(&w(&["env", "QSG_INFO=1", "qml", "F"])),
+            w(&["qml", "F"]).as_slice()
+        );
+        assert_eq!(
+            core_words(&w(&["/usr/bin/env", "A=1", "B_2=x=y", "app"])),
+            w(&["app"]).as_slice()
+        );
+        assert_eq!(core_words(&w(&["qml", "F"])), w(&["qml", "F"]).as_slice());
+        // (env's own options: the words as they are; a bad name ends the assignments; nothing
+        // after them: the words)
+        assert_eq!(
+            core_words(&w(&["env", "-u", "X", "app"])),
+            w(&["env", "-u", "X", "app"]).as_slice()
+        );
+        assert_eq!(
+            core_words(&w(&["env", "1A=x", "app"])),
+            w(&["1A=x", "app"]).as_slice()
+        );
+        assert_eq!(
+            core_words(&w(&["env", "A=1"])),
+            w(&["env", "A=1"]).as_slice()
+        );
+        let v: Vec<Value> = ["env", "Q=1", "qml", "F"]
+            .iter()
+            .map(|x| Value::String((*x).into()))
+            .collect();
+        assert_eq!(core_values(&v), &v[2..]);
+    }
 
     /// #471: a run -d that ended at once names what to run instead.
     #[test]

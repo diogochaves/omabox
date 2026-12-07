@@ -26036,6 +26036,15 @@ t_replace() {
   new=$(ob windows -b "$B" --json | jq -r '[.[] | select(.title == "R") | .pid] | join(" ")')
   check "...one window R, a new process ($old -> $new)" test -n "$new" -a "$new" != "$old" -a "${new// /}" = "$new"
   check_fails "...the old record is gone" test -e "$D/jobs/$old"
+  # #536: a leading env NAME=VALUE is looked through, either way, as run --env would have kept it
+  out=$(ob run -b "$B" -d --replace --wait -- env T536=1 foot -T R sh -c 'sleep 600' 2>&1)
+  check_match "--replace under env NAME=VALUE: the plain job stopped (#536)" "stopped the earlier job \(1 window\)" "$out"
+  out=$(ob run -b "$B" -d --replace --wait -- foot -T R sh -c 'sleep 600' 2>&1)
+  check_match "...and the env one by the plain command" "stopped the earlier job \(1 window\)" "$out"
+  check_eq "...one window R" 1 "$(ob windows -b "$B" --json | jq '[.[] | select(.title == "R")] | length')"
+  out=$(ob run -b "$B" -d -q --replace --wait -- env T536=1 foot -T R2 sh -c 'sleep 600' 2>&1)
+  check_match "...other arguments under env: the hint names the running foot" "foot \(pid [0-9]+, -T R sh -c sleep 600\) still runs" "$out"
+  ob run -b "$B" -- pkill -f 'foot -T R2' >/dev/null 2>&1
   # The issue's race: the old window still starting when the new launch comes
   ob run -b "$B" -d -q -- foot -T S sh -c 'sleep 600'
   ob run -b "$B" -d -q --replace --wait -- foot -T S sh -c 'sleep 600' >/dev/null
@@ -26059,8 +26068,10 @@ t_replace() {
   old=$(sed -n 's/.*sleep (pid \([0-9]*\),.*/\1/p' <<<"$err")
   check "...and left running ($old), beside the new one" test -n "$old" -a "$(ob run -b "$B" -- sh -c "kill -0 $old && pgrep -cxf 'sleep 602'")" = 1
   # Nothing to replace: said; a job that ended: its record dropped
-  err=$(ob run -b "$B" -d --replace -- env sleep 609 2>&1 >/dev/null)
+  # (a program no other job runs: `env sleep 609` is sleep's job since #536, and sleeps run here)
+  err=$(ob run -b "$B" -d --replace -- tail -f /dev/null 2>&1 >/dev/null)
   check_match "no earlier job: said" "no earlier job of this command" "$err"
+  ob run -b "$B" -- pkill -xf 'tail -f /dev/null' >/dev/null 2>&1
   out=$(ob run -b "$B" -d -q --print-log -- sh -c 'sleep 1.5')
   until_ok 5 bash -c "! '$CLI' run -b '$B' -- pgrep -fx '(sh -c )?sleep 1.5'" >/dev/null
   old=$(grep -l '"sleep 1.5"' "$D"/jobs/*)

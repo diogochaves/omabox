@@ -16879,6 +16879,17 @@ from them.
     (a bus proxy for guarded shells would close it). Tests: t_unit_guard_theme_set (the stand-ins,
     stubs behind them never reached), t_unit_guard_exec_host (`host` past them).
 
+862. **`run -d --replace` missed the job when one of the two had `env NAME=VALUE` in front**
+    (2026-12-07, #536; follows 255, 299). An agent ran `qml F`, then `--replace -- env QSG_INFO=1 qml
+    F` for an A/B: "no earlier job of this command", the old window stayed, and the next `shot --window`
+    matched two. A job is now matched by the command under a leading `env [NAME=VALUE...]` (jobs.rs
+    `env_core`: the record's words and the new ones alike), so either way round replaces, as `run
+    --env` would have kept the command the same; the other-arguments hint names the program under it.
+    env's own options (`-u`, `-i`) are not read: those words are compared as they are. Box check:
+    env-wrapped replaced plain, plain replaced env-wrapped, other arguments named the running foot.
+    Tests: jobs.rs's `env_prefix_is_looked_through`, t_replace (its old "no earlier job" case used `env
+    sleep 609`, now sleep's job, so a lone `tail -f /dev/null` instead).
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.

@@ -23,6 +23,8 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   waiting out their timeout.
 - The suite checks every `omabox CMD --opt` line in the agent skill against the command's options
   (#541), so a renamed option can't leave the skill teaching one that fails.
+- **`run -d --replace` looks through a leading `env NAME=VALUE`** (#536): `--replace -- env X=1 app`
+  replaces `app`'s job, and the other way round; before, the old window stayed up beside the new one.
 - A mount refused under `/dev/shm` says a folder in `/tmp` is in RAM too and can be bound (#538);
   `help check` gives `--runs`' range, 2 to 9 (#539).
 - `test/distros-boxes.sh` reads a RAM HOME's mount without `findmnt`, which openSUSE's container
