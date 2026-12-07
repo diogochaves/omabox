@@ -16977,6 +16977,19 @@ from them.
     t_tree_popups (a GTK 3 menu clicked by name, a libadwaita alert: the control behind refused,
     its own button answers it).
 
+871. **Toolkit quirks in tree names, checked one by one** (2026-12-07, #544). In a box: GTK 4's
+    popover menu rows came out named (`menu item "Open recent"`, GTK 4.20): the "unnamed rows" item
+    does not reproduce here. A GTK 4 entry's hint is a `placeholder-text` attribute, the entry an
+    unnamed `text [editable]`: an empty editable field now takes it as its name with the state
+    `placeholder` (Chromium names a field after its placeholder already). A page's div with a click
+    handler is an anonymous `section` whose actions are `click, showContextMenu` (Chromium puts
+    `doDefault, showContextMenu` on nearly every node): an anonymous container with bounds and no
+    children whose actions include click, press, activate or jump is kept, state `clickable`
+    (childless only: one call more for each, never for every container). Its Action interface only
+    when the node advertises one, never GetAll (both have crashed Qt's bridge). Open: a Chromium
+    frame that reads childless until its attributes are asked, and settling a plain tree of a page
+    still filling in. Tests: t_tree (the div), t_tree_popups (the placeholder).
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.

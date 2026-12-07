@@ -241,6 +241,33 @@ static char *label_of(AtspiAccessible *a) {
     return s;
 }
 
+// The value of attribute KEY of A (libatspi's GetAttributes), or NULL.
+static char *attribute_of(AtspiAccessible *a, const char *key) {
+    GHashTable *h = atspi_accessible_get_attributes(a, NULL);
+    if (!h) return NULL;
+    const char *v = g_hash_table_lookup(h, key);
+    char *r = v ? g_strdup(v) : NULL;
+    g_hash_table_unref(h);
+    return r;
+}
+
+// Whether A advertises an action that does something when clicked (click, press, activate, jump),
+// beyond the ones Chromium puts on nearly every node (#544). Its Action interface only when it says it
+// has one: never GetAll, nor an interface a node does not advertise (both have crashed Qt's bridge).
+static int clickable(AtspiAccessible *a) {
+    AtspiAction *ac = atspi_accessible_get_action_iface(a);
+    if (!ac) return 0;
+    gint n = atspi_action_get_n_actions(ac, NULL);
+    int yes = 0;
+    for (gint i = 0; i < MIN(n, 8) && !yes; i++) {
+        char *nm = atspi_action_get_action_name(ac, i, NULL);
+        yes = nm && (!strcmp(nm, "click") || !strcmp(nm, "press") || !strcmp(nm, "activate") || !strcmp(nm, "jump"));
+        g_free(nm);
+    }
+    g_object_unref(ac);
+    return yes;
+}
+
 // The text a shot would be read for, when the name does not carry it. An editable combo box (an
 // input with suggestions: Chromium, Qt WebEngine) holds its typed text itself; a closed one's Text
 // is a placeholder for its menu, and its choice is combo_choice's.
@@ -532,6 +559,17 @@ static void walk(AtspiAccessible *a, int depth, const char *parent_name) {
     if (HAS(ATSPI_STATE_CHECKABLE) && !HAS(ATSPI_STATE_CHECKED) && in(role, CHECKABLE))
         g_ptr_array_add(states, "unchecked");
     if (ss && !HAS(ATSPI_STATE_SENSITIVE) && !HAS(ATSPI_STATE_ENABLED)) g_ptr_array_add(states, "disabled");
+    // An empty field's hint (#544): GTK's and Gecko's placeholder-text attribute, its name when it
+    // has none, said as such (Chromium names the field after it already).
+    if (!*name && !*text && HAS(ATSPI_STATE_EDITABLE)) {
+        char *ph = attribute_of(a, "placeholder-text");
+        if (ph && *ph) {
+            g_free(name);
+            name = clean(ph, FULL);
+            g_ptr_array_add(states, "placeholder");
+        }
+        g_free(ph);
+    }
     int before = noreply;
     noreply = 0;
     n = child_count(a);
@@ -554,6 +592,11 @@ static void walk(AtspiAccessible *a, int depth, const char *parent_name) {
             g_object_unref(ch);
         }
     }
+    // An anonymous container with no children that does something when clicked (#544: a web page's
+    // div with a click handler, an icon) is kept, said clickable: Chromium puts doDefault and
+    // showContextMenu on nearly every node, so only an action beyond those counts.
+    if (!*name && !val && !*text && states->len == 0 && n == 0 && hasb && in(role, CONTAINERS) && clickable(a))
+        g_ptr_array_add(states, "clickable");
     int anon = !*name && !val && !*text && states->len == 0;
     printed = opt_all || depth == 0 || !(anon && in(role, CONTAINERS));
     if (printed && !opt_all && depth > 0 && *name && !strcmp(name, parent_name) && !val && !*text &&

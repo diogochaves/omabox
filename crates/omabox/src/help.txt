@@ -822,6 +822,8 @@ window's own coordinates: `click --window SEL` at their middle lands on that nod
 TEXT` finds it and clicks there). An unnamed control takes its label's name. Ask first, read
 whole later: --find TEXT prints only the lines holding TEXT (any case, not in the bounds), each after
 its ancestors (`list > list item "Beta" [selected] @12,354 1872x22`); exit 1 when none does.
+An empty field with a hint takes it as its name, `[placeholder]`; an unnamed element with no
+children that reacts to a click (a page's div with a click handler) is kept, `[clickable]`.
 TEXT ending in [STATE ...] also finds a line with each of those states among its own, in any
 order, the rest of TEXT before them: `"Dark mode" [checked]` finds `check box "Dark mode" [focused
 checked]`, never `[unchecked]`.
