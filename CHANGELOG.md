@@ -19,6 +19,8 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   (#544): its frame read as childless until its attributes were asked, and a long page first came
   out as an empty placeholder; `tree` now wakes the frame and waits out the placeholder (at most
   1 s).
+
+### Changed
 - **The lint ratchet** (#530): clippy now refuses new long functions, repeated match arms, and sleeps
   or child processes that bypass omabox's signal handling; the suite runs clippy as CI does.
 
