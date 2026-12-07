@@ -183,6 +183,7 @@ pub fn read_within(
         }
         let active = [b"active".to_vec()];
         let w = win_select(ctx, &wins, if sels.is_empty() { &active } else { sels })?;
+        crate::win::win_not_stopped(ctx, cmd, &w)?;
         let pid = jq_r(".pid", &w);
         let title = jq_r(".title", &w);
         let size = jq_r(crate::jqprog::WIN_SIZE_JQ, &w);

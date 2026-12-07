@@ -1227,6 +1227,7 @@ fn aim(ctx: &mut Ctx, s: &mut Shot, sels: &[Vec<u8>]) -> Res<Vec<u8>> {
     if !sels.is_empty() {
         let wins = box_windows(ctx, None)?;
         s.win = win_select(ctx, &wins, sels)?;
+        crate::win::win_not_stopped(ctx, "shot", &s.win)?;
         let id = jq_r(".stableId", &s.win);
         if !shell::re_match("^[0-9a-fA-F]+$", &id) {
             return Err(ctx.die(cat!(

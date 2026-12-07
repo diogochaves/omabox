@@ -10,6 +10,11 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   ephemeral port range with `auto` again and refuses omabox's extra rule for it ("Forwarding
   configuration conflict"), so no connected box started (Debian sid has it; Arch will). omabox now
   reads pasta's version and passes that rule only to an older pasta.
+- **`keys -t` and `--pass` refuse text while a key is held** (#541): after `keys down:shift`, text
+  was typed in capitals (Hyprland joins every keyboard's modifiers). `keys up:shift -t hi` in one
+  call still types.
+- **`tree`, `keys --window` and `shot --window` on a stopped app say so at once** (#541), instead of
+  waiting out their timeout.
 - `test/distros-boxes.sh` reads a RAM HOME's mount without `findmnt`, which openSUSE's container
   lacks (#549).
 

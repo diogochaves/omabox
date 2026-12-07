@@ -427,9 +427,11 @@ static int text_controls_ok(int argc, char **argv, int first) {
     return 1;
 }
 
+static int text_held_check(void);
 static int do_text(const char *s, int run) {
     const unsigned char *p = (const unsigned char *)s;
     uint32_t cp;
+    if (!run && *s && !text_held_check()) return 0;
     while (*p) {
         if (!decode(&p, &cp)) { fprintf(stderr, "omabox-keyboard: bad UTF-8 in text\n"); return 0; }
         struct hit h;
@@ -817,6 +819,25 @@ static int held_check(const char *tok, xkb_keycode_t code) {
         simlive = (simlive & ~(1u << k)) | (((simlive >> nsim) & 1u) << k);
     }
     return 1;
+}
+
+// -t/-T with a key held (#541): Hyprland joins the holder's modifiers to this keyboard's, so after
+// down:shift `-t hello` typed HELLO, and a held letter repeats in the client. Refused in the check
+// pass, at the text's place in the run (`up:shift -t hi` types), a killed holder's keys not counted
+// (let go before the run). Nothing is sent.
+static int text_held_check(void) {
+    if (nsim < 0) {
+        if (!held_now(sim, &nsim, &simdead)) { nsim = -1; return 1; }
+        simlive = simdead ? 0 : ~0u;
+    }
+    xkb_keycode_t live[HELD_MAX];
+    int n = 0;
+    for (int j = 0; j < nsim; j++) if (simlive & (1u << j)) live[n++] = sim[j];
+    if (!n) return 1;
+    char names[HELD_MAX * 64];
+    held_names(live, n, names, sizeof(names));
+    fprintf(stderr, "omabox-keyboard: text with %s held would be typed with it: nothing sent (up:KEY lets go first)\n", names);
+    return 0;
 }
 
 static int do_held(const char *tok, int run) {

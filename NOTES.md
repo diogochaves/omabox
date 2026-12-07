@@ -16840,6 +16840,22 @@ from them.
     `pasta_opens_what_it_should` (no ephemeral rule: half the rules, none of them the range);
     `test/distros.sh --boxes debian:sid` for the real pasta.
 
+858. **`keys -t` typed the wrong text while a key was held** (2026-12-07, #541; follows 347). After
+    `keys down:shift`, `keys -t hello` typed HELLO: Hyprland joins the modifiers of every keyboard on
+    the seat, the holder's too, and a held letter repeats in the client. tools/keyboard's check pass
+    now refuses text (exit 1, "text with Shift_L held would be typed with it: nothing sent") while a
+    live holder has a key down at the text's place in the call, so `keys up:shift -t hi` types; a
+    killed holder's keys are let go before the run and not counted. Caps Lock, also named in the
+    issue, cannot stay on in a box: each `keys` run brings a virtual keyboard of its own, whose lock
+    goes with it (`keys Caps_Lock` then `keys -t xyz` typed xyz, and the device list said
+    `capsLock: false`); a `down:Caps_Lock` is a held key. Test: t_keys_held_text (its own box, as
+    t_held_keys skips where omabox's aquamarine build doesn't fit the Hyprland).
+859. **A stopped app made `tree`, `keys --window` and `shot --window` wait out their budget**
+    (2026-12-07, #541; follows 595). A process in state T (SIGSTOP, Ctrl+Z) or t (a debugger)
+    neither draws nor answers, so a tree read waited its 6 s and a shot its frame. `win_not_stopped`
+    reads `/proc/PID/stat` in the box after the window is picked and refuses at once, naming the
+    pid and `kill -CONT`. 0.02 s for each of the three in a box. Test: t_keys_held_text.
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.

@@ -153,6 +153,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     if !sels.is_empty() {
         let wins = box_windows(ctx, None)?;
         let w = win_select(ctx, &wins, &sels)?;
+        crate::win::win_not_stopped(ctx, "keys --window", &w)?;
         let kl = crate::desk::kb_layers(ctx);
         if !kl.is_empty() {
             return Err(ctx.die(cat!(

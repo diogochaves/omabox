@@ -657,3 +657,68 @@ mod tests {
         assert_eq!(jq_error_text(b"other"), b"other".as_slice());
     }
 }
+
+/// A stopped process's state letter in a `/proc/PID/stat` line (`T` stopped, `t` traced): None for
+/// any other state or a line that is not one.
+pub fn stopped_state(stat: &[u8]) -> Option<u8> {
+    let i = stat.windows(2).rposition(|w| w == b") ")?;
+    stat.get(i + 2)
+        .copied()
+        .filter(|c| matches!(c, b'T' | b't'))
+}
+
+/// CMD on window W refused at once when its process is stopped (#541): a stopped app neither draws
+/// nor answers, so `tree`, `keys --window` and `shot --window` waited out their whole budget (6 s for
+/// a tree read, finding 595) to say less. Read in the box (its pid namespace); a pid that cannot be
+/// read is left to the command.
+pub fn win_not_stopped(ctx: &Ctx, cmd: &str, w: &[u8]) -> Res<()> {
+    let pid = jq_r(".pid", w);
+    if !shell::is_num(&pid) {
+        return Ok(());
+    }
+    let r = on_box(
+        ctx,
+        &[b"cat".to_vec(), cat!("/proc/", pid, "/stat")],
+        true,
+        Out::Capture(Some(4096)),
+        ErrTo::Null,
+    );
+    if r.rc != 0 {
+        return Ok(());
+    }
+    match stopped_state(&r.out) {
+        Some(s) => Err(ctx.die(cat!(
+            cmd,
+            ": ",
+            win_desc(w),
+            ": its process ",
+            pid,
+            if s == b't' {
+                " is stopped by a debugger"
+            } else {
+                " is stopped (SIGSTOP, or Ctrl+Z in its terminal)"
+            },
+            ": it neither draws nor answers; nothing done (omabox run -b ",
+            ctx.name,
+            " -- kill -CONT ",
+            pid,
+            " resumes it)"
+        ))),
+        None => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod stopped_tests {
+    use super::stopped_state;
+
+    #[test]
+    fn stopped_by_stat() {
+        assert_eq!(stopped_state(b"42 (foot) T 1 42 42 0 -1"), Some(b'T'));
+        assert_eq!(stopped_state(b"42 (gdb) t 1"), Some(b't'));
+        // (a name with ") " and a T in it is not the state)
+        assert_eq!(stopped_state(b"42 (a) T b) S 1"), None);
+        assert_eq!(stopped_state(b"42 (foot) S 1 42"), None);
+        assert_eq!(stopped_state(b""), None);
+    }
+}
