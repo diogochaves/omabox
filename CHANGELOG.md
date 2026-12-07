@@ -15,6 +15,8 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   call still types.
 - **`tree`, `keys --window` and `shot --window` on a stopped app say so at once** (#541), instead of
   waiting out their timeout.
+- The suite checks every `omabox CMD --opt` line in the agent skill against the command's options
+  (#541), so a renamed option can't leave the skill teaching one that fails.
 - `test/distros-boxes.sh` reads a RAM HOME's mount without `findmnt`, which openSUSE's container
   lacks (#549).
 
