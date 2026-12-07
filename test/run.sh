@@ -24018,7 +24018,7 @@ QML
   out=$(ob pixel -b "$B" --in "$o/omabox-look-99999999-101010-001.png" 1 1 2>&1); rc=$?
   check_match "pixel --in a look's shot, its box gone: refused, the box named, and the shot to take" \
     "^1 omabox: --in: $o/omabox-look-99999999-101010-001\.png is not a shot of box '$B': it is box 'look-99999999''s, gone with its look \(look --keep-box keeps a look's box, then -b BOX\); a shot of box '$B' now: omabox shot -b $B$" "$rc $out"
-  check_match "...another box's, gone" "it is box '$P-shl-gone''s, gone; a shot of box '$B' now: omabox shot -b $B$" \
+  check_match "...another box's, gone" "it is box '$P-shl-gone''s, gone; a shot of box '$B' now: omabox shot -b $B \\(nothing sent\\)$" \
     "$(ob click -b "$B" --in "$o/omabox-$P-shl-gone-101010-001.png" 1 1 2>&1)"
   # #478: a shot named in a box's command: the note before it runs, and after it ends, says cp
   err=$(ob run -b "$B" -d -- cat "$o/bar.png" 2>&1 >/dev/null)
