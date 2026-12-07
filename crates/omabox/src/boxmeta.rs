@@ -10,14 +10,21 @@
 //! a key of an unexpected type reads as it did, never fails as a whole. A file that is not one JSON
 //! object (several values, as a torn write once left, or none) reads as jq read it: each key the
 //! values' raw forms a line each.
+//!
+//! The nested and late keys (`plugins`, `mounts`, `helpers`, `render`, `session`...) read as their
+//! readers before BoxMeta read them with serde_json's `from_slice`: each in the shape its reader
+//! wants, any other shape as none (never a failed read), and only from a file that is one JSON object
+//! (a file of several values has none of them, as `from_slice` read it as nothing).
 
 use crate::boxes::at;
 use crate::json;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Deserializer};
+#[cfg(test)]
+use serde::{Serialize, Serializer};
 use serde_json::{Map, Value};
 
 /// BoxMeta's keys (a test checks this list against the struct).
-const KNOWN: [&str; 40] = [
+const KNOWN: [&str; 52] = [
     "mode",
     "size",
     "scale",
@@ -58,10 +65,42 @@ const KNOWN: [&str; 40] = [
     "protect",
     "drawn_hidden",
     "mount_ns",
+    "plugins",
+    "plugin_dirs",
+    "plugin_via",
+    "overlays",
+    "mounts",
+    "helpers",
+    "theme_dirs",
+    "render",
+    "aquamarine",
+    "confirm_close_from",
+    "session",
+    "agent_id",
+];
+
+/// The keys read only from a file that is one object: a file of several values has none of them.
+const NESTED: [&str; 11] = [
+    "plugins",
+    "plugin_dirs",
+    "plugin_via",
+    "overlays",
+    "mounts",
+    "helpers",
+    "theme_dirs",
+    "render",
+    "aquamarine",
+    "session",
+    "agent_id",
 ];
 
 /// The keys of box.json the program reads (see the module's words for how each is read).
-#[derive(Debug, Default, Clone, PartialEq, Deserialize, Serialize)]
+///
+/// Its Serialize is the tests' alone (`known_is_every_field`): it is not box.json's form (a text is
+/// written as a string, every flag as a bool, a key `up` leaves out as empty), and `up`'s
+/// `box_json` writes the file.
+#[derive(Debug, Default, Clone, PartialEq, Deserialize)]
+#[cfg_attr(test, derive(Serialize))]
 #[serde(default)]
 pub struct BoxMeta {
     /// `interactive` or `headless`.
@@ -161,6 +200,51 @@ pub struct BoxMeta {
     /// None unless both are unsigned integers.
     #[serde(with = "mount_ns")]
     pub mount_ns: Option<(u64, u64)>,
+    /// The plugins' ids (`plugins`' strings).
+    #[serde(with = "strs")]
+    pub plugins: Vec<Vec<u8>>,
+    /// Each plugin's dir by id (`plugin_dirs`' strings, in their order).
+    #[serde(with = "str_map")]
+    pub plugin_dirs: Vec<(Vec<u8>, Vec<u8>)>,
+    /// How each plugin came by id, `linked` or `mounted` (`plugin_via`'s strings).
+    #[serde(with = "str_map")]
+    pub plugin_via: Vec<(Vec<u8>, Vec<u8>)>,
+    /// The folders mounted over (`overlays`' strings).
+    #[serde(with = "strs")]
+    pub overlays: Vec<Vec<u8>>,
+    /// The folders bound in, each source's device and inode as up found it (#391).
+    #[serde(with = "mounts")]
+    pub mounts: Vec<Mount>,
+    /// The helpers bound one file each (#421): the records with every part there.
+    #[serde(with = "helper_recs")]
+    pub helpers: Vec<HelperRec>,
+    /// `up --theme-dir`'s folders (`theme_dirs`' strings).
+    #[serde(with = "strs")]
+    pub theme_dirs: Vec<Vec<u8>>,
+    /// The PCI slot a headless box renders on (`render.pci`, a string; empty for none).
+    #[serde(rename = "render", with = "render_pci")]
+    pub render_pci: Vec<u8>,
+    /// `aquamarine.fixed` when it is a bool (None: no such key, or no bool).
+    #[serde(rename = "aquamarine", with = "aq_fixed")]
+    pub aquamarine_fixed: Option<bool>,
+    /// Where an interactive box's confirm-close came from: `config`, or its `up` flag.
+    #[serde(with = "text")]
+    pub confirm_close_from: Vec<u8>,
+    /// The agent session that started it (#295): None with no `session` key (a box from before it,
+    /// or a jailed caller's), Some(None) when it is null or no string (no session).
+    #[serde(with = "session")]
+    pub session: Option<Option<Vec<u8>>>,
+    /// The agent it named (#502), when a string.
+    #[serde(with = "string")]
+    pub agent_id: Option<Vec<u8>>,
+    /// Whether `shell` is false itself (`plugin`'s reading: a box.json with no `shell` had its
+    /// shell). Filled by `parse`, from a file that is one object.
+    #[serde(skip)]
+    pub shell_off: bool,
+    /// Whether `jail` is there and not null (S9's `plugin add` refusal: any value, an empty one too).
+    /// Filled by `parse`, from a file that is one object.
+    #[serde(skip)]
+    pub jail_key: bool,
     /// Every other key, as it is: a key a newer omabox writes, or one only jq programs read. Filled
     /// by `parse`, not by serde: serde_json's arbitrary_precision numbers do not go through
     /// `flatten` when read (a number in any other key failed the whole struct).
@@ -184,15 +268,21 @@ impl BoxMeta {
     /// box.json's TEXT.
     pub fn parse(text: &[u8]) -> BoxMeta {
         let (vals, mut ok) = json::values(text);
-        let obj = match vals.as_slice() {
-            [Value::Object(m)] => m.clone(),
-            _ => joined(&vals, &mut ok),
+        let (obj, one) = match vals.as_slice() {
+            [Value::Object(m)] => (m.clone(), true),
+            _ => {
+                let mut o = joined(&vals, &mut ok);
+                o.retain(|k, _| !NESTED.contains(&k.as_str()));
+                (o, false)
+            }
         };
         // Every field reads any value (text, flag, mount_ns) and other keys are skipped, so this
         // cannot fail.
         let mut other = obj.clone();
         other.retain(|k, _| !KNOWN.contains(&k.as_str()));
+        let flags = if one { m_flags(&obj) } else { (false, false) };
         let mut m: BoxMeta = serde_json::from_value(Value::Object(obj)).unwrap_or_default();
+        (m.shell_off, m.jail_key) = flags;
         m.other = other;
         m.read = ok;
         m
@@ -216,6 +306,39 @@ impl BoxMeta {
             &self.scale
         }
     }
+}
+
+/// `shell_off` and `jail_key` from box.json's object OBJ.
+fn m_flags(obj: &Map<String, Value>) -> (bool, bool) {
+    (
+        obj.get("shell") == Some(&Value::Bool(false)),
+        obj.get("jail").is_some_and(|j| !j.is_null()),
+    )
+}
+
+/// One of box.json's `mounts`: each part when it is of its type (a string, an unsigned integer).
+#[derive(Debug, Default, Clone, PartialEq)]
+#[cfg_attr(test, derive(Serialize))]
+pub struct Mount {
+    pub src: Option<Vec<u8>>,
+    pub dest: Option<Vec<u8>>,
+    pub dev: Option<u64>,
+    pub ino: Option<u64>,
+}
+
+/// One of box.json's `helpers`: its name, source and the source's device and inode.
+#[derive(Debug, Default, Clone, PartialEq)]
+#[cfg_attr(test, derive(Serialize))]
+pub struct HelperRec {
+    pub name: String,
+    pub src: String,
+    pub dev: u64,
+    pub ino: u64,
+}
+
+/// A value's string, as bytes.
+fn str_of(v: &Value) -> Option<Vec<u8>> {
+    v.as_str().map(|s| s.as_bytes().to_vec())
 }
 
 /// Several values (or one that is no object) as `jq -r '.[$k] // empty'` reads each key: the
@@ -271,6 +394,7 @@ mod text {
         Ok(raw_text(&Value::deserialize(d)?))
     }
 
+    #[cfg(test)]
     pub fn serialize<S: Serializer>(v: &[u8], s: S) -> Result<S::Ok, S::Error> {
         s.serialize_str(&String::from_utf8_lossy(v))
     }
@@ -283,6 +407,7 @@ mod flag {
         Ok(raw_text(&Value::deserialize(d)?) == b"true")
     }
 
+    #[cfg(test)]
     pub fn serialize<S: Serializer>(v: &bool, s: S) -> Result<S::Ok, S::Error> {
         s.serialize_bool(*v)
     }
@@ -298,9 +423,163 @@ mod mount_ns {
             .zip(v.get("owner").and_then(Value::as_u64)))
     }
 
+    #[cfg(test)]
     pub fn serialize<S: Serializer>(v: &Option<(u64, u64)>, s: S) -> Result<S::Ok, S::Error> {
         match v {
             Some((mnt, owner)) => serde_json::json!({"mnt": mnt, "owner": owner}).serialize(s),
+            None => s.serialize_none(),
+        }
+    }
+}
+
+mod strs {
+    use super::*;
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Vec<u8>>, D::Error> {
+        let v = Value::deserialize(d)?;
+        Ok(v.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(str_of)
+            .collect())
+    }
+
+    #[cfg(test)]
+    pub fn serialize<S: Serializer>(v: &[Vec<u8>], s: S) -> Result<S::Ok, S::Error> {
+        let a: Vec<Value> = v.iter().map(|x| json::bytes(x)).collect();
+        a.serialize(s)
+    }
+}
+
+mod str_map {
+    use super::*;
+
+    type Pairs = Vec<(Vec<u8>, Vec<u8>)>;
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Pairs, D::Error> {
+        let v = Value::deserialize(d)?;
+        Ok(v.as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(k, x)| Some((k.as_bytes().to_vec(), str_of(x)?)))
+            .collect())
+    }
+
+    #[cfg(test)]
+    pub fn serialize<S: Serializer>(v: &Pairs, s: S) -> Result<S::Ok, S::Error> {
+        let m: Map<String, Value> = v
+            .iter()
+            .map(|(k, x)| (String::from_utf8_lossy(k).into_owned(), json::bytes(x)))
+            .collect();
+        m.serialize(s)
+    }
+}
+
+mod mounts {
+    use super::*;
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Mount>, D::Error> {
+        let v = Value::deserialize(d)?;
+        Ok(v.as_array()
+            .into_iter()
+            .flatten()
+            .map(|m| Mount {
+                src: m.get("src").and_then(str_of),
+                dest: m.get("dest").and_then(str_of),
+                dev: m.get("dev").and_then(Value::as_u64),
+                ino: m.get("ino").and_then(Value::as_u64),
+            })
+            .collect())
+    }
+
+    #[cfg(test)]
+    pub fn serialize<S: Serializer>(v: &[Mount], s: S) -> Result<S::Ok, S::Error> {
+        v.serialize(s)
+    }
+}
+
+mod helper_recs {
+    use super::*;
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<HelperRec>, D::Error> {
+        let v = Value::deserialize(d)?;
+        Ok(v.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|h| {
+                Some(HelperRec {
+                    name: h.get("name")?.as_str()?.to_string(),
+                    src: h.get("src")?.as_str()?.to_string(),
+                    dev: h.get("dev")?.as_u64()?,
+                    ino: h.get("ino")?.as_u64()?,
+                })
+            })
+            .collect())
+    }
+
+    #[cfg(test)]
+    pub fn serialize<S: Serializer>(v: &[HelperRec], s: S) -> Result<S::Ok, S::Error> {
+        v.serialize(s)
+    }
+}
+
+mod render_pci {
+    use super::*;
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
+        let v = Value::deserialize(d)?;
+        Ok(v.get("pci").and_then(str_of).unwrap_or_default())
+    }
+
+    #[cfg(test)]
+    pub fn serialize<S: Serializer>(v: &[u8], s: S) -> Result<S::Ok, S::Error> {
+        serde_json::json!({ "pci": json::bytes(v) }).serialize(s)
+    }
+}
+
+mod aq_fixed {
+    use super::*;
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
+        let v = Value::deserialize(d)?;
+        Ok(v.get("fixed").and_then(Value::as_bool))
+    }
+
+    #[cfg(test)]
+    pub fn serialize<S: Serializer>(v: &Option<bool>, s: S) -> Result<S::Ok, S::Error> {
+        serde_json::json!({ "fixed": v }).serialize(s)
+    }
+}
+
+mod session {
+    use super::*;
+
+    type Session = Option<Option<Vec<u8>>>;
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Session, D::Error> {
+        Ok(Some(str_of(&Value::deserialize(d)?)))
+    }
+
+    #[cfg(test)]
+    pub fn serialize<S: Serializer>(v: &Session, s: S) -> Result<S::Ok, S::Error> {
+        match v {
+            Some(Some(x)) => json::bytes(x).serialize(s),
+            _ => s.serialize_none(),
+        }
+    }
+}
+
+mod string {
+    use super::*;
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<u8>>, D::Error> {
+        Ok(str_of(&Value::deserialize(d)?))
+    }
+
+    #[cfg(test)]
+    pub fn serialize<S: Serializer>(v: &Option<Vec<u8>>, s: S) -> Result<S::Ok, S::Error> {
+        match v {
+            Some(x) => json::bytes(x).serialize(s),
             None => s.serialize_none(),
         }
     }
@@ -486,6 +765,85 @@ mod tests {
         // (a missing file: nothing read, as meta)
         let gone = BoxMeta::load(b"/nonexistent-omabox-boxmeta");
         assert!(!gone.read && gone == BoxMeta::default());
+    }
+
+    /// The nested keys (#530 item 3): each as its reader took it from `from_slice`, any other shape
+    /// as none, and none from a file of several values.
+    #[test]
+    fn nested_keys_lenient() {
+        let t = r#"{"plugins": ["a.b", 7, "c"], "plugin_dirs": {"a.b": "/p/a", "c": 1},
+            "plugin_via": {"a.b": "linked", "c": "mounted"}, "overlays": ["/o", null],
+            "mounts": [{"src": "/s", "dest": "/d", "dev": 1, "ino": 2}, {"dest": "/e", "dev": "x"}, 3],
+            "helpers": [{"name": "keyboard", "src": "/k", "dev": 1, "ino": 2}, {"name": "pointer", "src": "/p"}],
+            "theme_dirs": ["/t"], "render": {"node": "/dev/dri/renderD128", "pci": "0000:0e:00.0"},
+            "aquamarine": {"fixed": false}, "confirm_close_from": "config", "session": "s1",
+            "agent_id": "a1", "shell": false, "jail": ""}"#;
+        let m = BoxMeta::parse(t.as_bytes());
+        assert!(m.read);
+        assert_eq!(m.plugins, [b"a.b".to_vec(), b"c".to_vec()]);
+        assert_eq!(m.plugin_dirs, [(b"a.b".to_vec(), b"/p/a".to_vec())]);
+        assert_eq!(m.plugin_via.len(), 2);
+        assert_eq!(m.overlays, [b"/o".to_vec()]);
+        assert_eq!(
+            m.mounts,
+            [
+                Mount {
+                    src: Some(b"/s".to_vec()),
+                    dest: Some(b"/d".to_vec()),
+                    dev: Some(1),
+                    ino: Some(2)
+                },
+                Mount {
+                    dest: Some(b"/e".to_vec()),
+                    ..Mount::default()
+                },
+                Mount::default(),
+            ]
+        );
+        assert_eq!(
+            m.helpers,
+            [HelperRec {
+                name: "keyboard".into(),
+                src: "/k".into(),
+                dev: 1,
+                ino: 2
+            }]
+        );
+        assert_eq!(m.theme_dirs, [b"/t".to_vec()]);
+        assert_eq!(m.render_pci, b"0000:0e:00.0");
+        assert_eq!(m.aquamarine_fixed, Some(false));
+        assert_eq!(m.confirm_close_from, b"config");
+        assert_eq!(m.session, Some(Some(b"s1".to_vec())));
+        assert_eq!(m.agent_id, Some(b"a1".to_vec()));
+        assert!(m.shell_off && m.jail_key && !m.shell);
+        // (odd shapes: none, never a failed read)
+        let odd = BoxMeta::parse(
+            br#"{"mode": "headless", "plugins": "a", "plugin_dirs": [1], "mounts": {}, "helpers": 1,
+                "render": "x", "aquamarine": {"fixed": "no"}, "session": null, "agent_id": 5,
+                "shell": null, "jail": null}"#,
+        );
+        assert!(odd.read && odd.headless());
+        assert!(odd.plugins.is_empty() && odd.plugin_dirs.is_empty() && odd.mounts.is_empty());
+        assert!(odd.helpers.is_empty() && odd.render_pci.is_empty());
+        assert_eq!(odd.aquamarine_fixed, None);
+        assert_eq!(odd.session, Some(None), "a session key, no session");
+        assert_eq!(odd.agent_id, None);
+        assert!(!odd.shell_off && !odd.jail_key);
+        // (an older box: none of them, no session key)
+        let old = BoxMeta::parse(V0_1_0.as_bytes());
+        assert_eq!(old.plugins, [b"omagauge".to_vec()]);
+        assert_eq!(old.session, None);
+        assert_eq!(old.confirm_close_from, b"config");
+        assert!(!old.shell_off && !old.jail_key && old.aquamarine_fixed.is_none());
+        // (several values: the scalar keys joined, the nested ones none)
+        let two = BoxMeta::parse(
+            br#"{"mode": "interactive", "session": "s", "overlays": ["/o"], "shell": false, "jail": "j"}
+                {"render": {"pci": "p"}, "confirm_close_from": "config"}"#,
+        );
+        assert_eq!(two.mode, b"interactive");
+        assert_eq!(two.confirm_close_from, b"config");
+        assert!(two.session.is_none() && two.overlays.is_empty() && two.render_pci.is_empty());
+        assert!(!two.shell_off && !two.jail_key);
     }
 
     #[test]
