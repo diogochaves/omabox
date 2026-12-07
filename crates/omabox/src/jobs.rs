@@ -1374,12 +1374,18 @@ pub fn job_ended(
             zero
         ));
     } else {
+        // (a launcher's status 0 is its hand-off: nothing of its own left is how it works, #533)
+        let left: &[u8] = if st == b"0" && is_launcher(argv) {
+            b"', handing it on (log: "
+        } else {
+            b"', and left nothing running (log: "
+        };
         say(cat!(
             "the command ",
             what,
             " at once in box '",
             ctx.name,
-            "', and left nothing running (log: ",
+            left,
             ctx.d,
             "/home/",
             log,
@@ -1478,6 +1484,22 @@ fn interpreter(file: &str) -> Option<&'static str> {
     })
 }
 
+/// A launcher (#533): hands a link or file to the app for it and ends, at once when that app is
+/// running already (it takes it over its own socket), so its quick status 0 is no failure and `-d`
+/// was right (without one an app it starts would be waited on).
+pub fn is_launcher(argv: &[Vec<u8>]) -> bool {
+    let Some(a0) = argv.first() else {
+        return false;
+    };
+    let base = a0.rsplit(|&c| c == b'/').next().unwrap_or(a0);
+    match base {
+        b"xdg-open" | b"gtk-launch" | b"kioclient" | b"kioclient5" | b"kioclient6"
+        | b"kde-open" | b"kde-open5" | b"exo-open" | b"handlr" | b"mimeo" | b"uwsm-app" => true,
+        b"gio" => argv.get(1).is_some_and(|a| a == b"open" || a == b"launch"),
+        _ => false,
+    }
+}
+
 /// The next command after a job of ARGV ended at once with status ST in box NAME, its log ending
 /// TAIL (#471: each such exit the benchmark's runs hit named none). RUN is the command that starts
 /// one (`omabox run -d -b NAME --`); HAS whether this machine has a program (a box runs its /usr);
@@ -1513,6 +1535,12 @@ pub fn exit_hint(
     }
     let has_t = |w: &[u8]| crate::exit::contains(tail, w);
     match st {
+        b"0" if is_launcher(argv) => v.push(cat!(
+            base,
+            " hands its link or file to the app for it and ends; an app already running takes it, so a window or dialog of that app may be what it opened (omabox windows -b ",
+            q,
+            ")"
+        )),
         b"0" => v.push(cat!(
             "it ended by itself: a command that ends needs no -d, omabox run -b ",
             q,
@@ -1688,6 +1716,21 @@ mod tests {
             .map(|l| String::from_utf8(l).unwrap())
             .collect()
         };
+        // #533: a launcher's quick 0 is its hand-off to a running app: no "needs no -d"
+        for l in [
+            &["xdg-open", "x:y"][..],
+            &["gio", "open", "f"],
+            &["/usr/bin/gtk-launch", "app"],
+        ] {
+            let got = h("0", l, "");
+            assert_eq!(got.len(), 1, "{got:?}");
+            assert!(
+                got[0].contains("an app already running takes it")
+                    && !got[0].contains("needs no -d"),
+                "{got:?}"
+            );
+        }
+        assert!(h("0", &["gio", "info", "f"], "")[0].contains("needs no -d"));
         let denied = "setsid: failed to execute ./hello.py: Permission denied\n";
         assert_eq!(
             h("126", &["./hello.py"], denied),

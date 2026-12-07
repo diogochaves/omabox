@@ -25,6 +25,8 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   (#541), so a renamed option can't leave the skill teaching one that fails.
 - **`run -d --replace` looks through a leading `env NAME=VALUE`** (#536): `--replace -- env X=1 app`
   replaces `app`'s job, and the other way round; before, the old window stayed up beside the new one.
+- `run -d xdg-open` (and `gio open`, `gtk-launch`, other launchers) ending at once is said as its
+  hand-off to the app, not as a command that needed no `-d` (#533).
 - A mount refused under `/dev/shm` says a folder in `/tmp` is in RAM too and can be bound (#538);
   `help check` gives `--runs`' range, 2 to 9 (#539).
 - `test/distros-boxes.sh` reads a RAM HOME's mount without `findmnt`, which openSUSE's container

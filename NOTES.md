@@ -16890,6 +16890,15 @@ from them.
     Tests: jobs.rs's `env_prefix_is_looked_through`, t_replace (its old "no earlier job" case used `env
     sleep 609`, now sleep's job, so a lone `tail -f /dev/null` instead).
 
+863. **`run -d xdg-open` handing off to a running app was called a failure, with the wrong advice**
+    (2026-12-07, #533; follows 471). With the app for a link already running in the box, `run -d --
+    xdg-open SCHEME:...` ends at once with status 0 (the running app takes it over its own socket):
+    "left nothing running" and "a command that ends needs no -d", wrong for a launcher, which without
+    `-d` would wait on an app it starts. Three agents hit it in one session. `jobs::is_launcher`
+    (xdg-open, `gio open|launch`, gtk-launch, kioclient*, kde-open*, exo-open, handlr, mimeo,
+    uwsm-app) now says "handing it on" and that an app already running takes it, with `omabox
+    windows` to look; its exit code is unchanged. Test: jobs.rs's `an_exit_at_once_names_the_next_command`.
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.
