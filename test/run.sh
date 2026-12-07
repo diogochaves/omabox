@@ -20867,6 +20867,8 @@ rc=4$" "$ho"
     <<<"$("${GUARDED[@]}" "$CLI" host -- sh -c 'command -v quickshell; command -v qs' 2>/dev/null)"
   check_fails "host: not the guard's omarchy-theme-set, -bg-set, -bg-next or font-set (finding 750)" grep -q share/guard \
     <<<"$("${GUARDED[@]}" "$CLI" host -- sh -c 'for n in omarchy-theme-set omarchy-theme-bg-set omarchy-theme-bg-next omarchy-font-set; do command -v $n; done; echo ok' 2>/dev/null)"
+  check_fails "host: not the guard's notify-send or omarchy-notification-send (#540)" grep -q share/guard \
+    <<<"$("${GUARDED[@]}" "$CLI" host -- sh -c 'for n in notify-send omarchy-notification-send; do command -v $n; done; echo ok' 2>/dev/null)"
   check_fails "...nor another checkout's" grep -q elsewhere <<<"$("${GUARDED[@]}" PATH="/elsewhere/share/guard:$PATH" BROWSER=/elsewhere/share/guard/xdg-open "$CLI" host -- sh -c 'echo "$PATH ${BROWSER-}"' 2>/dev/null)"
   # (...nor one written with a trailing slash, up and run leaving it out too: exec.rs
   # caller_path_as_bash; #324 wave 6-suite.)
@@ -20994,6 +20996,15 @@ t_unit_guard_theme_set() {
     skip "control: omarchy-theme-bg-set under the guard" "no $o/bin/omarchy-theme-bg-set"
   fi
   : > "$d/stub.log"
+  # #540: a notification from an agent's shell would reach the desktop's daemon over the session bus.
+  for n in notify-send omarchy-notification-send; do
+    printf '#!/bin/sh\necho "real %s reached: $*" >> %s/stub.log\n' "$n" "$d" > "$d/stub/$n"; chmod +x "$d/stub/$n"
+    check_eq "guard exec: $n is the guard's (#540)" "$ROOT/share/guard/$n" "$("${gx[@]}" sh -c "command -v $n")"
+    check_eq "...refused with exit 1, as its own failures" 1 "$("${gx[@]}" "$n" x >/dev/null 2>&1; echo $?)"
+    check_match "...said, with the box's way" "^omabox guard: not sending a notification to the user's desktop \($n\).*omabox run -- $n ARG.*omabox host -- $n" \
+      "$("${gx[@]}" "$n" x 2>&1)"
+  done
+  check_eq "...the real ones never reached" "" "$(cat "$d/stub.log")"
   for n in omarchy-theme-set omarchy-theme-bg-set omarchy-theme-bg-next omarchy-font-set; do
     check_eq "guard exec: $n is the guard's" "$ROOT/share/guard/$n" "$("${gx[@]}" sh -c "command -v $n")"
     check_eq "...refused with exit 4" 4 "$("${gx[@]}" "$n" x >/dev/null 2>&1; echo $?)"

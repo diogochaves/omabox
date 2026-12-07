@@ -16868,6 +16868,17 @@ from them.
     `bash -c` through dash (200 runs: 0.21 s against 0.14 s). run already reserves BASH_ENV (finding
     175). Test: t_log_missing drops the exported function with `env -u` (fails without the fix).
 
+861. **A notification from an agent's shell reached the real desktop** (2026-12-07, #540; follows 92,
+    750). The guard takes the display, not the session bus: an agent ran a project's unit tests on
+    the host, the code under test called `omarchy-notification-send`, and two notifications popped
+    up on the user's desktop. `share/guard/notify-send` and `omarchy-notification-send` (the latter
+    the former under its name, as omarchy-font-set is theme-set's) now come first on a guarded PATH
+    and refuse, exit 1 (notify-send's own failure, so a test checking it sees it), naming `omabox run
+    -- CMD` and `omabox log notifications`; `omabox host --` drops share/guard and sends. A direct
+    D-Bus call (`gdbus`, `busctl`, an app's libnotify) still gets through: a limit in docs/guard.md
+    (a bus proxy for guarded shells would close it). Tests: t_unit_guard_theme_set (the stand-ins,
+    stubs behind them never reached), t_unit_guard_exec_host (`host` past them).
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.

@@ -46,7 +46,11 @@ their calls to `hyprctl` and `omarchy-shell` fail, and the rest still switches y
 GTK, browser and keyboard colours, the theme-set hook) or rewrites your terminals' fonts and
 fontconfig. The same PATH puts `share/guard` stand-ins for those four first, which refuse and name
 `omabox up --theme NAME`, `omabox look theme NAME` or `omabox run -- CMD` for a box (and `omabox host
--- CMD` for your desktop, when you asked). They refuse whatever `WAYLAND_DISPLAY` names: a box's
+-- CMD` for your desktop, when you asked). `notify-send` and `omarchy-notification-send` need no
+display either: they reach your desktop's notification daemon over the session bus, so a test whose
+code under test sends one popped it up on your screen. The same PATH puts `share/guard` stand-ins for
+both first, which refuse with exit 1 (as their own failures) and name `omabox run -- CMD` and `omabox
+log notifications` (#540). They refuse whatever `WAYLAND_DISPLAY` names: a box's
 socket there (`eval "$(omabox env)"`) changes nothing about where they write, your HOME. One
 exception: run by Omarchy's own update (`omarchy update`, or `omarchy-migrate`, among their callers:
 the program a caller runs, or the script its shell runs, by that name; not a command that only
@@ -122,7 +126,8 @@ It stops accidents. It does not stop:
 - file writes: your shell watches `~/.config/omarchy/shell.json` and `~/.config/omarchy/plugins/`,
   so an agent editing them (or running `omarchy plugin add` on the host) changes your real bar at
   once; the skill sends those writes to the box's HOME;
-- anything over the session bus or the user manager (notifications, the keyring, apps started over
+- anything over the session bus or the user manager (a notification sent over D-Bus itself, by
+  `gdbus`, `busctl` or an app's libnotify, past the `notify-send` stand-ins; the keyring, apps started over
   D-Bus, `uwsm-app` and `systemd-run --user`, which run in your session's environment);
 - links opened by other routes: a browser started directly with a URL (it hands the URL to the one
   already running), `gio open` (it starts your URL handler itself), npm's `open` (it runs its own

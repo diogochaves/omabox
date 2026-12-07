@@ -133,6 +133,8 @@ a turn. Five rules keep every omabox call plain:
   your box (`omabox run -d -- xdg-open URL`, then `omabox shot`). `quickshell kill`, `qs ipc` and
   `omarchy-shell` are refused ("not running quickshell kill"): they would reach the user's desktop
   shell; a box's shell is `omabox run -- qs ipc …` (or `omarchy-shell …`) or `omabox restart-shell`.
+  `notify-send` and `omarchy-notification-send` are refused too (exit 1): a test that sends one runs
+  in your box (`omabox run -- CMD`, then `omabox log notifications`).
 - `omabox host -- CMD` examples, once the user asked for their real desktop: `omabox host -- hyprctl
   reload`, `omabox host -- omarchy-theme-set NAME`. Testing, screenshots and anything the user did not
   ask to see on their desktop stay in a box: `shot` works on a hidden interactive box.

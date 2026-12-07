@@ -1,0 +1,8 @@
+#!/bin/sh
+# The agent guard's notify-send (#540): first on a guarded agent's PATH. The guard takes the display
+# away, not the session bus, so a notification from an agent's shell (a test's code under test, a
+# script's "done") would pop up on the user's desktop. Refused, exit 1 as notify-send's own failures,
+# so a test that checks it sees it. omarchy-notification-send beside it says the same under its name.
+n=${OMABOX_GUARD_AS:-notify-send}
+echo "omabox guard: not sending a notification to the user's desktop ($n). Send it in your box instead: omabox run -- $n ARG..., then omabox log notifications (or omabox wait notification). Only when the user asked to see it on their desktop: omabox host -- $n ARG..." >&2
+exit 1

@@ -1,0 +1,3 @@
+#!/bin/sh
+# The guard's omarchy-notification-send (#540): notify-send beside it says why, under this name.
+OMABOX_GUARD_AS=omarchy-notification-send exec "${0%/*}/notify-send" "$@"

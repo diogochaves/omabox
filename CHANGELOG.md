@@ -6,6 +6,10 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 ## 1.10.2 — UNRELEASED
 
 ### Fixed
+- **The guard refuses `notify-send` and `omarchy-notification-send`** (#540): a test run in an agent's
+  shell whose code sent a notification popped it up on your desktop (the guard took the display, not
+  the session bus). They exit 1 and name `omabox run` and `omabox log notifications`; `omabox host --`
+  still sends one when you asked.
 - **Connected boxes start with pasta 2026_12_04 and later** (#548): that pasta forwards the
   ephemeral port range with `auto` again and refuses omabox's extra rule for it ("Forwarding
   configuration conflict"), so no connected box started (Debian sid has it; Arch will). omabox now

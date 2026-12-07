@@ -64,7 +64,8 @@ pub const CODEX_PY: &str = include_str!("guard_codex.py");
 pub struct Guard {
     pub root: Vec<u8>,
     /// GUARD_PATH: share/guard, its xdg-open, quickshell, qs, omarchy-shell, hyprctl, omarchy-theme-set,
-    /// omarchy-theme-bg-set, omarchy-theme-bg-next and omarchy-font-set stand-ins.
+    /// omarchy-theme-bg-set, omarchy-theme-bg-next, omarchy-font-set, notify-send and
+    /// omarchy-notification-send stand-ins.
     pub path: Vec<u8>,
 }
 
