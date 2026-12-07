@@ -966,7 +966,10 @@ fn start_reaper(ctx: &Ctx) {
     let _ = crate::sig::run_status(c);
 }
 
-/// box.json as cmd_up's jq writes it, in its key order.
+/// box.json as cmd_up's jq writes it, in its key order. Read back through BoxMeta (boxmeta.rs): each
+/// key written is one BoxMeta reads or one only jq programs read, and reads back as meant
+/// (box_json_reads_back_through_boxmeta). Not written from a BoxMeta, whose texts and flags keep no
+/// number, null or missing key to write back (#530 item 3).
 #[allow(clippy::too_many_arguments)]
 fn box_json(
     ctx: &Ctx,
@@ -2413,6 +2416,7 @@ fn seat_mounts(boxm: &[u8], host: &[u8], runtime: &[u8], own: &[u8]) -> Option<V
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::boxmeta::BoxMeta;
 
     // #364: pasta's shell's own line, with the first thing said before it (what failed), is what up
     // says at once; a box.log without it (a start under way) is nothing yet.
@@ -2942,5 +2946,201 @@ mod tests {
         assert_eq!(launch(b"none"), (false, true), "none: a netns, no pasta");
         assert_eq!(launch(b"connected"), (true, false), "connected: pasta's");
         assert_eq!(launch(b"isolated"), (true, false), "isolated: pasta's");
+    }
+
+    /// box.json's keys `up` writes that no Rust reader reads (jq programs, `ls --json`, people do):
+    /// every other key it writes is one BoxMeta reads (#530 item 3).
+    const WRITE_ONLY: [&str; 14] = [
+        "name",
+        "stock",
+        "home_ram",
+        "desk_copy",
+        "omarchy_version",
+        "seeds",
+        "no_seed",
+        "desk_fonts",
+        "desk_shell",
+        "addrs",
+        "monitor_specs",
+        "clean",
+        "starter",
+        "confirm_close",
+    ];
+
+    /// box_json for U in a scratch box dir, and BoxMeta's reading of it; every key it wrote is one
+    /// BoxMeta reads or a WRITE_ONLY one.
+    fn written(u: &Up, devs: &Devices, owner: &Option<Owner>, helpers: &[HelperBind]) -> BoxMeta {
+        let mut ctx = Ctx::new(b"up", b"/nonexistent/omabox".to_vec());
+        ctx.parsed();
+        ctx.name = b"bj".to_vec();
+        ctx.d = b"/nonexistent/omabox/bj".to_vec();
+        let text = box_json(
+            &ctx,
+            u,
+            devs,
+            owner,
+            b"1 2 omabox up",
+            false,
+            b"",
+            &[],
+            helpers,
+        );
+        let v: Value = serde_json::from_slice(&text).unwrap();
+        for k in v.as_object().unwrap().keys() {
+            assert!(
+                crate::boxmeta::KNOWN.contains(&k.as_str()) || WRITE_ONLY.contains(&k.as_str()),
+                "box.json's {k}: neither read by BoxMeta nor in WRITE_ONLY"
+            );
+        }
+        BoxMeta::parse(&text)
+    }
+
+    /// #530 item 3: what `up` writes reads back through BoxMeta as `up` meant it. The writer and
+    /// the reader are two lists of the same keys; a key renamed on one side fails here.
+    #[test]
+    fn box_json_reads_back_through_boxmeta() {
+        use crate::plugins::Plugin;
+        use std::os::unix::fs::MetadataExt;
+        let dir = std::env::temp_dir().join(format!("omabox-up-box-json-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        let src = shell::bytes(&dir.join("src")).to_vec();
+        let st = std::fs::metadata(dir.join("src")).unwrap();
+        let devs = Devices {
+            render: RenderNode::new(b"/dev/dri/renderD128").unwrap(),
+            renders: Vec::new(),
+            nvidia: Vec::new(),
+            wayland_screen: true,
+        };
+        let helpers = [HelperBind {
+            name: "still",
+            src: src.clone(),
+            dest: "/opt/omabox/bin/omabox-still",
+        }];
+        let owner = Some(Owner {
+            pid: b"4242".to_vec(),
+            start: b"555".to_vec(),
+        });
+        // A headless plain box with most of what up records.
+        let u = Up {
+            size: b"1920x1080@60".to_vec(),
+            scale: b"1.5".to_vec(),
+            plugins: vec![
+                Plugin {
+                    id: b"a.b".to_vec(),
+                    dir: src.clone(),
+                },
+                Plugin {
+                    id: b"c".to_vec(),
+                    dir: b"/p/c".to_vec(),
+                },
+            ],
+            linked: vec![b"a.b".to_vec()],
+            overlays: vec![src.clone()],
+            ro_args: vec![(src.clone(), b"/opt/x".to_vec())],
+            net: b"isolated".to_vec(),
+            allow: b"8081,8082".to_vec(),
+            idle_s: 7200,
+            desktop: Desktop::Plain,
+            shell: true,
+            audio: true,
+            shell_cmd: b"waybar".to_vec(),
+            theme_dirs: vec![b"/t".to_vec()],
+            theme: b"rp".to_vec(),
+            owner: b"4242".to_vec(),
+            agent: b"99 12345".to_vec(),
+            hyprland: b"/opt/h".to_vec(),
+            quickshell: b"/opt/q".to_vec(),
+            ..Up::default()
+        };
+        let m = written(&u, &devs, &owner, &helpers);
+        assert!(m.read && m.headless() && !m.interactive());
+        assert_eq!(m.size, b"1920x1080@60");
+        assert_eq!(m.scale_or_1(), b"1.5");
+        assert_eq!(
+            (m.net.as_slice(), m.allow.as_slice()),
+            (&b"isolated"[..], &b"8081,8082"[..])
+        );
+        assert_eq!(m.idle, b"7200");
+        assert_eq!(m.bar, b"user");
+        assert_eq!(m.desktop, b"plain");
+        assert_eq!(m.home, b"/home/sbx");
+        assert!(m.shell && m.audio && m.wayland_screen && !m.systemd && !m.polkit && !m.protect);
+        assert!(!m.shell_off && !m.drawn_hidden);
+        assert_eq!(m.shell_cmd, b"waybar");
+        assert_eq!(m.theme, b"rp");
+        assert_eq!(m.theme_dirs, [b"/t".to_vec()]);
+        assert_eq!(
+            (m.hyprland.as_slice(), m.quickshell.as_slice()),
+            (&b"/opt/h"[..], &b"/opt/q"[..])
+        );
+        assert_eq!(
+            (m.owner.as_slice(), m.owner_start.as_slice()),
+            (&b"4242"[..], &b"555"[..])
+        );
+        assert_eq!(
+            (m.agent.as_slice(), m.agent_start.as_slice()),
+            (&b"99"[..], &b"12345"[..])
+        );
+        assert_eq!(m.plugins, [b"a.b".to_vec(), b"c".to_vec()]);
+        assert_eq!(m.plugin_dir(b"a.b"), Some(src.as_slice()));
+        assert_eq!(m.plugin_how(b"a.b"), Some(&b"linked"[..]));
+        assert_eq!(m.plugin_how(b"c"), Some(&b"mounted"[..]));
+        assert_eq!(m.overlays, std::slice::from_ref(&src));
+        let at = |dest: &[u8]| crate::boxmeta::Mount {
+            src: Some(src.clone()),
+            dest: Some(dest.to_vec()),
+            dev: Some(st.dev()),
+            ino: Some(st.ino()),
+        };
+        assert_eq!(m.mounts, [at(b"/opt/x"), at(&src)]);
+        assert_eq!(m.helpers.len(), 1);
+        assert_eq!(
+            (m.helpers[0].name.as_str(), m.helpers[0].ino),
+            ("still", st.ino())
+        );
+        assert_eq!(m.render.node, b"/dev/dri/renderD128");
+        assert_eq!(m.render.pci, devs.render.slot());
+        assert_eq!(m.render.driver, devs.render.driver());
+        assert_eq!(m.aquamarine_fixed, Some(false));
+        if in_jail() {
+            assert!(m.jail_key && m.session.is_none());
+        } else {
+            assert!(
+                !m.jail_key && m.session.is_some(),
+                "a session key, null or not"
+            );
+            assert_eq!(m.dir, shell::pwd());
+        }
+        // An interactive box: its window, workspace and confirm-close; no render record.
+        let i = Up {
+            interactive: true,
+            size: b"1280x720".to_vec(),
+            ws: b"special:omabox".to_vec(),
+            confirm: b"on".to_vec(),
+            confirm_from: "config",
+            desktop: Desktop::Plain,
+            ..Up::default()
+        };
+        let m = written(&i, &devs, &None, &[]);
+        assert!(m.interactive() && m.drawn_hidden);
+        assert_eq!(m.size, b"window");
+        assert_eq!(m.workspace, b"special:omabox");
+        assert_eq!(m.confirm_close_from, b"config");
+        assert_eq!(m.render, crate::boxmeta::Render::default());
+        assert!(m.owner.is_empty() && m.agent.is_empty() && m.mounts.is_empty());
+        // A desk box: its base, its home at the user's path; no shell guessed is no text.
+        let d = Up {
+            desktop: Desktop::Desk,
+            stock_bar: true,
+            ..Up::default()
+        };
+        let m = written(&d, &devs, &None, &[]);
+        assert_eq!(m.desktop, b"desk");
+        assert_eq!(m.desk_base, b"plain");
+        assert_eq!(m.home, d.box_home());
+        assert_eq!(m.bar, b"stock");
+        assert!(m.shell_guess.is_empty() && m.shell_from.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

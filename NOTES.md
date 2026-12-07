@@ -17067,6 +17067,24 @@ from them.
     one part's words: the same for every real `--shell`). None of the 112 cases tested before
     changed in any reader (checked against the old files on the host's Lua 5.5).
 
+875. **box.json has one reader** (2026-12-07, #530 item 3; follows 753). Besides BoxMeta, twelve
+    readers parsed box.json on their own for its nested and late keys, in three flavours
+    (`from_slice`, the first of several values, every value): plugin, look theme, path, snapshot
+    diff, the helper check, gpushare, exec's overlay test, whose's `started`, config's
+    confirm-close, render_why, mount_gone_notes and box_maps. BoxMeta now reads those keys too
+    (`plugins`, `plugin_dirs`, `plugin_via`, `overlays`, `mounts`, `helpers`, `theme_dirs`,
+    `render`, `aquamarine.fixed`, `confirm_close_from`, `session`, `agent_id`), each in the shape its
+    reader wanted and any other shape as none, never failing the read, so an older box's file
+    still reads; all twelve go through `BoxMeta::load`. Nested keys come only from a file that is
+    one object, as `from_slice` had it: for a file of several values (a torn write; `up` never
+    writes one) whose, exec and config now get none of them where they took the first or every
+    value. config's loop lists boxes with `list_names`, not a glob. The writer stays `up`'s hand
+    map: BoxMeta's texts and flags keep no number, null or missing key (`agent: null` with
+    `agent_start: ""` for a jailed agent, `idle` a number) and box.json interleaves 14 keys only jq
+    reads, so writing from it would change the file. Instead `box_json_reads_back_through_boxmeta`
+    holds the two together: every key `up` writes is one BoxMeta reads or a listed write-only one,
+    and reads back as meant. BoxMeta's Serialize, which wrote no box.json, is the tests' alone.
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.

@@ -24,7 +24,7 @@ use serde::{Serialize, Serializer};
 use serde_json::{Map, Value};
 
 /// BoxMeta's keys (a test checks this list against the struct).
-const KNOWN: [&str; 52] = [
+pub(crate) const KNOWN: [&str; 52] = [
     "mode",
     "size",
     "scale",
