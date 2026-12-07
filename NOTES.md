@@ -16960,6 +16960,23 @@ from them.
     (every row) and GTK 3's lists it takes. A `--json` read still has no partial marker. Test: t_tree
     (a page's list of 60: 50, then "+10 more", `--find` past it).
 
+870. **An open GTK 3 menu was not in the tree; a click behind a libadwaita alert went nowhere**
+    (2026-12-07, #543). Checked in a box first. GTK 3 (python3-gobject): a context menu opened by
+    a right click is a nameless, showing `window` child of the application beside the frame,
+    holding the menu; `tree --find 'Copy here'` found nothing. Its screen extents are relative to
+    the window (951,531 for a right click at 950,530), so `extents()`' rule for a `window` at 0,0
+    maps its items into window coordinates. omabox-tree now walks such top-levels after the frame
+    (`walk_popups`: nameless, showing, `window`, a menu among its first children), for the text view,
+    `--json`, `--find` and `--click`; `click --find 'Paste here'` ran the item. Chromium was not
+    as the issue guessed: its context menu is a nameless `frame` under the window's own frame, read
+    already, at the right place (a shot of its bounds showed those items). libadwaita's
+    AlertDialog is an `alert` over the whole window in its tree, without MODAL; `click --find`
+    matched a button behind it, exited 0, and the click landed on the alert. `--click` now notes
+    showing dialogs and alerts and refuses a target whose middle lies in one but is not in it
+    ("behind alert "Really?", which is open over it: ... answer it first", exit 1). Test:
+    t_tree_popups (a GTK 3 menu clicked by name, a libadwaita alert: the control behind refused,
+    its own button answers it).
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.

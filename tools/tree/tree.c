@@ -131,7 +131,13 @@ static GHashTable *said; // --layer: the names and texts AT-SPI's nodes printed 
 // --click: whether the node being read is under one that is not showing and visible, and the part
 // of the window in view there (the window's, cut by each ancestor's bounds).
 static int hidden, clip[4], have_clip;
-struct hit { char *line; int exact, label, hidden, disabled, hasb, hasvis, vis[4]; };
+struct hit { char *line; int exact, label, hidden, disabled, hasb, hasvis, vis[4], in_dlg; };
+// --click (#543): the showing dialogs and alerts read (libadwaita's alert dialog lives in the window's
+// tree, over it, without MODAL), and whether the node being read is inside one: a control behind one
+// is refused, as a click there lands on the dialog.
+#define DLG_MAX 16
+static int ndlg, in_dlg, dlg_b[DLG_MAX][4];
+static char *dlg_line[DLG_MAX];
 static GPtrArray *hits;
 
 // The printed ancestors of the node being read, for --find's path: as the text view says them, and
@@ -464,6 +470,7 @@ static void hit(const char *role, const char *name, const char *text, const char
     h->line = g_string_free(l, FALSE);
     h->exact = exact, h->hidden = hidden, h->disabled = disabled, h->hasb = b != NULL, h->hasvis = vis != NULL;
     h->label = !strcmp(role, "label") || !strcmp(role, "static");
+    h->in_dlg = in_dlg > 0;
     if (vis) memcpy(h->vis, vis, sizeof h->vis);
     g_ptr_array_add(hits, h);
 }
@@ -580,6 +587,13 @@ static void walk(AtspiAccessible *a, int depth, const char *parent_name) {
             pushed = 1;
         }
     }
+    int dlg_here = 0;
+    if (click && depth > 0 && hasb && ss && HAS(ATSPI_STATE_SHOWING) &&
+        (!strcmp(role, "alert") || !strcmp(role, "dialog")) && ndlg < DLG_MAX) {
+        memcpy(dlg_b[ndlg], b, sizeof b);
+        dlg_line[ndlg++] = *name ? g_strdup_printf("%s \"%s\"", role, name) : g_strdup(role);
+        in_dlg++, dlg_here = 1;
+    }
     int cap = MIN(n, MAX_CHILDREN);
     if (!opt_all && !opt_json && !find && !click && cap > LIST_CAP) cap = LIST_CAP;
     for (int i = 0; i < cap && nodes < BUDGET && !stalled && !late; i++) {
@@ -596,6 +610,7 @@ static void walk(AtspiAccessible *a, int depth, const char *parent_name) {
         for (int i = 0; i < path_n; i++) g_string_append(out, "  ");
         g_string_append_printf(out, "[+%d more: tree --find TEXT, or --all, reads them]\n", n - cap);
     }
+    if (dlg_here) in_dlg--;
     if (pushed) {
         path_n--;
         g_free(path[path_n]);
@@ -1088,8 +1103,20 @@ static int pick(void) {
         if (m->len > 8) fprintf(stderr, "  and %u more\n", m->len - 8);
         rc = 9;
     }
+    // (#543: the target behind a dialog drawn over it, not in it: a click lands on the dialog)
+    const char *over = NULL;
+    if (t && !t->in_dlg) {
+        int cx = t->vis[0] + t->vis[2] / 2, cy = t->vis[1] + t->vis[3] / 2;
+        for (int i = 0; i < ndlg && !over; i++)
+            if (cx >= dlg_b[i][0] && cy >= dlg_b[i][1] && cx < dlg_b[i][0] + dlg_b[i][2] && cy < dlg_b[i][1] + dlg_b[i][3])
+                over = dlg_line[i];
+    }
     if (t && t->disabled) {
         fprintf(stderr, "%s: disabled\n", t->line);
+        rc = 9;
+    } else if (over) {
+        fprintf(stderr, "%s: behind %s, which is open over it: a click there lands on the %s; answer it first\n",
+                t->line, over, strncmp(over, "alert", 5) ? "dialog" : "alert");
         rc = 9;
     } else if (t) {
         printf("%d %d\n%s\n", t->vis[0] + t->vis[2] / 2 + layer_ox, t->vis[1] + t->vis[3] / 2 + layer_oy, t->line);
@@ -1103,6 +1130,7 @@ static int tree_main(int argc, char **argv);
 static int found_or_not(void);
 static void walk_cut_note(void);
 static int no_reply_exit(void);
+static void walk_popups(GPtrArray *apps, AtspiAccessible *win);
 
 // The layer from its text alone (nothing on AT-SPI for it): its frame and text items, printed, or
 // --click's pick.
@@ -1258,11 +1286,13 @@ static int tree_main(int argc, char **argv) {
     if (click) {
         if (win_w > 0) clip[0] = clip[1] = 0, clip[2] = win_w, clip[3] = win_h, have_clip = 1;
         walk(win, 0, "");
+        if (!opt_layer) walk_popups(apps, win);
         if (qt == QT_OK) qtext_emit();
         walk_cut_note();
         return pick();
     }
     walk(win, 0, "");
+    if (!opt_layer) walk_popups(apps, win);
     if (qt == QT_OK) qtext_emit();
     if (opt_json) g_string_append(out, out->len ? "]\n" : "[]\n");
     fputs(out->str, stdout);
@@ -1273,6 +1303,42 @@ static int tree_main(int argc, char **argv) {
     if (truncated) fprintf(stderr, "omabox-tree: stopped at %d nodes (or %d children of one)\n", BUDGET, MAX_CHILDREN);
     walk_cut_note();
     return found_or_not();
+}
+
+// An app's open menus that are top-levels of their own (#543): GTK 3's context and menu-bar menus,
+// a nameless showing `window` beside the frame, holding a menu. Walked after the frame as its own
+// nodes (their extents take the window's offset, extents()), so --find, --click and wait tree see
+// them. GTK 4 popovers and Qt menus stay under the frame and are read there.
+static int has_menu(AtspiAccessible *a) {
+    gint n = child_count(a);
+    for (int i = 0; i < MIN(n, 4); i++) {
+        AtspiAccessible *c = child_at(a, i);
+        if (!c) continue;
+        char *r = role_of(c);
+        int m = !strcmp(r, "menu") || !strcmp(r, "popup menu");
+        g_free(r);
+        g_object_unref(c);
+        if (m) return 1;
+    }
+    return 0;
+}
+static void walk_popups(GPtrArray *apps, AtspiAccessible *win) {
+    for (guint k = 0; k < apps->len && !stalled && !late; k++) {
+        AtspiAccessible *app = apps->pdata[k];
+        gint n = child_count(app);
+        for (int i = 0; i < MIN(n, 64) && !stalled && !late; i++) {
+            AtspiAccessible *c = child_at(app, i);
+            if (!c) continue;
+            char *r = role_of(c), *nm = name_of(c, 80);
+            AtspiStateSet *ss = atspi_accessible_get_state_set(c);
+            int showing = ss && atspi_state_set_contains(ss, ATSPI_STATE_SHOWING);
+            if (ss) g_object_unref(ss);
+            if (c != win && !strcmp(r, "window") && !*nm && showing && has_menu(c)) walk(c, 1, "");
+            g_free(r);
+            g_free(nm);
+            g_object_unref(c);
+        }
+    }
 }
 
 // The app did not answer in time before its window was found: timeout's 124, as the outer timeout

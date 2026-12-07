@@ -33,6 +33,8 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   the box lacks names a link on its way.
 - **`run -d --replace` looks through a leading `env NAME=VALUE`** (#536): `--replace -- env X=1 app`
   replaces `app`'s job, and the other way round; before, the old window stayed up beside the new one.
+- **An open GTK 3 menu is in the tree**, and `click --find` picks its items (#543); **a control behind
+  a libadwaita alert dialog is refused** instead of clicked (the click would land on the dialog).
 - **`tree`'s text view reads 50 rows of a long list and says how many more** (#542), so the buttons
   beside a long page list are read too; `--find`, `--json` and `--all` read every row.
 - **A slow or stalled tree read keeps what it read** (#532, #542): `tree` and `wait tree` stop at a
