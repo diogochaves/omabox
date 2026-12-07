@@ -17160,7 +17160,11 @@ from them.
     followed a second tab: `point_keeps_a_tab_whole`); a `specks` value with a word that is no number
     is null where jq failed and the checkpoint's whole line went missing; a region past i64 is left
     out where jq made it a float. No writer produces those today. `check diff --json` keeps its jq
-    program (one object, no texts of a scenario's).
+    program (one object, no texts of a scenario's). Then the 5500-line `cmd/check.rs` became
+    `cmd/check/`, verbatim moves: `mod.rs` (the constants, the jq programs left, the dispatch,
+    `wants`), `tools`, `pixels` (regions, marks, the report sheet), `holes`, `compare` (check_one,
+    the change key, a run against its baseline), `only`, `diff`, `point`, `run`, `record` (Point,
+    RunSum, check run --json), `approve`, and `tests`; items another module uses are `pub(super)`.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
