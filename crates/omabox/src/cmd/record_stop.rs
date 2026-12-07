@@ -558,9 +558,131 @@ pub fn stop(ctx: &mut Ctx, rec: &mut Rec, so: &StopOpts) -> Res<()> {
     r
 }
 
+/// A take's state files in the box dir, which its stop reads: none of them outlives the stop once
+/// its recorders are ended (Left::clean).
+const STATE: [&str; 11] = [
+    "record",
+    "record.audio",
+    "record.as",
+    "record.crf",
+    "record.turn",
+    "record.marks",
+    "record.glide",
+    "record.input",
+    "record.geo",
+    "record.layout",
+    "record.share",
+];
+
+/// What a stop leaves, whichever of its steps ends it once the recorders are ended (#530, finding
+/// 876): run by stop_in after every exit of finish, not a Drop, since it runs in the box and its
+/// failure is the stop's. The take's state files go every time. The box's recording files (the raw
+/// recordings, out.mp4, what the encode made beside them) go once the video is out, in the caller's
+/// file or at its path; until then a failure keeps them, as its words say, for the take to be made
+/// again by hand. A signal's way out is Tmps' (the host's files only), as before.
+#[derive(Default)]
+struct Left {
+    /// The video is out: the box's copies of it are not needed any more.
+    out: bool,
+    /// It had sound: its audio.mka and audio.log go with it (kept, with what ffmpeg said, when no
+    /// sound came out).
+    sound: bool,
+}
+
+impl Left {
+    fn clean(&self, ctx: &mut Ctx, rec: &Rec) -> Res<()> {
+        for f in STATE {
+            rm(&ctx.at(f));
+        }
+        if !self.out {
+            return Ok(());
+        }
+        let d = rec_dir(&ctx.d);
+        let mut a = w(&[
+            "/usr/bin/rm".to_string(),
+            "-rf".to_string(),
+            "--".to_string(),
+            format!("{d}/raw.mkv"),
+            format!("{d}/out.mp4"),
+            format!("{d}/first-frame"),
+            format!("{d}/last-frame"),
+            format!("{d}/overlay.ass"),
+            format!("{d}/cut.mp4"),
+        ]);
+        if self.sound {
+            a.extend(w(&[format!("{d}/audio.mka"), format!("{d}/audio.log")]));
+        }
+        if rec.n != 1 {
+            a.extend(rec_dirs(ctx, rec));
+        }
+        sys_q(ctx, &a)?;
+        Ok(())
+    }
+}
+
+/// What the steps after the recorders' end are given: the options, the stop's time, the sound's
+/// ffmpeg, whether the video goes to omabox's records folder (a jailed agent's take).
+struct Stop<'a> {
+    so: &'a StopOpts,
+    t_stop: i64,
+    apid: Vec<u8>,
+    in_records: bool,
+}
+
+/// A take read back: its Take, its outputs' turns (record.turn), its one raw recording's size.
+struct Taken {
+    take: Take,
+    turns: Vec<u8>,
+    raw1: Option<(i64, i64)>,
+}
+
+/// What finish made, for the answer: the video's ffprobe line (`W,H DURATION`), the sheet's path
+/// (empty: none), whether the video is a copy and whether a frames log could not be written.
+struct Done {
+    take: Take,
+    copied: bool,
+    info: Vec<u8>,
+    sp: Vec<u8>,
+    flog_failed: bool,
+}
+
 fn stop_in(ctx: &mut Ctx, rec: &mut Rec, so: &StopOpts, tmps: &mut Tmps) -> Res<()> {
     // Its time: the video ends there (the frames the drain lets in after it are not the take's).
     let t_stop = now_us();
+    let alive = refuse(ctx, rec, so)?;
+    // What else drew on the box's GPU over the recording (#517, as frames says it over its watch):
+    // the start's snap and one now, the video's end.
+    let shared = std::fs::read(ctx.at("record.share"))
+        .ok()
+        .and_then(|t| crate::gpushare::snap_from_json(&t))
+        .and_then(|a| crate::gpushare::measure(ctx, &a, &crate::gpushare::snap()));
+    rm(&ctx.at("record.share"));
+    let in_records = to_records(ctx, rec, so)?;
+    let apid = if ctx.at("record.audio").is_file() {
+        std::fs::read(ctx.at("record.audio"))
+            .map(|v| strip_nl(&v))
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    end_recorders(ctx, rec, alive, &apid)?;
+    // The take is over: whatever ends the stop from here, LEFT says what stays.
+    let st = Stop {
+        so,
+        t_stop,
+        apid,
+        in_records,
+    };
+    let mut left = Left::default();
+    let r = finish(ctx, rec, &st, tmps, &mut left);
+    let c = left.clean(ctx, rec);
+    let done = r?;
+    c?;
+    answer(rec, so, &done, shared.as_ref())
+}
+
+/// The refusals before anything is touched; Ok: whether its recorders still run.
+fn refuse(ctx: &mut Ctx, rec: &mut Rec, so: &StopOpts) -> Res<bool> {
     let alive = record_running(ctx, rec)?;
     if !alive && !ctx.at("record").is_file() {
         return Err(ctx.die(cat!("record stop: box '", ctx.name, "' is not recording")));
@@ -582,15 +704,12 @@ fn stop_in(ctx: &mut Ctx, rec: &mut Rec, so: &StopOpts, tmps: &mut Tmps) -> Res<
             so.as_
         )));
     }
-    // What else drew on the box's GPU over the recording (#517, as frames says it over its watch):
-    // the start's snap and one now, the video's end.
-    let shared = std::fs::read(ctx.at("record.share"))
-        .ok()
-        .and_then(|t| crate::gpushare::snap_from_json(&t))
-        .and_then(|a| crate::gpushare::measure(ctx, &a, &crate::gpushare::snap()));
-    rm(&ctx.at("record.share"));
-    // A jailed agent's recording stopped from outside the jail: a file in omabox's records folder
-    // (in its data dir: never among the box HOMEs, whose sweep took it, #433).
+    Ok(alive)
+}
+
+/// A jailed agent's recording stopped from outside the jail: a file in omabox's records folder
+/// (in its data dir: never among the box HOMEs, whose sweep took it, #433), REC's file then.
+fn to_records(ctx: &mut Ctx, rec: &mut Rec, so: &StopOpts) -> Res<bool> {
     let in_records = so.tofd.is_empty() && ctx.at("record.as").is_file();
     if in_records {
         let asname = rec.file.clone();
@@ -608,14 +727,12 @@ fn stop_in(ctx: &mut Ctx, rec: &mut Rec, so: &StopOpts, tmps: &mut Tmps) -> Res<
             " instead (never at a path a jail named)"
         ));
     }
-    let apid = if ctx.at("record.audio").is_file() {
-        std::fs::read(ctx.at("record.audio"))
-            .map(|v| strip_nl(&v))
-            .unwrap_or_default()
-    } else {
-        Vec::new()
-    };
-    // Each wf-recorder still running (the layout's: one may have ended by itself) told to finish.
+    Ok(in_records)
+}
+
+/// Each wf-recorder still running (the layout's: one may have ended by itself) told to finish, and
+/// the sound's ffmpeg (APID).
+fn end_recorders(ctx: &mut Ctx, rec: &Rec, alive: bool, apid: &[u8]) -> Res<()> {
     if alive || rec.n > 1 {
         let rpids: Vec<Vec<u8>> = shell::words(
             &rec.pid
@@ -647,7 +764,7 @@ fn stop_in(ctx: &mut Ctx, rec: &mut Rec, so: &StopOpts, tmps: &mut Tmps) -> Res<
             ));
         }
         still(ctx, "INT")?;
-        audio_end(ctx, &apid)?;
+        audio_end(ctx, apid)?;
         while still(ctx, "")? == 0 {
             if crate::settle::past(end) {
                 still(ctx, "KILL")?;
@@ -661,8 +778,81 @@ fn stop_in(ctx: &mut Ctx, rec: &mut Rec, so: &StopOpts, tmps: &mut Tmps) -> Res<
     }
     // A recording that stopped by itself still has its sound's ffmpeg to end.
     if !alive && rec.n <= 1 {
-        audio_end(ctx, &apid)?;
+        audio_end(ctx, apid)?;
     }
+    Ok(())
+}
+
+/// Everything after the recorders' end up to the answer: the video made, put out, its marks, frames
+/// log and sheet. LEFT is told what it leaves as it goes.
+fn finish(ctx: &mut Ctx, rec: &mut Rec, st: &Stop, tmps: &mut Tmps, left: &mut Left) -> Res<Done> {
+    let so = st.so;
+    let mut tk = read_take(ctx, rec, st, tmps)?;
+    left.sound = !tk.take.afilt.is_empty();
+    let lim = stop_len(ctx, rec, st.t_stop);
+    let copied = make_video(ctx, rec, so, &tk, lim.as_deref())?;
+    // --frames-log (#488): which captured frame each video frame holds, as ffmpeg's own `fps`
+    // says it of the same raw stream (record_frames). Not of a layout's video (several recordings
+    // composed), nor of a copy (the raw frames as they came, no steady fps).
+    let mut flog: Option<Flog> = None;
+    if !so.flog.is_empty() {
+        if rec.n > 1 {
+            say(
+                "record --frames-log: not for --monitor all's video (several recordings composed into one): no log written",
+            );
+        } else if copied {
+            say(
+                "record --frames-log: the video is the raw recording copied, not at a steady fps: no log written",
+            );
+        } else {
+            match frames_log(ctx, &tk.take.fps, lim.as_deref())? {
+                Ok(l) => flog = Some(l),
+                Err(m) => say(m),
+            }
+        }
+    }
+    if rec.n > 1 {
+        rm(&ctx.at("record.layout"));
+    }
+    // --cut-idle (#176): its still stretches cut short, CUTS the frames taken out (not in a copy:
+    // its frames come at no steady fps, and cutting would encode what just got stuck).
+    if let Some(c) = so.cut.filter(|_| !copied) {
+        match record_cut(ctx, rec, c, &tk.take)? {
+            Some(x) => tk.take.cuts = x,
+            None => say("record --cut-idle: could not cut it: the video as it was recorded"),
+        }
+    }
+    if !tk.take.input.is_empty() {
+        rm(&shell::path(&tk.take.input));
+    }
+    let info = probe_out(ctx)?;
+    tk.take.dur = dur_ms(&info);
+    let base = rec.file.strip_suffix(b".mp4").unwrap_or(&rec.file).to_vec();
+    let out_file = put_out(ctx, rec, so, tmps, st.in_records)?;
+    left.out = true;
+    put_marks(ctx, so, tmps, &tk.take, out_file.as_ref(), &base)?;
+    // (#523: a log that cannot be written now, its folder gone, read-only or full since start, is
+    // said and the stop goes on, as a sheet that fails does: the sheet, the box's clean-up and the
+    // answer still come, then exit 1)
+    let flog_failed = flog.is_some_and(|l| !put_flog(&so.flog, &l, &rec.file));
+    let sp = if so.sheet {
+        sheet_of(ctx, so, out_file.as_ref(), &base)
+    } else {
+        Vec::new()
+    };
+    Ok(Done {
+        take: tk.take,
+        copied,
+        info,
+        sp,
+        flog_failed,
+    })
+}
+
+/// The take read back from the box dir's state files (each removed as it is read), its pointer
+/// hold given back, ffmpeg's bound set.
+fn read_take(ctx: &mut Ctx, rec: &mut Rec, st: &Stop, tmps: &mut Tmps) -> Res<Taken> {
+    let so = st.so;
     // Its --crf (#278), read before the files go.
     rec.crf = std::fs::read(ctx.at("record.crf"))
         .ok()
@@ -679,72 +869,8 @@ fn stop_in(ctx: &mut Ctx, rec: &mut Rec, so: &StopOpts, tmps: &mut Tmps) -> Res<
     ] {
         rm(&ctx.at(f));
     }
-    // The bound on its ffmpeg runs (finding 356): as many frames as it ran for, of its size.
-    let raw1 = if rec.n > 1 {
-        None
-    } else {
-        raw_size(ctx, rec_dir(&ctx.d).as_bytes())?
-    };
-    let px = if rec.n > 1 {
-        let s = record_size(ctx);
-        let (a, b) = s.split_at(s.iter().position(|&c| c == b'x').unwrap_or(0));
-        num(a) * num(b.get(1..).unwrap_or_default())
-    } else {
-        raw1.map_or(3840 * 2160, |(w, h)| w * h)
-    };
-    let mut fr = 0;
-    if shell::re_match("^[0-9]{1,17} [0-9]{1,3}$", &cat!(rec.start, " ", rec.fps)) {
-        // (decimal: an fps of 08 is 8, where bash's arithmetic ended the command in its own words,
-        // finding 448)
-        let st = crate::num::read(ctx, "the recording's start", &rec.start)?;
-        let f = crate::num::read(ctx, "the recording's fps", &rec.fps)?;
-        fr = (now_us() - st) * f / 1_000_000;
-    }
-    let fr = fr.max(0);
-    FF_SECS.store(ff_bound(fr, px), Ordering::SeqCst);
-    let fps = rec.fps.clone();
-    // Its sound (#226), put in the video's clock: AFILT, the filter for its input.
-    let mut afilt = Vec::new();
-    if !apid.is_empty() {
-        // (`if rec_ff -o ... | head -c 4096 | grep -q .`: a pipeline, no substitution)
-        let (rc, o) = rec_ff(
-            ctx,
-            Ff::Out,
-            &w(&[
-                "/usr/bin/ffprobe",
-                "-v",
-                "error",
-                "-select_streams",
-                "a:0",
-                "-show_entries",
-                "stream=codec_name",
-                "-of",
-                "csv=p=0",
-                &format!("{}/audio.mka", rec_dir(&ctx.d)),
-            ]),
-        )?;
-        let o = &o[..o.len().min(4096)];
-        if rc == 0 && o.split(|&c| c == b'\n').any(shell::grep_dot) {
-            let vfirst = record_first_us(ctx, rec).unwrap_or_else(|| num(&rec.start));
-            match audio_filter(ctx, vfirst) {
-                Some(f) => afilt = f,
-                None => {
-                    afilt = b"asetpts=N/SR/TB,apad".to_vec();
-                    say(
-                        "record: could not tell when the sound started: it may be out of step with the picture",
-                    );
-                }
-            }
-        } else {
-            say(cat!(
-                "record: no sound came out (ffmpeg's log, ",
-                &rec_dir(&ctx.d),
-                "/audio.log in box '",
-                ctx.name,
-                "', is kept): a video without it"
-            ));
-        }
-    }
+    let raw1 = ff_bound_set(ctx, rec)?;
+    let afilt = sound(ctx, rec, &st.apid)?;
     let marks = if ctx.at("record.marks").is_file() {
         std::fs::read(ctx.at("record.marks"))
             .map(|v| strip_nl(&v))
@@ -805,84 +931,112 @@ fn stop_in(ctx: &mut Ctx, rec: &mut Rec, so: &StopOpts, tmps: &mut Tmps) -> Res<
             }
         };
     }
-    let mut take = Take {
+    let take = Take {
         input,
         marks,
         first,
         geo,
-        fps,
+        fps: rec.fps.clone(),
         afilt,
         show: so.show,
         caps: so.caps,
         ..Take::default()
     };
-    let input_s =
-        !take.input.is_empty() && size_of(&shell::path(&take.input)).is_some_and(|s| s > 0);
-    // --show-input, --captions (#176): drawn by the ass filter at the end of the first pass.
-    let mut vass = Vec::new();
-    if so.show || so.caps {
-        if so.show && !input_s {
-            say(
-                "record --show-input: nothing to show (no click, scroll, pointer, drag or keys while it recorded)",
-            );
-        }
-        if so.caps && take.marks.is_empty() {
-            say("record --captions: no marks to show (record mark TEXT while it records)");
-        }
-        if (so.show && input_s) || (so.caps && !take.marks.is_empty()) {
-            match record_ass(ctx, rec, &take)? {
-                Some(v) => vass = v,
-                None => say(
-                    "record: could not draw the input or captions into the video: a video without them",
-                ),
-            }
-        }
-    }
-    let lim = stop_len(ctx, rec, t_stop);
-    // Made: 0, or ffmpeg's status (124: killed twice, finding 356).
-    let made = if rec.n > 1 {
-        record_compose(ctx, rec, &take.afilt, &vass, so.cut, &turns, lim.as_deref())?
+    Ok(Taken { take, turns, raw1 })
+}
+
+/// The bound on its ffmpeg runs (finding 356): as many frames as it ran for, of its size; Ok: the
+/// one raw recording's size, when it is one and ffprobe reads it.
+fn ff_bound_set(ctx: &mut Ctx, rec: &Rec) -> Res<Option<(i64, i64)>> {
+    let raw1 = if rec.n > 1 {
+        None
     } else {
-        // A steady REC_FPS, the video's clock still wf-recorder's (finding 306).
-        let mut a = w(&[
-            "/usr/bin/ffmpeg",
+        raw_size(ctx, rec_dir(&ctx.d).as_bytes())?
+    };
+    let px = if rec.n > 1 {
+        let s = record_size(ctx);
+        let (a, b) = s.split_at(s.iter().position(|&c| c == b'x').unwrap_or(0));
+        num(a) * num(b.get(1..).unwrap_or_default())
+    } else {
+        raw1.map_or(3840 * 2160, |(w, h)| w * h)
+    };
+    let mut fr = 0;
+    if shell::re_match("^[0-9]{1,17} [0-9]{1,3}$", &cat!(rec.start, " ", rec.fps)) {
+        // (decimal: an fps of 08 is 8, where bash's arithmetic ended the command in its own words,
+        // finding 448)
+        let st = crate::num::read(ctx, "the recording's start", &rec.start)?;
+        let f = crate::num::read(ctx, "the recording's fps", &rec.fps)?;
+        fr = (now_us() - st) * f / 1_000_000;
+    }
+    let fr = fr.max(0);
+    FF_SECS.store(ff_bound(fr, px), Ordering::SeqCst);
+    Ok(raw1)
+}
+
+/// Its sound (#226), put in the video's clock: AFILT, the filter for its input; empty: none.
+fn sound(ctx: &mut Ctx, rec: &Rec, apid: &[u8]) -> Res<Vec<u8>> {
+    if apid.is_empty() {
+        return Ok(Vec::new());
+    }
+    // (`if rec_ff -o ... | head -c 4096 | grep -q .`: a pipeline, no substitution)
+    let (rc, o) = rec_ff(
+        ctx,
+        Ff::Out,
+        &w(&[
+            "/usr/bin/ffprobe",
             "-v",
             "error",
-            "-y",
-            "-i",
-            &format!("{}/raw.mkv", rec_dir(&ctx.d)),
-        ]);
-        if !take.afilt.is_empty() {
-            a.extend(w(&["-i", &format!("{}/audio.mka", rec_dir(&ctx.d))]));
-        }
-        a.push(b"-vf".to_vec());
-        let back = raw1.map_or("", |wh| {
-            turn_back(turns.split(|&c| c == b'\n').next().unwrap_or_default(), wh)
-        });
-        a.push(cat!(back, "fps=", take.fps, ",", rec_yuv(), vass));
-        a.extend(rec_enc().video_args(&rec_crf(so.cut, rec.crf)));
-        a.extend(w(&REC_TAGS));
-        if !take.afilt.is_empty() {
-            a.extend(w(&["-map", "0:v:0", "-map", "1:a:0", "-af"]));
-            a.push(take.afilt.clone());
-            a.extend(w(&REC_AAC));
-            a.push(b"-shortest".to_vec());
-        }
-        if let Some(l) = &lim {
-            a.push(b"-t".to_vec());
-            a.push(l.clone());
-        }
-        a.extend(w(&[
-            "-movflags",
-            "+faststart",
-            &format!("{}/out.mp4", rec_dir(&ctx.d)),
-        ]));
-        rec_ff(ctx, Ff::Plain { to_err: true }, &a)?.0
+            "-select_streams",
+            "a:0",
+            "-show_entries",
+            "stream=codec_name",
+            "-of",
+            "csv=p=0",
+            &format!("{}/audio.mka", rec_dir(&ctx.d)),
+        ]),
+    )?;
+    let o = &o[..o.len().min(4096)];
+    if rc == 0 && o.split(|&c| c == b'\n').any(shell::grep_dot) {
+        let vfirst = record_first_us(ctx, rec).unwrap_or_else(|| num(&rec.start));
+        Ok(audio_filter(ctx, vfirst).unwrap_or_else(|| {
+            say(
+                "record: could not tell when the sound started: it may be out of step with the picture",
+            );
+            b"asetpts=N/SR/TB,apad".to_vec()
+        }))
+    } else {
+        say(cat!(
+            "record: no sound came out (ffmpeg's log, ",
+            &rec_dir(&ctx.d),
+            "/audio.log in box '",
+            ctx.name,
+            "', is kept): a video without it"
+        ));
+        Ok(Vec::new())
+    }
+}
+
+/// The video made in the box's out.mp4: Ok(whether it is the raw recording copied, its encode
+/// stuck); refused when neither could be made, the box's recordings kept.
+fn make_video(
+    ctx: &mut Ctx,
+    rec: &Rec,
+    so: &StopOpts,
+    tk: &Taken,
+    lim: Option<&[u8]>,
+) -> Res<bool> {
+    let take = &tk.take;
+    let vass = overlay(ctx, rec, so, take)?;
+    // Made: 0, or ffmpeg's status (124: killed twice, finding 356).
+    let made = if rec.n > 1 {
+        record_compose(ctx, rec, &take.afilt, &vass, so.cut, &tk.turns, lim)?
+    } else {
+        encode_one(ctx, rec, so, tk, &vass, lim)?
     };
     // Its encode stuck twice (finding 693, #445): the raw H.264 copied into the MP4 as it was
     // recorded, what that leaves out said; failed only when that fails too.
     let copied = made == 124
-        && record_copy(ctx, rec, &turns, lim.as_deref())?.is_some_and(|t| {
+        && record_copy(ctx, rec, &tk.turns, lim)?.is_some_and(|t| {
             say(copy_said(
                 rec.n > 1,
                 &take.fps,
@@ -917,40 +1071,93 @@ fn stop_in(ctx: &mut Ctx, rec: &mut Rec, so: &StopOpts, tmps: &mut Tmps) -> Res<
             )
         }));
     }
-    // --frames-log (#488): which captured frame each video frame holds, as ffmpeg's own `fps`
-    // says it of the same raw stream (record_frames). Not of a layout's video (several recordings
-    // composed), nor of a copy (the raw frames as they came, no steady fps).
-    let mut flog: Option<Flog> = None;
-    if !so.flog.is_empty() {
-        if rec.n > 1 {
-            say(
-                "record --frames-log: not for --monitor all's video (several recordings composed into one): no log written",
-            );
-        } else if copied {
-            say(
-                "record --frames-log: the video is the raw recording copied, not at a steady fps: no log written",
-            );
-        } else {
-            match frames_log(ctx, &take.fps, lim.as_deref())? {
-                Ok(l) => flog = Some(l),
-                Err(m) => say(m),
-            }
+    Ok(copied)
+}
+
+/// --show-input, --captions (#176): the ass filter drawing them at the end of the first pass;
+/// empty: none.
+fn overlay(ctx: &mut Ctx, rec: &Rec, so: &StopOpts, take: &Take) -> Res<Vec<u8>> {
+    if !(so.show || so.caps) {
+        return Ok(Vec::new());
+    }
+    let input_s =
+        !take.input.is_empty() && size_of(&shell::path(&take.input)).is_some_and(|s| s > 0);
+    if so.show && !input_s {
+        say(
+            "record --show-input: nothing to show (no click, scroll, pointer, drag or keys while it recorded)",
+        );
+    }
+    if so.caps && take.marks.is_empty() {
+        say("record --captions: no marks to show (record mark TEXT while it records)");
+    }
+    if (so.show && input_s) || (so.caps && !take.marks.is_empty()) {
+        match record_ass(ctx, rec, take)? {
+            Some(v) => return Ok(v),
+            None => say(
+                "record: could not draw the input or captions into the video: a video without them",
+            ),
         }
     }
-    if rec.n > 1 {
-        rm(&ctx.at("record.layout"));
+    Ok(Vec::new())
+}
+
+/// One raw recording's video: a steady REC_FPS, the video's clock still wf-recorder's (finding
+/// 306); ffmpeg's status.
+fn encode_one(
+    ctx: &mut Ctx,
+    rec: &Rec,
+    so: &StopOpts,
+    tk: &Taken,
+    vass: &[u8],
+    lim: Option<&[u8]>,
+) -> Res<i32> {
+    let take = &tk.take;
+    let mut a = w(&[
+        "/usr/bin/ffmpeg",
+        "-v",
+        "error",
+        "-y",
+        "-i",
+        &format!("{}/raw.mkv", rec_dir(&ctx.d)),
+    ]);
+    if !take.afilt.is_empty() {
+        a.extend(w(&["-i", &format!("{}/audio.mka", rec_dir(&ctx.d))]));
     }
-    // --cut-idle (#176): its still stretches cut short, CUTS the frames taken out (not in a copy:
-    // its frames come at no steady fps, and cutting would encode what just got stuck).
-    if let Some(c) = so.cut.filter(|_| !copied) {
-        match record_cut(ctx, rec, c, &take)? {
-            Some(x) => take.cuts = x,
-            None => say("record --cut-idle: could not cut it: the video as it was recorded"),
-        }
+    a.push(b"-vf".to_vec());
+    let back = tk.raw1.map_or("", |wh| {
+        turn_back(
+            tk.turns.split(|&c| c == b'\n').next().unwrap_or_default(),
+            wh,
+        )
+    });
+    a.push(cat!(back, "fps=", take.fps, ",", rec_yuv(), vass));
+    a.extend(rec_enc().video_args(&rec_crf(so.cut, rec.crf)));
+    a.extend(w(&REC_TAGS));
+    if !take.afilt.is_empty() {
+        a.extend(w(&["-map", "0:v:0", "-map", "1:a:0", "-af"]));
+        a.push(take.afilt.clone());
+        a.extend(w(&REC_AAC));
+        a.push(b"-shortest".to_vec());
     }
-    if !take.input.is_empty() {
-        rm(&shell::path(&take.input));
+    if let Some(l) = lim {
+        a.push(b"-t".to_vec());
+        a.push(l.to_vec());
     }
+    a.extend(w(&[
+        "-movflags",
+        "+faststart",
+        &format!("{}/out.mp4", rec_dir(&ctx.d)),
+    ]));
+    Ok(rec_ff(ctx, Ff::Plain { to_err: true }, &a)?.0)
+}
+
+/// The box's out.mp4.
+fn out_mp4(ctx: &Ctx) -> Vec<u8> {
+    format!("{}/out.mp4", rec_dir(&ctx.d)).into_bytes()
+}
+
+/// The video's ffprobe line, `W,H DURATION` (empty when ffprobe failed).
+fn probe_out(ctx: &mut Ctx) -> Res<Vec<u8>> {
     let (irc, info) = rec_ff_subst(
         ctx,
         &w(&[
@@ -972,37 +1179,41 @@ fn stop_in(ctx: &mut Ctx, rec: &mut Rec, so: &StopOpts, tmps: &mut Tmps) -> Res<
     } else {
         &b""[..]
     };
-    let info: Vec<u8> = {
-        let mut v: Vec<&[u8]> = info.split(|&c| c == b'\n').collect();
-        if v.last().is_some_and(|l| l.is_empty()) {
-            v.pop();
-        }
-        v.join(&b' ')
-    };
-    let mut dur: Option<i64> = None;
-    if let Some(c) =
-        shell::Re::new(r" ([0-9]+)(\.([0-9]{1,3}))?[0-9]*$").and_then(|r| r.captures(&info, false))
-    {
-        let g = |i: usize| {
-            c.get(i)
-                .copied()
-                .flatten()
-                .map(|(a, b)| info[a..b].to_vec())
-                .unwrap_or_default()
-        };
-        let mut frac = g(3);
-        while frac.len() < 3 {
-            frac.push(b'0');
-        }
-        dur = Some(shell::dec(&g(1)).unwrap_or(0) * 1000 + shell::dec(&frac).unwrap_or(0));
+    let mut v: Vec<&[u8]> = info.split(|&c| c == b'\n').collect();
+    if v.last().is_some_and(|l| l.is_empty()) {
+        v.pop();
     }
-    take.dur = dur.map(|d| d.to_string().into_bytes()).unwrap_or_default();
-    let base = rec.file.strip_suffix(b".mp4").unwrap_or(&rec.file).to_vec();
+    Ok(v.join(&b' '))
+}
+
+/// The video's length in ms from its ffprobe line; empty: unknown.
+fn dur_ms(info: &[u8]) -> Vec<u8> {
+    shell::Re::new(r" ([0-9]+)(\.([0-9]{1,3}))?[0-9]*$")
+        .and_then(|r| r.groups(info))
+        .map(|g| {
+            let mut frac = g[3].clone();
+            while frac.len() < 3 {
+                frac.push(b'0');
+            }
+            (shell::dec(&g[1]).unwrap_or(0) * 1000 + shell::dec(&frac).unwrap_or(0))
+                .to_string()
+                .into_bytes()
+        })
+        .unwrap_or_default()
+}
+
+/// The video put out of the box: streamed into the caller's file (SO's --to-fd), or at REC's file
+/// (Some: it, in its folder held, REC's file then the path it is at). An Err leaves the box's
+/// out.mp4, as its words say.
+fn put_out(
+    ctx: &mut Ctx,
+    rec: &mut Rec,
+    so: &StopOpts,
+    tmps: &mut Tmps,
+    in_records: bool,
+) -> Res<Option<crate::shots::OutFile>> {
     let max = rec_max();
-    let outmp4 = format!("{}/out.mp4", rec_dir(&ctx.d)).into_bytes();
-    // (the video's file in its folder held, when it is written at a path: its marks, captions and
-    // sheet go beside it there)
-    let mut out_file: Option<crate::shots::OutFile> = None;
+    let outmp4 = out_mp4(ctx);
     if !so.tofd.is_empty() {
         // Streamed into the caller's file, as the bytes of the box's `cat`.
         let fd = num(&so.tofd) as i32;
@@ -1023,64 +1234,74 @@ fn stop_in(ctx: &mut Ctx, rec: &mut Rec, so: &StopOpts, tmps: &mut Tmps) -> Res<
                 "/out.mp4 there is kept)"
             )));
         }
-    } else {
-        // FILE's folder held, FILE and FILE.part checked again (a box may have planted a link at
-        // either since the start), FILE.part made new there and renamed FILE (finding 749).
-        let kept = || {
-            cat!(
-                " (box '",
-                ctx.name,
-                "''s ",
-                &rec_dir(&ctx.d),
-                "/out.mp4 there is kept)"
-            )
-        };
-        // (a path record start resolved: taken as it is, no link on its way; omabox's own records
-        // folder, for a jailed agent's take, resolved here)
-        let vid = if in_records {
-            crate::shots::OutFile::at(&rec.file, false)
-        } else {
-            crate::shots::OutFile::resolved(&rec.file, false)
-        };
-        let vid = match vid {
-            Ok(v) => v,
-            Err(m) => return Err(ctx.die(cat!("record: ", m, kept()))),
-        };
-        tmps.set_part(Some(&vid));
-        let ok = match vid.create_part() {
-            Ok(f) => {
-                let got = box_copy(ctx, &outmp4, max, &f);
-                got.is_some_and(|s| {
-                    f.metadata().ok().and_then(|m| i64::try_from(m.len()).ok()) == Some(s)
-                })
-            }
-            Err(m) => {
-                say(cat!("record: ", m));
-                false
-            }
-        };
-        if !ok {
-            vid.remove_part();
-            return Err(ctx.die(cat!(
-                "record: could not copy the video out of box '",
-                ctx.name,
-                "' (",
-                &rec_dir(&ctx.d),
-                "/out.mp4 there is kept)"
-            )));
-        }
-        // (the .part gone with it when it cannot: finding 442)
-        if let Err(m) = vid.commit() {
-            say(cat!("record: ", m));
-            return Err(ctx.die(cat!("record: could not put the video at ", rec.file)));
-        }
-        tmps.set_part(None);
-        rec.file = vid.path();
-        out_file = Some(vid);
+        return Ok(None);
     }
+    // FILE's folder held, FILE and FILE.part checked again (a box may have planted a link at
+    // either since the start), FILE.part made new there and renamed FILE (finding 749).
+    let kept = || {
+        cat!(
+            " (box '",
+            ctx.name,
+            "''s ",
+            &rec_dir(&ctx.d),
+            "/out.mp4 there is kept)"
+        )
+    };
+    // (a path record start resolved: taken as it is, no link on its way; omabox's own records
+    // folder, for a jailed agent's take, resolved here)
+    let vid = if in_records {
+        crate::shots::OutFile::at(&rec.file, false)
+    } else {
+        crate::shots::OutFile::resolved(&rec.file, false)
+    };
+    let vid = match vid {
+        Ok(v) => v,
+        Err(m) => return Err(ctx.die(cat!("record: ", m, kept()))),
+    };
+    tmps.set_part(Some(&vid));
+    let ok = match vid.create_part() {
+        Ok(f) => {
+            let got = box_copy(ctx, &outmp4, max, &f);
+            got.is_some_and(|s| {
+                f.metadata().ok().and_then(|m| i64::try_from(m.len()).ok()) == Some(s)
+            })
+        }
+        Err(m) => {
+            say(cat!("record: ", m));
+            false
+        }
+    };
+    if !ok {
+        vid.remove_part();
+        return Err(ctx.die(cat!(
+            "record: could not copy the video out of box '",
+            ctx.name,
+            "' (",
+            &rec_dir(&ctx.d),
+            "/out.mp4 there is kept)"
+        )));
+    }
+    // (the .part gone with it when it cannot: finding 442)
+    if let Err(m) = vid.commit() {
+        say(cat!("record: ", m));
+        return Err(ctx.die(cat!("record: could not put the video at ", rec.file)));
+    }
+    tmps.set_part(None);
+    rec.file = vid.path();
+    Ok(Some(vid))
+}
+
+/// The marks and captions beside the video (OUT_FILE), or, for the caller's fds, made in a folder
+/// of the box dir's own and copied into its files.
+fn put_marks(
+    ctx: &mut Ctx,
+    so: &StopOpts,
+    tmps: &mut Tmps,
+    take: &Take,
+    out_file: Option<&crate::shots::OutFile>,
+    base: &[u8],
+) -> Res<()> {
     if !so.tofd.is_empty() {
-        // The marks and captions made in a folder of the box dir's own, then copied into the
-        // caller's files.
         let tmpd = crate::trap::made(|| {
             let (_, t) = shell::mktemp_args(&[b"-d", &cat!(ctx.d, "/.record-XXXXXX")]).ok()?;
             tmps.add(t.clone());
@@ -1090,7 +1311,7 @@ fn stop_in(ctx: &mut Ctx, rec: &mut Rec, so: &StopOpts, tmps: &mut Tmps) -> Res<
         let mt = crate::shots::OutFile::in_dir(&tmpd, b"v.marks.tsv", false)
             .map_err(|m| ctx.die(cat!("record: ", m)))?;
         let mv = mt.beside(b"v.vtt", false);
-        record_marks(ctx, &take, (&mt, &mv), &base)?;
+        record_marks(ctx, take, (&mt, &mv), base)?;
         let tsv = cat!(tmpd, "/v.marks.tsv");
         if shell::path(&tsv).is_file() {
             // (`cat -- FILE >&FD`: a foreground child, as bash's)
@@ -1110,106 +1331,99 @@ fn stop_in(ctx: &mut Ctx, rec: &mut Rec, so: &StopOpts, tmps: &mut Tmps) -> Res<
             }
         }
         let _ = std::fs::remove_dir_all(shell::path(&tmpd));
-    } else if let Some(v) = &out_file {
+    } else if let Some(v) = out_file {
         let bn = v.name.strip_suffix(b".mp4").unwrap_or(&v.name).to_vec();
         let (mt, mv) = (
             v.beside(&cat!(bn, ".marks.tsv"), false),
             v.beside(&cat!(bn, ".vtt"), false),
         );
-        record_marks(ctx, &take, (&mt, &mv), &base)?;
+        record_marks(ctx, take, (&mt, &mv), base)?;
     }
-    // (#523: a log that cannot be written now, its folder gone, read-only or full since start, is
-    // said and the stop goes on, as a sheet that fails does: the sheet, the box's clean-up and the
-    // answer still come, then exit 1)
-    let mut flog_failed = false;
-    if let Some((text, counts)) = &flog {
-        let wrote = crate::shots::OutFile::resolved(&so.flog, false)
-            .and_then(|f| f.put(&mut text.as_slice()).map(|()| f.path()));
-        match wrote {
-            Ok(p) => say(cat!(
+    Ok(())
+}
+
+/// --frames-log's file written at PATH, what it says said; false (said too) when it cannot be.
+fn put_flog(path: &[u8], (text, counts): &Flog, video: &[u8]) -> bool {
+    let wrote = crate::shots::OutFile::resolved(path, false)
+        .and_then(|f| f.put(&mut text.as_slice()).map(|()| f.path()));
+    match wrote {
+        Ok(p) => {
+            say(cat!(
                 "record: ",
                 crate::cmd::record_frames::summary(*counts),
                 " (",
                 p,
                 ")"
-            )),
-            Err(m) => {
-                say(cat!("record: --frames-log: ", m));
-                say(cat!(
-                    "record: could not write the frames log (the video is at ",
-                    rec.file,
-                    ")"
-                ));
-                flog_failed = true;
-            }
+            ));
+            true
+        }
+        Err(m) => {
+            say(cat!("record: --frames-log: ", m));
+            say(cat!(
+                "record: could not write the frames log (the video is at ",
+                video,
+                ")"
+            ));
+            false
         }
     }
-    let mut sp = Vec::new();
-    if so.sheet {
-        // (`sp=$(record_sheet ...) || sp=""`: a refusal in it ends only the substitution)
-        // (beside the video in its folder held; the marks read there as the regular file they are)
-        let (sheet, tsv) = match &out_file {
-            Some(v) => {
-                let bn = v.name.strip_suffix(b".mp4").unwrap_or(&v.name).to_vec();
-                (
-                    Ok(v.beside(&cat!(bn, ".sheet.png"), true)),
-                    v.dir.open_regular(&cat!(bn, ".marks.tsv")),
-                )
-            }
-            None => (
-                crate::shots::OutFile::at(&cat!(base, ".sheet.png"), true),
-                crate::shots::open_regular(&cat!(base, ".marks.tsv")),
-            ),
-        };
-        sp = match sheet {
-            Ok(sheet) => record_sheet(
-                ctx,
-                Src::Box(&outmp4),
-                tsv,
-                &sheet,
-                &so.frames,
-                so.every,
-                &so.fit,
-                &so.more,
-                b"",
+}
+
+/// The contact sheet beside the video (in its folder held; the marks read there as the regular file
+/// they are), or at BASE's for the caller's fds: its path, empty when it failed (said).
+fn sheet_of(
+    ctx: &mut Ctx,
+    so: &StopOpts,
+    out_file: Option<&crate::shots::OutFile>,
+    base: &[u8],
+) -> Vec<u8> {
+    // (`sp=$(record_sheet ...) || sp=""`: a refusal in it ends only the substitution)
+    let (sheet, tsv) = match out_file {
+        Some(v) => {
+            let bn = v.name.strip_suffix(b".mp4").unwrap_or(&v.name).to_vec();
+            (
+                Ok(v.beside(&cat!(bn, ".sheet.png"), true)),
+                v.dir.open_regular(&cat!(bn, ".marks.tsv")),
             )
-            .ok()
-            .flatten()
-            .unwrap_or_default(),
-            Err(m) => {
-                say(cat!("record: the contact sheet: ", m));
-                Vec::new()
-            }
-        };
+        }
+        None => (
+            crate::shots::OutFile::at(&cat!(base, ".sheet.png"), true),
+            crate::shots::open_regular(&cat!(base, ".marks.tsv")),
+        ),
+    };
+    let outmp4 = out_mp4(ctx);
+    match sheet {
+        Ok(sheet) => record_sheet(
+            ctx,
+            Src::Box(&outmp4),
+            tsv,
+            &sheet,
+            &so.frames,
+            so.every,
+            &so.fit,
+            &so.more,
+            b"",
+        )
+        .ok()
+        .flatten()
+        .unwrap_or_default(),
+        Err(m) => {
+            say(cat!("record: the contact sheet: ", m));
+            Vec::new()
+        }
     }
-    let mut rmd = w(&[
-        format!("{}/raw.mkv", rec_dir(&ctx.d)),
-        format!("{}/out.mp4", rec_dir(&ctx.d)),
-        format!("{}/first-frame", rec_dir(&ctx.d)),
-        format!("{}/last-frame", rec_dir(&ctx.d)),
-        format!("{}/overlay.ass", rec_dir(&ctx.d)),
-        format!("{}/cut.mp4", rec_dir(&ctx.d)),
-    ]);
-    if !take.afilt.is_empty() {
-        rmd.extend(w(&[
-            format!("{}/audio.mka", rec_dir(&ctx.d)),
-            format!("{}/audio.log", rec_dir(&ctx.d)),
-        ]));
-    }
-    if rec.n != 1 {
-        rmd.extend(rec_dirs(ctx, rec));
-    }
-    let mut a = w(&["/usr/bin/rm", "-rf", "--"]);
-    a.extend(rmd);
-    sys_q(ctx, &a)?;
-    if let Some(c) = shell::Re::new("^([0-9]+),([0-9]+) ").and_then(|r| r.captures(&info, false)) {
-        let g = |i: usize| {
-            c.get(i)
-                .copied()
-                .flatten()
-                .map(|(a, b)| info[a..b].to_vec())
-                .unwrap_or_default()
-        };
+}
+
+/// The answer: the video's size, length and how it was made, what shared the GPU, then its path and
+/// the sheet's (or --json's object); exit 1 when the sheet or the frames log failed.
+fn answer(
+    rec: &Rec,
+    so: &StopOpts,
+    done: &Done,
+    shared: Option<&crate::gpushare::Shared>,
+) -> Res<()> {
+    let take = &done.take;
+    if let Some(g) = shell::Re::new("^([0-9]+),([0-9]+) ").and_then(|r| r.groups(&done.info)) {
         let d = if take.dur.is_empty() {
             b"0".to_vec()
         } else {
@@ -1217,16 +1431,16 @@ fn stop_in(ctx: &mut Ctx, rec: &mut Rec, so: &StopOpts, tmps: &mut Tmps) -> Res<
         };
         say(cat!(
             "record: ",
-            g(1),
+            g[1],
             "x",
-            g(2),
+            g[2],
             ", ",
             ms_s(&d),
             " at ",
             take.fps,
             " fps",
             match rec.crf {
-                _ if copied => ", copied as recorded (not re-encoded)".to_string(),
+                _ if done.copied => ", copied as recorded (not re-encoded)".to_string(),
                 Some(0) =>
                     ", CRF 0 (lossless: H.264's High 4:4:4 Predictive, which browsers do not play)"
                         .to_string(),
@@ -1245,20 +1459,21 @@ fn stop_in(ctx: &mut Ctx, rec: &mut Rec, so: &StopOpts, tmps: &mut Tmps) -> Res<
             }
         ));
     }
-    if let Some(s) = &shared {
+    if let Some(s) = shared {
         for l in crate::gpushare::lines(s).split(|&c| c == b'\n') {
             if !l.is_empty() {
                 say(cat!("record: ", l));
             }
         }
     }
+    let sp = &done.sp;
     if so.json {
         // (#517: stop's paths and what shared the GPU, as frames --json says it)
         let l = |v: &[u8]| String::from_utf8_lossy(v).into_owned();
         let v = serde_json::json!({
             "file": l(&rec.file),
-            "sheet": (!sp.is_empty()).then(|| l(&sp)),
-            "shared": shared.as_ref().map_or(serde_json::Value::Null, crate::gpushare::to_json),
+            "sheet": (!sp.is_empty()).then(|| l(sp)),
+            "shared": shared.map_or(serde_json::Value::Null, crate::gpushare::to_json),
         });
         out(cat!(crate::json::pretty(&v), "\n"))?;
     } else {
@@ -1267,7 +1482,7 @@ fn stop_in(ctx: &mut Ctx, rec: &mut Rec, so: &StopOpts, tmps: &mut Tmps) -> Res<
             out(cat!(sp, "\n"))?;
         }
     }
-    if (so.sheet && sp.is_empty()) || flog_failed {
+    if (so.sheet && sp.is_empty()) || done.flog_failed {
         return Err(Exit(1));
     }
     Ok(())
@@ -1325,15 +1540,10 @@ fn raw_size(ctx: &mut Ctx, dir: &[u8]) -> Res<Option<(i64, i64)>> {
         usize::MAX,
     )?;
     let re = shell::Re::new("^([1-9][0-9]{0,4}),([1-9][0-9]{0,4})$");
-    Ok(re.as_ref().and_then(|r| r.captures(&l, false)).map(|c| {
-        let g = |i: usize| {
-            c.get(i)
-                .copied()
-                .flatten()
-                .map_or(0, |(a, b)| num(&l[a..b]))
-        };
-        (g(1), g(2))
-    }))
+    Ok(re
+        .as_ref()
+        .and_then(|r| r.groups(&l))
+        .map(|g| (num(&g[1]), num(&g[2]))))
 }
 
 /// turn_back TURN RAW: the filter that turns a raw video of RAW's size back upright, for an output

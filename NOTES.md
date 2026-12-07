@@ -17084,6 +17084,27 @@ from them.
     reads, so writing from it would change the file. Instead `box_json_reads_back_through_boxmeta`
     holds the two together: every key `up` writes is one BoxMeta reads or a listed write-only one,
     and reads back as meant. BoxMeta's Serialize, which wrote no box.json, is the tests' alone.
+876. **What a failed `record stop` leaves, one rule** (2026-12-07, #530 item 4; follows 523's frames
+    log). `stop_in` was one 711-line body sharing thirty locals, and what a failure left depended on
+    where in it the early return sat (the frames log's, fixed by #523, was one). It is now its
+    steps (`refuse`, `to_records`, `end_recorders`, then `finish`: `read_take`, `make_video`,
+    `put_out`, `put_marks`, the frames log, `sheet_of`; then `answer`), and once the recorders are
+    ended `Left::clean` runs after `finish` however it ends: the take's eleven state files in the
+    box dir (`STATE`) go every time, and the box's recording files (raw.mkv or m1..mN, out.mp4,
+    first-frame, last-frame, overlay.ass, cut.mp4, audio.mka/.log when it had sound) go once the
+    video is out, in the caller's file or at its path, and are kept before that, as the failures
+    there say ("raw.mkv ... is kept"). Not a Drop: it runs in the box and its failure is the
+    stop's. What changed: (a) a failure in the raw recording's or the sound's ffprobe left
+    record.marks, .glide, .input and .geo in the box dir, and any failure before the encode was
+    done (those, the pointer's release, the overlay, the encode itself, the frames log's pass) left a
+    layout's record.layout (the next start cleared them; nothing read them in between); now they
+    go; (b) a failure after the video was out
+    (the marks' folder or files for a jailed caller's fds, record_marks' write beside the video) left
+    the box's raw.mkv, out.mp4 and the rest in its record folder until the next take; now they go,
+    as on success. A signal's way out is still Tmps' trap (the host's files; the box's stay). The
+    capture-group closure written three times is `shell::Re::groups`; record_sheet.rs's two
+    marks-from-fd and two sheet-to-fd blocks are `marks_from_fd` and `sheet_to_fd`. The longest
+    function in the crate is now `cmd/wait.rs`'s run (683 lines): clippy.toml's threshold is 690.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

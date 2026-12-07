@@ -627,6 +627,17 @@ impl Re {
         self.captures(s, false).is_some()
     }
 
+    /// Each group of a match as bytes, 0 the whole match, empty for one that took no part (as many
+    /// as captures gives: every index a pattern has is there); None for no match.
+    pub fn groups(&self, s: &[u8]) -> Option<Vec<Vec<u8>>> {
+        let m = self.captures(s, false)?;
+        Some(
+            m.iter()
+                .map(|g| g.map(|(a, b)| s[a..b].to_vec()).unwrap_or_default())
+                .collect(),
+        )
+    }
+
     /// Group I of a match, as bytes.
     pub fn group(&self, s: &[u8], i: usize) -> Option<Vec<u8>> {
         let m = self.captures(s, false)?;

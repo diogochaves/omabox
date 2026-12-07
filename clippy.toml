@@ -1,6 +1,6 @@
 # The lint ratchet (#530): what clippy holds the code to beyond its defaults (Cargo.toml's
 # [workspace.lints.clippy]). Lower too-many-lines-threshold as long functions are cut.
-too-many-lines-threshold = 740
+too-many-lines-threshold = 690
 disallowed-methods = [
     { path = "std::process::Command::output", reason = "a child's output through sig (sig::run_output): a Ctrl-C or a trap must reach it" },
     { path = "std::thread::sleep", reason = "sig::sleep: a trap cannot park a thread::sleep" },
