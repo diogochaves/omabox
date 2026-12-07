@@ -33,6 +33,9 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   the box lacks names a link on its way.
 - **`run -d --replace` looks through a leading `env NAME=VALUE`** (#536): `--replace -- env X=1 app`
   replaces `app`'s job, and the other way round; before, the old window stayed up beside the new one.
+- **A slow or stalled tree read keeps what it read** (#532, #542): `tree` and `wait tree` stop at a
+  deadline of their own and print what they had, said, instead of nothing at the timeout; an app
+  that stops answering mid-read ends the read at once, so `wait tree` polls again sooner.
 - **A `check point -g` crop on a modal dialog no longer turns "changed" on the rows behind it** (#534):
   elements wholly behind a modal dialog in the crop are left out of its tree comparison.
 - `keys --wait` and `click --wait` that see nothing begin within `--start` say a slow window (a

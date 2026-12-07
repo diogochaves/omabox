@@ -16935,6 +16935,21 @@ from them.
     what lies outside the crop; what sticks out past the dialog stays. A checkpoint of a whole
     window (no `-g`) is unchanged. Test: t_unit_check.
 
+868. **A tree read that ran out of time kept nothing, and one stalled call cost seconds**
+    (2026-12-07, #532, #542; follows 595). A read's only limit was the outer `/usr/bin/timeout`:
+    when it fired, every node read was lost (124 and nothing). And with libatspi's 2 s per call, an
+    app whose bridge blocked mid-read cost 2 s on every node after it: one read took 6.3 s and a
+    toast's 5.7 s went by unseen. omabox-tree now takes `--deadline-ms N` (tree.rs gives it three
+    quarters of the read's time): the walk stops between nodes once past it and prints what it read,
+    said ("stopped at its deadline (N ms): what it read in time (K nodes)"); its calls get a quarter
+    of it (100 ms to 2 s) and its startup time half; a call the app does not answer stops the walk at
+    once ("the app stopped answering mid-read", with what was read). libatspi says such a call as -1
+    and no error for a child count (seen with an app stopped after its first read), so -1 counts as
+    no reply; when no window could be found and a call went unanswered, the tool exits 124 itself
+    ("did not answer in time"), as the outer timeout's kill did (t_wait_tree's hung app). Not done:
+    `--json` marking a partial read (its array is kept as is), and #542's second half, a long list
+    using the budget before its siblings. Tests: t_tree (`--deadline-ms 1`), t_wait_tree.
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.

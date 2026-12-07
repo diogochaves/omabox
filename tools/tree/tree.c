@@ -86,6 +86,42 @@
 static int opt_all, opt_json, win_w = -1, win_h = -1, opt_layer, layer_ox, layer_oy, active_hint = -1, twins;
 static const char *find, *click, *layer_ns;
 static int nodes, lines, matched, truncated, click_index;
+// --deadline-ms (#542): the walk stops between nodes once it is past (late), and keeps what it read;
+// a call the app did not answer in time stops it too (stalled, #532: an app's bridge blocked for
+// seconds would otherwise cost the call's timeout on every node after it).
+static double deadline_at;
+static int deadline_ms, late, stalled, call_ms = 2000;
+static double now(void);
+// Whether E is a call the app did not answer in time (D-Bus's no-reply or timeout).
+static int noreply;   // a call some app did not answer in time, seen anywhere (an error, a log line)
+static int no_reply_text(const char *m) {
+    return m && (strstr(m, "imeout") || strstr(m, "id not receive a reply") || strstr(m, "NoReply"));
+}
+static int no_answer(GError *e) {
+    if (!e) return 0;
+    int no = (e->domain == G_DBUS_ERROR && (e->code == G_DBUS_ERROR_NO_REPLY || e->code == G_DBUS_ERROR_TIMED_OUT ||
+                                            e->code == G_DBUS_ERROR_TIMEOUT)) ||
+             no_reply_text(e->message);
+    if (no) noreply = 1;
+    return no;
+}
+
+// libatspi's child reads, a call the app does not answer in time noted (noreply, stalled's cause).
+static gint child_count(AtspiAccessible *a) {
+    GError *e = NULL;
+    gint n = atspi_accessible_get_child_count(a, &e);
+    // (libatspi says a call with no reply as -1 and no error: seen with an app stopped mid-session)
+    if (!no_answer(e) && n < 0 && !e) noreply = 1;
+    g_clear_error(&e);
+    return n;
+}
+static AtspiAccessible *child_at(AtspiAccessible *a, gint i) {
+    GError *e = NULL;
+    AtspiAccessible *c = atspi_accessible_get_child_at_index(a, i, &e);
+    no_answer(e);
+    g_clear_error(&e);
+    return c;
+}
 static GString *out;
 static GHashTable *seen; // the nodes read, by bus name and path
 static GHashTable *said; // --layer: the names and texts AT-SPI's nodes printed (a text item says none again)
@@ -229,13 +265,13 @@ static char *value_of(AtspiAccessible *a) {
 
 // A closed combo box's choice: its (hidden) menu's selected item, as Chromium has it.
 static char *combo_choice(AtspiAccessible *a) {
-    gint n = atspi_accessible_get_child_count(a, NULL);
+    gint n = child_count(a);
     for (int i = 0; i < MIN(n, 4); i++) {
-        AtspiAccessible *menu = atspi_accessible_get_child_at_index(a, i, NULL);
+        AtspiAccessible *menu = child_at(a, i);
         if (!menu) continue;
-        gint m = atspi_accessible_get_child_count(menu, NULL);
+        gint m = child_count(menu);
         for (int j = 0; j < MIN(m, 200); j++) {
-            AtspiAccessible *it = atspi_accessible_get_child_at_index(menu, j, NULL);
+            AtspiAccessible *it = child_at(menu, j);
             if (!it) continue;
             AtspiStateSet *ss = atspi_accessible_get_state_set(it);
             int sel = ss && atspi_state_set_contains(ss, ATSPI_STATE_SELECTED);
@@ -439,6 +475,8 @@ static int read_before(AtspiAccessible *a) {
 
 static void walk(AtspiAccessible *a, int depth, const char *parent_name) {
     if (nodes >= BUDGET) { truncated = 1; return; }
+    if (stalled) return;
+    if (deadline_at && now() > deadline_at) { late = 1; return; }
     if (read_before(a)) return;
     nodes++;
     char *role = role_of(a), *name = name_of(a, FULL);
@@ -485,16 +523,20 @@ static void walk(AtspiAccessible *a, int depth, const char *parent_name) {
     if (HAS(ATSPI_STATE_CHECKABLE) && !HAS(ATSPI_STATE_CHECKED) && in(role, CHECKABLE))
         g_ptr_array_add(states, "unchecked");
     if (ss && !HAS(ATSPI_STATE_SENSITIVE) && !HAS(ATSPI_STATE_ENABLED)) g_ptr_array_add(states, "disabled");
-    n = atspi_accessible_get_child_count(a, NULL);
+    int before = noreply;
+    noreply = 0;
+    n = child_count(a);
+    if (noreply) stalled = 1;
+    noreply |= before;
     if (n < 0) n = 0;
 
     if (!opt_all && !*name && !*text && n == 1 &&
         (!strcmp(role, "list item") || !strcmp(role, "table cell") || !strcmp(role, "menu item"))) {
         // An unnamed row whose one child is its label: named after it.
-        AtspiAccessible *ch = atspi_accessible_get_child_at_index(a, 0, NULL);
+        AtspiAccessible *ch = child_at(a, 0);
         if (ch) {
             char *cr = role_of(ch);
-            if (!strcmp(cr, "label") && atspi_accessible_get_child_count(ch, NULL) == 0) {
+            if (!strcmp(cr, "label") && child_count(ch) == 0) {
                 g_free(name);
                 name = name_of(ch, FULL);
                 n = 0;
@@ -536,8 +578,11 @@ static void walk(AtspiAccessible *a, int depth, const char *parent_name) {
             pushed = 1;
         }
     }
-    for (int i = 0; i < MIN(n, MAX_CHILDREN) && nodes < BUDGET; i++) {
-        AtspiAccessible *ch = atspi_accessible_get_child_at_index(a, i, NULL);
+    for (int i = 0; i < MIN(n, MAX_CHILDREN) && nodes < BUDGET && !stalled && !late; i++) {
+        GError *e = NULL;
+        AtspiAccessible *ch = atspi_accessible_get_child_at_index(a, i, &e);
+        if (no_answer(e)) stalled = 1;
+        g_clear_error(&e);
         if (!ch) continue;
         walk(ch, depth + 1, printed ? (*name ? name : text) : parent_name);
         g_object_unref(ch);
@@ -656,16 +701,16 @@ static int a11y_bus(void) {
 static GPtrArray *apps_of(guint pid, int *any, char **toolkit) {
     GPtrArray *found = g_ptr_array_new_with_free_func(g_object_unref);
     AtspiAccessible *desk = atspi_get_desktop(0);
-    gint n = atspi_accessible_get_child_count(desk, NULL);
+    gint n = child_count(desk);
     for (int i = 0; i < n; i++) {
-        AtspiAccessible *app = atspi_accessible_get_child_at_index(desk, i, NULL);
+        AtspiAccessible *app = child_at(desk, i);
         if (!app) continue;
         GError *e = NULL;
         guint p = atspi_accessible_get_process_id(app, &e);
         if (!e && p == pid) {
             *any = 1;
             if (toolkit && !*toolkit) *toolkit = atspi_accessible_get_toolkit_name(app, NULL);
-            if (atspi_accessible_get_child_count(app, NULL) > 0) { g_ptr_array_add(found, app); app = NULL; }
+            if (child_count(app) > 0) { g_ptr_array_add(found, app); app = NULL; }
         }
         g_clear_error(&e);
         if (app) g_object_unref(app);
@@ -679,6 +724,7 @@ static GPtrArray *apps_of(guint pid, int *any, char **toolkit) {
 // other dbind message passes on. Its log domain is "atspi" from at-spi2-core 2.61, "dbind" before.
 static void dbind_log(const gchar *d, GLogLevelFlags l, const gchar *m, gpointer u) {
     if (m && strstr(m, "Unknown object '/org/a11y/atspi/cache'")) return;
+    if (no_reply_text(m)) noreply = 1;
     g_log_default_handler(d, l, m, u);
 }
 
@@ -695,6 +741,7 @@ static GLogWriterOutput glog_writer(GLogLevelFlags l, const GLogField *f, gsize 
         if (!strcmp(f[i].key, "GLIB_DOMAIN")) domain = f[i].value;
         else if (!strcmp(f[i].key, "MESSAGE")) message = f[i].value;
     }
+    if (no_reply_text(message)) noreply = 1;
     if (g_log_writer_default_would_drop(l, domain)) return G_LOG_WRITER_HANDLED;   // debug, unless G_MESSAGES_DEBUG
     if (!glog) glog = g_array_new(FALSE, FALSE, sizeof(struct held_log));
     struct held_log h = {l, g_strdup(domain), g_strdup(message)};
@@ -733,9 +780,9 @@ static int window_frame(GPtrArray *apps, const char *title, AtspiAccessible **wi
     GString *names = g_string_new(NULL);
     for (guint i = 0; i < apps->len && !win; i++) {
         AtspiAccessible *app = apps->pdata[i];
-        gint n = atspi_accessible_get_child_count(app, NULL);
+        gint n = child_count(app);
         for (int j = 0; j < MIN(n, 200) && !win; j++) {
-            AtspiAccessible *f = atspi_accessible_get_child_at_index(app, j, NULL);
+            AtspiAccessible *f = child_at(app, j);
             if (!f) continue;
             char *raw = atspi_accessible_get_name(f, NULL), *nm = raw ? raw : g_strdup("");
             frames++;
@@ -752,7 +799,7 @@ static int window_frame(GPtrArray *apps, const char *title, AtspiAccessible **wi
     }
     if (!win && loose_n == 1) win = g_object_ref(loose);
     if (!win && frames == 1 && apps->len == 1) {
-        AtspiAccessible *f = atspi_accessible_get_child_at_index(apps->pdata[0], 0, NULL);
+        AtspiAccessible *f = child_at(apps->pdata[0], 0);
         int w, h, rc = 0;
         if (f && win_w > 0 && frame_size(f, &w, &h) && (abs(w - win_w) > 2 || abs(h - win_h) > 2)) {
             fprintf(stderr, "no accessibility tree for this window: its application publishes one window, %s %dx%d, and this "
@@ -929,9 +976,9 @@ static int layer_frame(GPtrArray *apps, long pid, AtspiAccessible **win) {
     GString *sizes = g_string_new(NULL);
     for (guint i = 0; i < apps->len; i++) {
         AtspiAccessible *app = apps->pdata[i];
-        gint n = atspi_accessible_get_child_count(app, NULL);
+        gint n = child_count(app);
         for (int j = 0; j < MIN(n, 200); j++) {
-            AtspiAccessible *f = atspi_accessible_get_child_at_index(app, j, NULL);
+            AtspiAccessible *f = child_at(app, j);
             if (!f) continue;
             int w, h;
             if (frame_size(f, &w, &h)) {
@@ -960,7 +1007,7 @@ static int layer_frame(GPtrArray *apps, long pid, AtspiAccessible **win) {
     // #315 is the case of one that has items).
     int empty = 0;
     for (guint i = 0; i < same->len; i++)
-        if (atspi_accessible_get_child_count(same->pdata[i], NULL) <= 0) empty++;
+        if (child_count(same->pdata[i]) <= 0) empty++;
     int rc = 0;
     if (same->len == 0) {
         g_string_append_printf(frame_why, "no accessibility tree for the layer: none of its application's (pid %ld) windows is %dx%d (they are %s)\n",
@@ -973,7 +1020,7 @@ static int layer_frame(GPtrArray *apps, long pid, AtspiAccessible **win) {
         g_string_append_printf(frame_why, "%u of its application's (pid %ld) windows are %dx%d, and they have no names: which one is the layer's cannot be told\n",
                 same->len, pid, win_w, win_h);
         rc = 6;
-    } else if (atspi_accessible_get_child_count(same->pdata[0], NULL) <= 0) {
+    } else if (child_count(same->pdata[0]) <= 0) {
         g_string_append_printf(frame_why, "the layer publishes no accessible items (nothing in it sets an Accessible role)\n");
         rc = 5;
     } else {
@@ -1010,7 +1057,7 @@ static int pick(void) {
     struct hit *t = NULL;
     if (m->len == 0) {
         fprintf(stderr, "nothing in the %s is named \"%s\"%s\n", in_what, click,
-                truncated ? " (in the nodes read: it stopped at its limit)" : "");
+                truncated || late || stalled ? " (in the nodes read: it stopped at its limit)" : "");
         rc = 1;
     } else if (click_index > 0 && (guint)click_index > v->len) {
         fprintf(stderr, "--index %d: %u in view %s named \"%s\"\n", click_index, v->len, v->len == 1 ? "is" : "are", click);
@@ -1046,6 +1093,8 @@ static int pick(void) {
 
 static int tree_main(int argc, char **argv);
 static int found_or_not(void);
+static void walk_cut_note(void);
+static int no_reply_exit(void);
 
 // The layer from its text alone (nothing on AT-SPI for it): its frame and text items, printed, or
 // --click's pick.
@@ -1081,6 +1130,7 @@ static int tree_main(int argc, char **argv) {
         else if (!strcmp(a, "--click") && v) click = argv[++i];
         else if (!strcmp(a, "--index") && v) click_index = atoi(argv[++i]);
         else if (!strcmp(a, "--twins") && v) twins = atoi(argv[++i]);
+        else if (!strcmp(a, "--deadline-ms") && v) deadline_ms = atoi(argv[++i]);
         else if (!strcmp(a, "--size") && v) {
             if (sscanf(argv[++i], "%dx%d", &win_w, &win_h) != 2) win_w = win_h = -1;
         } else if (!strcmp(a, "--layer")) opt_layer = 1;
@@ -1092,7 +1142,7 @@ static int tree_main(int argc, char **argv) {
             active_hint = !strcmp(v, "yes") ? 1 : !strcmp(v, "no") ? 0 : -1;
         } else {
             fprintf(stderr, "usage: omabox-tree --pid PID [--title TITLE | --layer] [--size WxH] [--twins N] [--offset X,Y] [--namespace NS] [--active yes|no] "
-                            "[--find TEXT | --click TEXT [--index N]] [--json] [--all]\n");
+                            "[--find TEXT | --click TEXT [--index N]] [--json] [--all] [--deadline-ms N]\n");
             return 2;
         }
     }
@@ -1135,7 +1185,13 @@ static int tree_main(int argc, char **argv) {
         fprintf(stderr, "omabox-tree: could not reach the accessibility bus\n");
         return 4;
     }
-    atspi_set_timeout(2000, 4000);
+    // (a short deadline gets short calls: one the app does not answer costs at most a quarter of it)
+    if (deadline_ms > 0) {
+        deadline_at = now() + deadline_ms / 1000.0;
+        call_ms = MAX(100, MIN(2000, deadline_ms / 4));
+    }
+    // (its startup time, a just-registered app's, half the deadline at most)
+    atspi_set_timeout(call_ms, deadline_ms > 0 ? MAX(call_ms, MIN(4000, deadline_ms / 2)) : 4000);
 
     int any = 0;
     char *toolkit = NULL;
@@ -1150,6 +1206,9 @@ static int tree_main(int argc, char **argv) {
         apps = apps_of(pid, &any, toolkit ? NULL : &toolkit);
     }
     if (apps->len == 0 && qt == QT_OK) return text_only();
+    // (#542: an app that did not answer, with a deadline's short calls, is the outer timeout's 124 as
+    // before: busy or hung, not "no window")
+    if (apps->len == 0 && noreply) return no_reply_exit();
     if (apps->len == 0) {
         if (any) fprintf(stderr, "no accessibility tree: its application (pid %ld) is on the bus with no window under it\n", pid);
         else if (chromium_like(pid)) {
@@ -1178,6 +1237,7 @@ static int tree_main(int argc, char **argv) {
     AtspiAccessible *win = NULL;
     int rc = opt_layer ? layer_frame(apps, pid, &win) : window_frame(apps, title, &win);
     if (rc && qt == QT_OK && !(rc == 5 && !qwin.items->len)) return text_only();
+    if (rc && noreply) return no_reply_exit();
     if (rc) {
         // (rc 5, an empty frame: said with why no text is read instead, or that it shows none)
         if (frame_why->len && frame_why->str[frame_why->len - 1] == '\n') g_string_truncate(frame_why, frame_why->len - 1);
@@ -1191,6 +1251,7 @@ static int tree_main(int argc, char **argv) {
         if (win_w > 0) clip[0] = clip[1] = 0, clip[2] = win_w, clip[3] = win_h, have_clip = 1;
         walk(win, 0, "");
         if (qt == QT_OK) qtext_emit();
+        walk_cut_note();
         return pick();
     }
     walk(win, 0, "");
@@ -1202,7 +1263,25 @@ static int tree_main(int argc, char **argv) {
         fprintf(stderr, "omabox-tree: a Chromium or Electron window shows its page in the tree only when "
                         "started with --force-renderer-accessibility\n");
     if (truncated) fprintf(stderr, "omabox-tree: stopped at %d nodes (or %d children of one)\n", BUDGET, MAX_CHILDREN);
+    walk_cut_note();
     return found_or_not();
+}
+
+// The app did not answer in time before its window was found: timeout's 124, as the outer timeout
+// gave it before the tool had a deadline of its own.
+static int no_reply_exit(void) {
+    fprintf(stderr, "omabox-tree: the app did not answer in time (a call got no reply in %d ms)\n", call_ms);
+    return 124;
+}
+
+// A walk cut short by time (#532, #542): what it read is printed, and said to be partial.
+static void walk_cut_note(void) {
+    if (stalled)
+        fprintf(stderr, "omabox-tree: the app stopped answering mid-read (a call got no reply in %d ms): "
+                        "what it read before that (%d nodes)\n", call_ms, nodes);
+    else if (late)
+        fprintf(stderr, "omabox-tree: stopped at its deadline (%d ms): what it read in time (%d nodes)\n",
+                deadline_ms, nodes);
 }
 
 // What a read ends with: exit 1 when --find matched nothing.

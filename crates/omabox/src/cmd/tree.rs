@@ -218,6 +218,9 @@ pub fn read_within(
             size,
             b"--twins".to_vec(),
             twins,
+            // (#542: the tool's own deadline, inside timeout's, so a slow read keeps what it read)
+            b"--deadline-ms".to_vec(),
+            deadline_ms(secs).to_string().into_bytes(),
         ];
         argv.extend(targs);
         (rc, out) = captured(capture, || box_sys_err(ctx, &argv, f.as_raw_fd()))?;
@@ -239,6 +242,14 @@ pub fn read_within(
         l,
         lys,
     })
+}
+
+/// The tool's own deadline for a read given SECS (`timeout`'s duration, #542): three quarters of it,
+/// so a read cut there, and a call the app takes its quarter to refuse, end before timeout kills it
+/// with nothing kept; 30 s when SECS does not read.
+pub fn deadline_ms(secs: &[u8]) -> u64 {
+    let s: f64 = String::from_utf8_lossy(secs).parse().unwrap_or(30.0);
+    (s.max(0.2) * 750.0) as u64
 }
 
 /// F's result, and what it wrote on stdout when CAPTURE (else it goes to ours).

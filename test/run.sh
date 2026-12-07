@@ -11397,6 +11397,12 @@ QML
       "$(ob run -b "$B" -- busctl --user get-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled 2>&1)"
     check_match "...a switch's state" '^check box "Wi-Fi" \[checked\]' "$(ob tree -b "$B" --window 'Tree demo QML' --find wi-fi 2>&1)"
     check_match "...an entry's text" "^text 'hello qt' \\[editable\\]" "$(ob tree -b "$B" --window 'Tree demo QML' --find 'hello' 2>&1)"
+    # (#542: the tool's own deadline keeps what it read, said; past it no more nodes are read)
+    local qp dl; qp=$("$CLI" hyprctl -b "$B" -j clients | jq -r '.[] | select(.title == "Tree demo QML") | .pid')
+    dl=$(ob run -b "$B" -- sh -c "/opt/omabox/bin/omabox-tree --pid $qp --title 'Tree demo QML' --size 480x300 --deadline-ms 1 2>&1; echo rc=\$?")
+    check_match "omabox-tree --deadline-ms: what it read in time, said, exit 0 (#542)" \
+      "stopped at its deadline \\(1 ms\\): what it read in time \\([0-9]+ nodes\\).*rc=0" "$(paste -sd ' ' <<<"$dl")"
+    check_fails "...not the whole window" grep -q 'Inside dialog' <<<"$dl"
     # (#314: --find and --json see a name whole past its 80th character; the text view cuts it)
     check_match "...--find matches past a name's 80th character, its line cut there" \
       '^check box "Queue: 12 of 40 [^"]* queue, n…" \[unchecked\] @' "$(ob tree -b "$B" --window 'Tree demo QML' --find 'zeta report' 2>&1)"
