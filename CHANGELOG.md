@@ -3,7 +3,7 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
-## 1.10.1 — UNRELEASED
+## 1.10.1 — 2026-12-07
 
 Fixes from the review of 1.10.0: `--home-ram`'s failure paths and its sweep, `record --frames-log`
 with a relative or linked path, `frames -- ACTION` and `scene` that could report what did not
