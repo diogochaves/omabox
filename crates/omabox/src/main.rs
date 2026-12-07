@@ -95,8 +95,6 @@ static CALL_US: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
 /// first, before anything that may sleep (#404).
 static MADE_US: std::sync::OnceLock<Option<i64>> = std::sync::OnceLock::new();
 
-type Run = fn(&mut exit::Ctx, &[Vec<u8>]) -> exit::Res<()>;
-
 /// Under --json, an error that escaped as one object on stdout (#547).
 fn json_error(rc: u8) {
     if let Some(e) = exit::error_json(rc) {
@@ -190,73 +188,7 @@ fn main() -> ExitCode {
                 return ExitCode::from(rc);
             }
         };
-    let ported: Option<Run> = match cmd.to_str() {
-        Some("path") => Some(cmd::path::run),
-        Some("env") => Some(cmd::env::run),
-        Some("which") => Some(cmd::which::run),
-        Some("pid") => Some(cmd::pid::run),
-        Some("hyprctl") => Some(cmd::hyprctl::run),
-        Some("lua") => Some(cmd::lua::run),
-        Some("run") => Some(cmd::run::run),
-        Some("log" | "logs") => Some(cmd::log::run),
-        Some("look") => Some(cmd::look::run),
-        Some("events") => Some(cmd::events::run),
-        Some("wait") => Some(cmd::wait::run),
-        Some("windows") => Some(cmd::windows::run),
-        Some("window") => Some(cmd::window::run),
-        Some("scene") => Some(cmd::scene::run),
-        Some("jobs") => Some(cmd::jobs::run),
-        Some("stop") => Some(cmd::jobs::stop),
-        Some("tray") => Some(cmd::tray::run),
-        Some("tree") => Some(cmd::tree::run),
-        Some("find") => Some(cmd::find::run),
-        Some("pixel") => Some(cmd::pixel::run),
-        Some("keys") => Some(cmd::keys::run),
-        Some("click") => Some(cmd::click::run),
-        Some("scroll") => Some(cmd::click::scroll),
-        Some("pointer") => Some(cmd::pointer::run),
-        Some("drag") => Some(cmd::drag::run),
-        Some("shot" | "screenshot") => Some(cmd::shot::run),
-        Some("calibrate") => Some(cmd::calibrate::run),
-        Some("keys-to-box") => Some(cmd::keys_to_box::run),
-        Some("dnd") => Some(cmd::dnd::run),
-        Some("dock") => Some(cmd::dock::run),
-        Some("monitor") => Some(cmd::monitor::run),
-        Some("plugin") => Some(cmd::plugin::run),
-        Some("output") => Some(cmd::output::run),
-        Some("mode") => Some(cmd::mode::run),
-        Some("gpu") => Some(cmd::gpu::run),
-        Some("frames") => Some(cmd::frames::run),
-        Some("cpu") => Some(cmd::cpu::run),
-        Some("audio") => Some(cmd::audio::run),
-        Some("polkit") => Some(cmd::polkit::run),
-        Some("ports") => Some(cmd::ports::run),
-        Some("clip") => Some(cmd::clip::run),
-        Some("peek") => Some(cmd::peek::run),
-        Some("gdb") => Some(cmd::gdb::run),
-        Some("check") => Some(cmd::check::run),
-        Some("record") => Some(cmd::record::run),
-        Some("up") => Some(cmd::up::run),
-        Some("down") => Some(cmd::down::run),
-        Some("_reap") => Some(cmd::reap::run),
-        Some("ls" | "list") => Some(cmd::ls::run),
-        Some("save") => Some(cmd::save::save),
-        Some("saves") => Some(cmd::save::saves),
-        Some("snapshot") => Some(cmd::snapshot::snapshot),
-        Some("diff") => Some(cmd::snapshot::diff),
-        Some("version" | "-V" | "--version") => Some(cmd::version::run),
-        Some("config") => Some(cmd::config::run),
-        Some("brief") => Some(cmd::brief::run),
-        Some("host") => Some(cmd::host::run),
-        Some("broker") => Some(cmd::broker::run),
-        Some("guard") => Some(cmd::guard::run),
-        Some("setup") => Some(cmd::setup::run),
-        Some("doctor") => Some(cmd::doctor::run),
-        Some("reload") => Some(cmd::reload::run),
-        Some("restart-shell") => Some(cmd::restart_shell::run),
-        Some("help" | "-h" | "--help") => Some(|_, a| help::run(a)),
-        _ => None,
-    };
+    let ported = cmd.to_str().and_then(cmd::by_name);
     if let Some(run) = ported {
         let words: Vec<Vec<u8>> = rest.into_iter().map(OsString::into_vec).collect();
         let mut ctx = exit::Ctx::new(cmd.as_encoded_bytes(), cat!(runtime, "/omabox"));
