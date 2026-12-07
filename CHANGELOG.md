@@ -14,6 +14,14 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   `sent`, `verified`) and `retry` (`safe` only when nothing was sent) in their `--wait --json`
   document and their errors, and a refusal before any input went out ends in "(nothing sent)".
 
+### Fixed
+- **`tree` reads a Chromium or Electron page started without `--force-renderer-accessibility`**
+  (#544): its frame read as childless until its attributes were asked, and a long page first came
+  out as an empty placeholder; `tree` now wakes the frame and waits out the placeholder (at most
+  1 s).
+- **The lint ratchet** (#530): clippy now refuses new long functions, repeated match arms, and sleeps
+  or child processes that bypass omabox's signal handling; the suite runs clippy as CI does.
+
 ## 1.11.0 — 2026-12-07
 
 Connected boxes start with the newest pasta (2026_12_04, which Debian has and Arch will), and
