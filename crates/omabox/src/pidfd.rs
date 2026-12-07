@@ -55,6 +55,14 @@ impl Pidfd {
     pub fn alive(&self) -> bool {
         self.signal(0)
     }
+
+    /// Waits up to D for it to end: whether it did. Its pidfd turns readable then (poll(2)), as it
+    /// becomes a zombie, its namespaces and files already let go; `alive` still holds of it till
+    /// it is reaped. Asleep on main as sig::sleep is (a trap on its way parks main meanwhile).
+    pub fn wait(&self, d: std::time::Duration) -> bool {
+        use std::os::fd::AsFd;
+        crate::sig::readable_within(self.fd.as_fd(), d)
+    }
 }
 
 #[cfg(test)]
@@ -88,5 +96,34 @@ mod tests {
         assert!(p.alive(), "a zombie is still there, as kill -0 says");
         c.wait().unwrap();
         assert!(!p.alive() && !p.signal(libc::SIGCONT), "...reaped: gone");
+    }
+
+    /// wait: false while the process runs, out after D by the clock; true once it has ended, a
+    /// zombie as much as reaped, at once.
+    #[test]
+    #[ignore = "starts processes: run by test/run.sh (cargo test -- --ignored)"]
+    fn wait_ends_with_the_process_or_its_time() {
+        use std::time::{Duration, Instant};
+        let mut c = std::process::Command::new("sleep")
+            .arg("300")
+            .spawn()
+            .unwrap();
+        let p = Pidfd::pin(c.id().to_string().as_bytes(), || true).unwrap();
+        let t = Instant::now();
+        assert!(!p.wait(Duration::from_millis(150)), "it runs");
+        let took = t.elapsed();
+        assert!(
+            took >= Duration::from_millis(150) && took < Duration::from_secs(2),
+            "...waited out its 150 ms ({took:?})"
+        );
+        c.kill().unwrap();
+        let t = Instant::now();
+        assert!(p.wait(Duration::from_secs(5)), "a zombie has ended");
+        assert!(t.elapsed() < Duration::from_secs(2), "...seen at once");
+        c.wait().unwrap();
+        assert!(
+            p.wait(Duration::ZERO),
+            "...reaped too, with no time to wait"
+        );
     }
 }

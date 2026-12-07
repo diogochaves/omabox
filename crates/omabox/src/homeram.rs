@@ -477,12 +477,7 @@ pub fn remove(name: &[u8]) {
         && fd.signal(libc::SIGKILL)
     {
         // (waited for, up to 2 s: its tmpfs is gone when remove returns, once no box has it)
-        for _ in 0..200 {
-            if !fd.alive() {
-                break;
-            }
-            crate::sig::sleep(std::time::Duration::from_millis(10));
-        }
+        let _ = fd.wait(std::time::Duration::from_secs(2));
     }
     if shell::path(&d).is_dir() {
         crate::ready::rm_tree(&cat!("box '", name, "''s RAM HOME"), &[d]);

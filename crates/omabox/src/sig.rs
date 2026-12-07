@@ -357,6 +357,36 @@ pub fn sleep(d: std::time::Duration) {
     }
 }
 
+/// Whether FD turns readable within D (poll(2)), asleep on main as `sleep` is: in slices of 20 ms
+/// at most, a trap on its way parked between them (STOPPING).
+pub fn readable_within(fd: std::os::fd::BorrowedFd, d: std::time::Duration) -> bool {
+    let end = std::time::Instant::now() + d;
+    loop {
+        park_while_stopping();
+        let slice = end
+            .saturating_duration_since(std::time::Instant::now())
+            .min(std::time::Duration::from_millis(20));
+        let mut p = libc::pollfd {
+            fd: fd.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // (whole milliseconds, rounded up: a slice under 1 ms still waits, never spins)
+        let ms = libc::c_int::try_from(slice.as_micros().div_ceil(1000)).unwrap_or(20);
+        // SAFETY: one pollfd of ours, for FD, which the caller holds open meanwhile.
+        let r = unsafe { libc::poll(&raw mut p, 1, ms) };
+        if r > 0 {
+            return true;
+        }
+        if r < 0 && std::io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
+            return false;
+        }
+        if std::time::Instant::now() >= end {
+            return false;
+        }
+    }
+}
+
 /// A handler's errno given back as it found it.
 pub struct Errno(libc::c_int);
 
