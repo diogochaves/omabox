@@ -18006,7 +18006,7 @@ t_cli_box() {
   cx_want=('rc~^(0|124)$' 'out~^\{"result":"(satisfied|unsatisfied)","condition":"settle","message":".*the click at [0-9]+,[0-9]+ was on rp-k \\"rpk\\" \(its 40,40\)')
   cx_case "click --wait --json --window" click -b "$B" --wait --json --window rp-k 40 40
   cx_prep=cx_live3_prep
-  cx_want=(rc=1 out= "err~^omabox: click: 99999,1 is off the [0-9]+x[0-9]+ screen of box '$B'\$")
+  cx_want=(rc=1 out= "err~^omabox: click: 99999,1 is off the [0-9]+x[0-9]+ screen of box '$B' \\(nothing sent\\)\$")
   cx_case "click off the screen" click -b "$B" 99999 1
   cx_want=(rc=0 out= 'err!~^omabox: [^a]')
   cx_case "scroll --window" scroll -b "$B" --window rp-k 20 20 15
@@ -18039,7 +18039,7 @@ t_cli_box() {
   # (a headless box's screen is HEADLESS-2; NVIDIA's is WAYLAND-1, and it has no HEADLESS-2)
   if [ "$(ob mode -b "$B" 2>/dev/null | cut -d' ' -f1)" = HEADLESS-2 ]; then
     cx_want=(rc=0 "out~^\\{\"path\":\"$o3/m\\.png\",\"kind\":\"monitor\",.*\"monitor\":\"HEADLESS-2\"," 'state~^m\.png 1920 1080$')
-  else cx_want=(rc=1 out= "err=omabox: shot: box '$B' has no monitor HEADLESS-2 (WAYLAND-1)"); fi
+  else cx_want=(rc=1 'out~^\{"error":\{"exit":1,' "err=omabox: shot: box '$B' has no monitor HEADLESS-2 (WAYLAND-1)"); fi
   cx_case "shot --monitor" shot -b "$B" --monitor HEADLESS-2 --json -o "$o3/m.png"
   cx_want=(rc=1 out= "err~^omabox: shot: box '$B' has no monitor rp-none \\((WAYLAND-1|HEADLESS-2)\\)\$")
   cx_case "shot --monitor: none such" shot -b "$B" --monitor rp-none -o "$o3/m.png"
