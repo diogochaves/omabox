@@ -10,6 +10,8 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   ephemeral port range with `auto` again and refuses omabox's extra rule for it ("Forwarding
   configuration conflict"), so no connected box started (Debian sid has it; Arch will). omabox now
   reads pasta's version and passes that rule only to an older pasta.
+- **`log missing` works where `/bin/sh` is dash** (Debian, Ubuntu; #550): dash dropped the box's
+  not-found hook for everything started through `sh`, so almost nothing was logged there.
 - **`keys -t` and `--pass` refuse text while a key is held** (#541): after `keys down:shift`, text
   was typed in capitals (Hyprland joins every keyboard's modifiers). `keys up:shift -t hi` in one
   call still types.

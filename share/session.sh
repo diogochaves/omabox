@@ -24,6 +24,14 @@ without_host_fd() { if [ -n "$host_fd" ]; then "$@" {host_fd}>&-; else "$@"; fi;
 # is a line of ~/missing.log (`omabox log missing`). Before anything starts, so all of it has it.
 # shellcheck source=share/missing.sh
 . /opt/omabox/share/missing.sh "$HOME/missing.log"
+# ...and by BASH_ENV, which every non-interactive bash sources (#550): where /bin/sh is dash (Debian,
+# Ubuntu), dash drops the exported function's BASH_FUNC_...%% entry, and Hyprland's exec and run's way
+# to the command go through sh, so nearly nothing in the box had it. BASH_ENV is a plain name dash
+# keeps; its file loads the hook only where it did not arrive. (run reserves BASH_ENV: finding 175.)
+if printf 'declare -F command_not_found_handle >/dev/null || . /opt/omabox/share/missing.sh %q\n' \
+  "$HOME/missing.log" 2>/dev/null >"$XDG_RUNTIME_DIR/omabox-bash-env"; then
+  export BASH_ENV=$XDG_RUNTIME_DIR/omabox-bash-env
+fi
 
 # A journal (#234): a box has no journald, and a program that logs only to the journal failed there
 # (dbus-broker-launch exits 1 without /run/systemd/journal/socket, so a bus a program starts with a

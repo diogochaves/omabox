@@ -7,7 +7,8 @@
 # bash's own message and returns 127, as without it. A program that clears its environment (env -i)
 # loses it; bash's interactive rc files may set their own (a terminal's typing is not what this is
 # for). Bash's hook only: where sh is dash, an `sh -c` runs without it (its line in a log is all
-# `log missing` sees). A line: epoch seconds, the shell's pid, its parent's pid and name, the program,
+# `log missing` sees), and drops the exported function for everything below it, so session.sh also
+# names a file that sources this as BASH_ENV, which dash keeps (#550). A line: epoch seconds, the shell's pid, its parent's pid and name, the program,
 # its arguments, the shell's command line; tabs and newlines as spaces, each field cut at 300 bytes.
 #
 # The hook runs in the shell's child, with the caller's options: no step of it may fail or speak

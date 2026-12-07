@@ -9452,6 +9452,8 @@ t_log_missing() {
   out=$(ob log missing -b "$B" 2>&1)
   check_match "log missing: nothing tried yet, said" "nothing tried to run a missing program" "$out"
   ob run -b "$B" -- bash -c 'nosuch_t453_bash x; nosuch_t453_bash y; sh -c "nosuch_t453_quiet 2>/dev/null"; true' >/dev/null 2>&1
+  # (#550: a bash whose exported hook was dropped on the way, as dash drops it: BASH_ENV brings it back)
+  ob run -b "$B" -- env -u 'BASH_FUNC_command_not_found_handle%%' bash -c 'nosuch_t550_nofunc x; true' >/dev/null 2>&1
   # (tests-12: the QML part only where there is a Quickshell; the sh -c part's promise depends on
   # whether sh is bash, which has the hook, or dash, which has not)
   local why_qs shb dash=""
@@ -9487,6 +9489,8 @@ QML
   check_match "...its miss counted, its parent's name unknown" "1x  nosuch_t525_gone +\(, pid [0-9]+: bash /home/sbx/t525.sh\)" "$out"
   check_match "...a script's misses, counted, the shell's caller and command line" \
     "    2x  nosuch_t453_bash +\([^,]+, pid [0-9]+: bash -c nosuch_t453_bash x; nosuch_t453_bash y" "$out"
+  check_match "...a bash whose exported hook an sh dropped (dash does): logged through BASH_ENV (#550)" \
+    "1x  nosuch_t550_nofunc +\(" "$out"
   if [ -n "$shb" ]; then
     check_match "...an sh -c whose stderr went to /dev/null (the hook: sh is bash here)" "1x  nosuch_t453_quiet +\(bash, pid [0-9]+: sh -c nosuch_t453_quiet" "$out"
   else

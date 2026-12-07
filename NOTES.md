@@ -16856,6 +16856,18 @@ from them.
     reads `/proc/PID/stat` in the box after the window is picked and refuses at once, naming the
     pid and `kill -CONT`. 0.02 s for each of the three in a box. Test: t_keys_held_text.
 
+860. **`log missing` saw almost nothing where /bin/sh is dash** (2026-12-07, #550; follows 797, 832).
+    Debian sid's distro run, once #548 let its boxes start: `run -- bash -c 'nosuch x'` left no line.
+    The hook is an exported function (`BASH_FUNC_command_not_found_handle%%`), and dash drops
+    environment entries whose names are not shell names; Hyprland's exec and run's way to the command
+    go through `sh`, so on Debian or Ubuntu every bash below lost it (`env 'BASH_FUNC_...%%=...'
+    sh -c 'bash -c nosuch'` in a Debian container: plain "command not found"). Now share/session.sh
+    also writes `$XDG_RUNTIME_DIR/omabox-bash-env` (`declare -F command_not_found_handle || .
+    missing.sh LOG`) and exports it as `BASH_ENV`, a plain name dash keeps and every non-interactive
+    bash sources: where the function arrived it is one builtin, else it defines it. 0.35 ms more a
+    `bash -c` through dash (200 runs: 0.21 s against 0.14 s). run already reserves BASH_ENV (finding
+    175). Test: t_log_missing drops the exported function with `env -u` (fails without the fix).
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.
