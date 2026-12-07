@@ -1513,7 +1513,7 @@ t_unit_json() {
     "$(j=$("$CLI" check diff "$d/a.png" "$d/a.png" --json); echo "$(jq -r '"\(.result) \(.regions | tojson) \(.specks.count) \(.size)"' <<<"$j") $?")"
   check_eq "...another size: size {from, to}" '{"from":"200x100","to":"300x100"}' "$("$CLI" check diff "$d/a.png" "$d/c.png" --json | jq -c .size)"
   check_eq "...without --json, its lines as before" $'10,10 51x31 (1581 px)\nspecks: 0, 0 px' "$("$CLI" check diff "$d/a.png" "$d/b.png")"
-  # check run --json's object (check_compare_json): check.rs compare_json_as_bash (#[ignore]).
+  # check run --json's object (check_compare_json): check/tests.rs compare_json_as_bash (#[ignore]).
   check_match "check run: --json is not --approve's" "check run: --json reports a check .* not --approve" "$("$CLI" check run --approve --json -- true 2>&1)"
   rc=0; j=$("$CLI" check run --json --base "$d/none" -- true 2>/dev/null) || rc=$?
   check_eq "check run --json with no baseline: {result: no_baseline}, exit 4" "no_baseline 4" "$(jq -r .result <<<"$j") $rc"
@@ -10926,7 +10926,7 @@ t_unit_check() {
     check_eq "...another size: said, exit 1" "size 200x100 -> 201x100|1" "$out|$rc"
     check_fails "...one file only refused" ob check diff "$d/a.png"
     # Holes (finding 362), check_new_holes, --approve's specks and window specks, check_compare's
-    # same/changed/new/missing, its setup line and one change in several checkpoints (#257): check.rs
+    # same/changed/new/missing, its setup line and one change in several checkpoints (#257): check/tests.rs
     # holes_as_bash, new_holes_as_bash, approve_and_compare_as_bash (#[ignore]: t_unit_rust_ignored).
     # The report (finding 361): every change in one image, each region cropped beside its baseline.
     magick -size 1920x1080 xc:'#202030' -fill '#c0c0d0' -draw 'rectangle 100,100 300,140' -draw 'rectangle 1500,900 1700,940' "$d/big.png"
@@ -10941,7 +10941,7 @@ t_unit_check() {
     # The baseline's overview (#256): each shot 90000 px at least, more pages past one look.
     local k pl=$d/ov.plan pages=() pw ph ova=()
     { printf 'title\tthe baseline\n'; for k in $(seq 1 14); do printf 'point\tc%s\t%s\twindow W\n' "$k" "$d/big.png"; done; } > "$pl"
-    # (the font as check.rs gives it: magick's default font is not on every machine)
+    # (the font as cmd/check gives it: magick's default font is not on every machine)
     python3 -I "$ROOT/share/check.py" overview "$pl" "$d/ov.png.part" "$(fc-match -f '%{file}' monospace 2>/dev/null)" > "$d/ov.args"
     mapfile -d '' ova < "$d/ov.args"
     mapfile -t pages <<<"${ova[0]}"
@@ -11007,7 +11007,7 @@ t_unit_check() {
   else
     skip "check diff on made images" "no magick (imagemagick)"
   fi
-  # Whether a box's screen can show holes (check.rs holes_off_as_bash); --keep and what a clean box
+  # Whether a box's screen can show holes (check/tests.rs holes_off_as_bash); --keep and what a clean box
   # is (upspec.rs clean_as_bash).
   # The clean locale (finding 363): en_US.UTF-8 when the system has it, else C.UTF-8.
   if locale -a 2>/dev/null | grep -qix 'en_US.utf-\{0,1\}8'; then
@@ -11058,7 +11058,7 @@ t_unit_check() {
     rc=0; read -r -a hargs <<<"$how"; OMABOX_CHECK_OUT=$d/o ob "${hargs[@]}" >/dev/null 2>&1 || rc=$?
     check_eq "omabox $how: exit 2 (not 1, changed)" 2 "$rc"
   done
-  # --ignore (#281) into the shot's pixels: check.rs ignore_px_as_bash.
+  # --ignore (#281) into the shot's pixels: check/tests.rs ignore_px_as_bash.
   check_eq "check: no box was made" "" "$(ob ls 2>/dev/null | grep -F "$P-uck" || true)"
 }
 
