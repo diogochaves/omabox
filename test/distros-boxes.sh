@@ -101,9 +101,10 @@ fi
 echo "==> a plain box: its HOME in RAM, a scene, the programs it missed"
 B=c3 shm=/dev/shm/omabox-$(id -u)
 if step "up --desktop plain --home-ram 64M" omabox up "$B" --desktop plain --home-ram 64M; then
+  # (the mount table read by sh, not findmnt or awk: openSUSE's container has neither, #549)
   # shellcheck disable=SC2016 # expanded in the box
   step "...its HOME a tmpfs capped at 64M" same home "tmpfs size=65536k" \
-    "$(omabox run -b "$B" -- sh -c 'findmnt -no FSTYPE,OPTIONS -T "$HOME"' 2>&1 | grep -oE '^tmpfs|size=[0-9]+k' | paste -sd ' ')" || keep "$B"
+    "$(omabox run -b "$B" -- sh -c 'while read -r _ m t o _; do [ "$m" = "$HOME" ] && echo "$t $o"; done < /proc/self/mounts; true' 2>&1 | grep -oE '^tmpfs|size=[0-9]+k' | paste -sd ' ')" || keep "$B"
   step "...in /dev/shm" test -d "$shm/$B"
   step "scene -: a window on workspace 2" sh -c \
     "printf '%s' '{\"windows\": [{\"name\": \"t\", \"run\": [\"foot\", \"-a\", \"c3-scene\"], \"workspace\": 2}]}' | omabox scene -b $B -" || keep "$B"
