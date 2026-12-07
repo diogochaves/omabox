@@ -3,7 +3,14 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
-## 1.10.2 — UNRELEASED
+## 1.11.0 — 2026-12-07
+
+Connected boxes start with the newest pasta (2026_12_04, which Debian has and Arch will), and
+omabox works on Debian and Ubuntu where `/bin/sh` is dash. The guard stops notifications from an
+agent's shell. `log run all` searches every job's log. `tree` keeps what a slow read got, reads
+past long lists, sees GTK 3 menus, placeholders and clickable page elements, and `click --find`
+refuses a control behind a dialog. Fixes from agents' reports to `--ro-bind`, `run -d`, `keys` and
+`check`.
 
 ### Added
 - **`log run all`** (#537): every `run -d` job's log at once, each under its pid and command, so
