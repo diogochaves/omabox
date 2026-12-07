@@ -464,7 +464,18 @@ pub fn refuse_path(p: &[u8], look: bool) -> Option<Vec<u8>> {
         }
         let x = slash(&x);
         if s.starts_with(&x) {
-            return Some(cat!("it is inside ", x, " (secrets or live sockets)"));
+            // (#538: one asked for RAM is shown where RAM can be had)
+            let shm = s.starts_with(b"/dev/shm/") || s == b"/dev/shm/";
+            return Some(cat!(
+                "it is inside ",
+                x,
+                " (secrets or live sockets)",
+                if shm {
+                    "; a folder in /tmp is in RAM too (a tmpfs on most systems) and can be bound"
+                } else {
+                    ""
+                }
+            ));
         }
         if x.starts_with(&s) {
             return Some(cat!("it contains ", x, " (secrets or live sockets)"));
@@ -1288,6 +1299,20 @@ mod tests {
     use super::*;
 
     /// #478: a shot named in a box's command is on the host: cp it there.
+    #[test]
+    fn dev_shm_refusal_says_where_ram_is() {
+        // (#538: /dev/shm is refused like the rest of /dev; its refusal names /tmp, others don't)
+        for p in [&b"/dev/shm"[..], b"/dev/shm/x", b"/dev/shm/x/"] {
+            let r = String::from_utf8_lossy(&refuse_path(p, false).unwrap()).into_owned();
+            assert!(
+                r.contains("inside /dev/") && r.contains("a folder in /tmp is in RAM too"),
+                "{r}"
+            );
+        }
+        let r = refuse_path(b"/dev/dri", false).unwrap();
+        assert!(!String::from_utf8_lossy(&r).contains("/tmp"));
+    }
+
     #[test]
     fn a_shot_named_in_a_box_is_on_the_host() {
         assert_eq!(

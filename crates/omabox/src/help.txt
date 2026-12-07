@@ -66,7 +66,7 @@ omabox: a contained, invisible Hyprland desktop for agents, Omarchy's or plain.
   omabox tray click ID LABEL [-b NAME] [--index N]       the menu row named LABEL clicked, as the bar's card clicks it
   omabox find [-b NAME] --image FILE [--similar 0.95] [-g GEOM | --window SEL] [--all] [--json]
                                                          where an image (a crop of a shot) is: X,Y WxH SCORE each
-  omabox check run [--approve [--runs 3] | --json] [--base DIR] [-o DIR] [--speck N] [--only ID,GLOB...] [--report-scale N]
+  omabox check run [--approve [--runs N] | --json] [--base DIR] [-o DIR] [--speck N] [--only ID,GLOB...] [--report-scale N]
                    [UP OPTIONS] -- SCENARIO [ARG...]     a visual check: the scenario's checkpoints against a baseline
   omabox check point ID [-b NAME] [--window SEL] [-g "X,Y WxH"] [--ignore "X,Y WxH"]... [--timeout 15s] [-o DIR]
                      [--expect TEXT]... [--expect-tree TEXT]... [--expect-image FILE]... [--expect-cmd -- CMD [ARG...]]
@@ -906,12 +906,12 @@ is a script of yours that sets the box up, drives it with omabox commands and ca
 point ID` where a shot should match (once still, full size whatever shot-fit: the screen, -g,
 --window SEL with its tree; --ignore leaves a region out, in -g's coordinates: the window's with
 --window, else the screen's); `check run` gives it a fresh `up --clean` box each run (UP OPTIONS; OMABOX
-names the box). --approve runs it 3 times and writes the baseline to --base DIR (./omabox-check):
-what most runs showed, where they differed "unstable" and left out from then on, and baseline.png,
-every checkpoint kept in one image (or pages): look at it before you keep the baseline (a wrong
-screen most runs showed is kept too). Without --approve it runs once and says for each checkpoint
-same, changed (each region "at X,Y WxH", the tree's changes; "as ID" for one an earlier one
-had), holes, new or missing; when any changed, look at
+names the box). --approve runs it 3 times (--runs N: 2 to 9) and writes the baseline to --base DIR
+(./omabox-check): what most runs showed, where they differed "unstable" and left out from then on,
+and baseline.png, every checkpoint kept in one image (or pages): look at it before you keep the
+baseline (a wrong screen most runs showed is kept too). Without --approve it runs once and says for
+each checkpoint same, changed (each region "at X,Y WxH", the tree's changes; "as ID" for one an
+earlier one had), holes, new or missing; when any changed, look at
 report.png first (each change cropped beside its baseline). Exit 0 all same, 1 not, 2 called wrongly or
 could not run (an option, a file, no box, no magick), 3 the scenario failed, 4 no baseline. Shots are compared exactly but for specks (stray parts smaller than the
 approve runs differed by, said under "same"), and searched for holes (the #ff00ff wallpaper inside a
