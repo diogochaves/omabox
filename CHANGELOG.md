@@ -5,6 +5,10 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
 ## 1.10.2 — UNRELEASED
 
+### Added
+- **`log run all`** (#537): every `run -d` job's log at once, each under its pid and command, so
+  `--grep` searches them all in one call.
+
 ### Fixed
 - **The guard refuses `notify-send` and `omarchy-notification-send`** (#540): a test run in an agent's
   shell whose code sent a notification popped it up on your desktop (the guard took the display, not

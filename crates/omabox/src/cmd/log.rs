@@ -351,6 +351,8 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     };
     let mut srcs: Vec<Vec<u8>> = Vec::new();
     let mut job: Option<Vec<u8>> = None;
+    // `run all` (#537): every run -d job's log, each under its pid and command
+    let mut all_jobs = false;
     let mut i = 0;
     while i < args.len() {
         let a = &args[i];
@@ -412,6 +414,12 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
                     )));
                 }
                 job = Some(a.clone());
+            }
+            _ if a == b"all" && srcs.last().map(Vec::as_slice) == Some(b"run") => {
+                if job.is_some() || all_jobs {
+                    return Err(ctx.die("log: run takes one job's pid or all, not both"));
+                }
+                all_jobs = true;
             }
             _ => srcs.push(a.clone()),
         }
@@ -506,6 +514,19 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         follow = false;
     }
     let mut picked: Vec<(Kind, Vec<u8>, Vec<u8>)> = Vec::new();
+    if all_jobs {
+        srcs.retain(|s| s != b"run");
+        let jobs = crate::jobs::jobs_known(ctx);
+        if jobs.is_empty() && srcs.is_empty() {
+            return Err(ctx.die(cat!("box '", ctx.name, "' has no run -d job yet")));
+        }
+        for j in jobs {
+            let Some(p) = j.box_log(&ctx.d) else { continue };
+            if rd.there(ctx, Kind::Box, &p)? {
+                picked.push((Kind::Box, p, cat!("run ", j.pid, " (", j.words(), ")")));
+            }
+        }
+    }
     for s in &srcs {
         let st = String::from_utf8_lossy(s);
         let (p, s) = match &job_log {

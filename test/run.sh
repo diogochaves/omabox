@@ -26258,6 +26258,11 @@ t_jobs() {
   check_eq "...with --grep and -n" "429 again" "$(ob log -b "$B" run "$j1" --grep '^4' -n 1)"
   out=$(ob log -b "$B" run "$j1" events -n 1)
   check_match "...beside another log, under its pid" "^==> run $j1 <=="$'\n'"429 again" "$out"
+  # #537: run all, every job's log under its pid and command; --grep across them all
+  out=$(ob log -b "$B" run all --grep 'omabox-429')
+  check_match "log run all --grep: each job's match under its pid and command (#537)" \
+    "^==> run $j1 \(sh -c echo omabox-429-first; echo 429 again; exec sleep 624\) <=="$'\n'"omabox-429-first"$'\n\n'"==> run [0-9]+ \(sh -c echo omabox-429-second; exec sleep 625\) <=="$'\n'"omabox-429-second" "$out"
+  check_match "...a pid with all: refused" "run takes one job's pid or all, not both" "$(ob log -b "$B" run "$j1" all 2>&1)"
   out=$(ob log -b "$B" run 2 2>&1); rc=$?
   check_eq "log run of a pid no job had: exit 1" 1 "$rc"
   check_match "...naming the jobs there are" "has no run -d job of pid 2; its jobs: .*$j1 \(sh -c echo omabox-429-first; echo 429 again; exec sleep 624\), .*\(sh -c echo omabox-429-second; exec sleep 625\)$" "$out"

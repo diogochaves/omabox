@@ -202,7 +202,8 @@ Sections:
   its log matches RE (grep -E; a line there already counts), satisfied with the line; a job that
   ended without one is `unknown` (exit 1). `omabox log run PID [--grep RE] [-n N]` reads that
   job's log however many `run -d` jobs came after it (a terminal, an `xdg-open`); a pid no job had
-  is refused with the jobs there are. Not `wait until -- sh -c '! pgrep …'` (it matches
+  is refused with the jobs there are; `omabox log run all --grep RE` searches every job's log at
+  once, each under its pid and command. Not `wait until -- sh -c '! pgrep …'` (it matches
   itself) nor a loop over `run-*.log` (`ls -t … | head -1` picks the latest job's, not your app's).
 
 ## Network

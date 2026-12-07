@@ -136,7 +136,7 @@ omabox: a contained, invisible Hyprland desktop for agents, Omarchy's or plain.
                                                          systemd, audio, polkit, gdb, journal, notifications,
                                                          box, reap; each line cut at 400 characters (--full:
                                                          whole)
-  omabox log [-b NAME] run [JOB] [-n 100|all] [--grep RE [-i]] [-f]   a run -d job's log: JOB its pid (jobs), none the latest
+  omabox log [-b NAME] run [JOB|all] [-n 100|all] [--grep RE [-i]] [-f]   a run -d job's log: JOB its pid (jobs), none the latest, all every job's, each under its pid and command
   omabox log [-b NAME] notifications [--json] [-n N] [--grep RE [-i]] [-f]   what apps sent the notification server
   omabox log [-b NAME] gdb --crash                       only the backtrace of the thread a crash hit
   omabox log [-b NAME] commands [-n 100|all] [--grep RE [-i]] [-f] [--json]   the omabox commands run against it, by whom, how they ended

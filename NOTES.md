@@ -16920,6 +16920,12 @@ from them.
     for it. Waking on the box's window events instead of the screen alone is #545. Tests:
     settle.rs's `facts_as_bash`, t_wait_facts.
 
+866. **No way to read or grep every `run -d` job's log at once** (2026-12-07, #537; follows 679). An
+    agent hunting a marker across a box's jobs tried `log run all`, then scraped `jobs --json` and
+    looped `log run PID --grep`. `log run all` now reads every known job's log (running and ended,
+    `jobs_known`), each under `==> run PID (COMMAND) <==` as several logs are, with `-n`, `--grep`
+    and `-f` as for one; a pid and `all` together are refused. Test: t_jobs.
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.
