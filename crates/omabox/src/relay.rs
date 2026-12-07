@@ -164,6 +164,8 @@ fn exec_call(ctx: &Ctx, relay: &[u8], fds: &[RawFd], env: &Env, words: &[Vec<u8>
 /// `"$relay" call ...` as a child, its status (bash's `|| rc=$?`).
 fn run_call(ctx: &Ctx, relay: &[u8], fds: &[RawFd], env: &Env, words: &[Vec<u8>]) -> Res<i32> {
     let (c, _keep) = call_cmd(ctx, relay, fds, env, words)?;
+    // (the broker's omabox had this stdout, with the same words: its --json error is the one, #547)
+    crate::exit::wrote_out();
     Ok(crate::sig::run_status(c).unwrap_or(126))
 }
 

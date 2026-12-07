@@ -105,6 +105,7 @@ pub fn win_select(ctx: &Ctx, wins: &[u8], sels: &[Vec<u8>]) -> Res<Vec<u8>> {
     match n.as_slice() {
         b"1" => return Ok(jq::jq(&["-c", ".[0]"], Some(&hits), jq::Err::Inherit).text()),
         b"0" => {
+            crate::exit::code("no_window");
             say(cat!(
                 "no window matches ",
                 joined(sels),
@@ -113,6 +114,7 @@ pub fn win_select(ctx: &Ctx, wins: &[u8], sels: &[Vec<u8>]) -> Res<Vec<u8>> {
             win_lines(wins);
         }
         _ => {
+            crate::exit::code("ambiguous");
             say(cat!(
                 joined(sels),
                 " matches ",
@@ -330,6 +332,7 @@ pub fn win_point(ctx: &Ctx, raise: Raise, x: &[u8], y: &[u8], sels: &[Vec<u8>]) 
         .arg(crate::jqprog::WIN_INSIDE_JQ)
         .run(Some(&w), jq::Err::Inherit);
     if !inside.ok() {
+        crate::exit::code("out_of_view");
         return Err(ctx.die(cat!(
             x,
             ",",
@@ -344,6 +347,7 @@ pub fn win_point(ctx: &Ctx, raise: Raise, x: &[u8], y: &[u8], sels: &[Vec<u8>]) 
     let mut why = jq_xy(crate::jqprog::WIN_BLOCKED_JQ, &w, x, y).text();
     if !why.is_empty() {
         if raise != Raise::Yes {
+            crate::exit::code("covered");
             return Err(ctx.die(cat!(
                 "window ",
                 desc,
@@ -358,6 +362,7 @@ pub fn win_point(ctx: &Ctx, raise: Raise, x: &[u8], y: &[u8], sels: &[Vec<u8>]) 
         w = win_select(ctx, &wins, &[jq_r(".address", &w)])?;
         why = jq_xy(crate::jqprog::WIN_BLOCKED_JQ, &w, x, y).text();
         if !why.is_empty() {
+            crate::exit::code("covered");
             return Err(ctx.die(cat!(
                 "window ",
                 desc,
@@ -376,6 +381,7 @@ pub fn win_point(ctx: &Ctx, raise: Raise, x: &[u8], y: &[u8], sels: &[Vec<u8>]) 
     if !lay.is_empty() {
         let (certain, said, way) = layer_words(&lay, Whose::Window, x, y, &desc);
         if certain && raise == Raise::No {
+            crate::exit::code("covered");
             let w = if way.is_empty() {
                 Vec::new()
             } else {
@@ -687,23 +693,26 @@ pub fn win_not_stopped(ctx: &Ctx, cmd: &str, w: &[u8]) -> Res<()> {
         return Ok(());
     }
     match stopped_state(&r.out) {
-        Some(s) => Err(ctx.die(cat!(
-            cmd,
-            ": ",
-            win_desc(w),
-            ": its process ",
-            pid,
-            if s == b't' {
-                " is stopped by a debugger"
-            } else {
-                " is stopped (SIGSTOP, or Ctrl+Z in its terminal)"
-            },
-            ": it neither draws nor answers; nothing done (omabox run -b ",
-            ctx.name,
-            " -- kill -CONT ",
-            pid,
-            " resumes it)"
-        ))),
+        Some(s) => Err({
+            crate::exit::code("stopped");
+            ctx.die(cat!(
+                cmd,
+                ": ",
+                win_desc(w),
+                ": its process ",
+                pid,
+                if s == b't' {
+                    " is stopped by a debugger"
+                } else {
+                    " is stopped (SIGSTOP, or Ctrl+Z in its terminal)"
+                },
+                ": it neither draws nor answers; nothing done (omabox run -b ",
+                ctx.name,
+                " -- kill -CONT ",
+                pid,
+                " resumes it)"
+            ))
+        }),
         None => Ok(()),
     }
 }

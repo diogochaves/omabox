@@ -1353,7 +1353,7 @@ t_unit_exit_codes() {
   # with -- stays one; run's words its own; keys -t's text; an optional value; an unknown --x=y left to
   # the parser (eq_split's cases: front.rs's eq_splits_as_bash).
   check_eq "an option that takes no value refuses one, exit 2" "omabox: windows: --json takes no value, got --json=1 (omabox help windows) 2" \
-    "$(o=$(ob windows --json=1 2>&1); echo "$o $?")"
+    "$(o=$(ob windows --json=1 2>&1 >/dev/null); echo "$o $?")"
   check_match "--opt=value reaches the parser: shot --fit=abc" "shot: --fit takes the longest side.*got abc" "$(ob shot --fit=abc 2>&1)"
   check_match "...--box=NAME, after the command and before it" "no box .$P-nope. is up.*no box .$P-nope. is up" \
     "$(ob windows --box="$P-nope" 2>&1; ob --box="$P-nope" windows 2>&1)"
@@ -1486,7 +1486,7 @@ t_unit_cli_contract() {
   done
   check_eq "CMD --json --help: its help (0) where --json is its option ($on), else --json refused (2, $off)" "" "$bad"
   check_match "...both kinds among them" "^ .+ \| .+$" "$on |$off"
-  out=$(ob check --json --help 2>&1); rc=$?
+  out=$(ob check --json --help 2>&1 >/dev/null); rc=$?
   check_eq "check --json --help: --json is no subcommand of check's (2)" \
     "2|omabox: check: unknown subcommand --json (run, point, diff or wants) (omabox help check)" "$rc|$out"
 }
@@ -1557,6 +1557,28 @@ t_unit_json() {
     "$CLI" help "$c" 2>/dev/null | grep -qw -- "$w" || bad+=" $c-$w"
   done < <(cut -d'|' -f2 <<<"$tab" | grep -o '`[^`]*`' | tr -d '`')
   check_eq "...each sub-form it documents is in its command's help" "" "$bad"
+  # #547: the error row names every code a refusal site sets, and an action's --wait row its delivery.
+  local row; row=$(grep -F '| `error`' <<<"$tab")
+  bad=""
+  for c in $(grep -rhoE 'exit::code\("[a-z_]+"\)' "$ROOT/crates/omabox/src" | sed 's/.*("//; s/")//' | sort -u) usage timeout failed; do
+    grep -qF -- "\`$c\`" <<<"$row" || bad+=" $c"
+  done
+  check_eq "...its error row names every code the code sets (#547)" "" "$bad"
+  check_match "...and an action's --wait says delivered and retry" "delivered.*retry" "$(grep -F '`--wait --json`' <<<"$tab")"
+  # The error object itself, with no box up (#547).
+  local j
+  j=$("$CLI" windows -b "$P-nobox" --json 2>/dev/null); rc=$?
+  check_eq "windows --json, no box: one error object on stdout, the exit kept" "1 no_box 1 true" \
+    "$rc $(jq -r '.error | "\(.code) \(.exit) \(.message | test("no box"))"' <<<"$j")"
+  check_eq "...without --json: nothing on stdout" "" "$("$CLI" windows -b "$P-nobox" 2>/dev/null)"
+  j=$("$CLI" click -b "$P-nobox" --wait --json 1 1 2>/dev/null)
+  check_eq "click --wait --json, no box: nothing delivered, safe to retry" "no_box none safe" \
+    "$(jq -r '.error | "\(.code) \(.delivered) \(.retry)"' <<<"$j")"
+  check_match "...stderr says it: (nothing sent)" "\(nothing sent\)\$" "$("$CLI" keys -b "$P-nobox" a 2>&1)"
+  j=$("$CLI" keys -b "$P-nobox" --json a 2>/dev/null); rc=$?
+  check_eq "keys --json without --wait: a usage error, as an object too" "2 usage none" \
+    "$rc $(jq -r '.error | "\(.code) \(.delivered)"' <<<"$j")"
+  check_eq "keys -t --json: text to type, not --json" "" "$("$CLI" keys -b "$P-nobox" -t --json 2>/dev/null)"
 }
 
 # finding 325: which of a caller's fds a box could reach again through /proc, and so are relayed.
@@ -2218,7 +2240,8 @@ t_unit_down_jail_race() {
     shell: false, dir: "/home/user/secret-project", pidns: $ns}' > "$r/rt/omabox/uu/box.json"
   echo "{\"child-pid\": $l}" > "$r/rt/omabox/uu/info.json"
   touch "$r/release-uu"; wait "$p"
-  check_eq "a jailed up that waited on the user's up is told nothing of the user's box" "" "$(cat "$r/out")"
+  check_eq "a jailed up that waited on the user's up is told nothing of the user's box (its --json error alone, #547)" "failed false" \
+    "$(jq -r '"\(.error.code) \(tostring | test("secret-project|headless|1920"))"' "$r/out" 2>&1)"
   check_match "...refused: not this jail's" "box 'uu' is not this jail's" "$(cat "$r/err")"
   kill -KILL "$l" "$u" 2>/dev/null
   # A jailed down that found no box: its marker cancels no up but its jail's (the user's up here
@@ -4922,7 +4945,7 @@ t_unit_broker_side() {
   cx_want=(rc=1 out= "$nojail"); cx_case "broker: config gpu auto: refused" config gpu auto
   cx_want=(rc=1 out= "$nojail"); cx_case "broker: config gpu default: refused" config gpu default
   cx_want=(rc=1 out= "$nojail"); cx_case "broker: config nosuch: refused" config nosuch
-  cx_want=(rc=1 out= "$nojail"); cx_case "broker: config two words: refused" config --json gpu
+  cx_want=(rc=1 'out~^\{"error":\{"exit":1,' "$nojail"); cx_case "broker: config two words: refused (--json: as an error object, #547)" config --json gpu
   cx_want=(rc=1 out= "$nojail"); cx_case "broker: config workspace 3 refused" config workspace 3
   cx_want=(rc=1 out= "err=omabox: config: protect-ports is not for a jailed agent (which host ports are protected is the user's to know)")
   cx_case "broker: config protect-ports refused, said why (#373)" config protect-ports
@@ -7087,9 +7110,9 @@ EOF
   check_eq "...a command that takes no -b: one line" "omabox: ls takes no -b: it is not about one box" "$(ob -b "$P-x" ls 2>&1)"
   check_eq "...exit 2" 2 "$(ob -b "$P-x" ls >/dev/null 2>&1; echo $?)"
   # After ls (#236): the same line and exit, not the table with -b and --json dropped.
-  check_eq "...after ls too, --json or not" "omabox: ls takes no -b: it is not about one box 2" "$(o=$(ob ls -b "$P-x" --json 2>&1); echo "$o $?")"
+  check_eq "...after ls too, --json or not" "omabox: ls takes no -b: it is not about one box 2" "$(o=$(ob ls -b "$P-x" --json 2>&1 >/dev/null); echo "$o $?")"
   check_eq "...and list, as list" "omabox: list takes no -b: it is not about one box 2" "$(o=$(ob list --box "$P-x" 2>&1); echo "$o $?")"
-  check_eq "ls: an unknown argument refused, exit 2 (#236)" "omabox: ls: unknown option --bogus (omabox ls [--json]) (omabox help ls) 2" "$(o=$(ob ls --json --bogus 2>&1); echo "$o $?")"
+  check_eq "ls: an unknown argument refused, exit 2 (#236)" "omabox: ls: unknown option --bogus (omabox ls [--json]) (omabox help ls) 2" "$(o=$(ob ls --json --bogus 2>&1 >/dev/null); echo "$o $?")"
   check_eq "...an unknown one: one line" 1 "$(ob -b "$P-x" shoot 2>&1 | wc -l)"
   check_match "...no command: said" "goes with a command" "$(ob -b "$P-x" 2>&1)"
   check_match "...help still helps" "omabox help CMD" "$(ob -b "$P-x" help 2>&1)"
@@ -10461,8 +10484,9 @@ t_unit_saves() {
   check_match "saves rm of none says so" "no save" "$(sv saves rm "$P-none" 2>&1)"
   check_match "saves: an unknown word refused" "rm SAVE" "$(sv saves junk 2>&1)"
   # As ls's (finding 327): --json with anything else after it printed the JSON and exited 0.
-  check_eq "...after --json too, exit 2, no JSON" "omabox: saves: unknown option --bogus (omabox saves [--json] | saves rm SAVE...) (omabox help saves) 2" \
-    "$(o=$(sv saves --json --bogus 2>&1); echo "$o $?")"
+  check_eq "...after --json too, exit 2, no JSON document" "omabox: saves: unknown option --bogus (omabox saves [--json] | saves rm SAVE...) (omabox help saves) 2" \
+    "$(o=$(sv saves --json --bogus 2>&1 >/dev/null); echo "$o $?")"
+  check_eq "...only the error object on stdout (#547)" "usage" "$(sv saves --json --bogus 2>/dev/null | jq -r .error.code)"
   check_eq "...-b after saves: the line -b before it gives" "omabox: saves takes no -b: it is not about one box 2" "$(o=$(sv saves -b "$P-x" 2>&1); echo "$o $?")"
   check_eq "...--json twice is --json" "[]" "$(sv saves --json --json)"
 }
@@ -24303,6 +24327,13 @@ t_json() {
   check_eq "windows --json: one line, x y w h as at and size" "1 true" \
     "$(wc -l <<<"$j") $(jq '.[] | select(.title == "J") | .x == .at[0] and .y == .at[1] and .w == .size[0] and .h == .size[1]' <<<"$j")"
   local ww; ww=$(jq -r '.[] | select(.title == "J") | "\(.size[0]) \(.size[1]) \(.address)"' <<<"$j")
+  # #547: whether input went out, in the document and in an error.
+  j=$(ob click -b "$B" --window 'title:^J$' --wait --timeout 5s --json 5 5 2>/dev/null)
+  check_match "click --wait --json: delivered verified or sent, never safe to resend" "^(verified|sent) unsafe$" \
+    "$(jq -r '"\(.delivered) \(.retry)"' <<<"$j")"
+  j=$(ob keys -b "$B" --window 'title:^nope$' --wait --json a 2>/dev/null); local krc=$?
+  check_eq "keys --window matching none, --json: exit 2, no_window, nothing delivered, safe" "2 no_window none safe" \
+    "$krc $(jq -r '.error | "\(.code) \(.delivered) \(.retry)"' <<<"$j")"
   check_eq "shot --window --json: kind window, its own coordinates, the window named" "window 0 0 $ww" \
     "$(ob shot -b "$B" --json -w 'title:^J$' -o "$o/w.png" | jq -r '"\(.kind) \(.region.x) \(.region.y) \(.region.w) \(.region.h) \(.window.address)"')"
   ob shot -b "$B" --fit 0 -o "$o/base.png" >/dev/null 2>&1

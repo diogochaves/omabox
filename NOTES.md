@@ -16990,6 +16990,24 @@ from them.
     frame that reads childless until its attributes are asked, and settling a plain tree of a page
     still filling in. Tests: t_tree (the div), t_tree_popups (the placeholder).
 
+872. **Errors under --json, and whether input went out** (2026-12-07, #547). An agent asking for
+    `--json` got nothing on stdout when the call failed: the reason was prose on stderr. Now, with
+    `--json` in an option's place (`front::json_asked`, reading the words as eq_split does: never
+    an option's value, `keys -t --json` types it), an exit that escapes without the command's own
+    document (nothing went through `out`) prints one object on stdout, `{"error": {exit, code,
+    message, hint}}`; the stderr line and the exit code stay as they were. `message` is the last
+    line said; `hint` its last parenthesised part when that is a way out (a command, an option);
+    `code` comes from the refusal site (`exit::code`, a few at a time: no_box, box_dead,
+    box_expired, no_window, ambiguous, covered, out_of_view, stopped), else usage (2), timeout
+    (124), failed. keys, click, scroll and drag add `delivered` and `retry`: `none`/`safe` until a
+    tool that sends input (keyboard, pointer, the modifier holder) is started, `sent`/`unsafe`
+    from then on, however it ended; their `--wait --json` document says `verified` when the change
+    was seen, else `sent`, and `retry` is always `unsafe`. Their refusals before anything went out
+    end in "(nothing sent)" on stderr (die's; a window selection's list of candidates does not).
+    The JSON table's drift test checks the error row names every code the source sets. Tests:
+    t_unit_json, t_json, exit.rs error_objects, front.rs json_asked_in_an_options_place,
+    settle.rs facts_as_bash.
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.

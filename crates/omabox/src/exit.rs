@@ -48,6 +48,132 @@ pub fn last_said() -> Vec<u8> {
     LAST_SAID.lock().map(|l| l.clone()).unwrap_or_default()
 }
 
+/// --json asked (#547): an error that escapes prints one object on stdout, unless the command's own
+/// document went out first.
+static JSON_ERRORS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Whether out wrote anything on stdout (the command's own document, a wait's answer).
+static WROTE_OUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The refusal's code (no_box, no_window...), set by the site that refuses: `failed` when none.
+static CODE: std::sync::Mutex<&'static str> = std::sync::Mutex::new("");
+/// An input command's (keys, click, scroll, drag) delivery: 0 not one, 1 nothing sent yet, 2 sent.
+static INPUT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// --json was asked of this call: its errors go on stdout as JSON too.
+pub fn json_errors() {
+    JSON_ERRORS.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The command's stdout was written by other means than out (a stream of lines of its own).
+pub fn wrote_out() {
+    WROTE_OUT.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The code of the refusal that follows: what an agent branches on (`{"error": {"code": ...}}`).
+pub fn code(c: &'static str) {
+    if let Ok(mut l) = CODE.lock() {
+        *l = c;
+    }
+}
+
+/// This call sends input (keys, click, scroll, drag): its errors say whether any went out.
+pub fn input_command() {
+    let _ = INPUT.compare_exchange(
+        0,
+        1,
+        std::sync::atomic::Ordering::Relaxed,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
+/// The input is about to go out: from here a failure may have delivered some of it.
+pub fn input_sent() {
+    let _ = INPUT.compare_exchange(
+        1,
+        2,
+        std::sync::atomic::Ordering::Relaxed,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
+/// An input command's refusal before anything went out: " (nothing sent)", for its line.
+fn nothing_sent() -> &'static str {
+    if INPUT.load(std::sync::atomic::Ordering::Relaxed) == 1 {
+        " (nothing sent)"
+    } else {
+        ""
+    }
+}
+
+/// The hint in a line: its last parenthesised part, when that names something to run (`omabox
+/// ...`, `--option`) or a way out (`start`, `clear`, `try`).
+fn hint_of(line: &str) -> Option<String> {
+    let l = line.strip_suffix(" (nothing sent)").unwrap_or(line);
+    let l = l.strip_suffix(')')?;
+    let mut depth = 0usize;
+    let mut open = None;
+    for (i, c) in l.char_indices().rev() {
+        match c {
+            ')' => depth += 1,
+            '(' if depth == 0 => {
+                open = Some(i);
+                break;
+            }
+            '(' => depth -= 1,
+            _ => {}
+        }
+    }
+    let h = l[open? + 1..].trim();
+    let useful = h.contains("omabox ")
+        || h.contains(" --")
+        || h.starts_with("--")
+        || ["start", "clear", "try", "use", "run", "pass", "give", "add"]
+            .iter()
+            .any(|w| h.starts_with(w));
+    useful.then(|| h.to_owned())
+}
+
+/// The error object an escaping exit RC prints under --json: `{"error": {exit, code, message,
+/// hint}}` (and `delivered, retry` for an input command); None when --json was not asked, the exit
+/// is 0, or the command's own document went out.
+pub fn error_json(rc: u8) -> Option<String> {
+    use std::sync::atomic::Ordering::Relaxed;
+    if rc == 0 || !JSON_ERRORS.load(Relaxed) || WROTE_OUT.load(Relaxed) {
+        return None;
+    }
+    Some(error_object(
+        rc,
+        CODE.lock().map(|c| *c).unwrap_or(""),
+        &last_said(),
+        INPUT.load(Relaxed),
+    ))
+}
+
+fn error_object(rc: u8, code: &str, said: &[u8], input: u8) -> String {
+    let line = String::from_utf8_lossy(said);
+    let line = line.trim_end_matches('\n');
+    let message = line.strip_prefix("omabox: ").unwrap_or(line);
+    let code = match (code, rc) {
+        ("", 2) => "usage",
+        ("", 124) => "timeout",
+        ("", _) => "failed",
+        (c, _) => c,
+    };
+    let mut e = serde_json::json!({
+        "exit": rc,
+        "code": code,
+        "message": message,
+        "hint": hint_of(message),
+    });
+    if input != 0 {
+        let sent = input == 2;
+        e["delivered"] = (if sent { "sent" } else { "none" }).into();
+        e["retry"] = (if sent { "unsafe" } else { "safe" }).into();
+    }
+    let mut s = serde_json::json!({ "error": e }).to_string();
+    s.push('\n');
+    s
+}
+
 /// `say`: one line on stderr.
 pub fn say(m: impl AsRef<[u8]>) {
     if MUTE.with(std::cell::Cell::get) {
@@ -152,7 +278,7 @@ impl Ctx {
         if self.parsing {
             return self.usage_die(m);
         }
-        say(m);
+        say(cat!(m, nothing_sent()));
         Exit(self.die_rc.unwrap_or(1))
     }
 
@@ -263,6 +389,9 @@ pub fn out(v: impl AsRef<[u8]>) -> Res<()> {
     {
         return Ok(());
     }
+    if !v.as_ref().is_empty() {
+        wrote_out();
+    }
     let mut o = std::io::stdout().lock();
     o.write_all(v.as_ref())
         .and_then(|()| o.flush())
@@ -344,6 +473,84 @@ mod tests {
         assert_eq!(
             omarchy_too_old(b"--omarchy /t (an Omarchy before 4.5)", false),
             b"--omarchy /t (an Omarchy before 4.5): omabox needs Omarchy 4.5 or later for an Omarchy box"
+        );
+    }
+
+    // #547: the object an escaping exit prints under --json; delivered and retry for an input
+    // command; the hint a line's last parenthesised way out.
+    #[test]
+    fn error_objects() {
+        let o = |rc, code, said: &str, input| -> serde_json::Value {
+            serde_json::from_str(&error_object(rc, code, said.as_bytes(), input)).unwrap()
+        };
+        assert_eq!(
+            o(
+                1,
+                "no_box",
+                "omabox: no box 'x' is up (start one with: omabox up x)\n",
+                0
+            ),
+            serde_json::json!({"error": {"exit": 1, "code": "no_box",
+                "message": "no box 'x' is up (start one with: omabox up x)",
+                "hint": "start one with: omabox up x"}}),
+            "a refusal: its code, its line, the way out as the hint"
+        );
+        assert_eq!(
+            o(
+                2,
+                "",
+                "omabox: windows: unknown option --x (omabox help windows)\n",
+                0
+            )["error"]["code"],
+            "usage",
+            "...no code set: usage for 2"
+        );
+        assert_eq!(
+            o(124, "", "omabox: late\n", 0)["error"]["code"],
+            "timeout",
+            "...timeout for 124"
+        );
+        assert_eq!(
+            o(1, "", "omabox: odd\n", 0)["error"]["code"],
+            "failed",
+            "...failed otherwise"
+        );
+        assert_eq!(
+            o(1, "", "omabox: odd\n", 0)["error"]["hint"],
+            serde_json::Value::Null,
+            "...no hint"
+        );
+        let e = &o(
+            2,
+            "no_window",
+            "omabox: no window matches 'a'; the box's windows:\n",
+            1,
+        )["error"];
+        assert_eq!(
+            (e["delivered"].as_str(), e["retry"].as_str()),
+            (Some("none"), Some("safe")),
+            "an input command refused before sending: none delivered, safe to retry"
+        );
+        let e = &o(1, "", "omabox: the pointer tool failed\n", 2)["error"];
+        assert_eq!(
+            (e["delivered"].as_str(), e["retry"].as_str()),
+            (Some("sent"), Some("unsafe")),
+            "...once the tool ran: sent, never safe to resend"
+        );
+        assert_eq!(
+            hint_of("no box 'x' is up (start one with: omabox up x) (nothing sent)").as_deref(),
+            Some("start one with: omabox up x"),
+            "the hint past (nothing sent)"
+        );
+        assert_eq!(
+            hint_of("box 'x' did not list its windows (is it going down?)"),
+            None,
+            "...a question is no hint"
+        );
+        assert_eq!(
+            hint_of("tree: w (a (nested) one; --depth 3 shows more)").as_deref(),
+            Some("a (nested) one; --depth 3 shows more"),
+            "...nested parentheses kept"
         );
     }
 }

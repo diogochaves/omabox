@@ -3,6 +3,17 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
+## Unreleased
+
+### Added
+- **Errors under `--json` are JSON too** (#547): a call with `--json` that fails prints one object
+  on stdout, `{"error": {"exit", "code", "message", "hint"}}` (`code`: `no_box`, `no_window`,
+  `ambiguous`, `covered`, `stopped`... else `usage`, `timeout`, `failed`), as well as its line on
+  stderr; exit codes are unchanged. An agent parsing JSON had nothing to branch on.
+- **Whether input went out** (#547): `keys`, `click`, `scroll` and `drag` say `delivered` (`none`,
+  `sent`, `verified`) and `retry` (`safe` only when nothing was sent) in their `--wait --json`
+  document and their errors, and a refusal before any input went out ends in "(nothing sent)".
+
 ## 1.11.0 — 2026-12-07
 
 Connected boxes start with the newest pasta (2026_12_04, which Debian has and Arch will), and

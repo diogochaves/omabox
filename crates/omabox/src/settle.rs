@@ -1871,8 +1871,13 @@ mod tests {
         let out = se(yes, "keys", &wf_snap("."), &wf_snap(menu), true);
         assert_eq!(
             jqv(&out, "keys_unsorted | join(\" \")"),
-            "\"result condition message elapsed first_change last_change change late_changes ignored frames blinking changes target events_since not_responding\"",
-            "--json: today's fields, then changes, target, events_since and not_responding (#487)"
+            "\"result condition message elapsed first_change last_change change late_changes ignored frames blinking changes target events_since not_responding delivered retry\"",
+            "--json: today's fields, then changes, target, events_since and not_responding (#487), delivered and retry (#547)"
+        );
+        assert_eq!(
+            jqv(&out, "[.delivered, .retry]"),
+            r#"["verified","unsafe"]"#,
+            "...an action seen to land: verified, and never safe to send again (#547)"
         );
         assert_eq!(
             jqv(
@@ -1898,6 +1903,18 @@ mod tests {
             jqv(&out, "keys_unsorted | join(\" \")"),
             "\"result condition message elapsed first_change last_change change late_changes ignored frames blinking\"",
             "...wait (no action): today's fields only"
+        );
+        let out = se(nothing, "click", &wf_snap("."), &wf_snap("."), true);
+        assert_eq!(
+            jqv(&out, "[.result, .delivered, .retry]"),
+            r#"["unsatisfied","sent","unsafe"]"#,
+            "...an action whose change was not seen: sent, not verified, unsafe to send again (#547)"
+        );
+        let out = se(yes, "run", &wf_snap("."), &wf_snap("."), true);
+        assert_eq!(
+            jqv(&out, "has(\"delivered\")"),
+            "false",
+            "...run -d --wait sends no input: no delivered"
         );
     }
 }

@@ -128,6 +128,19 @@ pub fn global_box(ctx: &Ctx, args: &[Vec<u8>]) -> Res<Vec<Vec<u8>>> {
     Ok(out)
 }
 
+/// What option O is in TABLE (cmd_opts'): `=` takes a value, `?` may take one, ` ` takes none; None
+/// for one it does not list.
+fn opt_kind(table: &str, o: &[u8]) -> Option<u8> {
+    table.split_ascii_whitespace().find_map(|w| {
+        let w = w.as_bytes();
+        match w.last() {
+            Some(&k @ (b'=' | b'?')) if &w[..w.len() - 1] == o => Some(k),
+            _ if w == o => Some(b' '),
+            _ => None,
+        }
+    })
+}
+
 /// eq_split (#273, audit F9): every option that takes a value takes it after `=` too, split here
 /// before any parser, the relay or the broker sees the words. Only words in an option's place: a
 /// value stays as given, so does everything after `--`, and for a command whose remaining words are
@@ -138,16 +151,7 @@ pub fn eq_split(ctx: &Ctx, cmd: &[u8], args: &[Vec<u8>]) -> Res<Vec<Vec<u8>>> {
     let Some(table) = cmd_opts(cmd) else {
         return Ok(args.to_vec());
     };
-    let kind = |o: &[u8]| -> Option<u8> {
-        table.split_ascii_whitespace().find_map(|w| {
-            let w = w.as_bytes();
-            match w.last() {
-                Some(&k @ (b'=' | b'?')) if &w[..w.len() - 1] == o => Some(k),
-                _ if w == o => Some(b' '),
-                _ => None,
-            }
-        })
-    };
+    let kind = |o: &[u8]| opt_kind(table, o);
     let front = matches!(cmd, b"run" | b"pointer" | b"hyprctl" | b"lua");
     let mut out = Vec::new();
     let mut i = 0;
@@ -208,6 +212,43 @@ pub fn eq_split(ctx: &Ctx, cmd: &[u8], args: &[Vec<u8>]) -> Res<Vec<Vec<u8>>> {
     Ok(out)
 }
 
+/// Whether CMD's words ask for --json (#547): `--json` (or `--json=...`, which eq_split refuses) in an
+/// option's place, as eq_split reads them: not an option's value (`keys -t --json`), not after `--`,
+/// not in another program's words (run, pointer, hyprctl, lua: from their first word that is not an
+/// option of omabox's).
+pub fn json_asked(cmd: &[u8], args: &[Vec<u8>]) -> bool {
+    let Some(table) = cmd_opts(cmd) else {
+        return false;
+    };
+    let kind = |o: &[u8]| opt_kind(table, o);
+    let front = matches!(cmd, b"run" | b"pointer" | b"hyprctl" | b"lua");
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        i += 1;
+        if a == b"--" {
+            return false;
+        }
+        if a == b"--json" || a.starts_with(b"--json=") {
+            return true;
+        }
+        if a.len() > 1 && a[0] == b'-' && !a.contains(&b'=') {
+            match kind(a) {
+                Some(b'=') => i += 1,
+                Some(b'?') if args.get(i).is_some_and(|v| !v.starts_with(b"-")) => i += 1,
+                Some(_) => {}
+                None if front => return false,
+                None => {}
+            }
+            continue;
+        }
+        if front && !a.starts_with(b"-") {
+            return false;
+        }
+    }
+    false
+}
+
 /// Under the guard (WAYLAND_DISPLAY=omabox-guard), its file in the runtime dir (GUARD_MARK, #290),
 /// should the session's hook be older than it. Nothing said when it cannot be made.
 pub fn guard_mark() {
@@ -257,6 +298,12 @@ pub fn front(boxes: &[u8], argv: &[Vec<u8>]) -> Res<Option<Call>> {
     guard_mark();
     if cmd == b"run" {
         ctx.die_rc = Some(125);
+    }
+    if json_asked(&cmd, &rest) {
+        crate::exit::json_errors();
+    }
+    if matches!(cmd.as_slice(), b"keys" | b"click" | b"scroll" | b"drag") {
+        crate::exit::input_command();
     }
     let rest = eq_split(&ctx, &cmd, &rest)?;
     // CMD --help (after any -b NAME): that command's help, before a broker or relay would take it.
@@ -320,6 +367,40 @@ mod tests {
 
     fn w(s: &[&str]) -> Vec<Vec<u8>> {
         s.iter().map(|a| a.as_bytes().to_vec()).collect()
+    }
+
+    // #547: --json in an option's place only, as eq_split reads the words.
+    #[test]
+    fn json_asked_in_an_options_place() {
+        let asked = |c: &str, a: &[&str]| json_asked(c.as_bytes(), &w(a));
+        assert!(asked("windows", &["-b", "x", "--json"]), "windows --json");
+        assert!(
+            asked("click", &["--wait", "--json", "1", "1"]),
+            "click --wait --json"
+        );
+        assert!(
+            !asked("windows", &["-b", "--json"]),
+            "...-b's value is a name"
+        );
+        assert!(
+            !asked("keys", &["-t", "--json"]),
+            "...-t's value is text to type"
+        );
+        assert!(!asked("keys", &["--", "--json"]), "...nothing after --");
+        assert!(
+            !asked("run", &["-b", "x", "--", "foot", "--json"]),
+            "...nor in run's program's words"
+        );
+        assert!(
+            !asked("lua", &["print", "--json"]),
+            "...nor after lua's first word that is not an option"
+        );
+        assert!(asked("lua", &["--json", "1"]), "lua --json EXPR");
+        assert!(
+            !asked("help", &["--json"]),
+            "...a command with no options: never"
+        );
+        assert!(!asked("windows", &[]), "...nothing asked");
     }
 
     #[test]

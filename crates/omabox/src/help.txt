@@ -1465,3 +1465,6 @@ Exit codes, the same in every command:
 An option that takes a value takes it as --opt VALUE or --opt=VALUE, in every command.
 A form on its way out still works for one minor release, warned on stderr ("omabox: deprecated:
 OLD: write NEW"), then is refused (2). OMABOX_STRICT=1 refuses it at once (2), for CI.
+With --json, an error is also one object on stdout: {"error": {exit, code, message, hint}}, and for
+keys, click, scroll and drag delivered (none, sent) and retry (safe only for none). Their refusals
+before any input went out end in "(nothing sent)".

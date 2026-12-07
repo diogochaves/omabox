@@ -49,6 +49,7 @@ fn drag_shot(ctx: &mut Ctx, ext: &[u8], seq: &[Vec<u8>], shot: &[Vec<u8>]) -> Re
     ];
     argv.extend(seq.iter().cloned());
     let c = ctx.clone();
+    crate::exit::input_sent();
     // (bash's coproc: SIGINT and SIGQUIT ignored in it, so a Ctrl-C leaves it to release the button)
     let tool = std::thread::spawn(move || {
         let r = crate::exec::on_box_bg(

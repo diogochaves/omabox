@@ -683,6 +683,7 @@ pub fn need_box(ctx: &Ctx) -> Res<()> {
         let idle = std::fs::read(&expired)
             .map(|v| strip_nl(&v))
             .unwrap_or_default();
+        crate::exit::code("box_expired");
         return Err(ctx.die(cat!(
             "box '",
             ctx.name,
@@ -698,6 +699,7 @@ pub fn need_box(ctx: &Ctx) -> Res<()> {
         .map(|e| format!(": its Hyprland {e}"))
         .unwrap_or_default();
     if ctx.at("box.json").is_file() {
+        crate::exit::code("box_dead");
         return Err(ctx.die(cat!(
             "box '",
             ctx.name,
@@ -722,6 +724,7 @@ pub fn need_box(ctx: &Ctx) -> Res<()> {
     match mine.as_slice() {
         [] if others.is_empty() => {}
         [] => {
+            crate::exit::code("no_box");
             return Err(ctx.die(cat!(
                 "no box '",
                 ctx.name,
@@ -731,6 +734,7 @@ pub fn need_box(ctx: &Ctx) -> Res<()> {
             )));
         }
         [one] => {
+            crate::exit::code("no_box");
             return Err(ctx.die(cat!(
                 "no box '",
                 ctx.name,
@@ -742,6 +746,7 @@ pub fn need_box(ctx: &Ctx) -> Res<()> {
             )));
         }
         _ => {
+            crate::exit::code("no_box");
             return Err(ctx.die(cat!(
                 "no box '",
                 ctx.name,
@@ -754,6 +759,7 @@ pub fn need_box(ctx: &Ctx) -> Res<()> {
     }
     // Taken down by a `down` (#295): when, and by whom.
     if let Some(n) = crate::whose::taken_note(ctx, &crate::whose::me()) {
+        crate::exit::code("no_box");
         return Err(ctx.die(cat!(n, "; start it again with: omabox up ", ctx.name)));
     }
     let have: Vec<u8> = list_names(ctx, false)
@@ -776,8 +782,10 @@ pub fn need_box(ctx: &Ctx) -> Res<()> {
         None
     };
     if let Some(l) = gone {
+        crate::exit::code("no_box");
         return Err(ctx.die(look_gone_text(&ctx.name, &l, &up)));
     }
+    crate::exit::code("no_box");
     Err(ctx.die(cat!(
         "no box '",
         ctx.name,

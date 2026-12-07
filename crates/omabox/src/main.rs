@@ -95,6 +95,13 @@ static MADE_US: std::sync::OnceLock<Option<i64>> = std::sync::OnceLock::new();
 
 type Run = fn(&mut exit::Ctx, &[Vec<u8>]) -> exit::Res<()>;
 
+/// Under --json, an error that escaped as one object on stdout (#547).
+fn json_error(rc: u8) {
+    if let Some(e) = exit::error_json(rc) {
+        let _ = exit::out(e);
+    }
+}
+
 fn main() -> ExitCode {
     let _ = MADE_US.set(procfs::made_us());
     // As bash: a write to a closed pipe ends the command (Rust ignores SIGPIPE), unless SIGPIPE came
@@ -176,7 +183,10 @@ fn main() -> ExitCode {
                 c.args.into_iter().map(OsString::from_vec).collect(),
             ),
             Ok(None) => return ExitCode::SUCCESS,
-            Err(exit::Exit(rc)) => return ExitCode::from(rc),
+            Err(exit::Exit(rc)) => {
+                json_error(rc);
+                return ExitCode::from(rc);
+            }
         };
     let ported: Option<Run> = match cmd.to_str() {
         Some("path") => Some(cmd::path::run),
@@ -258,6 +268,7 @@ fn main() -> ExitCode {
             Err(exit::Exit(rc)) => rc,
         };
         cmdlog::end(rc, None);
+        json_error(rc);
         return ExitCode::from(rc);
     }
     match cmd.to_str() {

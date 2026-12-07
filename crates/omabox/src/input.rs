@@ -418,6 +418,7 @@ pub fn with_mods(ctx: &mut Ctx, mods: &[u8], act: impl FnOnce(&mut Ctx) -> Res<i
     argv.extend([b"-m".to_vec(), mods.to_vec(), b"-p".to_vec()]);
     argv.push(MODS_MAX_MS.as_bytes().to_vec());
     let c = ctx.clone();
+    crate::exit::input_sent();
     // (bash's `&`: SIGINT and SIGQUIT ignored in it, so a Ctrl-C or Ctrl-\ leaves it to let go)
     let tool = std::thread::spawn(move || {
         crate::exec::on_box_bg(

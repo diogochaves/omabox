@@ -337,7 +337,9 @@ pub const SETTLE_JSON_JQ: &str = r#"
       + if $exp == "" then {} else {expect: ($exp | fromjson)} end
       + if $treed == "" then {} else {tree: ($treed | fromjson)} end
       + if $job == "" then {} else {job: ($job | tonumber)} end
-      + if $nr == null then {} else {not_responding: $nr} end"#;
+      + if $nr == null then {} else {not_responding: $nr} end
+      + if ($facts | IN("keys", "click", "scroll", "drag")) | not then {}
+        else {delivered: (if $res == "satisfied" then "verified" else "sent" end), retry: "unsafe"} end"#;
 /// desk_snap: the five answers as one object.
 pub const SNAP_JQ: &str = r#"select(length == 5 and (.[0] | type) == "array" and (.[1] | type) == "object"
     and (.[2] | type) == "object" and (.[4] | type) == "array")

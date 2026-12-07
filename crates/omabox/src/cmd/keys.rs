@@ -22,6 +22,7 @@ use crate::win::{box_windows, jq_r, win_desc, win_raise, win_refocus, win_select
 /// (down:/up:, #230) by a holder the tool forks off in the box (finding 343): in its pid namespace,
 /// so the holder ends with the box, and no --pass values there (finding 307).
 fn keys_send(ctx: &mut Ctx, kb: &[Vec<u8>], pass: &[Vec<u8>], held: bool) -> Res<i32> {
+    crate::exit::input_sent();
     if held {
         let o = ExecOpts {
             stdin_null: true,
