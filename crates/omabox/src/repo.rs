@@ -1080,7 +1080,21 @@ pub fn host_path_text(
             )
         });
     }
-    let mount = cat!(how, " --ro-bind ", no_cntrl(&dir), " mounts it");
+    // (#531: a link on the way, which leads where the box has nothing of the host's: the link named,
+    // which --ro-bind mounts at both its paths)
+    let mount = match first_link(p) {
+        Some((l, t)) => cat!(
+            how,
+            " --ro-bind ",
+            no_cntrl(&l),
+            " mounts it (",
+            no_cntrl(&l),
+            " is a link to ",
+            no_cntrl(&t),
+            " on the host: it goes in at both paths)"
+        ),
+        None => cat!(how, " --ro-bind ", no_cntrl(&dir), " mounts it"),
+    };
     // (a desk box's HOME is at your HOME's path: there the path is the box's, #321)
     if in_home {
         let fix = if how == "run" {
@@ -1115,6 +1129,21 @@ pub fn host_path_text(
         "' (a box sees the repo and what --ro-bind mounts, not /tmp or the rest of HOME): ",
         fix
     ))
+}
+
+/// The first link on absolute path P's way on the host (P itself included), and where it leads
+/// (readlink, as written), or None (#531).
+fn first_link(p: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+    let mut cur = Vec::new();
+    for c in p.split(|&c| c == b'/').filter(|c| !c.is_empty()) {
+        cur = cat!(cur, "/", c);
+        let m = std::fs::symlink_metadata(shell::path(&cur)).ok()?;
+        if m.file_type().is_symlink() {
+            let t = std::fs::read_link(shell::path(&cur)).ok()?;
+            return Some((cur, shell::bytes(&t).to_vec()));
+        }
+    }
+    None
 }
 
 /// Whether host path P is one of omabox's shots: box CTX's (its shots.tsv records it) or any box's

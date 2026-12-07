@@ -8439,7 +8439,18 @@ t_host_paths() {
   out=$(cd "$TMP/$P-hpt" && env -u OMABOX "$CLI" run --no-shell --net isolated -- cat "$s/a" 2>&1)
   check_match "a throwaway: the mount on run's command line" \
     "note: $s/a is not in box '[^']+-run[0-9]+' \(a box sees the repo and what --ro-bind mounts, not /tmp or the rest of HOME\): run --ro-bind $s mounts it" "$out"
-  rm -rf "$s" "$TMP/$P-hpt"
+  # #531: a --ro-bind that is a link goes in at its own path and its target's; a DEST that is a link
+  # on the host is where the mount goes; a path through a link the box lacks names the link.
+  local lk=$TMP/$P-hpl tg=$TMP/$P-hpl-target
+  mkdir -p "$lk" "$tg/walk"; echo f531 > "$tg/walk/f"; ln -sfn "$tg" "$lk/far"
+  out=$(cd / && env -u OMABOX "$CLI" run --no-shell --net isolated --ro-bind "$lk/far" -- sh -c "cat '$lk/far/walk/f' '$tg/walk/f'" 2>&1)
+  check_eq "--ro-bind of a link: in at its own path and its target's (#531)" "f531 f531" "$(grep f531 <<<"$out" | paste -sd ' ')"
+  out=$(cd / && env -u OMABOX "$CLI" run --no-shell --net isolated --ro-bind "$tg:$lk/far" -- cat "$lk/far/walk/f" 2>&1)
+  check_match "...a DEST that is a link on the host: the mount goes there" "f531" "$out"
+  out=$(cd / && env -u OMABOX "$CLI" run --no-shell --net isolated -- cat "$lk/far/walk/f" 2>&1)
+  check_match "...a path through a link, not mounted: the note names the link" \
+    "run --ro-bind $lk/far mounts it \($lk/far is a link to $tg on the host: it goes in at both paths\)" "$out"
+  rm -rf "$s" "$TMP/$P-hpt" "$lk" "$tg"
 }
 
 # #335, finding 589: a run -d job whose Wayland connection Hyprland closed for a protocol error says

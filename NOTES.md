@@ -16899,6 +16899,17 @@ from them.
     uwsm-app) now says "handing it on" and that an app already running takes it, with `omabox
     windows` to look; its exit code is unchanged. Test: jobs.rs's `an_exit_at_once_names_the_next_command`.
 
+864. **`--ro-bind` of a link bound nothing the agent could see** (2026-12-07, #531; follows 235). A
+    playground's `far -> /tmp/DIR`: `--ro-bind ~/pg/far` and `--ro-bind /tmp/DIR:~/pg/far` both left
+    `~/pg/far/walk` missing, with only the general "not in box ... --ro-bind it" note. `robind_spec`
+    resolved the source (readlink -f) and a DEST too (realpath -m), so both went to `/tmp/DIR`, the
+    box's own /tmp. Now a DEST's last name is taken as written (`realpath_parent`: its folder
+    resolved), and a DIR that is itself a link (`robind_link_path`) goes in at its own path as well
+    as its target's (tools that resolve paths, git, cargo, find the target's). The not-in-box note
+    names the first link on the path and that `--ro-bind LINK` mounts it at both. A folder holding a
+    link out of it still shows that link dangling in the box (235's, its target not mounted). Box
+    check and tests: t_host_paths (each case), upspec.rs's realpath test (link as DIR and as DEST).
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.

@@ -23,6 +23,10 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   waiting out their timeout.
 - The suite checks every `omabox CMD --opt` line in the agent skill against the command's options
   (#541), so a renamed option can't leave the skill teaching one that fails.
+- **`--ro-bind` of a link mounts it where you named it** (#531): a link given as the folder goes in
+  at its own path and its target's, a link given as DEST is where the mount goes; before, both went
+  to the link's target alone, and the box showed nothing at the path you named. The note for a path
+  the box lacks names a link on its way.
 - **`run -d --replace` looks through a leading `env NAME=VALUE`** (#536): `--replace -- env X=1 app`
   replaces `app`'s job, and the other way round; before, the old window stayed up beside the new one.
 - `run -d xdg-open` (and `gio open`, `gtk-launch`, other launchers) ending at once is said as its

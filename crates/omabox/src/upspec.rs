@@ -325,12 +325,48 @@ pub fn robind_spec(spec: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
         }
         readlink_f(&src)?
     };
-    // (//usr and /a/../usr are /usr)
+    // (//usr and /a/../usr are /usr; DEST's own last name is not followed: a link there on the host
+    // is where the mount goes, #531)
     // (a realpath that fails, a link loop, leaves DEST empty in bash's `||` list: the source's path)
     let dest = dest
-        .and_then(|d| realpath_m(&d))
+        .and_then(|d| realpath_parent(&d))
         .unwrap_or_else(|| src.clone());
     Some((src, dest))
+}
+
+/// `realpath -m` of P's folder, then P's last name as written (#531): a DEST that is a link on the
+/// host is where a mount goes, not where the link leads. `.`, `..` or nothing last: realpath_m.
+pub fn realpath_parent(p: &[u8]) -> Option<Vec<u8>> {
+    let t = p.strip_suffix(b"/").unwrap_or(p);
+    let i = t.iter().rposition(|&c| c == b'/');
+    let (dir, name) = match i {
+        Some(i) => (&t[..i], &t[i + 1..]),
+        None => (&b"."[..], t),
+    };
+    if matches!(name, b"" | b"." | b"..") {
+        return realpath_m(p);
+    }
+    let d = realpath_m(if dir.is_empty() { b"/" } else { dir })?;
+    Some(if d == b"/" {
+        cat!("/", name)
+    } else {
+        cat!(d, "/", name)
+    })
+}
+
+/// A `--ro-bind DIR` (no DEST) whose DIR is itself a link (#531): the link's own path (its folder
+/// resolved), where the mount goes too, beside its target's path; None for anything else (a DEST
+/// named, not a link, a jailed caller's, not there).
+pub fn robind_link_path(spec: &[u8]) -> Option<Vec<u8>> {
+    if spec.windows(2).any(|w| w == b":/") || in_jail() {
+        return None;
+    }
+    let src = crate::paths::tilde(spec);
+    let m = std::fs::symlink_metadata(shell::path(&src)).ok()?;
+    if !m.file_type().is_symlink() || !shell::path(&src).exists() {
+        return None;
+    }
+    realpath_parent(&src)
 }
 
 /// Why seed_spec refused: 1 a bad value (said), 3 a jailed caller's SRC it may not have (said; the
@@ -1675,6 +1711,23 @@ mod tests {
             robind_spec(&cat!(db, "/l")),
             Some((cat!(db, "/a/b"), cat!(db, "/a/b")))
         );
+        // #531: a link as DIR is also mounted at its own path; a link as DEST is where it goes
+        assert_eq!(robind_link_path(&cat!(db, "/l")), Some(cat!(db, "/l")));
+        assert_eq!(robind_link_path(&cat!(db, "/a/b")), None);
+        assert_eq!(robind_link_path(&cat!(db, "/l:/mnt/x")), None);
+        assert_eq!(
+            robind_spec(&cat!(db, "/a/b:", db, "/l")),
+            Some((cat!(db, "/a/b"), cat!(db, "/l")))
+        );
+        assert_eq!(
+            robind_spec(&cat!(db, "/a/b:", db, "/l/")),
+            Some((cat!(db, "/a/b"), cat!(db, "/l")))
+        );
+        assert_eq!(
+            realpath_parent(b"/usr/../usr/lib/x"),
+            Some(b"/usr/lib/x".to_vec())
+        );
+        assert_eq!(realpath_parent(b"/x"), Some(b"/x".to_vec()));
         assert_eq!(robind_spec(&cat!(db, "/none")), None);
         assert_eq!(
             seed_spec(&cat!(db, "/l:~/.config/x"), SBX.as_bytes()),

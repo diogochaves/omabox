@@ -372,7 +372,13 @@ fn parse(ctx: &mut Ctx, args: &[Vec<u8>], u: &mut Up) -> Res<bool> {
                     }
                     return Err(ctx.die(cat!("--ro-bind: no such path: ", src_word)));
                 };
-                u.robinds.push(spec);
+                u.robinds.push(spec.clone());
+                // (a link: at its own path too, as its folder in the box shows it, #531)
+                if let Some(l) = upspec::robind_link_path(&val)
+                    && l != spec.1
+                {
+                    u.robinds.push((spec.0, l));
+                }
                 u.named.push(("mount", tilde(&src_word), "into"));
             }
             b"--seed" => {
@@ -1809,6 +1815,11 @@ fn mounts(ctx: &Ctx, u: &mut Up) -> Res<()> {
                 continue;
             };
             if let Some(spec) = upspec::robind_spec(&line) {
+                if let Some(l) = upspec::robind_link_path(&line)
+                    && l != spec.1
+                {
+                    u.robinds.push((spec.0.clone(), l));
+                }
                 u.robinds.push(spec);
                 u.named.push(("mount", tilde(before(&line, b":/")), "into"));
             } else {
