@@ -11,7 +11,7 @@
 //! the end; windows open in the file's order on their workspace, each beside the one before it
 //! (the split order under dwindle); `"windows": []` is a scene.
 
-use crate::args::{optarg, unexpected, unknown_opt};
+use crate::args::{Argv, unexpected, unknown_opt};
 use crate::boxes::need_box;
 use crate::cat;
 use crate::cmd::window::{lua_head, lua_pin, parse_size};
@@ -1004,25 +1004,18 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     let (mut name, mut json, mut file): (Vec<u8>, bool, Option<Vec<u8>>) =
         (Vec::new(), false, None);
     let mut timeout = TIMEOUT_MS;
-    let mut i = 0;
-    while i < args.len() {
-        let a = &args[i];
-        let v = args.get(i + 1);
+    let mut argv = Argv::new(args);
+    while let Some(a) = argv.word() {
         match a.as_slice() {
-            b"-b" | b"--box" => {
-                optarg(ctx, a, v)?;
-                name = args[i + 1].clone();
-                i += 1;
-            }
+            b"-b" | b"--box" => name = argv.value(ctx, a)?.clone(),
             b"--timeout" => {
-                optarg(ctx, a, v)?;
-                timeout = parse_timeout(&args[i + 1]).ok_or_else(|| {
+                let v = argv.value(ctx, a)?;
+                timeout = parse_timeout(v).ok_or_else(|| {
                     ctx.usage_die(cat!(
                         "scene: --timeout is how long each window may take to open, 100ms to 10m, like 10s (a bare number is seconds), got ",
-                        args[i + 1]
+                        v
                     ))
                 })?;
-                i += 1;
             }
             b"--json" => json = true,
             b"-h" | b"--help" => return crate::args::usage("scene"),
@@ -1050,7 +1043,6 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
                 file = Some(a.clone());
             }
         }
-        i += 1;
     }
     let Some(file) = file else {
         return Err(ctx.usage_die(

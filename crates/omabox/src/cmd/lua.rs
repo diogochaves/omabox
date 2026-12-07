@@ -4,7 +4,7 @@
 //! nil, tables as JSON; --json prints strings quoted too. A dispatch Hyprland refused is exit 1
 //! (#427, finding 686).
 
-use crate::args::{optarg, unknown_opt_hint};
+use crate::args::{Argv, unknown_opt_hint};
 use crate::boxes::{box_alive, need_box};
 use crate::cat;
 use crate::exec::{ErrTo, Out, on_box};
@@ -21,19 +21,14 @@ const NOTHING: &str =
 
 pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     let (mut name, mut as_json, mut src) = (Vec::new(), false, Vec::<Vec<u8>>::new());
-    let mut i = 0;
-    while i < args.len() {
-        let a = &args[i];
+    let mut argv = Argv::new(args);
+    while let Some(a) = argv.word() {
         match a.as_slice() {
-            b"-b" | b"--box" => {
-                optarg(ctx, a, args.get(i + 1))?;
-                name = args[i + 1].clone();
-                i += 1;
-            }
+            b"-b" | b"--box" => name = argv.value(ctx, a)?.clone(),
             b"--json" => as_json = true,
             b"-h" | b"--help" => return crate::help::usage("lua"),
             b"--" => {
-                src.extend(args[i + 1..].iter().cloned());
+                src.extend(argv.rest().iter().cloned());
                 break;
             }
             b"-" => src.push(a.clone()),
@@ -51,7 +46,6 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             }
             _ => src.push(a.clone()),
         }
-        i += 1;
     }
     // Stdin only when asked for with -: an agent's `omabox lua` would otherwise wait on an inherited
     // stdin forever (finding 106).

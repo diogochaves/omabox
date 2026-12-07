@@ -330,16 +330,47 @@ pub fn optarg(ctx: &Ctx, opt: &[u8], value: Option<&Vec<u8>>) -> Res<()> {
     )))
 }
 
+/// A command's words, walked once (design-10, #530): the word, an option's value (optarg's refusal
+/// when there is none), the words left. What a parser's `i` and `args[i + 1]; i += 1` kept by hand.
+pub struct Argv<'a> {
+    words: &'a [Vec<u8>],
+    i: usize,
+}
+
+impl<'a> Argv<'a> {
+    pub fn new(words: &'a [Vec<u8>]) -> Self {
+        Argv { words, i: 0 }
+    }
+
+    /// The next word, None past the last.
+    pub fn word(&mut self) -> Option<&'a Vec<u8>> {
+        let w = self.words.get(self.i)?;
+        self.i += 1;
+        Some(w)
+    }
+
+    /// Option OPT's value, the word after it, taken: a usage error naming the form help gives it
+    /// (optarg) when there is none or it is empty.
+    pub fn value(&mut self, ctx: &Ctx, opt: &[u8]) -> Res<&'a Vec<u8>> {
+        let v = self.words.get(self.i);
+        optarg(ctx, opt, v)?;
+        self.i += 1;
+        Ok(&self.words[self.i - 1])
+    }
+
+    /// The words not read yet.
+    pub fn rest(&self) -> &'a [Vec<u8>] {
+        &self.words[self.i.min(self.words.len())..]
+    }
+}
+
 /// NAME, -b NAME, or nothing (the default box): for commands that take nothing else.
 pub fn name_arg(ctx: &Ctx, cmd: &str, args: &[Vec<u8>]) -> Res<Vec<u8>> {
     let mut name: Vec<u8> = Vec::new();
-    let mut i = 0;
-    while i < args.len() {
-        let a = &args[i];
+    let mut argv = Argv::new(args);
+    while let Some(a) = argv.word() {
         if a == b"-b" || a == b"--box" {
-            optarg(ctx, a, args.get(i + 1))?;
-            name = args[i + 1].clone();
-            i += 1;
+            name = argv.value(ctx, a)?.clone();
         } else if a.starts_with(b"-") {
             return Err(unknown_opt(ctx, cmd, a));
         } else {
@@ -348,7 +379,6 @@ pub fn name_arg(ctx: &Ctx, cmd: &str, args: &[Vec<u8>]) -> Res<Vec<u8>> {
             }
             name = a.clone();
         }
-        i += 1;
     }
     Ok(strip_nl(&name))
 }
@@ -392,6 +422,36 @@ mod tests {
         ] {
             assert!(!k.contains(&c), "{c}");
         }
+    }
+
+    #[test]
+    fn argv_walks_the_words() {
+        let w: Vec<Vec<u8>> = ["-b", "x", "--json", "--", "a", "b"]
+            .iter()
+            .map(|s| s.as_bytes().to_vec())
+            .collect();
+        let ctx = Ctx::new(b"lua", b"/x".to_vec());
+        let mut a = Argv::new(&w);
+        assert_eq!(a.word().map(Vec::as_slice), Some(&b"-b"[..]));
+        assert_eq!(a.value(&ctx, b"-b").map(Vec::as_slice), Ok(&b"x"[..]));
+        assert_eq!(a.word().map(Vec::as_slice), Some(&b"--json"[..]));
+        assert_eq!(a.word().map(Vec::as_slice), Some(&b"--"[..]));
+        assert_eq!(a.rest(), &w[4..]);
+        assert_eq!(a.word().map(Vec::as_slice), Some(&b"a"[..]));
+        assert_eq!(a.word().map(Vec::as_slice), Some(&b"b"[..]));
+        assert_eq!(a.word(), None);
+        assert!(a.rest().is_empty());
+        // (an option last, or with an empty value: optarg's refusal, a usage error, its form said)
+        let (r, said) = crate::exit::heard(|| a.value(&ctx, b"-b").map(|_| ()));
+        assert_eq!(r, Err(Exit(2)));
+        assert!(said.contains("lua: -b needs a value"), "{said}");
+        let e = vec![b"-b".to_vec(), Vec::new()];
+        let mut a = Argv::new(&e);
+        a.word();
+        assert_eq!(
+            crate::exit::heard(|| a.value(&ctx, b"-b").map(|_| ())).0,
+            Err(Exit(2))
+        );
     }
 
     #[test]

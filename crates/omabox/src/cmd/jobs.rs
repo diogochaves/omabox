@@ -1,7 +1,7 @@
 //! `omabox jobs [-b NAME] [--json]` and `omabox stop [-b NAME] (JOB... | --all)` (#299, finding
 //! 587): the box's `run -d` jobs, and stopping one by its pid without a host pgrep or kill.
 
-use crate::args::{optarg, unexpected, unknown_opt};
+use crate::args::{Argv, unexpected, unknown_opt};
 use crate::boxes::need_box;
 use crate::cat;
 use crate::exit::{Ctx, Res, out, say};
@@ -20,21 +20,15 @@ fn age_s(j: &Job) -> Option<u64> {
 
 pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     let (mut name, mut json) = (Vec::new(), false);
-    let mut i = 0;
-    while i < args.len() {
-        let a = &args[i];
+    let mut argv = Argv::new(args);
+    while let Some(a) = argv.word() {
         match a.as_slice() {
-            b"-b" | b"--box" => {
-                optarg(ctx, a, args.get(i + 1))?;
-                name = args[i + 1].clone();
-                i += 1;
-            }
+            b"-b" | b"--box" => name = argv.value(ctx, a)?.clone(),
             b"--json" => json = true,
             b"-h" | b"--help" => return crate::help::usage("jobs"),
             _ if a.starts_with(b"-") => return Err(unknown_opt(ctx, "jobs", a)),
             _ => return Err(unexpected(ctx, "jobs", a, "")),
         }
-        i += 1;
     }
     select_box(ctx, &name)?;
     need_box(ctx)?;
@@ -80,15 +74,10 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
 
 pub fn stop(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     let (mut name, mut all, mut want) = (Vec::new(), false, Vec::new());
-    let mut i = 0;
-    while i < args.len() {
-        let a = &args[i];
+    let mut argv = Argv::new(args);
+    while let Some(a) = argv.word() {
         match a.as_slice() {
-            b"-b" | b"--box" => {
-                optarg(ctx, a, args.get(i + 1))?;
-                name = args[i + 1].clone();
-                i += 1;
-            }
+            b"-b" | b"--box" => name = argv.value(ctx, a)?.clone(),
             b"--all" => all = true,
             b"-h" | b"--help" => return crate::help::usage("stop"),
             _ if a.starts_with(b"-") => return Err(unknown_opt(ctx, "stop", a)),
@@ -102,7 +91,6 @@ pub fn stop(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
                 ));
             }
         }
-        i += 1;
     }
     if all == !want.is_empty() {
         return Err(ctx.usage_die(if all {

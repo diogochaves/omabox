@@ -17119,6 +17119,22 @@ from them.
     10 ms for 2 s: it wakes as the holder exits (a zombie, its mount namespace already let go), not
     once it is reaped, so `remove` returns the reaper's moment sooner. mon.rs's comment that called
     its sleep "a foreground child as bash's" now says it is in-process.
+878. **Each parser checked against its option table** (2026-12-07, #530 item 6, design-10). The
+    table (`args::cmd_opts`) is what the front splits `--opt=V` by and what `unknown option` offers
+    the nearest of; t_unit_cli_opts checks it against help, nothing checked it against the parsers.
+    `cmd::tests::each_parser_takes_its_tables_options` runs every command's parser (`cmd::by_name`,
+    main's command table moved there) on each option its table lists, then two words no command
+    takes (`--zz-first --zz-second`), with a runtime dir that has no boxes: each parser refuses one
+    of them as an unknown option before it acts. The option refused, the first word refused after
+    a `=` option (it took no value) or taken as a value after one listed without `=`, is a
+    disagreement; check and look are tried under each subcommand and kind. pointer and hyprctl (their
+    words go on to another program) and clip (it refuses an agent before reading its words) are
+    skipped. It found none: every table matches its parser today (565 options). What it cannot see:
+    an option a parser takes that its table does not list (works as `--opt V`, refused as
+    `--opt=V`). `args::Argv` walks a command's words (`word`, `value` with optarg's refusal, `rest`)
+    in place of the `i` / `args[i + 1]` / `i += 1` bookkeeping; adopted by `name_arg` (env, brief,
+    reload, restart-shell...), scene, jobs, stop, dnd and lua, with no message changed; the other
+    parsers keep their loops.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

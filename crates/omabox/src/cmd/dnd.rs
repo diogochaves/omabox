@@ -3,7 +3,7 @@
 //! stay off the box's screen (Omarchy lets a critical notify-send, a verification code and its own
 //! action toasts through). --clear: the toasts on its screen dismissed, as a click on each would.
 
-use crate::args::{optarg, unexpected, unknown_opt, unknown_word};
+use crate::args::{Argv, unexpected, unknown_opt, unknown_word};
 use crate::boxes::need_box;
 use crate::cat;
 use crate::exit::{Ctx, Res, out, say};
@@ -12,15 +12,10 @@ use crate::select::select_box;
 
 pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     let (mut name, mut want, mut clear) = (Vec::new(), Vec::new(), false);
-    let mut i = 0;
-    while i < args.len() {
-        let a = &args[i];
+    let mut argv = Argv::new(args);
+    while let Some(a) = argv.word() {
         match a.as_slice() {
-            b"-b" | b"--box" => {
-                optarg(ctx, a, args.get(i + 1))?;
-                name = args[i + 1].clone();
-                i += 1;
-            }
+            b"-b" | b"--box" => name = argv.value(ctx, a)?.clone(),
             b"on" | b"off" => {
                 if !want.is_empty() {
                     return Err(ctx.usage_die("dnd: on or off, once"));
@@ -44,7 +39,6 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
                 ));
             }
         }
-        i += 1;
     }
     ctx.parsed();
     select_box(ctx, &name)?;
