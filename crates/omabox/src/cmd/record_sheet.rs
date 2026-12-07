@@ -25,6 +25,34 @@ fn fd_size(fd: &[u8]) -> Option<i64> {
     size_of(&shell::path(&cat!("/dev/fd/", fd)))
 }
 
+/// A jailed caller's marks from its fd MFD into the file TSV: 10 s at most (a file the caller passed
+/// is not one to wait on), 1 MiB; false when they could not be read.
+fn marks_from_fd(mfd: &[u8], tsv: &[u8]) -> bool {
+    std::fs::File::create(shell::path(tsv))
+        .ok()
+        .and_then(|f| {
+            let fd = dup_hi(num(mfd) as i32).ok()?;
+            let mut c = crate::sig::command("timeout");
+            c.args(["10", "head", "-c", "1048576"])
+                .stdin(std::process::Stdio::from(fd))
+                .stdout(std::process::Stdio::from(f));
+            crate::sig::run_status(c).ok()
+        })
+        .is_some_and(|rc| rc == 0)
+}
+
+/// The sheet made at OUTP written into the caller's fd TOFD; false when it could not be.
+fn sheet_to_fd(outp: &[u8], tofd: &[u8]) -> bool {
+    std::fs::read(shell::path(outp))
+        .ok()
+        .and_then(|d| {
+            let fd = dup_hi(num(tofd) as i32).ok()?;
+            let mut f = std::fs::File::from(fd);
+            f.write_all(&d).ok()
+        })
+        .is_some()
+}
+
 /// record sheet VIDEO (#176): the video copied into the box, its sheet beside it (or -o), with
 /// VIDEO's marks; a jailed caller's through its fds (#224), the video at most REC_MAX bytes, the
 /// marks 1 MiB.
@@ -149,22 +177,9 @@ fn sheet_file_in(ctx: &mut Ctx, so: &SheetOpts, tmps: &mut Tmps) -> Res<()> {
         sheet = crate::shots::OutFile::in_dir(&tmpd, b"v.sheet.png", true)
             .map_err(|m| ctx.die(cat!("record sheet: ", m)))?;
         // (In 10 s: a file the caller passed is not one to wait on.)
-        if !so.mfromfd.is_empty() {
-            let ok = std::fs::File::create(shell::path(&tsv))
-                .ok()
-                .and_then(|f| {
-                    let fd = dup_hi(num(&so.mfromfd) as i32).ok()?;
-                    let mut c = crate::sig::command("timeout");
-                    c.args(["10", "head", "-c", "1048576"])
-                        .stdin(std::process::Stdio::from(fd))
-                        .stdout(std::process::Stdio::from(f));
-                    crate::sig::run_status(c).ok()
-                })
-                .is_some_and(|rc| rc == 0);
-            if !ok {
-                let _ = std::fs::remove_dir_all(shell::path(&tmpd));
-                return Err(ctx.die("record sheet: cannot read the marks"));
-            }
+        if !so.mfromfd.is_empty() && !marks_from_fd(&so.mfromfd, &tsv) {
+            let _ = std::fs::remove_dir_all(shell::path(&tmpd));
+            return Err(ctx.die("record sheet: cannot read the marks"));
         }
         // Read from the fd as it is, never reopened; no more than its size said.
         let fd = dup_hi(num(&so.fromfd) as i32).map_err(|_| Exit(1))?;
@@ -229,16 +244,9 @@ fn sheet_file_in(ctx: &mut Ctx, so: &SheetOpts, tmps: &mut Tmps) -> Res<()> {
     let sp = sp.ok().flatten();
     let mut rc_ok = sp.is_some();
     if !tmpd.is_empty() {
-        if rc_ok {
-            let wrote = std::fs::read(shell::path(&outp)).ok().and_then(|d| {
-                let fd = dup_hi(num(&so.tofd) as i32).ok()?;
-                let mut f = std::fs::File::from(fd);
-                f.write_all(&d).ok()
-            });
-            if wrote.is_none() {
-                rc_ok = false;
-                say("record sheet: could not write the sheet into the caller's file");
-            }
+        if rc_ok && !sheet_to_fd(&outp, &so.tofd) {
+            rc_ok = false;
+            say("record sheet: could not write the sheet into the caller's file");
         }
         let _ = std::fs::remove_dir_all(shell::path(&tmpd));
     }
@@ -314,21 +322,8 @@ fn sheet_host_in(ctx: &mut Ctx, so: &SheetOpts, tmpd: &[u8]) -> Res<()> {
     } else {
         // (as the box's way: its marks read in 10 s at most, 1 MiB; the video as the fd is)
         let tsv = cat!(tmpd, "/v.marks.tsv");
-        if !so.mfromfd.is_empty() {
-            let ok = std::fs::File::create(shell::path(&tsv))
-                .ok()
-                .and_then(|f| {
-                    let fd = dup_hi(num(&so.mfromfd) as i32).ok()?;
-                    let mut c = crate::sig::command("timeout");
-                    c.args(["10", "head", "-c", "1048576"])
-                        .stdin(std::process::Stdio::from(fd))
-                        .stdout(std::process::Stdio::from(f));
-                    crate::sig::run_status(c).ok()
-                })
-                .is_some_and(|rc| rc == 0);
-            if !ok {
-                return Err(ctx.die("record sheet: cannot read the marks"));
-            }
+        if !so.mfromfd.is_empty() && !marks_from_fd(&so.mfromfd, &tsv) {
+            return Err(ctx.die("record sheet: cannot read the marks"));
         }
         let fd = dup_hi(num(&so.fromfd) as i32).map_err(|_| Exit(1))?;
         let size = fd_size(&so.fromfd).unwrap_or(0);
@@ -375,16 +370,9 @@ fn sheet_host_in(ctx: &mut Ctx, so: &SheetOpts, tmpd: &[u8]) -> Res<()> {
     let Some(sp) = sp else {
         return Err(Exit(1));
     };
-    if !so.fromfd.is_empty() {
-        let wrote = std::fs::read(shell::path(&outp)).ok().and_then(|d| {
-            let fd = dup_hi(num(&so.tofd) as i32).ok()?;
-            let mut f = std::fs::File::from(fd);
-            f.write_all(&d).ok()
-        });
-        if wrote.is_none() {
-            say("record sheet: could not write the sheet into the caller's file");
-            return Err(Exit(1));
-        }
+    if !so.fromfd.is_empty() && !sheet_to_fd(&outp, &so.tofd) {
+        say("record sheet: could not write the sheet into the caller's file");
+        return Err(Exit(1));
     }
     out(cat!(sp, "\n"))
 }
