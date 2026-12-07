@@ -10495,9 +10495,9 @@ t_unit_saves() {
   check_match "saves: an unknown word refused" "rm SAVE" "$(sv saves junk 2>&1)"
   # As ls's (finding 327): --json with anything else after it printed the JSON and exited 0.
   check_eq "...after --json too, exit 2, no JSON document" "omabox: saves: unknown option --bogus (omabox saves [--json] | saves rm SAVE...) (omabox help saves) 2" \
-    "$(o=$(sv saves --json --bogus 2>&1 >/dev/null); echo "$o $?")"
+    "$(so=$(sv saves --json --bogus 2>&1 >/dev/null); echo "$so $?")"
   check_eq "...only the error object on stdout (#547)" "usage" "$(sv saves --json --bogus 2>/dev/null | jq -r .error.code)"
-  check_eq "...-b after saves: the line -b before it gives" "omabox: saves takes no -b: it is not about one box 2" "$(o=$(sv saves -b "$P-x" 2>&1); echo "$o $?")"
+  check_eq "...-b after saves: the line -b before it gives" "omabox: saves takes no -b: it is not about one box 2" "$(so=$(sv saves -b "$P-x" 2>&1); echo "$so $?")"
   check_eq "...--json twice is --json" "[]" "$(sv saves --json --json)"
 }
 t_saves() {
@@ -15253,7 +15253,10 @@ t_home_ram() {
   # An up that died after its RAM HOME was made but before box.json (#520 review): a box dir with
   # neither box.json nor info.json, its lock free, a live holder. The next up takes all of it.
   local B4=$P-hr4 h4
-  mkdir -p "$bd/$B4/run"; mkdir -p -m 700 "$shm"; mkdir -m 700 "$shm/$B4"
+  mkdir -p "$bd/$B4/run"
+  # shellcheck disable=SC2174 # 700 is for $shm itself; its parent exists
+  mkdir -p -m 700 "$shm"
+  mkdir -m 700 "$shm/$B4"
   printf '%s\n' "$bd/$B4" > "$shm/$B4/box-dir"; echo $((64 << 20)) > "$shm/$B4/size"
   setsid "$CLI" _homeram "$shm/$B4" 64M </dev/null >/dev/null 2>&1 &
   check "an up's leftovers: its holder up" until_ok 5 test -s "$shm/$B4/holder"
