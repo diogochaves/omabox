@@ -17146,6 +17146,21 @@ from them.
     up already (take_over), all still in `checks`; then `check_needs` (--systemd, --audio,
     --polkit, the plugins' folders) and `mounts` under the lock. The longest function is now
     wait.rs's `run` (683 lines): clippy.toml's threshold 690 → 684.
+880. **A checkpoint's line of check run --json built in Rust** (2026-12-07, #530 item 8, design-3).
+    Each checkpoint went to a jq program as 13 strings (`CHK_POINT_JQ`, one jq per checkpoint) that
+    it split again at newlines and tabs: sound only while every writer of a `.point` text applied
+    `one_line`. It is now a `Point` (serde's Serialize; its `Size`, `Region`, `Specks` and `Proof`)
+    built from what `check_one` found and the `.point`, written to the run's JSONL by serde_json;
+    `check run --json` still prints the JSONL through `jq -sc` with RunSum's part, so its output is
+    the same: `point_as_the_old_jq_program` keeps the old program and compares its line with
+    Point's, byte for byte, on every kind of checkpoint (proof, new, missing, same, changed by
+    size, by regions and tree, as another, holes; regions that do not parse, empty lines, a proof
+    with no text or an empty why). What changed: a tab in a proof comes through whole (a held
+    proof's text was cut at its tab and the rest shown as its why; a failed one's why lost what
+    followed a second tab: `point_keeps_a_tab_whole`); a `specks` value with a word that is no number
+    is null where jq failed and the checkpoint's whole line went missing; a region past i64 is left
+    out where jq made it a float. No writer produces those today. `check diff --json` keeps its jq
+    program (one object, no texts of a scenario's).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

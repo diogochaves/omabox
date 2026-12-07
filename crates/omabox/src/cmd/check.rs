@@ -43,14 +43,6 @@ pub const CHK_DIFF_JQ: &str = r#"
 /// checkpoints.
 pub const CHK_RUN_JQ: &str = r#"
     {result: (if $rc == 0 then "same" else "changed" end)} + $sum + {checkpoints: .}"#;
-/// One checkpoint of check run --json.
-pub const CHK_POINT_JQ: &str = r#"
-    {id: $id, result: $res, as: ($as | path), size: ($size | size), regions: ($regs | regions),
-     holes: ($holes | regions),
-     tree: ($tree | split("\n") | map(select(. != ""))), specks: ($sp | specks), marked: ($marked | path),
-     approved_holes: ($ok | tonumber), still: (if $still == "" then null else $still == "true" end),
-     expect: ($expect | split("\n") | map(select(. != ""))),
-     proofs: ($proofs | split("\n") | map(select(. != "") | split("\t") | {proof: .[1], held: (.[0] == "held"), why: (.[2] // null)}))}"#;
 /// The box of a run, for the baseline's check.json.
 pub const CHK_ENV_JQ: &str = r#"first(.[] | select(.name == $n)) | {omabox: $v, hyprland: .hyprland_version, omarchy: .omarchy_version, theme,
       size, gpu: (.render.driver // null), locale: (.clean.locale // null), timezone: (.clean.timezone // null), clean}"#;
@@ -2923,58 +2915,192 @@ pub fn idle_duration(v: &[u8], how: &str) -> Result<i64, i32> {
 
 // --- the comparisons ---
 
-/// chk_point_json ID RESULT AS HOLES MARKED APPROVED STILL: one checkpoint of check run --json, a
-/// line of JSONL (when there is one).
-#[allow(clippy::too_many_arguments)]
-fn point_json(
-    jsonl: Option<&[u8]>,
-    c: &Chk,
-    id: &[u8],
-    res: &str,
-    as_: &[u8],
-    holes: &[u8],
-    marked: &[u8],
-    ok: i64,
-    still: &str,
-    point: &[u8],
-) {
-    let Some(f) = jsonl else { return };
-    let none = matches!(res, "new" | "missing");
-    let e: &[u8] = b"";
-    let expect = point_expect(point).join(b"\n".as_slice());
-    let proofs: Vec<u8> = file_lines(point)
+/// One checkpoint of check run --json, a line of its JSONL (design-3: built here and written by
+/// serde, where 13 strings went to a jq program that split them again at their tabs and newlines).
+/// Its fields in the object's order.
+#[derive(Debug, Default, PartialEq, serde::Serialize)]
+struct Point {
+    id: String,
+    result: &'static str,
+    #[serde(rename = "as")]
+    as_: Option<String>,
+    size: Option<Size>,
+    regions: Vec<Region>,
+    holes: Vec<Region>,
+    tree: Vec<String>,
+    specks: Option<Specks>,
+    marked: Option<String>,
+    approved_holes: i64,
+    still: Option<bool>,
+    expect: Vec<String>,
+    proofs: Vec<Proof>,
+}
+
+/// A checkpoint's size change, `FROM -> TO`.
+#[derive(Debug, PartialEq, serde::Serialize)]
+struct Size {
+    from: String,
+    to: Option<String>,
+}
+
+/// A region (a change, or a hole): `X,Y WxH PIXELS`.
+#[derive(Debug, PartialEq, serde::Serialize)]
+struct Region {
+    x: i64,
+    y: i64,
+    w: i64,
+    h: i64,
+    pixels: i64,
+}
+
+/// check.py's `N PIXELS LARGEST` (from its `specks` line).
+#[derive(Debug, PartialEq, serde::Serialize)]
+struct Specks {
+    count: i64,
+    pixels: Option<i64>,
+    largest: Option<i64>,
+}
+
+/// A .point's `proof\tSTATUS\tWHAT[\tWHY]` line.
+#[derive(Debug, PartialEq, serde::Serialize)]
+struct Proof {
+    proof: Option<String>,
+    held: bool,
+    why: Option<String>,
+}
+
+/// A text of the JSON, as `jq --arg` took it (bytes that are no UTF-8 as U+FFFD).
+fn text(v: &[u8]) -> String {
+    String::from_utf8_lossy(v).into_owned()
+}
+
+/// A path of the JSON: none when empty.
+fn path_of(v: &[u8]) -> Option<String> {
+    (!v.is_empty()).then(|| text(v))
+}
+
+/// V's lines that are not empty.
+fn full_lines(v: &[u8]) -> impl Iterator<Item = &[u8]> {
+    v.split(|&c| c == b'\n').filter(|l| !l.is_empty())
+}
+
+/// `X,Y WxH PIXELS` lines (what follows on a line is not read; a line not so is left out).
+fn regions_of(v: &[u8]) -> Vec<Region> {
+    let Some(re) = shell::Re::new("^(-?[0-9]+),(-?[0-9]+) ([0-9]+)x([0-9]+) ([0-9]+)") else {
+        return Vec::new();
+    };
+    full_lines(v)
+        .filter_map(|l| {
+            let caps = re.captures(l, false)?;
+            let n = |i: usize| -> Option<i64> {
+                let (a, b) = caps.get(i).copied().flatten()?;
+                std::str::from_utf8(&l[a..b]).ok()?.parse().ok()
+            };
+            Some(Region {
+                x: n(1)?,
+                y: n(2)?,
+                w: n(3)?,
+                h: n(4)?,
+                pixels: n(5)?,
+            })
+        })
+        .collect()
+}
+
+/// `N PIXELS LARGEST` (none when empty, or when a word is no number).
+fn specks_of(v: &[u8]) -> Option<Specks> {
+    if v.is_empty() {
+        return None;
+    }
+    let n: Vec<i64> = v
+        .split(|&c| c == b' ')
+        .map(|w| std::str::from_utf8(w).ok()?.parse().ok())
+        .collect::<Option<_>>()?;
+    Some(Specks {
+        count: n[0],
+        pixels: n.get(1).copied(),
+        largest: n.get(2).copied(),
+    })
+}
+
+/// `FROM -> TO` (none when empty).
+fn size_of(v: &[u8]) -> Option<Size> {
+    if v.is_empty() {
+        return None;
+    }
+    let t = text(v);
+    let mut f = t.split(" -> ");
+    Some(Size {
+        from: f.next().unwrap_or_default().to_owned(),
+        to: f.next().map(str::to_owned),
+    })
+}
+
+/// A .point's proofs: a held one's WHAT whole, a failed one's WHAT to its first tab and WHY the
+/// rest (as `failed_proofs` reads it).
+fn proofs_of(point: &[u8]) -> Vec<Proof> {
+    file_lines(point)
         .iter()
         .filter_map(|l| l.strip_prefix(b"proof\t"))
-        .flat_map(|l| cat!(l, "\n"))
-        .collect();
-    let o = chk_json(
-        &[
-            ("id", id),
-            ("res", res.as_bytes()),
-            ("as", as_),
-            ("holes", holes),
-            ("marked", marked),
-            ("ok", ok.to_string().as_bytes()),
-            ("still", still.as_bytes()),
-            ("size", if none { e } else { &c.size }),
-            ("regs", if none { e } else { &c.regions }),
-            ("tree", if none { e } else { &c.tree }),
-            ("sp", if none { e } else { &c.specks }),
-            ("expect", &expect),
-            ("proofs", &proofs),
-        ],
-        CHK_POINT_JQ,
-    );
-    append(f, &o);
+        .filter(|l| !l.is_empty())
+        .map(|l| {
+            let mut f = l.splitn(2, |&c| c == b'\t');
+            let held = f.next() == Some(b"held".as_slice());
+            let (what, why) = match f.next() {
+                Some(r) if !held => {
+                    let mut g = r.splitn(2, |&c| c == b'\t');
+                    (g.next(), g.next())
+                }
+                r => (r, None),
+            };
+            Proof {
+                proof: what.map(text),
+                held,
+                why: why.map(text),
+            }
+        })
+        .collect()
+}
+
+impl Point {
+    /// Checkpoint ID's RESULT, from what check_one found (C; none for a new or missing one) and its
+    /// .point POINT (its expects and proofs); the rest none until the caller sets it.
+    fn new(id: &[u8], result: &'static str, c: &Chk, point: &[u8]) -> Point {
+        let e = Chk::default();
+        let c = if matches!(result, "new" | "missing") {
+            &e
+        } else {
+            c
+        };
+        Point {
+            id: text(id),
+            result,
+            size: size_of(&c.size),
+            regions: regions_of(&c.regions),
+            tree: full_lines(&c.tree).map(text).collect(),
+            specks: specks_of(&c.specks),
+            expect: point_expect(point)
+                .iter()
+                .filter(|e| !e.is_empty())
+                .map(|e| text(e))
+                .collect(),
+            proofs: proofs_of(point),
+            ..Point::default()
+        }
+    }
+
+    /// Its line of the JSONL (when there is one).
+    fn write(&self, jsonl: Option<&[u8]>) {
+        let Some(f) = jsonl else { return };
+        let mut o = serde_json::to_vec(self).unwrap_or_default();
+        o.push(b'\n');
+        append(f, &o);
+    }
 }
 
 /// chk_still POINT: false when a checkpoint's .point says it was not still when taken.
-fn chk_still(p: &[u8]) -> &'static str {
-    if file_lines(p).iter().any(|l| l == b"settled no") {
-        "false"
-    } else {
-        "true"
-    }
+fn chk_still(p: &[u8]) -> bool {
+    !file_lines(p).iter().any(|l| l == b"settled no")
 }
 
 fn check_compare_json(
@@ -3156,18 +3282,9 @@ fn compare(
             };
             out(cat!("  shot: ", run1, "/", id, ".png (", how, ")\n"))?;
             let c = c.unwrap_or_default();
-            point_json(
-                jsonl,
-                &c,
-                &id,
-                "proof",
-                b"",
-                b"",
-                b"",
-                0,
-                chk_still(&np),
-                &np,
-            );
+            let mut p = Point::new(&id, "proof", &c, &np);
+            p.still = Some(chk_still(&np));
+            p.write(jsonl);
             continue;
         }
         if !has_base {
@@ -3179,18 +3296,7 @@ fn compare(
             say_expect(&np)?;
             fail = true;
             new += 1;
-            point_json(
-                jsonl,
-                &Chk::default(),
-                &id,
-                "new",
-                b"",
-                b"",
-                b"",
-                0,
-                "",
-                &np,
-            );
+            Point::new(&id, "new", &Chk::default(), &np).write(jsonl);
             continue;
         }
         let ps = point_speck(base, &id, speck);
@@ -3234,18 +3340,10 @@ fn compare(
                     " there: approved)\n"
                 ))?;
             }
-            point_json(
-                jsonl,
-                &c,
-                &id,
-                "same",
-                b"",
-                b"",
-                b"",
-                okn,
-                chk_still(&np),
-                &np,
-            );
+            let mut p = Point::new(&id, "same", &c, &np);
+            p.approved_holes = okn;
+            p.still = Some(chk_still(&np));
+            p.write(jsonl);
             continue;
         }
         fail = true;
@@ -3323,18 +3421,13 @@ fn compare(
                 out(cat!("  note: ", id, " was not still when taken\n"))?;
             }
             say_expect(&np)?;
-            point_json(
-                jsonl,
-                &c,
-                &id,
-                res_word,
-                &first,
-                &hole_text,
-                &mk,
-                okn,
-                chk_still(&np),
-                &np,
-            );
+            let mut p = Point::new(&id, res_word, &c, &np);
+            p.as_ = path_of(&first);
+            p.holes = regions_of(&hole_text);
+            p.marked = path_of(&mk);
+            p.approved_holes = okn;
+            p.still = Some(chk_still(&np));
+            p.write(jsonl);
             continue;
         }
         firsts.insert(key, id.clone());
@@ -3435,18 +3528,12 @@ fn compare(
             out(cat!("  note: ", id, " was not still when taken\n"))?;
         }
         say_expect(&np)?;
-        point_json(
-            jsonl,
-            &c,
-            &id,
-            res_word,
-            b"",
-            &hole_text,
-            &mk,
-            okn,
-            chk_still(&np),
-            &np,
-        );
+        let mut p = Point::new(&id, res_word, &c, &np);
+        p.holes = regions_of(&hole_text);
+        p.marked = path_of(&mk);
+        p.approved_holes = okn;
+        p.still = Some(chk_still(&np));
+        p.write(jsonl);
     }
     for id in base_ids(base) {
         if !wanted(&opts.only, &id) {
@@ -3462,18 +3549,7 @@ fn compare(
             fail = true;
             missing += 1;
             let bp = cat!(base, "/", id, ".point");
-            point_json(
-                jsonl,
-                &Chk::default(),
-                &id,
-                "missing",
-                b"",
-                b"",
-                b"",
-                0,
-                "",
-                &bp,
-            );
+            Point::new(&id, "missing", &Chk::default(), &bp).write(jsonl);
         }
     }
     let (mut rep, mut rscaled) = (Vec::new(), Vec::new());
@@ -4368,6 +4444,258 @@ mod tests {
 
     fn write(p: &std::path::Path, data: &str) {
         std::fs::write(p, data).unwrap();
+    }
+
+    /// The jq program a checkpoint's line of check run --json was until design-3, for the goldens.
+    const OLD_POINT_JQ: &str = r#"
+    {id: $id, result: $res, as: ($as | path), size: ($size | size), regions: ($regs | regions),
+     holes: ($holes | regions),
+     tree: ($tree | split("\n") | map(select(. != ""))), specks: ($sp | specks), marked: ($marked | path),
+     approved_holes: ($ok | tonumber), still: (if $still == "" then null else $still == "true" end),
+     expect: ($expect | split("\n") | map(select(. != ""))),
+     proofs: ($proofs | split("\n") | map(select(. != "") | split("\t") | {proof: .[1], held: (.[0] == "held"), why: (.[2] // null)}))}"#;
+
+    /// One checkpoint's line as the old point_json wrote it: its 13 arguments, through jq.
+    struct OldPoint<'a> {
+        c: Chk,
+        res: &'a str,
+        as_: &'a str,
+        holes: &'a str,
+        marked: &'a str,
+        ok: i64,
+        still: &'a str,
+        point: &'a str,
+    }
+
+    impl OldPoint<'_> {
+        /// The old line, and Point's (the same arguments), each as the JSONL holds it.
+        fn both(&self, d: &std::path::Path) -> (String, String) {
+            let pf = d.join("p.point");
+            write(&pf, self.point);
+            let point = pb(&pf);
+            let none = matches!(self.res, "new" | "missing");
+            let e: &[u8] = b"";
+            let expect = point_expect(&point).join(b"\n".as_slice());
+            let proofs: Vec<u8> = file_lines(&point)
+                .iter()
+                .filter_map(|l| l.strip_prefix(b"proof\t"))
+                .flat_map(|l| cat!(l, "\n"))
+                .collect();
+            let c = &self.c;
+            let old = chk_json(
+                &[
+                    ("id", b"cp-1"),
+                    ("res", self.res.as_bytes()),
+                    ("as", self.as_.as_bytes()),
+                    ("holes", self.holes.as_bytes()),
+                    ("marked", self.marked.as_bytes()),
+                    ("ok", self.ok.to_string().as_bytes()),
+                    ("still", self.still.as_bytes()),
+                    ("size", if none { e } else { &c.size }),
+                    ("regs", if none { e } else { &c.regions }),
+                    ("tree", if none { e } else { &c.tree }),
+                    ("sp", if none { e } else { &c.specks }),
+                    ("expect", &expect),
+                    ("proofs", &proofs),
+                ],
+                OLD_POINT_JQ,
+            );
+            let res: &'static str = match self.res {
+                "new" => "new",
+                "missing" => "missing",
+                "same" => "same",
+                "changed" => "changed",
+                "holes" => "holes",
+                _ => "proof",
+            };
+            let mut p = Point::new(b"cp-1", res, c, &point);
+            p.as_ = path_of(self.as_.as_bytes());
+            p.holes = regions_of(self.holes.as_bytes());
+            p.marked = path_of(self.marked.as_bytes());
+            p.approved_holes = self.ok;
+            p.still = (!self.still.is_empty()).then(|| self.still == "true");
+            let jl = d.join("p.jsonl");
+            write(&jl, "");
+            p.write(Some(&pb(&jl)));
+            (
+                String::from_utf8(old).unwrap(),
+                std::fs::read_to_string(&jl).unwrap(),
+            )
+        }
+    }
+
+    fn chk(size: &str, regions: &str, specks: &str, tree: &str) -> Chk {
+        Chk {
+            size: size.into(),
+            regions: regions.into(),
+            specks: specks.into(),
+            tree: tree.into(),
+            tmasks: Vec::new(),
+        }
+    }
+
+    // design-3: a checkpoint's line of check run --json, built as a Point and written by serde, is
+    // the old jq program's, byte for byte once jq has printed both (check run --json prints the
+    // JSONL through `jq -sc`), on every kind of checkpoint compare writes.
+    #[test]
+    fn point_as_the_old_jq_program() {
+        let d = scratch("point");
+        const SCREEN: &str = "of screen\nshot 1280x800\nspeck 8\n";
+        let regs = "10,20 30x40 1200\n-4,0 8x8 64 left out\nnot a region\n\n0,0 1x1 1";
+        let cases = [
+            // a proof failed, no baseline: no comparison (specks none)
+            OldPoint {
+                c: Chk::default(),
+                res: "proof",
+                as_: "",
+                holes: "",
+                marked: "",
+                ok: 0,
+                still: "false",
+                point: "of screen\nsettled no\nexpect the lock screen\nproof\theld\tcommand x\nproof\tfailed\ttree \"Password\"\tno line holds it\n",
+            },
+            OldPoint {
+                c: chk("", regs, "3 40 20", "line a\n\nline b\n"),
+                res: "proof",
+                as_: "",
+                holes: "",
+                marked: "",
+                ok: 0,
+                still: "true",
+                point: "of window\nproof\tfailed\ttree \"x\"\nproof\theld\nproof\t\nproof\tfailed\ttree y\t\nexpect \nexpect a; b\n",
+            },
+            OldPoint {
+                c: chk("", "", "", ""),
+                res: "new",
+                as_: "",
+                holes: "",
+                marked: "",
+                ok: 0,
+                still: "",
+                point: SCREEN,
+            },
+            OldPoint {
+                c: chk("1x1 -> 2x2", regs, "1 2 3", "t"),
+                res: "missing",
+                as_: "",
+                holes: "",
+                marked: "",
+                ok: 0,
+                still: "",
+                point: "of screen\nexpect gone\n",
+            },
+            OldPoint {
+                c: chk("", "", "0 0 0", ""),
+                res: "same",
+                as_: "",
+                holes: "",
+                marked: "",
+                ok: 2,
+                still: "true",
+                point: SCREEN,
+            },
+            OldPoint {
+                c: chk("1280x800 -> 1920x1080", "", "0 0 0", ""),
+                res: "changed",
+                as_: "",
+                holes: "",
+                marked: "",
+                ok: 0,
+                still: "true",
+                point: SCREEN,
+            },
+            OldPoint {
+                c: chk(
+                    "",
+                    regs,
+                    "5 120",
+                    "  - button \"OK\"\n  + button \"Cancel\"",
+                ),
+                res: "changed",
+                as_: "first",
+                holes: "1,2 3x4 12\n5,6 7x8 56",
+                marked: "/o/cp-1.diff.png",
+                ok: 1,
+                still: "false",
+                point: "of window\nsettled no\nhole 1,2 3x4 12\nexpect the dialog\n",
+            },
+            OldPoint {
+                c: chk("", "", "0 0 0", ""),
+                res: "holes",
+                as_: "",
+                holes: "100,0 20x20 400",
+                marked: "/o/x y.diff.png",
+                ok: 0,
+                still: "true",
+                point: "of screen\nhole 100,0 20x20 400\n",
+            },
+        ];
+        let jq_c = |s: &str| {
+            jq::tool(
+                "jq",
+                &w(&[b"-c".as_slice(), b"."]),
+                Some(s.as_bytes()),
+                jq::Err::Inherit,
+            )
+            .text()
+        };
+        for (i, c) in cases.iter().enumerate() {
+            let (old, new) = c.both(&d);
+            assert!(
+                old.ends_with('\n') && new.ends_with('\n'),
+                "{i}: {old}{new}"
+            );
+            let (ov, nv): (serde_json::Value, serde_json::Value) = (
+                serde_json::from_str(&old).unwrap(),
+                serde_json::from_str(&new).unwrap(),
+            );
+            assert_eq!(ov, nv, "case {i}");
+            // Field for field, in the same order, and the same bytes once jq prints them.
+            let keys = |v: &serde_json::Value| -> Vec<String> {
+                v.as_object().unwrap().keys().cloned().collect()
+            };
+            assert_eq!(keys(&ov), keys(&nv), "case {i}");
+            assert_eq!(old, new, "case {i}: serde's line is jq's");
+            assert_eq!(jq_c(&old), jq_c(&new), "case {i}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // design-3: a text with a tab comes through whole. The old program cut a held proof at its tab
+    // and showed the rest as its why; a failed one's why lost what followed a second tab.
+    #[test]
+    fn point_keeps_a_tab_whole() {
+        let d = scratch("point-tab");
+        let c = OldPoint {
+            c: Chk::default(),
+            res: "proof",
+            as_: "",
+            holes: "",
+            marked: "",
+            ok: 0,
+            still: "true",
+            point: "proof\theld\ttree \"a\tb\"\nproof\tfailed\ttree c\tno\tline\n",
+        };
+        let (old, new) = c.both(&d);
+        let (ov, nv): (serde_json::Value, serde_json::Value) = (
+            serde_json::from_str(&old).unwrap(),
+            serde_json::from_str(&new).unwrap(),
+        );
+        assert_eq!(
+            ov["proofs"],
+            serde_json::json!([
+                {"proof": "tree \"a", "held": true, "why": "b\""},
+                {"proof": "tree c", "held": false, "why": "no"},
+            ])
+        );
+        assert_eq!(
+            nv["proofs"],
+            serde_json::json!([
+                {"proof": "tree \"a\tb\"", "held": true, "why": null},
+                {"proof": "tree c", "held": false, "why": "no\tline"},
+            ])
+        );
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     // check_new_holes BASE NEW (t_unit_check's two cases).
