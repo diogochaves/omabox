@@ -3394,7 +3394,7 @@ echo "real $*"
   rm -rf "$d"
 }
 
-# (rm_box and sweep_homes, #264: ready.rs rm_tree_as_bash, #324 wave 6-suite.)
+# (rm_box and sweep_homes, #264: teardown.rs rm_tree_as_bash, #324 wave 6-suite.)
 
 # share/bin/inotifywait's idle watch (#129) waits without starting a process (#275: Omarchy's idle-spawn
 # test counted its `sleep 5` every 5 s) and ends with its shell. A stand-in shell holds the write end of

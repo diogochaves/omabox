@@ -72,7 +72,7 @@ fn save_keyring(d: &[u8]) -> bool {
 
 /// A save or what is left of one being written; a copy of a HOME may have dirs without u+w.
 fn rm_save(d: &[u8]) -> bool {
-    crate::ready::rm_tree(
+    crate::teardown::rm_tree(
         &cat!("save '", shell::basename(d), "'"),
         std::slice::from_ref(&d.to_vec()),
     )

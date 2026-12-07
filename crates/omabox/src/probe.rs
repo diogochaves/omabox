@@ -802,7 +802,7 @@ pub fn run(boxes: Vec<u8>, words: &[Vec<u8>]) -> Res<()> {
             line(&crate::procfs::proc_stat(pid, i).ok_or(Exit(1))?)
         }
         (b"agent_alive", [d]) => yes(crate::boxes::agent_alive(d)),
-        (b"owner_alive", [pid, start]) => yes(crate::ready::owner_alive(pid, start)),
+        (b"owner_alive", [pid, start]) => yes(crate::teardown::owner_alive(pid, start)),
         (b"up_session_note", [n]) => {
             ctx.main_cmd = b"up".to_vec();
             ctx.name = n.to_vec();
@@ -813,7 +813,7 @@ pub fn run(boxes: Vec<u8>, words: &[Vec<u8>]) -> Res<()> {
         (b"box_starter", []) => line(&crate::upspec::box_starter().ok_or(Exit(1))?),
         (b"box_orphan", [d]) => {
             ctx.d = d.to_vec();
-            yes(crate::ready::box_orphan(&ctx))
+            yes(crate::cmd::ls::box_orphan(&ctx))
         }
         (b"covers_held", [n]) => {
             ctx.name = n.to_vec();

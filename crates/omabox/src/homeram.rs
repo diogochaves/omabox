@@ -480,7 +480,7 @@ pub fn remove(name: &[u8]) {
         let _ = fd.wait(std::time::Duration::from_secs(2));
     }
     if shell::path(&d).is_dir() {
-        crate::ready::rm_tree(&cat!("box '", name, "''s RAM HOME"), &[d]);
+        crate::teardown::rm_tree(&cat!("box '", name, "''s RAM HOME"), &[d]);
     }
 }
 
@@ -511,7 +511,7 @@ pub fn sweep() {
                 && !shell::path(&cat!("/proc/", pid)).exists()
             {
                 let _ = crate::exit::muted(|| {
-                    crate::ready::rm_tree(
+                    crate::teardown::rm_tree(
                         &cat!("a RAM HOME left half made (", n, ")"),
                         &[cat!(root, "/", n)],
                     )
@@ -581,7 +581,7 @@ fn sweep_one(n: &[u8]) {
         match &rec {
             Some(r) if failed_up(r) && lock.is_some() => {
                 remove(n);
-                crate::ready::rm_tree(
+                crate::teardown::rm_tree(
                     &cat!("box '", n, "''s dir, left by an up that died"),
                     std::slice::from_ref(r),
                 );

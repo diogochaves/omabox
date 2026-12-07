@@ -15,9 +15,9 @@ use crate::boxmeta::BoxMeta;
 use crate::cat;
 use crate::cmd::down::{DownIf, down_one, prune_marks};
 use crate::exit::{Ctx, Res, muted, say};
-use crate::ready::owner_alive;
 use crate::select::select_box;
 use crate::shell;
+use crate::teardown::owner_alive;
 use std::time::Duration;
 
 /// share/passthrough.lua's VERSION, read from the file at build time (#368: one number, never a
@@ -192,7 +192,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         return Ok(());
     }
     // (its pid and start time in the box dir: a down by another omabox ends it too, #383)
-    crate::ready::record_reaper(ctx);
+    crate::teardown::record_reaper(ctx);
     let every = poll_every(r.idle, !r.agent.is_empty(), r.interactive);
     // Its host session, found once (keys_ensure asks it every poll).
     if r.interactive {

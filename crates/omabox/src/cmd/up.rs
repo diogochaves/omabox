@@ -2336,7 +2336,7 @@ pub fn up_already(ctx: &mut Ctx, u: &Up) -> Res<()> {
     }
     say(cat!("box '", ctx.name, "' is already up"));
     if u.json {
-        crate::exit::out(crate::ready::box_json(ctx, false, "", ""))?;
+        crate::exit::out(crate::cmd::ls::box_json(ctx, false, "", ""))?;
     }
     Ok(())
 }

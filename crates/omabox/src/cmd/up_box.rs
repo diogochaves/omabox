@@ -88,7 +88,7 @@ pub fn make(ctx: &mut Ctx, mut u: Up) -> Res<()> {
     }
     // A HOME under this name that is another box's (one up in another runtime dir, which this up
     // cannot see): never removed, nor shared (finding 584).
-    if let Some(why) = ready::home_taken(ctx) {
+    if let Some(why) = crate::teardown::home_taken(ctx) {
         return Err(ctx.die(cat!(
             "up: box '",
             name,
@@ -130,7 +130,7 @@ pub fn make(ctx: &mut Ctx, mut u: Up) -> Res<()> {
         if l.child.is_some() || l.asked {
             launched_wait(&undo_ctx, &mut l.child);
         }
-        let gone = crate::exit::muted(|| ready::kill_box(&undo_ctx));
+        let gone = crate::exit::muted(|| crate::teardown::kill_box(&undo_ctx));
         if let Some(c) = l.child.as_mut()
             && matches!(c.try_wait(), Ok(None))
         {
@@ -141,10 +141,10 @@ pub fn make(ctx: &mut Ctx, mut u: Up) -> Res<()> {
         let _ = std::fs::remove_file(undo_ctx.at("starting"));
         // (a PID 1 still exiting keeps its dir: a box that may yet run is never hidden)
         if crate::trap::signalled() && gone {
-            ready::kill_reapers(&undo_ctx);
-            ready::rm_box(&undo_ctx);
+            crate::teardown::kill_reapers(&undo_ctx);
+            crate::teardown::rm_box(&undo_ctx);
         } else if !undo_ctx.at("box.json").is_file() {
-            ready::rm_box(&undo_ctx);
+            crate::teardown::rm_box(&undo_ctx);
         } else if nothing_launched {
             // (the dir stays for what up said, but a box that never ran has no use for its RAM
             // HOME: the holder and the tmpfs, a --from save's GBs perhaps, go now, finding 821)
@@ -198,7 +198,7 @@ fn make_home(ctx: &mut Ctx, u: &mut Up) -> Res<Made> {
     } else {
         cat!(homes, "/", name, "/home")
     };
-    ready::rm_box(ctx);
+    crate::teardown::rm_box(ctx);
     // (from here, a HOME another process removes is named with its remover: #433)
     let since = crate::homeuse::now_ns();
     let gone = |e: Exit| {
@@ -256,7 +256,7 @@ fn make_home(ctx: &mut Ctx, u: &mut Up) -> Res<Made> {
     }
     // The name is taken now (its dir exists): the next `up --new` may choose.
     u.newlock = None;
-    ready::sweep_homes(ctx);
+    crate::teardown::sweep_homes(ctx);
     let h = cat!(d, "/home");
     let plan = seed_plan(u);
     let desk_files = crate::seed::seed_home(ctx, &plan, &h).map_err(gone)?;
@@ -756,7 +756,7 @@ fn up_said(ctx: &mut Ctx, u: &mut Up, end: UpEnd) -> Res<()> {
         }
     }
     if u.json {
-        out(ready::box_json(ctx, false, "", ""))?;
+        out(crate::cmd::ls::box_json(ctx, false, "", ""))?;
     } else if u.new {
         out(cat!(name, "\n"))?;
     }
@@ -1291,7 +1291,7 @@ fn etc_files(ctx: &Ctx, u: &Up) -> Res<Etc> {
     // --omarchy's own xkb files (#293, finding 420), over the host's when they differ; what the tree
     // runs that this host lacks, said.
     let xkb = cat!(etc, "/xkb");
-    crate::ready::rm_tree(b"", std::slice::from_ref(&xkb));
+    crate::teardown::rm_tree(b"", std::slice::from_ref(&xkb));
     if !u.omarchy.is_empty() {
         let tx = cat!(u.omarchy, "/etc/xkb");
         if shell::path(&tx).is_dir() && !same_tree(&tx, b"/etc/xkb") {

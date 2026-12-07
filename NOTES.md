@@ -17179,6 +17179,17 @@ from them.
     of the test's. `run` is parse, resolve, then the frames. `burst.rs` (--burst) and `changed.rs`
     (--changed) are verbatim moves; `tests.rs` has 13 more tests (17). Same messages, codes and
     order; --since no longer reads `changed/pointers.tsv` twice for one answer.
+882. **A box's teardown out of ready.rs** (2026-12-07, #530 item 10, design-5). `ready.rs` (up's
+    waits) still held the teardown and the HOME sweep (`owner_alive`, `kill_box`, `kill_reapers`
+    and the reaper's record, `rm_box`, `home_taken`, `rm_tree`, `sweep_homes` with the old records
+    folder's move and the leftovers) and `ls --json`'s line (`box_json`, `box_orphan`,
+    `box_theme`), so `homeram::remove` called back into up's waits for `rm_tree`. They are now
+    `teardown.rs` and `cmd/ls.rs`, verbatim moves with their tests (the trimmed lines before and
+    after the same but for imports, paths, module docs and the test wrappers; `signal_ok` is
+    `pub(crate)` for ready's own kill_box test, whose fake BoxSys stays there). Nothing behaves
+    differently. teardown and homeram still call each other (`rm_box` and `sweep_homes` remove a
+    RAM HOME through homeram, homeram removes its folder with `rm_tree`); ready now calls
+    teardown (`kill_reapers`, `owner_alive`) and nothing calls back.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

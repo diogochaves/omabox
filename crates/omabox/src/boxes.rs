@@ -332,10 +332,10 @@ pub trait BoxSys {
         crate::desk::kb_layers(ctx)
     }
     fn rm_box(&self, ctx: &Ctx) {
-        crate::ready::rm_box(ctx);
+        crate::teardown::rm_box(ctx);
     }
     fn kill_box(&self, ctx: &Ctx) -> bool {
-        crate::ready::kill_box_with(self, ctx)
+        crate::teardown::kill_box_with(self, ctx)
     }
 }
 

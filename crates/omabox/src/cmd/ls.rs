@@ -2,9 +2,11 @@
 //! widget (plugin/): one array, a single pass, with peek state. Anything else is refused (#236): a
 //! -b or an unknown flag dropped here gave a script the table where it asked for JSON. Boxes in byte
 //! order, the same in every locale (finding 446; bash's glob followed the locale's collation).
+//! box_json, one box's line of that JSON (`up --json` prints it too), and box_orphan are here since
+//! #530 design-5 (from ready.rs, as they were).
 
 use crate::args::{unexpected, unknown_opt_hint};
-use crate::boxes::{box_state, list_names, stray_names};
+use crate::boxes::{box_home_read, box_state, list_names, stray_names};
 use crate::boxmeta::BoxMeta;
 use crate::cat;
 use crate::cmd::save::pad;
@@ -13,6 +15,8 @@ use crate::jq::{self, Args};
 use crate::mon::size_text;
 use crate::select::select_box;
 use crate::shell;
+use crate::shellnote::shell_crashes;
+use crate::teardown::owner_alive;
 
 /// ls's per-box programs on box.json, each as bash's omabox had it.
 const MONITORS_JQ: &str = ".monitors // [] | length";
@@ -20,6 +24,22 @@ const PLUGINS_JQ: &str = r#".plugins | join(",")"#;
 const ADDRS_JQ: &str = r#".addrs // [] | join(" ")"#;
 const RENDER_JQ: &str = ".render // empty | select($many or .fallback)";
 const SOFT_APPS_JQ: &str = r#".client_render // empty | select(.software == true) | "  apps: \(.renderer | sub(" \\(.*"; "")), in software (cost measured here is software rendering'"'"'s)""#;
+/// box_orphan (#220).
+const ORPHAN_JQ: &str = r#"select(.mode == "headless" and (.idle // 0) == 0 and .owner == null and .agent == null
+    and .starter.pid != null and .starter.start != null and (.starter.terminal | not)) | "\(.starter.pid) \(.starter.start)""#;
+/// box_json: one box as `ls --json` lists it.
+const BOX_JSON_JQ: &str = r#"{name: $name, mode, size, scale: (.scale // 1), created, plugins, net: (.net // "host"),
+      allowed: (.allow // "" | split(",") | map(select(. != "") | tonumber)), addrs: (.addrs // []), idle: (.idle // 0),
+      dir: (.dir // null), session: (.session // null), agent_id: (.agent_id // null),
+      plugin_status: ((.plugin_status // {}) as $s | (.plugin_via // {}) as $v
+        | reduce (.plugins // [])[] as $i ($s; .[$i] = ((.[$i] // {}) + {via: ($v[$i] // "mounted")}))), bar: (.bar // "user"), systemd: (.systemd // false), audio: (.audio // false), polkit: (.polkit // false), autoreload: (.autoreload // false), desktop: (.desktop // "omarchy"), shell_cmd: (.shell_cmd // (if $slot != "" then $slot else null end)), hyprland: (.hyprland // null), omarchy: (.omarchy // null),
+      hyprland_version: (.hyprland_version // null), quickshell: (.quickshell // null), quickshell_version: (.quickshell_version // null), aquamarine: (.aquamarine // null), render: (.render // null),
+      client_render: (.client_render // null),
+      monitors: (.monitors // null),
+      omarchy_version: (.omarchy_version // null), theme: (if $theme != "" then $theme else null end),
+      starter: (.starter // null)} + (if .desk_shell then {desk_shell} else {} end) + (if .no_seed then {no_seed} else {} end) + (if .desktop == "desk" then {shell_from: (if .shell_cmd then "up --shell" elif $from != "" then $from else null end)} else {} end) + {desk_fonts: (.desk_fonts // [])} + {clean: (.clean // null), stock: (.stock // (.clean != null))} + {state: $state, hung: $hung, peeking: $peeking, keys_to_box: $keys, shell_state: $sh, shell_crashes: $crashes, orphan: $orphan} + (if $home_ram != null then {home_ram: $home_ram} else {} end)"#;
+/// box_json's answer for a box.json jq cannot read.
+const BOX_JSON_BARE_JQ: &str = "{name: $name, state: $state, hung: false, plugins: [], peeking: false, keys_to_box: false, orphan: false}";
 
 /// What hung_boxes found of each box up: its Hyprland not answering within 1 s (#125, finding
 /// 182), its shell hung (shell_hung, #209), or its Hyprland gone (crashed, exited, going: finding
@@ -138,7 +158,7 @@ fn json(ctx: &mut Ctx, hung: &Hung) -> Res<()> {
     let mut lines: Vec<Vec<u8>> = Vec::new();
     for n in list_names(ctx, false) {
         select_box(ctx, &n)?;
-        let j = crate::ready::box_json(ctx, hung.hypr(&n), hung.shell_word(&n), hung.gone(&n));
+        let j = box_json(ctx, hung.hypr(&n), hung.shell_word(&n), hung.gone(&n));
         lines.extend(
             j.split(|&c| c == b'\n')
                 .filter(|l| !l.is_empty())
@@ -246,7 +266,7 @@ fn table(ctx: &mut Ctx, hung: &Hung) -> Res<()> {
                 let m = secs(now).saturating_sub(secs(u)) / 60;
                 format!("{m}m/{}", crate::num::human_duration(l)).into_bytes()
             }
-            _ if (state == "up" || state == "hung") && crate::ready::box_orphan(ctx) => {
+            _ if (state == "up" || state == "hung") && box_orphan(ctx) => {
                 orphans.push(ctx.name.clone());
                 b"orphan".to_vec()
             }
@@ -394,9 +414,150 @@ fn soft_apps_prog() -> String {
     SOFT_APPS_JQ.replace(r#"'"'"'"#, "'")
 }
 
+/// box_theme: the box's theme name (its theme.name's first line), empty when the file is not one to
+/// read or the name not a plain one (finding 159).
+pub fn box_theme(ctx: &Ctx) -> Vec<u8> {
+    box_home_read(&ctx.d, ".local/state/omarchy/current/theme.name", 4096)
+        .map(|t| theme_line(&t))
+        .unwrap_or_default()
+}
+
+/// `IFS= read -r -n 65` then `^[A-Za-z0-9 ._-]{1,64}$` (ASCII, finding 445): the first line's name.
+fn theme_line(t: &[u8]) -> Vec<u8> {
+    // (read drops NUL bytes; -n 65 stops after 65 characters, past what a name may be)
+    let l: Vec<u8> = t
+        .split(|&c| c == b'\n')
+        .next()
+        .unwrap_or_default()
+        .iter()
+        .copied()
+        .filter(|&c| c != 0)
+        .take(65)
+        .collect();
+    let ok = (1..=64).contains(&l.len())
+        && l.iter()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b' ' | b'.' | b'_' | b'-'));
+    if ok { l } else { Vec::new() }
+}
+
+/// box_orphan (#220): the selected box, up, is headless with no idle limit and no owner or agent,
+/// started by a process up recorded (not a person at a terminal) that is gone.
+pub fn box_orphan(ctx: &Ctx) -> bool {
+    let s = Args::new(&["-r", ORPHAN_JQ])
+        .arg(cat!(ctx.d, "/box.json"))
+        .run_file(jq::Err::Null);
+    let s = s.text();
+    if s.is_empty() {
+        return false;
+    }
+    let (pid, start) = match s.iter().position(|&c| c == b' ') {
+        Some(i) => (&s[..i], &s[i + 1..]),
+        None => (&s[..], &s[..]),
+    };
+    !owner_alive(pid, start)
+}
+
+/// box_json [HUNG [SHELL [GONE]]]: the selected box as one line of JSON, as `ls --json` lists it and
+/// `up --json` prints it (its newline too). HUNG: hung_boxes named it; SHELL: shell_state's hung or
+/// ok when asked already ("" asks); GONE: a Hyprland gone (crashed, exited, going: finding 350), its
+/// state.
+pub fn box_json(ctx: &Ctx, hung: bool, shell_given: &str, gone: &str) -> Vec<u8> {
+    let mut state = box_state(&ctx.d).to_string();
+    let mut hung = hung;
+    if !gone.is_empty() && state == "up" {
+        state = gone.to_string();
+        hung = false;
+    }
+    let peeking = crate::marks::peek_open(ctx);
+    let keys = ctx.at("keys-to-box").is_file();
+    let theme = box_theme(ctx);
+    let (sh, crashes) = if state == "up" {
+        (
+            crate::shellnote::shell_state_given(ctx, shell_given),
+            shell_crashes(ctx),
+        )
+    } else {
+        ("none", 0)
+    };
+    let orphan = state == "up" && box_orphan(ctx);
+    // A desk box's slot (#321, finding 709): its shell_cmd is what the slot runs (the box's own file,
+    // shown as `ls` shows it), and shell_from where it came from: config, guess or none.
+    let m = crate::boxmeta::BoxMeta::load(&ctx.d);
+    let (slot, from) = if m.shell_cmd.is_empty() && crate::boxes::slot_shell_of(&m) {
+        use crate::shellnote::{DeskSlot, desk_slot};
+        let from = match desk_slot(ctx) {
+            DeskSlot::Config => "config",
+            DeskSlot::Guess => "guess",
+            DeskSlot::None | DeskSlot::Missing => "none",
+            DeskSlot::Unsaid => "",
+        };
+        (crate::shellnote::slot_cmd(ctx), from)
+    } else {
+        (Vec::new(), "")
+    };
+    let tf = |b: bool| if b { "true" } else { "false" };
+    // A RAM HOME (#520): its cap, what it holds (null when its tmpfs cannot be reached) and where.
+    let home_ram = match crate::homeram::usage(&ctx.name, &ctx.d) {
+        Some((size, used)) => serde_json::json!({
+            "size": size,
+            "used": used,
+            "path": String::from_utf8_lossy(&crate::homeram::home(&ctx.name)),
+        })
+        .to_string(),
+        None => "null".to_string(),
+    };
+    let j = Args::new(&["-c"])
+        .kv("--argjson", "home_ram", home_ram)
+        .kv("--arg", "name", &ctx.name)
+        .kv("--arg", "slot", &slot)
+        .kv("--arg", "from", from)
+        .kv("--arg", "state", &state)
+        .kv("--argjson", "peeking", tf(peeking))
+        .kv("--argjson", "keys", tf(keys))
+        .kv("--arg", "theme", &theme)
+        .kv("--argjson", "hung", tf(hung))
+        .kv("--arg", "sh", sh)
+        .kv("--argjson", "crashes", crashes.to_string())
+        .kv("--argjson", "orphan", tf(orphan))
+        .arg(BOX_JSON_JQ)
+        .arg(cat!(ctx.d, "/box.json"))
+        .run_file(jq::Err::Null);
+    if j.ok() {
+        return j.out;
+    }
+    Args::new(&["-nc"])
+        .kv("--arg", "name", &ctx.name)
+        .kv("--arg", "state", &state)
+        .arg(BOX_JSON_BARE_JQ)
+        .run(None, jq::Err::Inherit)
+        .out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bare_box_json() {
+        let ctx = Ctx {
+            name: b"b".to_vec(),
+            d: b"/nonexistent/omabox/b".to_vec(),
+            ..Ctx::new(b"up", b"/nonexistent/omabox".to_vec())
+        };
+        assert_eq!(
+            box_json(&ctx, false, "", ""),
+            b"{\"name\":\"b\",\"state\":\"dead\",\"hung\":false,\"plugins\":[],\"peeking\":false,\"keys_to_box\":false,\"orphan\":false}\n"
+        );
+    }
+
+    #[test]
+    fn theme_names() {
+        assert_eq!(theme_line(b"Tokyo Night\nx"), b"Tokyo Night");
+        assert_eq!(theme_line(b"caf\xc3\xa9"), b"");
+        assert_eq!(theme_line(&[b'a'; 65]), b"");
+        assert_eq!(theme_line(&[b'a'; 64]), vec![b'a'; 64]);
+        assert_eq!(theme_line(b"a\0b"), b"ab");
+    }
 
     #[test]
     fn soft_apps_prog_whole() {

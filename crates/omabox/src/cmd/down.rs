@@ -1,6 +1,6 @@
 //! `omabox down`: a box taken down, under its name's lock: its peek windows closed, its PID 1
 //! SIGKILLed as box_pid finds it (the kernel then ends everything in its pid namespace; SIGTERM does
-//! not work, finding 6) and its pasta with it (ready::kill_box), its reaper ended, its dir and HOME
+//! not work, finding 6) and its pasta with it (teardown::kill_box), its reaper ended, its dir and HOME
 //! removed. `--all`, `--orphans` (#220). The reaper takes a box down through `down_one`, telling it
 //! which box it decided on (DownIf).
 
@@ -186,7 +186,7 @@ fn down_one_with<S: BoxSys + ?Sized>(
     if !sys.kill_box(ctx) {
         return Ok(false);
     }
-    crate::ready::kill_reapers(ctx);
+    crate::teardown::kill_reapers(ctx);
     sys.rm_box(ctx);
     // (under the lock: an up waiting on it removes the note as it starts the name's next box; a
     // caller's own down leaves none, #295)
@@ -331,7 +331,7 @@ fn down_orphans_with<S: BoxSys + ?Sized>(sys: &S, ctx: &mut Ctx) -> Res<()> {
     crate::cmdlog::walking(true);
     for n in list_names(ctx, false) {
         select_box(ctx, &n)?;
-        if sys.box_state(&ctx.d) != "up" || !crate::ready::box_orphan(ctx) {
+        if sys.box_state(&ctx.d) != "up" || !crate::cmd::ls::box_orphan(ctx) {
             continue;
         }
         found.push((ctx.name.clone(), BoxMeta::load(&ctx.d).created));
