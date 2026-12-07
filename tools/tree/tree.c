@@ -81,6 +81,8 @@
 #define NAME_W 80        // a name's or text's characters in the text view
 #define VALUE_W 40       // a value's
 #define MAX_CHILDREN 500 // children of one node read at most
+#define LIST_CAP 50      // the text view's children of one node (a list's rows), #542: what is beside a
+                         // long list is read too; --find, --click, --json and --all read them all
 #define MAX_DEPTH 64
 
 static int opt_all, opt_json, win_w = -1, win_h = -1, opt_layer, layer_ox, layer_oy, active_hint = -1, twins;
@@ -578,7 +580,9 @@ static void walk(AtspiAccessible *a, int depth, const char *parent_name) {
             pushed = 1;
         }
     }
-    for (int i = 0; i < MIN(n, MAX_CHILDREN) && nodes < BUDGET && !stalled && !late; i++) {
+    int cap = MIN(n, MAX_CHILDREN);
+    if (!opt_all && !opt_json && !find && !click && cap > LIST_CAP) cap = LIST_CAP;
+    for (int i = 0; i < cap && nodes < BUDGET && !stalled && !late; i++) {
         GError *e = NULL;
         AtspiAccessible *ch = atspi_accessible_get_child_at_index(a, i, &e);
         if (no_answer(e)) stalled = 1;
@@ -587,7 +591,11 @@ static void walk(AtspiAccessible *a, int depth, const char *parent_name) {
         walk(ch, depth + 1, printed ? (*name ? name : text) : parent_name);
         g_object_unref(ch);
     }
-    if (n > MAX_CHILDREN) truncated = 1;
+    if (n > MAX_CHILDREN && cap == MAX_CHILDREN) truncated = 1;
+    if (cap < MIN(n, MAX_CHILDREN) && !stalled && !late && nodes < BUDGET) {
+        for (int i = 0; i < path_n; i++) g_string_append(out, "  ");
+        g_string_append_printf(out, "[+%d more: tree --find TEXT, or --all, reads them]\n", n - cap);
+    }
     if (pushed) {
         path_n--;
         g_free(path[path_n]);

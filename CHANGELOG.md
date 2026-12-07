@@ -33,6 +33,8 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   the box lacks names a link on its way.
 - **`run -d --replace` looks through a leading `env NAME=VALUE`** (#536): `--replace -- env X=1 app`
   replaces `app`'s job, and the other way round; before, the old window stayed up beside the new one.
+- **`tree`'s text view reads 50 rows of a long list and says how many more** (#542), so the buttons
+  beside a long page list are read too; `--find`, `--json` and `--all` read every row.
 - **A slow or stalled tree read keeps what it read** (#532, #542): `tree` and `wait tree` stop at a
   deadline of their own and print what they had, said, instead of nothing at the timeout; an app
   that stops answering mid-read ends the read at once, so `wait tree` polls again sooner.

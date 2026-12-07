@@ -16950,6 +16950,16 @@ from them.
     `--json` marking a partial read (its array is kept as is), and #542's second half, a long list
     using the budget before its siblings. Tests: t_tree (`--deadline-ms 1`), t_wait_tree.
 
+869. **A long list used the tree's budget before what was beside it** (2026-12-07, #542; follows 868).
+    The walk is depth-first under one budget (4000 nodes, 500 children a node): a page's list of a
+    few thousand rows near the top used it before the buttons after it. The text view (no `--find`,
+    `--click`, `--json` or `--all`) now reads 50 children of a node and says `[+N more: tree --find
+    TEXT, or --all, reads them]` at their level; the others read them all, as before. Keyed on the
+    count, not the role: Qt Quick's ListView puts its rows straight under the window. GTK 4 (zenity's
+    list of 300) and Qt Quick publish only the rows in view, so it is Chromium's and Electron's pages
+    (every row) and GTK 3's lists it takes. A `--json` read still has no partial marker. Test: t_tree
+    (a page's list of 60: 50, then "+10 more", `--find` past it).
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.

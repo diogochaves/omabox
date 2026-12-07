@@ -11568,6 +11568,17 @@ HTML
       "$(ob tree -b "$B" --window 'Tree combo web' --json --find 'typed path' 2>&1 | jq -r '.[0].text' 2>&1)"
     check_match "...a closed select still says its choice as its value, no text" \
       'combo box "closed" =two @' "$(ob tree -b "$B" --window 'Tree combo web' --find closed 2>&1)"
+    # #542: a list of 60 rows: the text view reads 50 and says how many more, --find reads them all
+    { echo '<!doctype html><title>Tree list web</title><ul>'; for i in $(seq 1 60); do echo "<li>row $i</li>"; done; echo '</ul>'; } > "$H/tree-list.html"
+    ob run -b "$B" -d -- chromium --force-renderer-accessibility --no-first-run --user-data-dir=/home/sbx/tree-chromium-list \
+      --app=file:///home/sbx/tree-list.html >/dev/null 2>&1
+    ob wait -b "$B" --timeout 30s window 'title:Tree list web' >/dev/null
+    until_ok 15 bash -c "'$CLI' tree -b '$B' --window 'Tree list web' --find 'row 1' >/dev/null 2>&1" || true
+    out=$(ob tree -b "$B" --window 'Tree list web' 2>&1)
+    check_match "a list of 60: the text view reads 50, then says how many more (#542)" '\[\+10 more: tree --find TEXT, or --all, reads them\]' "$out"
+    check_fails "...row 51 not among them" grep -q '"row 51"' <<<"$out"
+    check_match "...--find reads past it" 'row 55' "$(ob tree -b "$B" --window 'Tree list web' --find 'row 55' 2>&1)"
+    ob run -b "$B" -- pkill -f tree-chromium-list >/dev/null 2>&1 || true
     ob run -b "$B" -- pkill -f tree-chromium >/dev/null 2>&1 || true
     # #323: one without the flag, started while IsEnabled is off, never joins the bus (Chromium 155):
     # said as Chromium's, with the flag, not as an AccessKit app's.

@@ -826,7 +826,10 @@ TEXT ending in [STATE ...] also finds a line with each of those states among its
 order, the rest of TEXT before them: `"Dark mode" [checked]` finds `check box "Dark mode" [focused
 checked]`, never `[unchecked]`.
 The text view cuts a name or text at 80 characters and a value at 40 (ending in …); --find matches
-them whole, and --json carries them whole (up to 4000 characters).
+them whole, and --json carries them whole (up to 4000 characters). It reads 50 children of one node
+(a long list's rows) and says `[+N more: …]`, so what is beside the list is read too; --find,
+--json and --all read them all. A read that runs out of time, or whose app stops answering, prints
+what it read and says so.
 --json: an array, one object a node printed. GTK, Qt and egui/winit (AccessKit) apps have a tree
 (`tree` sets org.a11y.Status.IsEnabled, which Qt and AccessKit wait for). AccessKit needs
 accesskit_unix 0.22+ (eframe 0.37+) with at-spi2-core 2.61+: an older one waits only for
