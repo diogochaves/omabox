@@ -23254,10 +23254,11 @@ t_anr() {
   # waited out): run -d of another foot settles (0), keys to the hung one, focused, change nothing (124).
   out=$(ob run -b "$B" -d --wait --timeout 8s -- foot -T B sleep 600 2>/dev/null); rc=$?
   check_match "run -d --wait: settled (0) as before, the hung app named" "^0 satisfied: .*window opened, focused: foot \"B\"; but $hang" "$rc $(tail -n 1 <<<"$out")"
+  # (The stand-in hang is SIGSTOP: since #541, finding 859, keys --window refuses a stopped app at
+  # once, nothing sent; a real hang, a busy main loop, is never in state T and goes on to the ANR
+  # words, which run -d and click --wait here still check.)
   out=$(ob keys -b "$B" --window 'title:^A$' --wait --timeout 2s shift 2>&1); rc=$?
-  check_match "keys --wait to the hung app (focused from the other): the app named, the exit code the line's" "^(0 satisfied|124 unsatisfied): .*; (but )?$hang" "$rc $out"
-  out=$(ob keys -b "$B" --window 'title:^A$' --wait --timeout 2s --json shift 2>/dev/null); rc=$?
-  check_match "...again, --json: 124 as before (nothing changes), not_responding names it, the same words" "^124 unsatisfied $pid .*$hang" "$rc $(jq -r '"\(.result) \(.not_responding[0].pid) \(.message)"' <<<"$out")"
+  check_match "keys --window to the stopped stand-in: refused at once, nothing sent (#541)" "^1 .*foot \"A\": its process $pid is stopped" "$rc $out"
   local bxy
   bxy=$(ob windows -b "$B" --json | jq -r '.[] | select(.title == "B") | "\(.at[0] + 40) \(.at[1] + 40)"')
   # shellcheck disable=SC2086 # (X Y, two words)
