@@ -16483,7 +16483,7 @@ t_shell_other_crash() {
     # (its centre, where the dialog is: window coordinates of a window near the whole screen)
     out=$(ob click -b "$B" --window "$fa" 900 520 2>&1); rc=$?
     check_match "click under the dialog: refused, the dialog named as Quickshell's crash dialog of that config (#420: a plain \"quickshell\" window)" \
-      "^omabox: window $fa oc-under \"under\" is still covered there by $da org\.quickshell \"[^\"]*\" after focusing it: move or close that window first; $da is Quickshell's crash dialog of /tmp/qt/shell\.qml, not the box's shell \(report: $H/\.cache/quickshell/crashes/[A-Za-z0-9_.-]+/report\.txt; closing it is its app's, or omabox run -b $B -- kill $dp\)$" "$out"
+      "^omabox: window $fa oc-under \"under\" is still covered there by $da org\.quickshell \"[^\"]*\" after focusing it: move or close that window first; $da is Quickshell's crash dialog of /tmp/qt/shell\.qml, not the box's shell \(report: $H/\.cache/quickshell/crashes/[A-Za-z0-9_.-]+/report\.txt; closing it is its app's, or omabox run -b $B -- kill $dp\) \(nothing sent\)$" "$out"
     check_eq "...exit 1" 1 "$rc"
     out=$(ob shot -b "$B" --window "$fa" -o "$TMP/ocrash.png" 2>&1 >/dev/null)
     check_match "...shot --window says it too" "covered by $da org\.quickshell \"[^\"]*\"; $da is Quickshell's crash dialog of /tmp/qt/shell\.qml, not the box's shell \(" "$out"
@@ -24180,7 +24180,7 @@ t_find_image() {
     "1 omabox: find: no such file: cups; --image takes a PNG; to find text: omabox tree --find TEXT" "$rc $out"
   check_match "...a file that is not a PNG too" "is not a PNG .*; --image takes a PNG; to find text: omabox tree --find TEXT$" \
     "$(ob find -b "$B" --image "$o/x.txt" 2>&1)"
-  check_match "...click --image's: click --find" "no such file: cups; --image takes a PNG; to click text: omabox click --find TEXT$" \
+  check_match "...click --image's: click --find" "no such file: cups; --image takes a PNG; to click text: omabox click --find TEXT \\(nothing sent\\)$" \
     "$(ob click -b "$B" --image cups 2>&1)"
   check_match "...wait image's: wait tree" "no such file: cups; image takes a PNG; to wait for text: omabox wait tree TEXT$" \
     "$(ob wait -b "$B" --timeout 1s image cups 2>&1)"
