@@ -3,7 +3,13 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
-## Unreleased
+## 1.12.0 — 2026-12-07
+
+Under `--json`, a failure is JSON too: a code to branch on, the message and a hint, and for keys,
+click, scroll and drag whether any input went out and whether it is safe to try again. `tree` reads
+a Chromium or Electron page started without the accessibility flag. Inside, the long commands are
+split at their seams and a lint ratchet keeps them so; a failed `record stop` cleans up as a
+finished one does.
 
 ### Added
 - **Errors under `--json` are JSON too** (#547): a call with `--json` that fails prints one object
