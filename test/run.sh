@@ -10823,6 +10823,17 @@ t_unit_check() {
   # crop-tree (check point --window SEL -g): the elements touching the crop, their keys the window's.
   out=$(python3 -I "$ROOT/share/check.py" crop-tree "$d/b.json" 0 0 50 30 | jq -c '[.[] | .key]')
   check_eq "crop-tree: the window and what touches the crop, keyed in the whole window" '["frame#1","frame#1/button#1","frame#1/button#2"]' "$out"
+  # #534: a modal dialog in the crop hides what lies wholly behind it (its own elements, and what
+  # sticks out past it, stay)
+  printf '%s\n' '[{"depth":0,"role":"frame","name":"M","x":0,"y":0,"w":800,"h":600},' \
+    '{"depth":1,"role":"list item","name":"alpha","x":0,"y":200,"w":800,"h":26},' \
+    '{"depth":1,"role":"list item","name":"beta","x":300,"y":260,"w":100,"h":26},' \
+    '{"depth":1,"role":"dialog","name":"Pick","states":["modal"],"x":200,"y":150,"w":400,"h":300},' \
+    '{"depth":2,"role":"button","name":"OK","x":450,"y":400,"w":80,"h":24}]' > "$d/m534.json"
+  check_eq "crop-tree: what lies wholly behind a modal dialog in the crop left out (#534)" '["M","alpha","Pick","OK"]' \
+    "$(python3 -I "$ROOT/share/check.py" crop-tree "$d/m534.json" 150 100 500 400 | jq -c '[.[] | .name]')"
+  check_eq "...the same, with no modal dialog: kept" '["M","alpha","beta","Pick","OK"]' \
+    "$(sed 's/"states":\["modal"\],//' "$d/m534.json" > "$d/n534.json"; python3 -I "$ROOT/share/check.py" crop-tree "$d/n534.json" 150 100 500 400 | jq -c '[.[] | .name]')"
   python3 -I "$ROOT/share/check.py" crop-tree "$d/a.json" 0 50 400 250 > "$d/ca.json"
   sed 's/"x":20,"y":60,/"x":20,"y":64,/' "$d/a.json" > "$d/a2.json"
   python3 -I "$ROOT/share/check.py" crop-tree "$d/a2.json" 0 50 400 250 > "$d/ca2.json"

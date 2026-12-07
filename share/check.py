@@ -246,18 +246,34 @@ def crop_tree(path, x, y, w, h):
     """A window's tree for a checkpoint of a crop of it (check point --window SEL -g): the window,
     the elements that touch the crop and their ancestors, each with its key in the whole tree, so
     one outside the crop that moves or goes changes nothing inside; an element without bounds goes
-    with its nearest ancestor that has some. The window's node says the crop ("crop"), in its own
-    coordinates, for the report's marks. JSON on stdout."""
+    with its nearest ancestor that has some; what lies wholly behind a modal dialog in the crop is
+    left out too (#534). The window's node says the crop ("crop"), in its own coordinates, for the
+    report's marks. JSON on stdout."""
     nodes = load(path)
     crop = (x, y, w, h)
     keep, inside = [], {}
+    # A modal dialog in the crop (#534): what lies wholly behind it (inside its bounds, not in it) is
+    # not seen, so it is left out like what lies outside the crop; the last modal, the topmost.
+    modal = None
+    for key, n in nodes.items():
+        b = bounds(n)
+        if "/" in key and b and "modal" in n.get("states", []) and overlaps(b, crop):
+            modal = (key, b)
+
+    def behind(key, b):
+        if not modal or key == modal[0] or key.startswith(modal[0] + "/") or modal[0].startswith(key + "/"):
+            return False
+        mx, my, mw, mh = modal[1]
+        bx, by, bw, bh = b
+        return mx <= bx and my <= by and bx + bw <= mx + mw and by + bh <= my + mh
+
     for key, n in nodes.items():
         if "/" not in key:
             inside[key] = True
             continue
         parent = key.rsplit("/", 1)[0]
         b = bounds(n)
-        inside[key] = overlaps(b, crop) if b else inside.get(parent, False)
+        inside[key] = (overlaps(b, crop) and not behind(key, b)) if b else inside.get(parent, False)
     for key in list(inside):
         if inside[key]:
             # its ancestors too

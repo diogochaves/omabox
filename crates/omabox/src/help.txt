@@ -904,7 +904,8 @@ own omabox.
 `check` compares an app's or a plugin's look with a baseline, so a person need not look. A SCENARIO
 is a script of yours that sets the box up, drives it with omabox commands and calls `omabox check
 point ID` where a shot should match (once still, full size whatever shot-fit: the screen, -g,
---window SEL with its tree; --ignore leaves a region out, in -g's coordinates: the window's with
+--window SEL with its tree, with -g its elements in the crop but those wholly behind a modal dialog
+there; --ignore leaves a region out, in -g's coordinates: the window's with
 --window, else the screen's); `check run` gives it a fresh `up --clean` box each run (UP OPTIONS; OMABOX
 names the box). --approve runs it 3 times (--runs N: 2 to 9) and writes the baseline to --base DIR
 (./omabox-check): what most runs showed, where they differed "unstable" and left out from then on,

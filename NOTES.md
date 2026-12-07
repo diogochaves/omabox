@@ -16926,6 +16926,15 @@ from them.
     `jobs_known`), each under `==> run PID (COMMAND) <==` as several logs are, with `-n`, `--grep`
     and `-f` as for one; a pid and `all` together are refused. Test: t_jobs.
 
+867. **A crop on a modal dialog turned "changed" on rows hidden behind it** (2026-12-07, #534;
+    follows 361). A checkpoint cropped (`-g`) to an app's modal dialog: 0 regions changed, yet
+    "changed", every tree change in the list rows behind the dialog (inside the crop's rectangle,
+    not to be seen, their order varying run to run). Qt Quick says `[focused modal]` on its
+    `dialog` node, with bounds (checked in a box). share/check.py's `crop_tree` now leaves out what
+    lies wholly inside the topmost modal dialog's bounds and outside its subtree, as it leaves out
+    what lies outside the crop; what sticks out past the dialog stays. A checkpoint of a whole
+    window (no `-g`) is unchanged. Test: t_unit_check.
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.
