@@ -1254,6 +1254,27 @@ impl Settle {
                     ));
                 } else if !sent.is_empty() {
                     settle_sent(124, sent, self.looked);
+                    // (#535: a dialog that took longer than --start to open came 0.15 s after the 124)
+                    // (only where --start was the limit: a --timeout as short or shorter was the
+                    // caller's own)
+                    let ms = |o: &[u8], d: u64| {
+                        self.args
+                            .windows(2)
+                            .find(|w| w[0] == o)
+                            .and_then(|w| String::from_utf8_lossy(&w[1]).parse::<u64>().ok())
+                            .unwrap_or(d)
+                    };
+                    let (start, timeout) = (ms(b"--start", 2000), ms(b"--timeout", 10_000));
+                    if reason == b"nothing" && start < timeout {
+                        let now = if self.args.iter().any(|a| a == b"--start") {
+                            format!("{start}ms")
+                        } else {
+                            "2s (the default)".into()
+                        };
+                        say(format!(
+                            "nothing began to change within --start {now}: a window an app is slow to open (a file chooser, a first dialog) may come later; --start 5s waits longer for it"
+                        ));
+                    }
                 }
                 124
             }
@@ -1834,12 +1855,12 @@ mod tests {
         );
         assert_eq!(
             se(nothing, "keys", &s, &s, false),
-            "unsatisfied: nothing changed in 2.00s; the keys went to foot \"K\" (focused); no window, layer or focus changed\nomabox: the keys were sent all the same (124 is about the screen): look before sending anything again\nrc 124",
+            "unsatisfied: nothing changed in 2.00s; the keys went to foot \"K\" (focused); no window, layer or focus changed\nomabox: the keys were sent all the same (124 is about the screen): look before sending anything again\nomabox: nothing began to change within --start 2s (the default): a window an app is slow to open (a file chooser, a first dialog) may come later; --start 5s waits longer for it\nrc 124",
             "...a 124: where the keys went, and that nothing moved; look before sending again"
         );
         assert_eq!(
             se(nothing, "click", &s, b"", false),
-            "unsatisfied: nothing changed in 2.00s; the click at 900,450 was on zenity \"Save as\" (its 100,50)\nomabox: the keys were sent all the same (124 is about the screen): take a shot (omabox shot) before sending anything again\nrc 124",
+            "unsatisfied: nothing changed in 2.00s; the click at 900,450 was on zenity \"Save as\" (its 100,50)\nomabox: the keys were sent all the same (124 is about the screen): take a shot (omabox shot) before sending anything again\nomabox: nothing began to change within --start 2s (the default): a window an app is slow to open (a file chooser, a first dialog) may come later; --start 5s waits longer for it\nrc 124",
             "...the desktop not read after: where the click went, nothing claimed; a shot as before"
         );
         assert_eq!(

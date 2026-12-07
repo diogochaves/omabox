@@ -15817,6 +15817,9 @@ t_wait_facts() {
   check "...and where the events from before the keys are" jq -e '.events_since | numbers' <<<"$out"
   out=$(ob keys -b "$B" --wait --timeout 1s shift 2>&1 >/dev/null)
   check_eq "...stderr: look before sending again" "omabox: the keys were sent all the same (124 is about the screen): look before sending anything again" "$out"
+  out=$(ob keys -b "$B" --wait shift 2>&1 >/dev/null)
+  check_match "...where --start was the limit: a slow window may come later, --start 5s (#535)" \
+    "nothing began to change within --start 2s \(the default\): a window an app is slow to open .*--start 5s waits longer" "$out"
   # A layer surface (a button) that opens another (its menu) when clicked.
   cat > "$D/home/t274.qml" <<'QML'
 import QtQuick

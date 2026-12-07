@@ -29,6 +29,8 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   the box lacks names a link on its way.
 - **`run -d --replace` looks through a leading `env NAME=VALUE`** (#536): `--replace -- env X=1 app`
   replaces `app`'s job, and the other way round; before, the old window stayed up beside the new one.
+- `keys --wait` and `click --wait` that see nothing begin within `--start` say a slow window (a
+  file chooser) may come later and `--start 5s` waits for it (#535).
 - `run -d xdg-open` (and `gio open`, `gtk-launch`, other launchers) ending at once is said as its
   hand-off to the app, not as a command that needed no `-d` (#533).
 - A mount refused under `/dev/shm` says a folder in `/tmp` is in RAM too and can be bound (#538);

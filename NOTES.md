@@ -16910,6 +16910,16 @@ from them.
     link out of it still shows that link dangling in the box (235's, its target not mounted). Box
     check and tests: t_host_paths (each case), upspec.rs's realpath test (link as DIR and as DEST).
 
+865. **`keys --wait` gave 124 for a dialog that opened 0.15 s after it** (2026-12-07, #535; follows
+    274). The report guessed `--window` narrowed what `--wait` watched; it doesn't: in a box, a key
+    that changed nothing in its window but opened another (tiled, floating over it, floating far
+    from it) was `satisfied ... window opened` each time. What fits the report is `--start` (2 s): no
+    change began by then, so 124, and a file chooser opened the first time (through the portal) can
+    take longer. The 124 now adds, where `--start` was the limit (a `--timeout` no longer than it is
+    the caller's own), that a window an app is slow to open may come later and `--start 5s` waits
+    for it. Waking on the box's window events instead of the screen alone is #545. Tests:
+    settle.rs's `facts_as_bash`, t_wait_facts.
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.
