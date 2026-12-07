@@ -509,12 +509,29 @@ static int read_before(AtspiAccessible *a) {
     return !g_hash_table_add(seen, g_strdup_printf("%s %s", o->app->bus_name, o->path));
 }
 
-static void walk(AtspiAccessible *a, int depth, const char *parent_name) {
-    if (nodes >= BUDGET) { truncated = 1; return; }
-    if (stalled) return;
-    if (deadline_at && now() > deadline_at) { late = 1; return; }
-    if (read_before(a)) return;
+// A Chromium or Electron app's page (#544): its frame's attributes asked first (tree_main), and a
+// placeholder document waited for (walk).
+static int chromium;
+static double placeholder_wait; // seconds spent waiting for placeholder documents, in all
+static int saw_document;        // a page's document was read
+#define PLACEHOLDER_WAIT 1.0
+
+static int defunct(AtspiAccessible *a) {
+    AtspiStateSet *ss = atspi_accessible_get_state_set(a);
+    int r = !ss || atspi_state_set_contains(ss, ATSPI_STATE_DEFUNCT);
+    if (ss) g_object_unref(ss);
+    return r;
+}
+
+// Walks A; 1 when A was a placeholder document that Chromium replaced while it waited (nothing said
+// for it: its parent reads that child again).
+static int walk(AtspiAccessible *a, int depth, const char *parent_name) {
+    if (nodes >= BUDGET) { truncated = 1; return 0; }
+    if (stalled) return 0;
+    if (deadline_at && now() > deadline_at) { late = 1; return 0; }
+    if (read_before(a)) return 0;
     nodes++;
+    int gone = 0;
     char *role = role_of(a), *name = name_of(a, FULL);
     AtspiStateSet *ss = atspi_accessible_get_state_set(a);
 #define HAS(st) (ss && atspi_state_set_contains(ss, (st)))
@@ -576,6 +593,31 @@ static void walk(AtspiAccessible *a, int depth, const char *parent_name) {
     if (noreply) stalled = 1;
     noreply |= before;
     if (n < 0) n = 0;
+    // Chromium's page document that reads empty with no bounds is a placeholder: the one a Chromium
+    // started without --force-renderer-accessibility shows once its frame's attributes woke it, which
+    // turns defunct about 0.1 s later as the page's own document takes its place (#544; an empty
+    // iframe's document has bounds). Waited for, PLACEHOLDER_WAIT in all and within the deadline.
+    if (chromium && n == 0 && !hasb && depth > 0 && !strcmp(role, "document web")) {
+        while (placeholder_wait < PLACEHOLDER_WAIT && !stalled && !(deadline_at && now() > deadline_at)) {
+            double t = now();
+            g_usleep(50000);
+            placeholder_wait += now() - t;
+            n = child_count(a);
+            if (n > 0) break;
+            if (defunct(a)) {
+                AtspiObject *o = ATSPI_OBJECT(a);
+                if (o->app && o->app->bus_name && o->path) {
+                    char *k = g_strdup_printf("%s %s", o->app->bus_name, o->path);
+                    g_hash_table_remove(seen, k);
+                    g_free(k);
+                }
+                gone = 1, nodes--;
+                goto done;
+            }
+        }
+        if (n < 0) n = 0;
+    }
+    if (!strcmp(role, "document web")) saw_document = 1;
 
     if (!opt_all && !*name && !*text && n == 1 &&
         (!strcmp(role, "list item") || !strcmp(role, "table cell") || !strcmp(role, "menu item"))) {
@@ -645,8 +687,12 @@ static void walk(AtspiAccessible *a, int depth, const char *parent_name) {
         if (no_answer(e)) stalled = 1;
         g_clear_error(&e);
         if (!ch) continue;
-        walk(ch, depth + 1, printed ? (*name ? name : text) : parent_name);
-        g_object_unref(ch);
+        // (a placeholder replaced: its parent's child I again, the page's document now)
+        for (int again = 0; walk(ch, depth + 1, printed ? (*name ? name : text) : parent_name) && again < 3; again++) {
+            g_object_unref(ch);
+            if (!(ch = child_at(a, i))) break;
+        }
+        if (ch) g_object_unref(ch);
     }
     if (n > MAX_CHILDREN && cap == MAX_CHILDREN) truncated = 1;
     if (cap < MIN(n, MAX_CHILDREN) && !stalled && !late && nodes < BUDGET) {
@@ -669,6 +715,7 @@ done:
     g_free(name);
     g_free(text);
     g_free(val);
+    return gone;
 }
 
 // at-spi2-core 2.61 and later have no org.a11y.Status.ScreenReaderEnabled (its bus launcher's
@@ -1326,6 +1373,18 @@ static int tree_main(int argc, char **argv) {
         return rc;
     }
 
+    // A Chromium or Electron frame's attributes, asked, wake its page (#544): one started without
+    // --force-renderer-accessibility while the bus was on joins with its browser views only, and
+    // reading the frame's attributes turns its page's tree on (its children, asked alone, never do).
+    // With the flag it is on already; the call is one more, and changes nothing.
+    chromium = toolkit && !strcasecmp(toolkit, "Chromium");
+    if (chromium) {
+        GError *e = NULL;
+        GHashTable *h = atspi_accessible_get_attributes(win, &e);
+        no_answer(e);
+        g_clear_error(&e);
+        if (h) g_hash_table_unref(h);
+    }
     if (click) {
         if (win_w > 0) clip[0] = clip[1] = 0, clip[2] = win_w, clip[3] = win_h, have_clip = 1;
         walk(win, 0, "");
@@ -1339,8 +1398,9 @@ static int tree_main(int argc, char **argv) {
     if (qt == QT_OK) qtext_emit();
     if (opt_json) g_string_append(out, out->len ? "]\n" : "[]\n");
     fputs(out->str, stdout);
-    // Chromium and Electron export the page only when started with --force-renderer-accessibility.
-    if (toolkit && !strcasecmp(toolkit, "Chromium") && lines <= 3)
+    // Chromium and Electron export the page only when started with --force-renderer-accessibility, or
+    // woken (above); a short page whose document was read is just short.
+    if (chromium && lines <= 3 && !saw_document)
         fprintf(stderr, "omabox-tree: a Chromium or Electron window shows its page in the tree only when "
                         "started with --force-renderer-accessibility\n");
     if (truncated) fprintf(stderr, "omabox-tree: stopped at %d nodes (or %d children of one)\n", BUDGET, MAX_CHILDREN);

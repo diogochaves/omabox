@@ -16986,9 +16986,30 @@ from them.
     `doDefault, showContextMenu` on nearly every node): an anonymous container with bounds and no
     children whose actions include click, press, activate or jump is kept, state `clickable`
     (childless only: one call more for each, never for every container). Its Action interface only
-    when the node advertises one, never GetAll (both have crashed Qt's bridge). Open: a Chromium
-    frame that reads childless until its attributes are asked, and settling a plain tree of a page
-    still filling in. Tests: t_tree (the div), t_tree_popups (the placeholder).
+    when the node advertises one, never GetAll (both have crashed Qt's bridge). Tests: t_tree (the
+    div), t_tree_popups (the placeholder).
+    **The frame that reads childless** reproduces, without `--force-renderer-accessibility` and with
+    the box's bus on when the app starts (off, it never joins: finding 597). Chromium 155 shows its
+    browser views and no page (`tree`: the frame alone, six reads in a row and 3 s later alike);
+    Electron 43's frame says one child and `GetChildAtIndex` gives none. Reading the frame's children,
+    states or a pause never woke it; reading the frame's attributes (`GetAttributes`) did, at once, in
+    both. So `tree` asks a Chromium-toolkit frame's attributes before its walk (one call; with the
+    flag it changes nothing). A long page then reads first as an unnamed `document web` with no
+    children and no bounds, which turns `defunct` ~0.1 s later as the page's own document takes its
+    place (reading that node's attributes does not hurry it): such a document, Chromium's only (an
+    empty iframe's has bounds), is waited for in 50 ms steps, 1 s in all within the deadline, and its
+    parent reads that child again. Measured (a 1200-link page, a fresh Chromium each time): the
+    first plain read after `wait window` gave the frame, then frame + empty document, 3 of 3 before,
+    the whole page 3 of 3 after; Electron likewise. The "only when started with
+    --force-renderer-accessibility" note is said now only when no page document was read (a page
+    showing "loading" got it). **Settling a plain tree: not added.** With the flag, three static
+    pages (57, 101 and 58 lines, one with two iframes) read whole on the first read after `wait
+    window`, every time (13 launches): Chromium sets the title once the page is loaded and its tree
+    is there with it. What read half was a page's own script filling it in later (300 ms after load:
+    4 lines, then 32), which no fixed settle can tell from a page that keeps changing; `wait tree
+    TEXT` waits for what is wanted. Three equal reads 200 ms apart would cost every plain tree 400 ms
+    or more (one read is ~70 ms). Test: t_tree (Chromium without the flag: its page on the first
+    read, no note about the flag).
 
 872. **Errors under --json, and whether input went out** (2026-12-07, #547). An agent asking for
     `--json` got nothing on stdout when the call failed: the reason was prose on stderr. Now, with

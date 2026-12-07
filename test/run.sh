@@ -11614,6 +11614,18 @@ HTML
     check "an unnamed div with a click handler: kept, said clickable (#544)" grep -Eq '^ *section \[clickable\] @[0-9]+,[0-9]+ 90x30$' <<<"$out"
     check_match "...--find reads past it" 'row 55' "$(ob tree -b "$B" --window 'Tree list web' --find 'row 55' 2>&1)"
     ob run -b "$B" -- pkill -f tree-chromium-list >/dev/null 2>&1 || true
+    # #544: one without the flag, started while the bus is on, joins with its browser views only; the
+    # frame's attributes wake its page, whose placeholder document is waited for: the first plain read
+    # right after the window shows has the page (a long one: its placeholder shows for ~0.1 s).
+    { echo '<!doctype html><title>Tree wake web</title>'; for i in $(seq 1 30); do echo "<h2>part $i</h2>"; for j in $(seq 1 40); do echo "<div><span>cell $i.$j</span> <a href='#x$i$j'>link $i.$j</a></div>"; done; done; } > "$H/tree-wake.html"
+    ob run -b "$B" -d -- chromium --no-first-run --user-data-dir=/home/sbx/tree-chromium-wake \
+      --app=file:///home/sbx/tree-wake.html >/dev/null 2>&1
+    ob wait -b "$B" --timeout 30s window 'title:Tree wake web' >/dev/null
+    out=$(ob tree -b "$B" --window 'Tree wake web' 2>&1)
+    check_match "Chromium without the flag, started with the bus on: its page, on the first read (#544)" \
+      'document web "Tree wake web".*link "link 1\.1"' "$out"
+    check_fails "...and no word about the flag" grep -q 'only when started with' <<<"$out"
+    ob run -b "$B" -- pkill -f tree-chromium-wake >/dev/null 2>&1 || true
     ob run -b "$B" -- pkill -f tree-chromium >/dev/null 2>&1 || true
     # #323: one without the flag, started while IsEnabled is off, never joins the bus (Chromium 155):
     # said as Chromium's, with the flag, not as an AccessKit app's.
