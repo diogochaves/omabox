@@ -17165,6 +17165,20 @@ from them.
     `wants`), `tools`, `pixels` (regions, marks, the report sheet), `holes`, `compare` (check_one,
     the change key, a run against its baseline), `only`, `diff`, `point`, `run`, `record` (Point,
     RunSum, check run --json), `approve`, and `tests`; items another module uses are `pub(super)`.
+881. **shot's words read in one place, what they mean in another** (2026-12-07, #530 item 9,
+    design-6). `cmd/shot.rs`'s `run` was 647 lines: the parse loop, the options' cross-checks, what
+    they mean against the box and the dispatch, some options in `Shot` and the rest in `mut` locals,
+    with four unit tests for 3063 lines, so each new option was checked by box tests only. It is now
+    `cmd/shot/`: `opts.rs`'s `parse` reads every option of the command's table into `Opts`, with the
+    refusals that need no box in their old order (a value none of its forms, what does not go
+    together, magick missing: 1, the rest 2); a `Host` stands in for magick on PATH and the shot-fit
+    setting, so it runs in unit tests. `resolve.rs`'s `resolve` takes `Opts` to the `Shot`: the
+    file, the box, --monitor, --layer, --since, the aim, --cell, --zoom's limit, --fit's scale, what
+    it makes of each read in a helper of its own (`monitor_g`, `layer_g`, `since_ref`, `grid_fine`,
+    `cell_zoom`, `zoom_fits`, `fit_factor`, `screen_native`, `win_native`) tested on JSON and files
+    of the test's. `run` is parse, resolve, then the frames. `burst.rs` (--burst) and `changed.rs`
+    (--changed) are verbatim moves; `tests.rs` has 13 more tests (17). Same messages, codes and
+    order; --since no longer reads `changed/pointers.tsv` twice for one answer.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
