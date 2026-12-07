@@ -76,19 +76,8 @@ pub(super) fn theme_in(
     // would show an installed theme of that name, or none.
     let mut own_named: Vec<Vec<u8>> = Vec::new();
     if a.own {
-        let meta: Value = std::fs::read(ctx.at("box.json"))
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or(Value::Null);
-        let dirs: Vec<Vec<u8>> = meta
-            .get("theme_dirs")
-            .and_then(Value::as_array)
-            .map(|v| {
-                v.iter()
-                    .filter_map(|d| d.as_str().map(|d| d.as_bytes().to_vec()))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let meta = crate::boxmeta::BoxMeta::load(&ctx.d);
+        let dirs = &meta.theme_dirs;
         let real = |d: &[u8]| crate::repo::readlink_f(d).unwrap_or_else(|| d.to_vec());
         if let Some(d) = dir {
             if !dirs.iter().any(|b| real(b) == real(d)) {
@@ -103,7 +92,7 @@ pub(super) fn theme_in(
                 )));
             }
         }
-        let was = meta.get("theme").and_then(Value::as_str).unwrap_or("");
+        let was = String::from_utf8_lossy(&meta.theme);
         let r = ob(&[b"run", b"-b", name, b"--", b"omarchy-theme-set", &tname]);
         if !r.ok {
             let _ = std::io::Write::write_all(&mut std::io::stderr(), &r.err);
@@ -126,15 +115,15 @@ pub(super) fn theme_in(
             }
         ));
         if dir.is_none() {
-            let tree = meta
-                .get("omarchy")
-                .and_then(Value::as_str)
-                .filter(|t| t.starts_with('/'))
-                .unwrap_or("/usr/share/omarchy");
+            let tree: &[u8] = if meta.omarchy.starts_with(b"/") {
+                &meta.omarchy
+            } else {
+                b"/usr/share/omarchy"
+            };
             own_named = crate::plugins::theme_folders(
                 &tname,
-                tree.as_bytes(),
-                &dirs,
+                tree,
+                dirs,
                 &shell::env_or_empty("HOME"),
                 &crate::jailpath::jail_path,
             );

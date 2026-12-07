@@ -167,28 +167,13 @@ fn protect_notes(ctx: &Ctx, before: &[u8], v: &[u8]) {
 /// (--confirm-close / --no-confirm-close on `up` pins a box's own); not one on an aquamarine without
 /// the fix, which cannot open its window again (finding 125).
 fn confirm_live(ctx: &Ctx, v: &[u8]) {
-    for name in crate::shell::glob(&ctx.in_boxes(""), true) {
+    for name in crate::boxes::list_names(ctx, true) {
         let d = cat!(ctx.boxes, "/", name, "/");
-        let Ok(text) = std::fs::read(shell::path(&cat!(d, "/box.json"))) else {
-            continue;
-        };
-        let (vals, _) = json::values(&text);
-        let from: Vec<u8> = vals
-            .iter()
-            .filter(|b| {
-                b.get("mode").and_then(Value::as_str) == Some("interactive")
-                    && b.get("aquamarine")
-                        .and_then(|a| a.get("fixed"))
-                        .is_none_or(|f| f != &Value::Bool(false))
-            })
-            .filter_map(|b| match b.get("confirm_close_from") {
-                None | Some(Value::Null | Value::Bool(false)) => None,
-                Some(x) => Some(json::raw(x)),
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-            .into_bytes();
-        if from != b"config" {
+        let m = crate::boxmeta::BoxMeta::load(&d);
+        let live = m.interactive()
+            && m.aquamarine_fixed != Some(false)
+            && m.confirm_close_from == b"config";
+        if !live {
             continue;
         }
         let mut c = ctx.clone();

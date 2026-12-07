@@ -71,17 +71,9 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         // every box's since #448, whose seeding leaves none: one there is a save's from before, or
         // planted)
         let user = shell::env_or_empty("HOME");
-        let bj = std::fs::read(ctx.at("box.json"))
-            .ok()
-            .and_then(|t| serde_json::from_slice::<Value>(&t).ok());
-        let mounts = bj
-            .as_ref()
-            .map(crate::cmd::plugin::box_mounts)
-            .unwrap_or_default();
-        let plugins = bj
-            .as_ref()
-            .map(crate::cmd::plugin::linked_plugins)
-            .unwrap_or_default();
+        let bj = crate::boxmeta::BoxMeta::load(&ctx.d);
+        let mounts = crate::cmd::plugin::box_mounts(&bj);
+        let plugins = crate::cmd::plugin::linked_plugins(&bj);
         let found = real_home_links(&cat!(ctx.d, "/home"), &user, mounts, plugins);
         if let Some((first, to, what)) = &found.first {
             let n = found.n;

@@ -214,27 +214,11 @@ pub fn last_user(d: &[u8]) -> Option<Caller> {
 /// Who started box dir D, as box.json says; None for a box from before `session` was recorded (and
 /// a jailed caller's, which records its jail instead).
 pub fn started(d: &[u8]) -> Option<Caller> {
-    let text = std::fs::read(at(d, "box.json")).ok()?;
-    let (vals, _) = crate::json::values(&text);
-    let serde_json::Value::Object(m) = vals.first()? else {
-        return None;
-    };
-    let session = match m.get("session")? {
-        serde_json::Value::String(s) => Some(s.as_bytes().to_vec()),
-        _ => None,
-    };
-    let dir = match m.get("dir") {
-        Some(serde_json::Value::String(s)) => s.as_bytes().to_vec(),
-        _ => Vec::new(),
-    };
-    let agent = match m.get("agent_id") {
-        Some(serde_json::Value::String(s)) => agent_id(s.as_bytes()),
-        _ => None,
-    };
+    let m = crate::boxmeta::BoxMeta::load(d);
     Some(Caller {
-        session,
-        dir,
-        agent,
+        session: m.session?,
+        dir: m.dir,
+        agent: m.agent_id.as_deref().and_then(agent_id),
     })
 }
 

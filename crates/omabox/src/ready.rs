@@ -800,18 +800,7 @@ fn render_why(ctx: &Ctx) -> Vec<u8> {
     let Some(log) = box_home_read(&ctx.d, "labwc.log", 256 * 1024) else {
         return Vec::new();
     };
-    let bj: serde_json::Value = std::fs::read(ctx.at("box.json"))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default();
-    let field = |k: &str| {
-        bj.pointer(&format!("/render/{k}"))
-            .and_then(|v| v.as_str())
-            .unwrap_or_default()
-            .as_bytes()
-            .to_vec()
-    };
-    let (node, driver) = (field("node"), field("driver"));
+    let crate::boxmeta::Render { node, driver, .. } = crate::boxmeta::BoxMeta::load(&ctx.d).render;
     if !crate::exit::contains(&log, b"Software rendering detected")
         && !crate::exit::contains(&log, b"Could not initialize EGL")
     {

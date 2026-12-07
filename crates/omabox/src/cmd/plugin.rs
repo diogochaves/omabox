@@ -11,6 +11,7 @@
 
 use crate::args::{optarg, unexpected, unknown_opt, unknown_word};
 use crate::boxes::{box_alive, lock_file, need_box};
+use crate::boxmeta::BoxMeta;
 use crate::cat;
 use crate::exec::{ErrTo, Out, on_box};
 use crate::exit::{Ctx, Res, say};
@@ -127,39 +128,14 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     }
 }
 
-/// box.json as JSON (null when it cannot be read).
-fn box_json(ctx: &Ctx) -> serde_json::Value {
-    std::fs::read(ctx.at("box.json"))
-        .ok()
-        .and_then(|t| serde_json::from_slice(&t).ok())
-        .unwrap_or(serde_json::Value::Null)
-}
-
-fn text(v: &serde_json::Value) -> Option<Vec<u8>> {
-    v.as_str().map(|s| s.as_bytes().to_vec())
-}
-
 /// The box's plugins and each one's dir and how it came (linked, mounted), from box.json.
-fn box_plugins(bj: &serde_json::Value) -> Vec<(Vec<u8>, Vec<u8>, Vec<u8>)> {
-    let ids = bj
-        .get("plugins")
-        .and_then(serde_json::Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    ids.iter()
-        .filter_map(|i| {
-            let id = i.as_str()?;
-            let dir = bj
-                .get("plugin_dirs")
-                .and_then(|v| v.get(id))
-                .and_then(text)
-                .unwrap_or_default();
-            let via = bj
-                .get("plugin_via")
-                .and_then(|v| v.get(id))
-                .and_then(text)
-                .unwrap_or(b"mounted".to_vec());
-            Some((id.as_bytes().to_vec(), dir, via))
+fn box_plugins(bj: &BoxMeta) -> Vec<(Vec<u8>, Vec<u8>, Vec<u8>)> {
+    bj.plugins
+        .iter()
+        .map(|id| {
+            let dir = bj.plugin_dir(id).unwrap_or_default().to_vec();
+            let via = bj.plugin_how(id).unwrap_or(b"mounted").to_vec();
+            (id.clone(), dir, via)
         })
         .collect()
 }
@@ -167,7 +143,7 @@ fn box_plugins(bj: &serde_json::Value) -> Vec<(Vec<u8>, Vec<u8>, Vec<u8>)> {
 /// Whether the box sees DIR at its own path (finding 241's rule, own_path_among): through one of the
 /// same-path mounts box.json lists, each whose source is still the folder up bound (one deleted and
 /// made again on the host is the old one in the box: #391).
-fn seen_at_own_path(bj: &serde_json::Value, dir: &[u8]) -> bool {
+fn seen_at_own_path(bj: &BoxMeta, dir: &[u8]) -> bool {
     let Some(p) = crate::repo::readlink_e(dir) else {
         return false;
     };
@@ -176,23 +152,14 @@ fn seen_at_own_path(bj: &serde_json::Value, dir: &[u8]) -> bool {
 
 /// box.json's mounts, (source, destination) each, a source no longer the folder up bound (#391) as
 /// an empty one: seen_at_own_path's, and path --home's (finding 756).
-pub fn box_mounts(bj: &serde_json::Value) -> Vec<(Vec<u8>, Vec<u8>)> {
+pub fn box_mounts(bj: &BoxMeta) -> Vec<(Vec<u8>, Vec<u8>)> {
     use std::os::unix::fs::MetadataExt;
     let mut specs = Vec::new();
-    for m in bj
-        .get("mounts")
-        .and_then(serde_json::Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        let (Some(src), Some(dest)) = (m.get("src").and_then(text), m.get("dest").and_then(text))
-        else {
+    for m in &bj.mounts {
+        let (Some(src), Some(dest)) = (m.src.clone(), m.dest.clone()) else {
             continue;
         };
-        let was = (
-            m.get("dev").and_then(serde_json::Value::as_u64),
-            m.get("ino").and_then(serde_json::Value::as_u64),
-        );
+        let was = (m.dev, m.ino);
         let now = std::fs::metadata(shell::path(&src))
             .ok()
             .map(|n| (Some(n.dev()), Some(n.ino())));
@@ -205,18 +172,11 @@ pub fn box_mounts(bj: &serde_json::Value) -> Vec<(Vec<u8>, Vec<u8>)> {
 
 /// box.json's plugins linked to their own path (finding 241), (id, dir) each: plugin_dirs' entries
 /// whose plugin_via is `linked` (path --home's, finding 758).
-pub fn linked_plugins(bj: &serde_json::Value) -> Vec<(Vec<u8>, Vec<u8>)> {
-    let via = bj.get("plugin_via");
-    bj.get("plugin_dirs")
-        .and_then(serde_json::Value::as_object)
-        .into_iter()
-        .flatten()
-        .filter(|(id, _)| {
-            via.and_then(|v| v.get(id.as_str()))
-                .and_then(serde_json::Value::as_str)
-                == Some("linked")
-        })
-        .filter_map(|(id, d)| Some((id.as_bytes().to_vec(), text(d)?)))
+pub fn linked_plugins(bj: &BoxMeta) -> Vec<(Vec<u8>, Vec<u8>)> {
+    bj.plugin_dirs
+        .iter()
+        .filter(|(id, _)| bj.plugin_how(id) == Some(b"linked"))
+        .cloned()
         .collect()
 }
 
@@ -263,8 +223,8 @@ fn in_box(ctx: &Ctx, script: &str, args: &[&[u8]]) -> Res<(i32, Vec<u8>)> {
 }
 
 /// Whether the box was started with its shell (not --no-shell).
-fn has_shell(bj: &serde_json::Value) -> bool {
-    bj.get("shell") != Some(&serde_json::Value::Bool(false))
+fn has_shell(bj: &BoxMeta) -> bool {
+    !bj.shell_off
 }
 
 /// The shell's plugin list (listPlugins): ID's entry, None when the shell does not list it (or does
@@ -305,10 +265,10 @@ fn add(ctx: &mut Ctx, p: &Plugin) -> Res<()> {
         .and_then(|mut b| b.checked_ro(&p.dir, &dest))
         .map_err(|r| ctx.die(cat!(ctx.label(), r.0)))?;
     let lock = locked(ctx, b"add")?;
-    let bj = box_json(ctx);
+    let bj = BoxMeta::load(&ctx.d);
     // A jail's box (S9): what its jail hides is covered on the mounts up makes (jail_cover), never
     // on one made later, so a plugin goes in there with up --plugin.
-    if bj.get("jail").is_some_and(|j| !j.is_null()) {
+    if bj.jail_key {
         return Err(ctx.die(cat!(
             "plugin add: box '",
             n,
@@ -472,7 +432,7 @@ fn add(ctx: &mut Ctx, p: &Plugin) -> Res<()> {
 
 fn remove(ctx: &mut Ctx, id: &[u8]) -> Res<()> {
     let n = ctx.name.clone();
-    let bj = box_json(ctx);
+    let bj = BoxMeta::load(&ctx.d);
     let have = box_plugins(&bj);
     let Some((_, _, via)) = have.iter().find(|(i, _, _)| i == id).cloned() else {
         let ids: Vec<Vec<u8>> = have.into_iter().map(|(i, _, _)| i).collect();
@@ -555,8 +515,8 @@ fn remove(ctx: &mut Ctx, id: &[u8]) -> Res<()> {
 mod tests {
     use super::*;
 
-    fn bj(mounts: &str) -> serde_json::Value {
-        serde_json::from_str(&format!(r#"{{"mounts": {mounts}}}"#)).unwrap()
+    fn bj(mounts: &str) -> BoxMeta {
+        BoxMeta::parse(format!(r#"{{"mounts": {mounts}}}"#).as_bytes())
     }
 
     /// #345: a plugin is linked when box.json's same-path mounts hold it, as up's
@@ -611,10 +571,9 @@ mod tests {
 
     #[test]
     fn box_plugins_reads_ids_dirs_and_how() {
-        let v: serde_json::Value = serde_json::from_str(
-            r#"{"plugins": ["a.b", "c"], "plugin_dirs": {"a.b": "/p/a", "c": "/p/c"}, "plugin_via": {"a.b": "linked"}}"#,
-        )
-        .unwrap();
+        let v = BoxMeta::parse(
+            br#"{"plugins": ["a.b", "c"], "plugin_dirs": {"a.b": "/p/a", "c": "/p/c"}, "plugin_via": {"a.b": "linked"}}"#,
+        );
         assert_eq!(
             box_plugins(&v),
             vec![
@@ -622,7 +581,13 @@ mod tests {
                 (b"c".to_vec(), b"/p/c".to_vec(), b"mounted".to_vec()),
             ]
         );
-        assert!(box_plugins(&serde_json::Value::Null).is_empty());
+        assert!(box_plugins(&BoxMeta::default()).is_empty());
+        assert_eq!(
+            linked_plugins(&v),
+            vec![(b"a.b".to_vec(), b"/p/a".to_vec())]
+        );
+        assert!(has_shell(&v), "no shell key: its shell, as before");
+        assert!(!has_shell(&BoxMeta::parse(br#"{"shell": false}"#)));
     }
 
     // #321: a plugin's place is in the box's own HOME (a desk box's at your HOME's path).

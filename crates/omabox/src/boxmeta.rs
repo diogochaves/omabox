@@ -221,9 +221,9 @@ pub struct BoxMeta {
     /// `up --theme-dir`'s folders (`theme_dirs`' strings).
     #[serde(with = "strs")]
     pub theme_dirs: Vec<Vec<u8>>,
-    /// The PCI slot a headless box renders on (`render.pci`, a string; empty for none).
-    #[serde(rename = "render", with = "render_pci")]
-    pub render_pci: Vec<u8>,
+    /// The GPU a headless box renders on (`render`; none for an interactive box).
+    #[serde(with = "render_of")]
+    pub render: Render,
     /// `aquamarine.fixed` when it is a bool (None: no such key, or no bool).
     #[serde(rename = "aquamarine", with = "aq_fixed")]
     pub aquamarine_fixed: Option<bool>,
@@ -288,6 +288,16 @@ impl BoxMeta {
         m
     }
 
+    /// Plugin ID's dir in `plugin_dirs`.
+    pub fn plugin_dir(&self, id: &[u8]) -> Option<&[u8]> {
+        lookup(&self.plugin_dirs, id)
+    }
+
+    /// How plugin ID came, as `plugin_via` says.
+    pub fn plugin_how(&self, id: &[u8]) -> Option<&[u8]> {
+        lookup(&self.plugin_via, id)
+    }
+
     /// `mode` is interactive.
     pub fn interactive(&self) -> bool {
         self.mode == b"interactive"
@@ -326,6 +336,14 @@ pub struct Mount {
     pub ino: Option<u64>,
 }
 
+/// box.json's `render`: its render node, PCI slot and driver, each when a string (empty otherwise).
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Render {
+    pub node: Vec<u8>,
+    pub pci: Vec<u8>,
+    pub driver: Vec<u8>,
+}
+
 /// One of box.json's `helpers`: its name, source and the source's device and inode.
 #[derive(Debug, Default, Clone, PartialEq)]
 #[cfg_attr(test, derive(Serialize))]
@@ -334,6 +352,14 @@ pub struct HelperRec {
     pub src: String,
     pub dev: u64,
     pub ino: u64,
+}
+
+/// KEY's value in PAIRS.
+fn lookup<'a>(pairs: &'a [(Vec<u8>, Vec<u8>)], key: &[u8]) -> Option<&'a [u8]> {
+    pairs
+        .iter()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v.as_slice())
 }
 
 /// A value's string, as bytes.
@@ -523,17 +549,27 @@ mod helper_recs {
     }
 }
 
-mod render_pci {
+mod render_of {
     use super::*;
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Render, D::Error> {
         let v = Value::deserialize(d)?;
-        Ok(v.get("pci").and_then(str_of).unwrap_or_default())
+        let part = |k: &str| v.get(k).and_then(str_of).unwrap_or_default();
+        Ok(Render {
+            node: part("node"),
+            pci: part("pci"),
+            driver: part("driver"),
+        })
     }
 
     #[cfg(test)]
-    pub fn serialize<S: Serializer>(v: &[u8], s: S) -> Result<S::Ok, S::Error> {
-        serde_json::json!({ "pci": json::bytes(v) }).serialize(s)
+    pub fn serialize<S: Serializer>(v: &Render, s: S) -> Result<S::Ok, S::Error> {
+        serde_json::json!({
+            "node": json::bytes(&v.node),
+            "pci": json::bytes(&v.pci),
+            "driver": json::bytes(&v.driver),
+        })
+        .serialize(s)
     }
 }
 
@@ -810,7 +846,9 @@ mod tests {
             }]
         );
         assert_eq!(m.theme_dirs, [b"/t".to_vec()]);
-        assert_eq!(m.render_pci, b"0000:0e:00.0");
+        assert_eq!(m.render.pci, b"0000:0e:00.0");
+        assert_eq!(m.render.node, b"/dev/dri/renderD128");
+        assert!(m.render.driver.is_empty(), "none in it");
         assert_eq!(m.aquamarine_fixed, Some(false));
         assert_eq!(m.confirm_close_from, b"config");
         assert_eq!(m.session, Some(Some(b"s1".to_vec())));
@@ -824,7 +862,7 @@ mod tests {
         );
         assert!(odd.read && odd.headless());
         assert!(odd.plugins.is_empty() && odd.plugin_dirs.is_empty() && odd.mounts.is_empty());
-        assert!(odd.helpers.is_empty() && odd.render_pci.is_empty());
+        assert!(odd.helpers.is_empty() && odd.render == Render::default());
         assert_eq!(odd.aquamarine_fixed, None);
         assert_eq!(odd.session, Some(None), "a session key, no session");
         assert_eq!(odd.agent_id, None);
@@ -842,7 +880,7 @@ mod tests {
         );
         assert_eq!(two.mode, b"interactive");
         assert_eq!(two.confirm_close_from, b"config");
-        assert!(two.session.is_none() && two.overlays.is_empty() && two.render_pci.is_empty());
+        assert!(two.session.is_none() && two.overlays.is_empty() && two.render.pci.is_empty());
         assert!(!two.shell_off && !two.jail_key);
     }
 

@@ -195,11 +195,7 @@ pub fn snap_from_json(t: &[u8]) -> Option<Snap> {
 
 /// The PCI slot box.json (in box dir D) says the box renders on; empty for none (an interactive box).
 fn render_pci(d: &[u8]) -> Vec<u8> {
-    std::fs::read(shell::path(&cat!(d, "/box.json")))
-        .ok()
-        .and_then(|t| serde_json::from_slice::<Value>(&t).ok())
-        .and_then(|v| v["render"]["pci"].as_str().map(|s| s.as_bytes().to_vec()))
-        .unwrap_or_default()
+    crate::boxmeta::BoxMeta::load(d).render.pci
 }
 
 /// The other boxes, as (name, pid namespace, the GPU box.json names): every box of this runtime dir

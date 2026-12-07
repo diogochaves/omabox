@@ -7,6 +7,7 @@
 //! neither does a source gone from the host (a rebuild under way, a `make clean`): there is nothing
 //! newer to bind.
 
+use crate::boxmeta::HelperRec;
 use crate::cat;
 use crate::exit::{Ctx, say};
 use crate::shell;
@@ -36,19 +37,13 @@ pub fn record(binds: &[(&str, Vec<u8>)]) -> Value {
     )
 }
 
-/// The recorded helpers (box.json V) whose source is now another file, as STAT (device, inode of a
-/// path, None when it is gone) sees it, in their recorded order. None recorded: none.
-pub fn stale(v: &Value, stat: &dyn Fn(&str) -> Option<(u64, u64)>) -> Vec<String> {
-    let Some(hs) = v.get("helpers").and_then(Value::as_array) else {
-        return Vec::new();
-    };
+/// The recorded helpers (box.json's HS) whose source is now another file, as STAT (device, inode of
+/// a path, None when it is gone) sees it, in their recorded order. None recorded: none.
+pub fn stale(hs: &[HelperRec], stat: &dyn Fn(&str) -> Option<(u64, u64)>) -> Vec<String> {
     hs.iter()
         .filter_map(|h| {
-            let name = h.get("name")?.as_str()?;
-            let src = h.get("src")?.as_str()?;
-            let was = (h.get("dev")?.as_u64()?, h.get("ino")?.as_u64()?);
-            let now = stat(src)?;
-            (now != was).then(|| name.to_string())
+            let now = stat(&h.src)?;
+            (now != (h.dev, h.ino)).then(|| h.name.clone())
         })
         .collect()
 }
@@ -89,13 +84,8 @@ pub fn warn_stale(ctx: &Ctx) {
         }
         seen.push(ctx.d.clone());
     }
-    let Ok(text) = std::fs::read(ctx.at("box.json")) else {
-        return;
-    };
-    let Ok(v) = serde_json::from_slice::<Value>(&text) else {
-        return;
-    };
-    let s = stale(&v, &|p| {
+    let m = crate::boxmeta::BoxMeta::load(&ctx.d);
+    let s = stale(&m.helpers, &|p| {
         std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()))
     });
     if !s.is_empty() {
@@ -106,6 +96,14 @@ pub fn warn_stale(ctx: &Ctx) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// stale on box.json V's helpers, as BoxMeta reads them.
+    fn st(v: &Value, stat: &dyn Fn(&str) -> Option<(u64, u64)>) -> Vec<String> {
+        stale(
+            &crate::boxmeta::BoxMeta::parse(v.to_string().as_bytes()).helpers,
+            stat,
+        )
+    }
 
     fn rec(entries: &[(&str, &str, u64, u64)]) -> Value {
         let hs: Vec<Value> = entries
@@ -128,24 +126,24 @@ mod tests {
             "/r/tools/still/omabox-still" => Some((2, 12)),
             _ => None,
         };
-        assert_eq!(stale(&v, &stat), vec!["keyboard", "still"]);
+        assert_eq!(st(&v, &stat), vec!["keyboard", "still"]);
     }
 
     #[test]
     fn the_same_files_say_nothing() {
         let v = rec(&[("tree", "/r/t", 3, 4)]);
-        assert!(stale(&v, &|_| Some((3, 4))).is_empty());
+        assert!(st(&v, &|_| Some((3, 4))).is_empty());
     }
 
     #[test]
     fn a_box_from_before_or_a_source_gone_says_nothing() {
         let old = serde_json::json!({"name": "b", "mounts": []});
-        assert!(stale(&old, &|_| Some((9, 9))).is_empty());
+        assert!(st(&old, &|_| Some((9, 9))).is_empty());
         let v = rec(&[("still", "/r/s", 1, 2)]);
-        assert!(stale(&v, &|_| None).is_empty());
+        assert!(st(&v, &|_| None).is_empty());
         // (a malformed entry is skipped, not a stale one)
         let bad = serde_json::json!({"helpers": [{"name": "still", "src": "/r/s"}]});
-        assert!(stale(&bad, &|_| Some((5, 5))).is_empty());
+        assert!(st(&bad, &|_| Some((5, 5))).is_empty());
     }
 
     #[test]
@@ -188,7 +186,7 @@ mod tests {
         std::fs::write(&tmp, b"y").unwrap();
         std::fs::rename(&tmp, &f).unwrap();
         let stat = |p: &str| std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()));
-        assert_eq!(stale(&box_json, &stat), vec!["still"]);
+        assert_eq!(st(&box_json, &stat), vec!["still"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -838,28 +838,21 @@ pub fn run_cwd_note(ctx: &Ctx, how: &str, words: &[Vec<u8>]) {
 /// box keeps the one it bound (empty, when it was deleted), and every command there succeeds.
 pub fn mount_gone_notes(ctx: &Ctx) {
     use std::os::unix::fs::MetadataExt;
-    let Ok(text) = std::fs::read(ctx.at("box.json")) else {
+    let ms = crate::boxmeta::BoxMeta::load(&ctx.d).mounts;
+    if ms.is_empty() {
         return;
-    };
-    let Ok(v) = serde_json::from_slice::<serde_json::Value>(&text) else {
-        return;
-    };
-    let Some(ms) = v.get("mounts").and_then(serde_json::Value::as_array) else {
-        return;
-    };
+    }
     let noted_f = ctx.at("noted-mounts");
     let noted = std::fs::read(&noted_f).unwrap_or_default();
     let mut add = Vec::new();
-    for m in ms {
-        let (Some(src), Some(dev), Some(ino)) = (
-            m.get("src").and_then(serde_json::Value::as_str),
-            m.get("dev").and_then(serde_json::Value::as_u64),
-            m.get("ino").and_then(serde_json::Value::as_u64),
-        ) else {
+    for m in &ms {
+        let (Some(src), Some(dev), Some(ino)) = (&m.src, m.dev, m.ino) else {
             continue;
         };
-        let now = std::fs::metadata(src).ok().map(|n| (n.dev(), n.ino()));
-        if now == Some((dev, ino)) || noted.split(|&c| c == b'\n').any(|l| l == src.as_bytes()) {
+        let now = std::fs::metadata(shell::path(src))
+            .ok()
+            .map(|n| (n.dev(), n.ino()));
+        if now == Some((dev, ino)) || noted.split(|&c| c == b'\n').any(|l| l == src) {
             continue;
         }
         let how = if now.is_none() {
@@ -867,19 +860,16 @@ pub fn mount_gone_notes(ctx: &Ctx) {
         } else {
             "deleted and made again"
         };
-        let dest = m
-            .get("dest")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or(src);
+        let dest = m.dest.as_ref().unwrap_or(src);
         say(cat!(
             "note: ",
-            no_cntrl(src.as_bytes()),
+            no_cntrl(src),
             ", bound into box '",
             ctx.name,
             "' at up, was ",
             how,
             " on the host since: the box still has the folder it bound at ",
-            no_cntrl(dest.as_bytes()),
+            no_cntrl(dest),
             ", empty if it was deleted (down, then up again binds the new one; a folder kept, its files remade inside it, needs neither)"
         ));
         add.extend_from_slice(&cat!(src, "\n"));
@@ -1237,46 +1227,23 @@ pub fn host_path_notes(ctx: &Ctx, how: &str, words: &[Vec<u8>]) {
 /// What box.json says the box has at another path than the host's (#301): each plugin mounted (not
 /// linked) at its id, each bind of DIR:DEST.
 fn box_maps(ctx: &Ctx) -> Vec<(Vec<u8>, Vec<u8>, Vec<u8>)> {
-    let Ok(text) = std::fs::read(ctx.at("box.json")) else {
-        return Vec::new();
-    };
-    let Ok(v) = serde_json::from_slice::<Value>(&text) else {
-        return Vec::new();
-    };
+    let v = crate::boxmeta::BoxMeta::load(&ctx.d);
     let mut maps = Vec::new();
-    if let Some(dirs) = v.get("plugin_dirs").and_then(Value::as_object) {
-        for (id, dir) in dirs {
-            let via = v
-                .get("plugin_via")
-                .and_then(|x| x.get(id))
-                .and_then(Value::as_str);
-            if let (Some(dir), Some("mounted")) = (dir.as_str(), via) {
-                maps.push((
-                    dir.as_bytes().to_vec(),
-                    cat!(box_home(&ctx.d), "/.config/omarchy/plugins/", id),
-                    cat!("plugin ", id, "'s folder"),
-                ));
-            }
+    for (id, dir) in &v.plugin_dirs {
+        if v.plugin_how(id) == Some(b"mounted") {
+            maps.push((
+                dir.clone(),
+                cat!(box_home(&ctx.d), "/.config/omarchy/plugins/", id),
+                cat!("plugin ", id, "'s folder"),
+            ));
         }
     }
-    for m in v
-        .get("mounts")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        let (Some(src), Some(dest)) = (
-            m.get("src").and_then(Value::as_str),
-            m.get("dest").and_then(Value::as_str),
-        ) else {
+    for m in &v.mounts {
+        let (Some(src), Some(dest)) = (&m.src, &m.dest) else {
             continue;
         };
         if src != dest {
-            maps.push((
-                src.as_bytes().to_vec(),
-                dest.as_bytes().to_vec(),
-                b"bound at up".to_vec(),
-            ));
+            maps.push((src.clone(), dest.clone(), b"bound at up".to_vec()));
         }
     }
     maps

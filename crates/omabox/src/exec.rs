@@ -7,12 +7,11 @@
 //! could open again (finding 325: the relays, a terminal of its own), none but the ones it is given
 //! (finding 345: fds_only), and no controlling terminal of the caller's (finding 491).
 
-use crate::boxes::{self, BoxPid, box_env, box_home, box_pid, covers_held, run_read};
+use crate::boxes::{BoxPid, box_env, box_home, box_pid, covers_held, run_read};
 use crate::cat;
 use crate::exit::{Ctx, Exit, Res};
 use crate::jail;
 use crate::jobs::job_how;
-use crate::json;
 use crate::procfs;
 use crate::shell;
 use std::ffi::OsStr;
@@ -1217,30 +1216,12 @@ fn stat_in_box(d: &[u8], pid: &[u8], wd: &[u8]) -> Option<libc::stat> {
     fstat(fd.as_raw_fd())
 }
 
-/// `jq -e --arg p WD/ 'any(.overlays[]?; . as $o | $p | startswith($o + "/"))' box.json`.
+/// Whether WD is one of box dir D's overlays or under one (box.json's `overlays`).
 fn under_overlay(d: &[u8], wd: &[u8]) -> bool {
-    let Ok(text) = std::fs::read(boxes::at(d, "box.json")) else {
-        return false;
-    };
-    let (vals, _) = json::values(&text);
-    let mut last = false;
-    for v in &vals {
-        let Some(serde_json::Value::Array(a)) = v.get("overlays") else {
-            last = false;
-            continue;
-        };
-        last = false;
-        for o in a {
-            let serde_json::Value::String(o) = o else {
-                return false;
-            };
-            if crate::paths::at_or_under(wd, o.as_bytes()) {
-                last = true;
-                break;
-            }
-        }
-    }
-    last
+    crate::boxmeta::BoxMeta::load(d)
+        .overlays
+        .iter()
+        .any(|o| crate::paths::at_or_under(wd, o))
 }
 
 /// Whether this process is in its terminal's foreground process group: one in the background must

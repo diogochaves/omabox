@@ -6,6 +6,7 @@
 
 use crate::args::{optarg, unknown_opt, usage};
 use crate::boxes::need_box;
+use crate::boxmeta::BoxMeta;
 use crate::cat;
 use crate::exit::{Ctx, Res, out, say};
 use crate::homesnap::{self, Change, Noise, Snap};
@@ -78,31 +79,17 @@ pub fn record_seed(d: &[u8], name: &[u8]) {
 /// Where the box's mounts sit in its HOME, each relative to it (box.json BJ): a plugin mounted
 /// into the shell's folder (`plugin_via` "mounted"), and each of `mounts` whose place is under the
 /// box's `home`.
-fn mount_points(bj: &Value) -> Vec<Vec<u8>> {
+fn mount_points(bj: &BoxMeta) -> Vec<Vec<u8>> {
     let mut v: Vec<Vec<u8>> = Vec::new();
-    for (id, how) in bj
-        .get("plugin_via")
-        .and_then(Value::as_object)
-        .into_iter()
-        .flatten()
-    {
-        if how.as_str() == Some("mounted") {
-            v.push(cat!(".config/omarchy/plugins/", id.as_bytes()));
+    for (id, how) in &bj.plugin_via {
+        if how == b"mounted" {
+            v.push(cat!(".config/omarchy/plugins/", id));
         }
     }
-    let home = bj.get("home").and_then(Value::as_str).unwrap_or("");
+    let home = &bj.home;
     if !home.is_empty() {
-        for m in bj
-            .get("mounts")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            if let Some(rel) = m
-                .get("dest")
-                .and_then(Value::as_str)
-                .and_then(|d| crate::paths::under(d.as_bytes(), home.as_bytes()))
-            {
+        for m in &bj.mounts {
+            if let Some(rel) = m.dest.as_deref().and_then(|d| crate::paths::under(d, home)) {
                 if !rel.is_empty() {
                     v.push(rel.to_vec());
                 }
@@ -392,10 +379,7 @@ pub fn diff(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     if seed && to_json == "now" {
         // The folders the box's mounts sit on are made in its HOME when it starts, after up's
         // record: up's own, not a change (#483: a desk box listed each plugin's as added).
-        let bj = std::fs::read(ctx.at("box.json"))
-            .ok()
-            .and_then(|t| serde_json::from_slice::<Value>(&t).ok())
-            .unwrap_or(Value::Null);
+        let bj = BoxMeta::load(&ctx.d);
         mounts_into_seed(&mut a, &b, &mount_points(&bj));
     }
     let (changes, left_out) = homesnap::diff(&a, &b, &noise);
@@ -496,12 +480,11 @@ mod mount_tests {
     /// #483: where a box's mounts sit in its HOME, and those folders taken as seeded.
     #[test]
     fn mount_folders_are_the_seeds() {
-        let bj: Value = serde_json::from_str(
-            r#"{"home": "/home/u", "plugin_via": {"a.b": "mounted", "c.d": "linked"},
+        let bj = BoxMeta::parse(
+            br#"{"home": "/home/u", "plugin_via": {"a.b": "mounted", "c.d": "linked"},
                 "mounts": [{"src": "/home/u/.local/share/mise/installs", "dest": "/home/u/.local/share/mise/installs"},
                            {"src": "/srv/x", "dest": "/srv/x"}, {"src": "/home/u", "dest": "/home/u"}]}"#,
-        )
-        .unwrap();
+        );
         let pts = mount_points(&bj);
         assert_eq!(
             pts,
