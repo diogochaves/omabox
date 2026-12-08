@@ -29,6 +29,7 @@ use std::sync::Mutex;
 /// environment's value.
 const KEEP: &[&str] = &[
     "-b",
+    "--reviewed",
     "--box",
     "-w",
     "--window",

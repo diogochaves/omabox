@@ -168,6 +168,8 @@ omabox: a contained, invisible Hyprland desktop for agents, Omarchy's or plain.
   omabox setup --feedback-skill|--no-feedback-skill      opt in to the omabox-feedback skill, or out again
   omabox setup --aquamarine [--force]                    build omabox's aquamarine: the fix, and its own patches
   omabox doctor [--json] [--smoke]                       can this machine run boxes? what to install if not (read-only)
+  omabox aur build NAME [--reviewed COMMIT]              an AUR package built in a box, never on your host (Arch): shown, then built on your go
+  omabox aur ls [--json]                                 omabox's AUR builds, which up --pkg aur/NAME lays in
   omabox --version [--json]                              and which aquamarine new boxes use
   omabox help [COMMAND [--long] | --all | exit-codes]   one command's options (--long: its notes); --all: these lines; exit codes
 
@@ -374,10 +376,32 @@ checks it, before anything is unpacked (refused otherwise, nothing unpacked, no 
 version, never its install scriptlet (said when it has one). In the box, /usr is a read-only overlay of
 the host's and the packages' (programs find their libraries, QML modules and fonts with no PATH or
 LD_LIBRARY_PATH); their /etc is a layer under the box's /etc, each /opt/NAME is mounted read-only, the
-rest (/var) is left out (said). up says them in one line; box.json and `ls --json` have `pkgs`. AUR
-packages are refused (not in a repository). Comma-separated, repeatable; not for an agent inside
-ai-jail (it fetches over the host's network). Elsewhere refused: Arch only for now.
+rest (/var) is left out (said). up says them in one line; box.json and `ls --json` have `pkgs`. A name
+in no repository (an AUR package) is refused, never looked for elsewhere: `--pkg aur/NAME` takes
+omabox's own build of it (`omabox aur build`, #558) and only under that name, said as unsigned (box.json:
+repo aur, signed false, aur_commit). Comma-separated, repeatable; not for an agent inside ai-jail (it
+fetches over the host's network). Elsewhere refused: Arch only for now.
 @ up run
+@ aur up
+`omabox aur build NAME` (#558, Arch only) builds an AUR package inside a box, never on your host, for
+`up --pkg aur/NAME`. Without --reviewed it clones https://aur.archlinux.org/NAME.git into your cache
+(~/.cache/omabox/.pkg/aur/git/NAME), shows the commit, the PKGBUILD's path, the sources and what the
+build needs, and builds nothing (exit 1). Reading the PKGBUILD and the files beside it is yours or your
+agent's: the box contains what the recipe does, but it runs what it says. `--reviewed COMMIT` (the
+whole commit it showed) builds exactly that commit, also when the AUR has moved on (said). On the host
+nothing of the recipe runs: its .SRCINFO is read as data, and omabox fetches the sources it lists
+(https and http files, git+https repositories as makepkg clones them, from hosts named on the
+internet: never an address, a local name, a login; other kinds refused). The build is makepkg as the
+box's user in a plain box with no shell and no network (--net isolated, no ports), its own HOME, never
+root, no pacman or sudo in it (makepkg --nodeps, the dependencies already there); makepkg checks the
+recipe's checksums. What the build needs that the host lacks (base-devel too) is laid over the box's
+/usr with --pkg; a dependency in no repository must be one omabox built (aur build it first, its own
+recipe read), else refused, named. A recipe whose sources are signed (validpgpkeys) is refused for now.
+The package is copied out of the box's HOME (regular files only) into
+~/.cache/omabox/.pkg/aur/built/NAME with a record: from the AUR at that commit, built by omabox,
+unsigned; the box goes down. `aur ls` lists them; `up --pkg aur/NAME` lays one in (its file checked
+against the record's sha256), plain `--pkg NAME` never does. Not for an agent inside ai-jail; not as root.
+
 --stock: Omarchy as a new user sees it, for a showcase or a shot for someone else: Omarchy's bar
 (--stock-bar) on tokyo-night (or --theme) with the theme's own wallpaper (never yours for it),
 English (en_US.UTF-8, else C.UTF-8) in UTC for the whole session, and nothing of your desk's look:

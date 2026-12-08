@@ -76,6 +76,7 @@ pub const COMMANDS: &[&str] = &[
     "brief",
     "setup",
     "doctor",
+    "aur",
     "help",
     "version",
 ];

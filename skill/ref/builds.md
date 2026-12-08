@@ -123,9 +123,21 @@ user about a bar, a theme or Omarchy's menus in a plain box: it has none.
   where an installed one finds them, and `run -- command -v X` answers `/usr/bin/X`. Each signature is
   checked against pacman's keyring before anything is unpacked (a bad one is refused, no box); the
   packages are cached in `~/.cache/omabox/.pkg`, never installed, scriptlets never run (said). `up`
-  says them in one line, `ls --json`'s `pkgs` lists them. Repository packages only: an AUR one is
-  refused. `pacman -Sp` reads your sync databases as they are: when the mirror
-  moved on, `up` says so; refreshing them (`sudo pacman -Syu`) is the user's. Not on other distros.
+  says them in one line, `ls --json`'s `pkgs` lists them. `pacman -Sp` reads your sync databases as
+  they are: when the mirror moved on, `up` says so; refreshing them (`sudo pacman -Syu`) is the
+  user's. Not on other distros.
+- **An AUR package: `omabox aur build NAME`, then `--pkg aur/NAME`.** Never build an AUR package on
+  the host (no `makepkg`, no `yay`, no sourcing a PKGBUILD there). `omabox aur build NAME` clones the
+  recipe into omabox's cache and shows its commit, its PKGBUILD's path, its sources and what it needs,
+  and builds nothing. **Read that PKGBUILD (and the files beside it) yourself before going on**: the box
+  contains what it does, but it runs what it says; if anything in it is unclear or does more than
+  build, stop and ask the user. Then `omabox aur build NAME --reviewed COMMIT` (the commit it showed)
+  fetches the sources on the host (curl, git; never the recipe), builds in a box with no network
+  (makepkg as the box's user, checksums checked) and keeps the package, marked unsigned, from that
+  commit (`omabox aur ls`). `omabox up try --desktop plain --net isolated --pkg aur/NAME,REPO_PKG ...`
+  lays it in; plain `--pkg NAME` never takes it. An AUR dependency of an AUR package: build it first the
+  same way (each recipe read on its own). Refused: signed sources (validpgpkeys), sources that are not
+  https/http files or git+https repositories.
 - A plain box has no bar, launcher, tray host, notification server or wallpaper but what its
   `--shell` runs: a tray or notification test needs a shell that has them (`omabox tray` says when
   the box has none; `restart-shell` and `log shell` need `--shell`). Omarchy's binds and menus are

@@ -50,6 +50,7 @@ Measure and debug
   env             exports for host-side Wayland tools
 This machine
   setup, doctor   links, guard, builds; can boxes run here?
+  aur             an AUR package built in a box, for up --pkg aur/NAME
   config          settings: workspace, gpu, shot-fit...
   guard, host     the agent guard; one real-desktop command
   broker          boxes for agents inside ai-jail

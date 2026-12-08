@@ -42,10 +42,24 @@ impl Target {
         self.url.rsplit(|&c| c == b'/').next().unwrap_or_default()
     }
 
-    /// The file's name without `.pkg.tar.*`: the unpacked tree's name.
+    /// The file's name without `.pkg.tar.*`.
     pub fn stem(&self) -> Vec<u8> {
         let f = self.file();
         crate::cmd::up::before(f, b".pkg.tar").to_vec()
+    }
+
+    /// Whether it is omabox's own build of an AUR recipe (#558: unsigned, taken as aur/NAME only).
+    pub fn is_aur(&self) -> bool {
+        self.repo == b"aur"
+    }
+
+    /// The unpacked tree's name: the stem, an AUR build's under `aur~` (no repository package's).
+    pub fn tree(&self) -> Vec<u8> {
+        if self.is_aur() {
+            cat!(crate::aur::TREE_PREFIX, self.stem())
+        } else {
+            self.stem()
+        }
     }
 }
 
@@ -64,8 +78,10 @@ pub struct Laid {
     pub left_out: Vec<Vec<u8>>,
     /// It has an install scriptlet (never run).
     pub scriptlet: bool,
-    /// Who signed it, as the keyring names the key.
+    /// Who signed it, as the keyring names the key; an AUR build's: omabox's build, unsigned.
     pub signer: Vec<u8>,
+    /// An AUR build's commit (#558), else empty.
+    pub aur_commit: Vec<u8>,
 }
 
 /// $HOMES/.pkg: the user's package cache (a dot name: never taken for a gone box's HOME).
@@ -107,7 +123,7 @@ pub fn names_spec(list: &[u8], have: &mut Vec<Vec<u8>>) -> Result<(), Vec<u8>> {
     for w in words {
         if !name_ok(w) {
             return Err(cat!(
-                "up: --pkg takes repository package names (NAME or REPO/NAME), got '",
+                "up: --pkg takes repository package names (NAME or REPO/NAME) or omabox's AUR builds (aur/NAME), got '",
                 w,
                 "'"
             ));
@@ -199,7 +215,7 @@ pub fn pacman_refusal(err: &[u8]) -> Vec<u8> {
             "up: --pkg: ",
             missing.join(", "),
             if missing.len() == 1 { " is" } else { " are" },
-            " in none of pacman's repositories (an AUR package, or a typo? --pkg takes repository packages only)"
+            " in none of pacman's repositories (an AUR package, or a typo? build an AUR one in a box first: omabox aur build NAME, then --pkg aur/NAME)"
         );
     }
     if text.contains("database file for") {
@@ -232,8 +248,9 @@ fn sync_age() -> Vec<u8> {
         .unwrap_or_default()
 }
 
-/// pacman's targets for NAMES: the named ones and what they need that the host lacks.
-pub fn resolve(names: &[Vec<u8>]) -> Result<Vec<Target>, Vec<u8>> {
+/// pacman's targets for NAMES: the named ones and what they need that the host lacks. ASKED: the
+/// names the user gave (the rest are dependencies of an AUR build's).
+pub fn resolve(names: &[Vec<u8>], asked: &[Vec<u8>]) -> Result<Vec<Target>, Vec<u8>> {
     let mut c = crate::sig::command("pacman");
     c.args(["-Sp", "--noconfirm", "--print-format", "%n %v %r %l", "--"])
         .args(names.iter().map(|n| shell::path(n).as_os_str().to_owned()))
@@ -259,7 +276,7 @@ pub fn resolve(names: &[Vec<u8>]) -> Result<Vec<Target>, Vec<u8>> {
     if rc != 0 {
         return Err(pacman_refusal(&err));
     }
-    parse_targets(&out, names).map_err(|e| cat!("up: --pkg: ", e))
+    parse_targets(&out, asked).map_err(|e| cat!("up: --pkg: ", e))
 }
 
 /// gpg's `--status-fd` lines for one `--verify`, and its status, as pacman would judge them: every
@@ -390,7 +407,7 @@ pub fn pkginfo_check(info: &[u8], t: &Target) -> Result<(), Vec<u8>> {
 
 /// The cache's folder D made (as the user's), and refused when it is not the user's own (S11: the
 /// cache is the user's, never root's).
-fn own_dir(d: &[u8]) -> Result<(), Vec<u8>> {
+pub fn own_dir(d: &[u8]) -> Result<(), Vec<u8>> {
     use std::os::unix::fs::MetadataExt;
     let p = shell::path(d);
     let _ = std::fs::create_dir_all(&p);
@@ -507,7 +524,7 @@ pub fn fetch(
 }
 
 /// `sha256sum FILE`'s hash.
-fn sha256(f: &[u8]) -> Vec<u8> {
+pub fn sha256(f: &[u8]) -> Vec<u8> {
     let mut c = crate::sig::command("sha256sum");
     c.arg("--")
         .arg(shell::path(f))
@@ -520,7 +537,7 @@ fn sha256(f: &[u8]) -> Vec<u8> {
 }
 
 /// `bsdtar ARGS` on FILE: its stdout, or Err with its stderr's last line.
-fn bsdtar(args: &[&[u8]]) -> Result<Vec<u8>, Vec<u8>> {
+pub fn bsdtar(args: &[&[u8]]) -> Result<Vec<u8>, Vec<u8>> {
     let mut c = crate::sig::command("bsdtar");
     c.args(args.iter().map(|a| shell::path(a).as_os_str().to_owned()))
         .stdin(std::process::Stdio::null())
@@ -561,7 +578,7 @@ pub fn members_ok(list: &[u8]) -> Result<(), Vec<u8>> {
 }
 
 /// `rm -rf D`, made writable first (a package's read-only folders).
-fn rm_tree(d: &[u8]) {
+pub fn rm_tree(d: &[u8]) {
     let p = shell::path(d);
     if std::fs::symlink_metadata(&p).is_err() {
         return;
@@ -577,7 +594,7 @@ fn rm_tree(d: &[u8]) {
 /// FILE (verified as T's) unpacked into ROOTS/STEM, once per version: a tree whose stamp names this
 /// file's hash is kept. Never its metadata nor its scriptlet (said, never run).
 pub fn unpack(t: &Target, file: &[u8], roots: &[u8], signer: &[u8]) -> Result<Laid, Vec<u8>> {
-    let dest = cat!(roots, "/", t.stem());
+    let dest = cat!(roots, "/", t.tree());
     let sum = sha256(file);
     let stamp_of = |d: &[u8]| std::fs::read(shell::path(&cat!(d, "/", STAMP))).unwrap_or_default();
     let line = |st: &[u8], k: &[u8]| -> Option<Vec<u8>> {
@@ -602,7 +619,7 @@ pub fn unpack(t: &Target, file: &[u8], roots: &[u8], signer: &[u8]) -> Result<La
             "/.tmp-",
             std::process::id().to_string(),
             "-",
-            t.stem()
+            t.tree()
         );
         rm_tree(&tmp);
         std::fs::create_dir_all(shell::path(&tmp)).map_err(|e| why(e.to_string().into_bytes()))?;
@@ -673,7 +690,10 @@ pub fn layout(t: &Target, root: &[u8], scriptlet: bool, signer: &[u8]) -> Laid {
 }
 
 /// The whole of `--pkg NAMES`: resolved, fetched, every signature checked against KEYRING, then
-/// unpacked. Nothing is unpacked unless every package's signature is good.
+/// unpacked. Nothing is unpacked unless every package's signature is good. An `aur/NAME` (#558) is
+/// omabox's own build of that AUR recipe, taken only under that name: its file must be the one the
+/// build recorded (its sha256), and what it needs that the host lacks comes from the repositories
+/// (or another named aur/ build), never from the AUR by itself.
 pub fn lay(names: &[Vec<u8>]) -> Result<Vec<Laid>, Vec<u8>> {
     if crate::procfs::uid() == 0 {
         return Err(
@@ -686,7 +706,20 @@ pub fn lay(names: &[Vec<u8>]) -> Result<Vec<Laid>, Vec<u8>> {
     for d in [&cache, &files, &roots] {
         own_dir(d)?;
     }
-    let targets = resolve(names)?;
+    let (aur_names, repo_names): (Vec<Vec<u8>>, Vec<Vec<u8>>) =
+        names.iter().cloned().partition(|n| n.starts_with(b"aur/"));
+    let aur = aur_builds(&aur_names, &repo_names)?;
+    let mut all = repo_names.clone();
+    for n in aur_needs(&aur)? {
+        if !all.contains(&n) {
+            all.push(n);
+        }
+    }
+    let targets = if all.is_empty() {
+        Vec::new()
+    } else {
+        resolve(&all, &repo_names)?
+    };
     let mut fetched = Vec::new();
     let mut checked = Vec::new();
     for t in &targets {
@@ -713,7 +746,107 @@ pub fn lay(names: &[Vec<u8>]) -> Result<Vec<Laid>, Vec<u8>> {
     for (t, f, who) in checked {
         laid.push(unpack(t, &f, &roots, &who)?);
     }
+    for (t, f, b) in &aur {
+        let signer = cat!(
+            "omabox's build from the AUR at ",
+            &b.commit[..12],
+            ", unsigned"
+        );
+        let mut l = unpack(t, f, &roots, &signer)?;
+        l.aur_commit.clone_from(&b.commit);
+        laid.push(l);
+    }
     Ok(laid)
+}
+
+/// An aur/NAME's target, its file in the cache and its record.
+type AurBuild = (Target, Vec<u8>, crate::aur::Built);
+
+/// The aur/NAME words' builds: each one omabox recorded, its file the one recorded (a regular file
+/// whose sha256 the record names). Refused: none built, a file changed, a name also asked from a
+/// repository.
+fn aur_builds(aur_names: &[Vec<u8>], repo_names: &[Vec<u8>]) -> Result<Vec<AurBuild>, Vec<u8>> {
+    let mut v = Vec::new();
+    for n in aur_names {
+        let name = &n[4..];
+        let Some(b) = crate::aur::built(name) else {
+            return Err(cat!(
+                "up: --pkg: aur/",
+                name,
+                ": omabox has built no ",
+                name,
+                " (omabox aur build ",
+                name,
+                ": its recipe shown, read, then built in a box)"
+            ));
+        };
+        if repo_names.iter().any(|r| bare(r) == b.name.as_slice()) {
+            return Err(cat!(
+                "up: --pkg: ",
+                name,
+                " asked both from a repository and as aur/",
+                name,
+                ": one of them"
+            ));
+        }
+        let file = cat!(crate::aur::built_dir(name), "/", b.file);
+        let regular = std::fs::symlink_metadata(shell::path(&file)).is_ok_and(|m| m.is_file());
+        if !regular || sha256(&file) != b.sha256 {
+            return Err(cat!(
+                "up: --pkg: aur/",
+                name,
+                ": its package file is not the one omabox built (",
+                file,
+                if regular {
+                    " differs from its record's sha256"
+                } else {
+                    " is gone or not a file"
+                },
+                "): build it again (omabox aur build ",
+                name,
+                ")"
+            ));
+        }
+        let t = Target {
+            name: b.name.clone(),
+            version: b.version.clone(),
+            repo: b"aur".to_vec(),
+            url: cat!("file://", file),
+            asked: true,
+        };
+        v.push((t, file, b));
+    }
+    Ok(v)
+}
+
+/// What the AUR builds need that the host lacks and no other named build provides, by name: taken
+/// from the repositories. Refused, naming them, when a repository has none of one (an AUR package of
+/// its own: build it and name it too).
+fn aur_needs(aur: &[AurBuild]) -> Result<Vec<Vec<u8>>, Vec<u8>> {
+    let deps: Vec<Vec<u8>> = aur.iter().flat_map(|(_, _, b)| b.depends.clone()).collect();
+    let lacks = crate::aur::host_lacks(&deps).map_err(|e| cat!("up: --pkg: ", e))?;
+    let mut need: Vec<Vec<u8>> = Vec::new();
+    for d in lacks {
+        if aur.iter().any(|(_, _, b)| b.provides_dep(&d)) {
+            continue;
+        }
+        let n = crate::aur::dep_name(&d).to_vec();
+        if !need.contains(&n) {
+            need.push(n);
+        }
+    }
+    let none = crate::aur::in_no_repo(&need).map_err(|e| cat!("up: --pkg: ", e))?;
+    if !none.is_empty() {
+        let who: Vec<Vec<u8>> = aur.iter().map(|(t, _, _)| cat!("aur/", t.name)).collect();
+        return Err(cat!(
+            "up: --pkg: ",
+            who.join(&b", "[..]),
+            " needs ",
+            none.join(&b", "[..]),
+            ", in none of pacman's repositories: build each (omabox aur build NAME) and add --pkg aur/NAME"
+        ));
+    }
+    Ok(need)
 }
 
 /// The lower layers of an overlay too long for one mount option: refused, with the count.
@@ -721,10 +854,17 @@ pub fn overlay_too_long(layers: &[Vec<u8>]) -> bool {
     layers.iter().map(|l| l.len() + 1).sum::<usize>() > OVERLAY_MAX
 }
 
-/// up's one line about them: `packages over /usr: waybar 0.16.0-3 (extra), with 11 the host
-/// lacks: ...; signatures good (pacman's keyring)`.
+/// up's one line about them: `packages over the box's /usr: waybar 0.16.0-3 (extra), with 11 the host
+/// lacks: ...; signatures good (pacman's keyring)`; an AUR build (#558) said as omabox's, unsigned.
 pub fn up_line(laid: &[Laid]) -> Vec<u8> {
-    let word = |l: &Laid| cat!(l.t.name, " ", l.t.version);
+    let word = |l: &Laid| {
+        cat!(
+            if l.t.is_aur() { "aur/" } else { "" },
+            l.t.name,
+            " ",
+            l.t.version
+        )
+    };
     let asked: Vec<Vec<u8>> = laid.iter().filter(|l| l.t.asked).map(word).collect();
     let deps: Vec<Vec<u8>> = laid.iter().filter(|l| !l.t.asked).map(word).collect();
     let mut s = cat!("packages over the box's /usr: ", asked.join(&b", "[..]));
@@ -739,9 +879,35 @@ pub fn up_line(laid: &[Laid]) -> Vec<u8> {
             ")"
         );
     }
+    let aur: Vec<Vec<u8>> = laid
+        .iter()
+        .filter(|l| l.t.is_aur())
+        .map(|l| {
+            cat!(
+                "aur/",
+                l.t.name,
+                " at ",
+                &l.aur_commit[..l.aur_commit.len().min(12)]
+            )
+        })
+        .collect();
+    if aur.is_empty() {
+        return cat!(
+            s,
+            "; every signature good in pacman's keyring, nothing installed"
+        );
+    }
     cat!(
         s,
-        "; every signature good in pacman's keyring, nothing installed"
+        "; ",
+        aur.join(&b", "[..]),
+        ": omabox's own build from the AUR, unsigned",
+        if laid.iter().any(|l| !l.t.is_aur()) {
+            "; every other signature good in pacman's keyring"
+        } else {
+            ""
+        },
+        "; nothing installed"
     )
 }
 
@@ -774,7 +940,8 @@ pub fn notes(laid: &[Laid]) -> Vec<Vec<u8>> {
 }
 
 /// box.json's `pkgs`: each package laid in, with its version and repository, whether it was asked
-/// for, who signed it and whether it has a scriptlet (not run).
+/// for, who signed it and whether it has a scriptlet (not run); an AUR build's repo `aur`, `signed`
+/// false and its `aur_commit` (#558).
 pub fn json(laid: &[Laid]) -> Value {
     let s = crate::json::bytes;
     Value::Array(
@@ -787,6 +954,10 @@ pub fn json(laid: &[Laid]) -> Value {
                 m.insert("asked".into(), Value::Bool(l.t.asked));
                 m.insert("signer".into(), s(&l.signer));
                 m.insert("scriptlet".into(), Value::Bool(l.scriptlet));
+                m.insert("signed".into(), Value::Bool(!l.t.is_aur()));
+                if !l.aur_commit.is_empty() {
+                    m.insert("aur_commit".into(), s(&l.aur_commit));
+                }
                 Value::Object(m)
             })
             .collect(),
@@ -910,7 +1081,7 @@ local 1-1 mine file:///srv/repo/local-1-1-any.pkg.tar.xz\n";
     #[test]
     fn pacman_said() {
         let r = pacman_refusal(b"error: target not found: caelestia-shell\n");
-        assert!(r.ends_with(b"caelestia-shell is in none of pacman's repositories (an AUR package, or a typo? --pkg takes repository packages only)"), "{}", String::from_utf8_lossy(&r));
+        assert!(r.ends_with(b"caelestia-shell is in none of pacman's repositories (an AUR package, or a typo? build an AUR one in a box first: omabox aur build NAME, then --pkg aur/NAME)"), "{}", String::from_utf8_lossy(&r));
         let r = pacman_refusal(b"warning: database file for 'core' does not exist (use '-Sy')\n");
         assert!(r.contains_str(b"no sync databases"));
         assert!(r.contains_str(b"omabox never runs it"));
@@ -1090,5 +1261,67 @@ local 1-1 mine file:///srv/repo/local-1-1-any.pkg.tar.xz\n";
         assert_eq!(j[1]["name"], "waybar");
         assert_eq!(j[1]["asked"], true);
         assert_eq!(j[0]["scriptlet"], true);
+        assert_eq!(j[0]["signed"], true);
+    }
+
+    /// An AUR build (#558): said as omabox's, unsigned, with its commit; its tree under aur~; only
+    /// an aur/NAME word names one.
+    #[test]
+    fn aur_marked() {
+        let c = b"635e8660af39484a65f39ebf49eb8b859887baf9";
+        let a = Laid {
+            t: Target {
+                name: b"pfetch".to_vec(),
+                version: b"1.11.0-1".to_vec(),
+                repo: b"aur".to_vec(),
+                url: b"file:///c/aur/built/pfetch/pfetch-1.11.0-1-any.pkg.tar.zst".to_vec(),
+                asked: true,
+            },
+            aur_commit: c.to_vec(),
+            ..Laid::default()
+        };
+        assert!(a.t.is_aur());
+        assert_eq!(a.t.tree(), b"aur~pfetch-1.11.0-1-any");
+        assert_eq!(
+            String::from_utf8_lossy(&up_line(std::slice::from_ref(&a))),
+            "packages over the box's /usr: aur/pfetch 1.11.0-1; aur/pfetch at 635e8660af39: omabox's own build from the AUR, unsigned; nothing installed"
+        );
+        let r = Laid {
+            t: Target {
+                name: b"figlet".to_vec(),
+                version: b"2.2.5-6".to_vec(),
+                repo: b"extra".to_vec(),
+                url: b"https://m/figlet-2.2.5-6-x86_64.pkg.tar.zst".to_vec(),
+                asked: true,
+            },
+            ..Laid::default()
+        };
+        assert_eq!(r.t.tree(), r.t.stem());
+        assert!(up_line(&[r, a.clone()]).ends_with(
+            b"omabox's own build from the AUR, unsigned; every other signature good in pacman's keyring; nothing installed"
+        ));
+        let j = json(&[a]);
+        assert_eq!(j[0]["repo"], "aur");
+        assert_eq!(j[0]["signed"], false);
+        assert_eq!(
+            j[0]["aur_commit"],
+            "635e8660af39484a65f39ebf49eb8b859887baf9"
+        );
+        let mut have = Vec::new();
+        names_spec(b"aur/pfetch,figlet", &mut have).unwrap();
+        assert_eq!(have, vec![b"aur/pfetch".to_vec(), b"figlet".to_vec()]);
+    }
+
+    /// aur/NAME with no build of omabox's: refused, saying how to make one (nothing resolved).
+    #[test]
+    fn aur_unbuilt_refused() {
+        let e = aur_builds(&[b"aur/omabox-t-no-such".to_vec()], &[]).unwrap_err();
+        assert!(
+            String::from_utf8_lossy(&e).contains(
+                "omabox has built no omabox-t-no-such (omabox aur build omabox-t-no-such"
+            ),
+            "{}",
+            String::from_utf8_lossy(&e)
+        );
     }
 }

@@ -26,7 +26,7 @@ says which), else `omabox setup --aquamarine` builds one.
 
 ## Non-negotiables
 
-The ones the program itself must hold are `SECURITY.md`'s rules (S1-S11), each with where it is
+The ones the program itself must hold are `SECURITY.md`'s rules (S1-S12), each with where it is
 enforced and its test. A change that adds or weakens one updates its row there.
 
 - **Never disturb the real desktop.** No focus changes, cursor warps, workspace switches or

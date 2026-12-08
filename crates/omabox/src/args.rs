@@ -29,6 +29,7 @@ pub fn cmd_opts(cmd: &[u8]) -> Option<&'static str> {
         b"diff" => Some("-b= --box= --seed --ignore= --all --json"),
         b"setup" => Some("--aquamarine --force --remove --feedback-skill --no-feedback-skill"),
         b"doctor" => Some("--json --smoke"),
+        b"aur" => Some("--reviewed= --json"),
         b"run" => Some(concat!(
             "-b= --box= -d --detach -q --print-log --replace --pass= --env-file= ",
             "--wait --start= --quiet= --timeout= --strict --json --ignore= -g= ",

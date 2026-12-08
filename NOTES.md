@@ -17521,6 +17521,81 @@ from them.
     t_plain_profile (the layer line, `wait layer` on the drawn name; a desk box from a stand-in HOME
     whose config starts the suite's profile's shell: taken into the slot, `the slot runs it (t559)`).
 
+900. **`omabox aur build NAME`: an AUR package built in a box, never on the host** (2026-12-08, #558;
+    follows 894-896; .local's try-a-setup F1). Caelestia needed three AUR packages (libcava,
+    qt6-m3shapes-git, ttf-rubik-vf), built by hand in the 11-08 trial after an agent was rightly stopped
+    at the build step. A separate command, not an `up` option: the build has its own gate and its own
+    box, and an `up` that built would hide the review inside a desktop's start; `--pkg aur/NAME` then
+    reads like pacman's `REPO/NAME`, the one prefix saying where the package came from and being the
+    only way to take it. The recipe: `git clone https://aur.archlinux.org/NAME.git` into
+    `$HOMES/.pkg/aur/git/NAME` (fetched again on each run), with git told nothing of the user's
+    (`GIT_CONFIG_GLOBAL=/dev/null`, no system config: no credential helper could hand a token to a
+    source's server, no insteadOf), https only, no hooks, links checked out as plain files; a tree with
+    a link or a submodule is refused (the host copies its files). An empty clone is a name the AUR does
+    not have. The gate: without `--reviewed`, the review (the commit and its date, the PKGBUILD's path
+    and the files beside it, the sources and how they are fetched, what goes over the build box's
+    /usr) and `not built. Once read: omabox aur build NAME --reviewed COMMIT`, exit 1; with it, the
+    whole commit (40 hex digits), which must be in the AUR repository's history (`merge-base
+    --is-ancestor` with origin/master): that commit is checked out (what was read) and built, also when
+    the AUR has a newer one (said). Flag only, no TTY prompt: an agent and a person give the go the same
+    way, and the commit in it is what was read. Dependencies: `.SRCINFO` (the AUR's data file, never the
+    PKGBUILD) gives depends, makedepends, checkdepends (the `_ARCH` ones for this machine's arch, every
+    split package's depends); with base-devel, `pacman -T` (as the user, the local database only) says
+    what the host lacks; those an omabox AUR build provides go in as `aur/NAME`, the rest by name to
+    `--pkg`; one in no repository (`pacman -Sp`'s "target not found") and not built is refused, named:
+    build it first, its own recipe read (one gate per recipe, so no automatic depth).
+901. **The build: the recipe never has a network; omabox fetches its sources** (2026-12-08, #558,
+    SECURITY.md S12). The issue asked for "network only for the build's fetches". makepkg's fetch step
+    sources the whole PKGBUILD, so a connected fetch box would give the recipe's top-level code the
+    internet, the LAN and the host's loopback. Instead the host fetches what `.SRCINFO` lists, read as
+    libmakepkg reads it (get_filename, get_url, get_protocol): https and http files with curl
+    (`--proto =https,http --proto-redir =https`) under makepkg's file name, git+https repositories with
+    the git above as makepkg clones them (`git clone --mirror`, URL without `git+`, `#frag`, `?query`;
+    the folder without `.git`), from hosts named on the internet (an address, `localhost`, a
+    single-label, `.local`, `.localhost` or `.internal` name, a port-less `[v6]`, a login: refused, so a
+    recipe cannot point the host at your own services; a name that resolves to one is not caught);
+    file, ftp, ssh, svn, hg, bzr, fossil, plain git refused, said. The build box is `up --desktop plain
+    --no-shell --net isolated --no-seed fonts --idle 0 --owner PID [--pkg ...]` (no ports: a loopback
+    only), started from the cache's build folder (in no repository, so up mounts nothing of a
+    checkout); `--seed` refuses folders inside omabox's own cache (S3), so the recipe (`git archive` of
+    the commit, members checked) and the sources are written into the box's HOME on the host
+    (`$HOMES/BOX/home/build`, a folder made then: nothing of the box's own) once it is up. Then `run --
+    sh -c 'cd ~/build; PKGDEST=~/out SRCDEST=~/build PKGEXT=.pkg.tar.zst nice -n 10 makepkg --nodeps
+    --holdver --noconfirm --noprogressbar'`: as the box's user, never root, no pacman or sudo run
+    (`--nodeps`; `--syncdeps` never passed), checksums checked by makepkg, `--holdver` so a git source
+    is not fetched again, fakeroot working in the box's IPC namespace. makepkg says "failed to
+    initialize alpm library" while writing .BUILDINFO (the box has no /var/lib/pacman): harmless, its
+    installed list is empty. The packages come out of `~/out` as regular files only (opened
+    O_NOFOLLOW), each `.PKGINFO` naming one of the recipe's packages and its file starting with that
+    name (a `-debug` package is left), members checked; the box goes down (the Teardown guard: also on
+    a signal). A failed build keeps nothing.
+902. **What a build leaves: marked unsigned, taken only as `aur/NAME`** (2026-12-08, #558). Each package
+    goes to `$HOMES/.pkg/aur/built/NAME/` (an older build of it removed) with `record`: `omabox-aur 1`,
+    name, pkgbase, version (its .PKGINFO's: a -git package's pkgver() changes it), `from`
+    https://aur.archlinux.org/BASE.git, commit, file, sha256, built, `signed no (...)`, its provides and
+    depends; `aur ls [--json]` lists them. `--pkg aur/NAME` reads the record, wants the file a regular
+    one whose sha256 the record names (a changed file: refused, build it again), unpacks it as a
+    repository package is unpacked (.PKGINFO's name and version, members, no scriptlet run) into
+    `root/aur~STEM` (`~` is in no package name, so no repository tree is ever the same folder), and
+    lays it in; its depends the host lacks come from the repositories, or another `aur/` word that
+    provides them, else refused, named. A plain `--pkg NAME` never looks at the builds: pacman resolves
+    it, and `--pkg pfetch` laid the repository's `pfetch-rs` (it provides pfetch), not the build. up's
+    line: `aur/pfetch 1.11.0-1; aur/pfetch at 635e8660af39: omabox's own build from the AUR, unsigned`;
+    box.json's pkgs: `repo: aur`, `signed: false`, `aur_commit`. Checked: pfetch (AUR 635e8660) built
+    in 3 s and run from a box's /usr; libcava, Caelestia's (AUR 39403443), built in 6.5 s with meson
+    and autoconf-archive (and python-tqdm, which meson needs and the host lacks) over the build box's
+    /usr, then `run --pkg aur/libcava`: `pkg-config --modversion libcava` 1.0.0, and a C program built
+    against `cava/cavacore.h` with its flags called `cava_init` and ran; the host has neither. The git
+    path: qt6-m3shapes-git (AUR f4184f7e, its source git+https with no commit or tag, which the review
+    says: the PKGBUILD does not pin the code built) cloned by the host as a mirror, built in 9.9 s
+    offline, pkgver() making r50.8a6fe89 (the AUR's .SRCINFO says r38), its QML module at the box's
+    /usr/lib/qt6/qml/M3Shapes with `--pkg aur/qt6-m3shapes-git`. Tests:
+    aur.rs's `srcinfo_read`, `sources_planned`, `recipe_tree`, `names_and_commits`,
+    `gate_wants_the_go`, `record_marks_the_build`, `pkginfo_lists`, `review_says_what_and_whose`;
+    pkg.rs's `aur_marked`, `aur_unbuilt_refused`; t_aur_build. Gaps: signed sources (validpgpkeys)
+    refused, as their keys are not fetched into the box; sources are fetched again on every build (no
+    source cache); ttf-rubik-vf (five files) is not yet built this way; a name `pacman -Sp` resolves through provides is said as a
+    dependency in up's line (`with 1 the host lacks (pfetch-rs ...)`), from 894's `asked` matching.
 903. **`tree`'s word for a program not on the accessibility bus is one possibility, not the reason**
     (2026-12-08, #555; follows 368, #237). Where at-spi2-core has no ScreenReaderEnabled (2.61 on),
     a pid not on the box's bus was said to be "an egui/winit app on AccessKit before accesskit_unix

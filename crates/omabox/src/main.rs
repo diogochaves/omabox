@@ -5,6 +5,7 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 mod anr;
 mod args;
+mod aur;
 mod boxes;
 mod boxmeta;
 mod broker_side;

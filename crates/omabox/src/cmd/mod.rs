@@ -1,6 +1,7 @@
 //! The commands ported from bin/omabox, one module each.
 
 pub mod audio;
+pub mod aur;
 pub mod brief;
 pub mod broker;
 pub mod calibrate;
@@ -132,6 +133,7 @@ pub fn by_name(name: &str) -> Option<Run> {
         "broker" => Some(broker::run),
         "guard" => Some(guard::run),
         "setup" => Some(setup::run),
+        "aur" => Some(aur::run),
         "doctor" => Some(doctor::run),
         "reload" => Some(reload::run),
         "restart-shell" => Some(restart_shell::run),
@@ -157,6 +159,7 @@ mod tests {
         match cmd {
             "check" => &[&["run"], &["point"], &["diff"], &["wants"]],
             "look" => &[&[], &["app"], &["plugin"], &["theme"], &["page"]],
+            "aur" => &[&["build"], &["ls"]],
             _ => &[&[]],
         }
     }

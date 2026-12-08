@@ -15,6 +15,14 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   `/opt` too), so programs find their libraries, QML modules and fonts where they always look.
   Install scriptlets never run. `up` says them in one line, `ls --json` lists them (`pkgs`). Other
   distributions get a plain refusal. Nothing changes without `--pkg`.
+- **`omabox aur build NAME`: an AUR package built in a box, never on your host** (#558, Arch only),
+  then laid in with `up --pkg aur/NAME`. The recipe is cloned into your cache and shown first (its
+  commit, its PKGBUILD's path, its sources, what it needs); nothing is built until you give the go for
+  that commit (`--reviewed COMMIT`): reading it is yours. omabox fetches the sources itself (the recipe
+  never runs on the host), then makepkg runs as the box's user in a plain box with no network, the
+  build's dependencies laid over its `/usr` with `--pkg`, checksums checked. The package is kept
+  marked as omabox's build of that commit, unsigned; `--pkg` takes it only as `aur/NAME`, never in
+  place of a repository package. `omabox aur ls` lists the builds.
 - **A known shell in a plain box is handled as in a desk box** (#559): `--shell CMD` that runs a
   shell omabox has a profile for (`dms run`, `caelestia shell -d`, `noctalia`, `waybar`, a
   Quickshell config) gets its lock and idle turned off in what `--seed` brought, its first-run state
