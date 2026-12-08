@@ -3,6 +3,17 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
+## Unreleased
+
+### Fixed
+- **A Chromium started with `--force-renderer-accessibility` before a box's first `tree` has a
+  tree** (#551): `run` turns the box's accessibility bus on before a command with the flag (a
+  Chromium started while it was off never joined it), and one that started off the bus with the
+  flag anyway is told to start again, not to add a flag it has.
+- **`tree` leaves out an iframe's rows outside it** (#552): rows scrolled out of an iframe were
+  printed, and found by `--find`, at places on the page a click would miss; a node wholly outside
+  its document's part in view is now left out, as one outside the window was (`--all` keeps it).
+
 ## 1.12.0 — 2026-12-07
 
 Under `--json`, a failure is JSON too: a code to branch on, the message and a hint, and for keys,

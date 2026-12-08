@@ -2,6 +2,8 @@
 //
 //   omabox-tree --pid PID [--title TITLE] [--size WxH] [--twins N] [--find TEXT] [--json] [--all]
 //   omabox-tree --pid PID --layer --size WxH [--offset X,Y] [--active yes|no] [--find TEXT] [--json] [--all]
+//   omabox-tree --bus-on   (only turns the box's accessibility bus on: omabox run, before a command
+//                           with --force-renderer-accessibility, #551)
 //   omabox-tree ... --click TEXT [--index N]
 //
 // Run by `omabox tree` inside the box (box_exec: the box's session bus and pid numbering), never on the
@@ -131,6 +133,9 @@ static GHashTable *said; // --layer: the names and texts AT-SPI's nodes printed 
 // --click: whether the node being read is under one that is not showing and visible, and the part
 // of the window in view there (the window's, cut by each ancestor's bounds).
 static int hidden, clip[4], have_clip;
+// The part of the nearest page document in view (#552): an iframe's rows scrolled out of it lie
+// outside it while inside the window, and are left out as those outside the window are.
+static int doc_clip[4], have_doc;
 struct hit { char *line; int exact, label, hidden, disabled, hasb, hasvis, vis[4], in_dlg; };
 // --click (#543): the showing dialogs and alerts read (libadwaita's alert dialog lives in the window's
 // tree, over it, without MODAL), and whether the node being read is inside one: a control behind one
@@ -538,7 +543,9 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name) {
     // A popup's offset (extents) holds for what is under it, and no further; so do --click's hidden
     // and clip.
     int ox = off_x, oy = off_y, was_hidden = hidden, had_clip = have_clip, was_clip[4];
+    int had_doc = have_doc, was_doc[4];
     memcpy(was_clip, clip, sizeof clip);
+    memcpy(was_doc, doc_clip, sizeof doc_clip);
     int b[4], hasb = extents(a, depth, role, b) && b[2] > 0 && b[3] > 0;
     int vis[4], hasvis = 0;
     if (hasb) {
@@ -560,7 +567,17 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name) {
              (b[0] >= win_w || b[1] >= win_h || b[0] + b[2] <= 0 || b[1] + b[3] <= 0)) {
         skip = 1;
     }
+    // ...or wholly outside its page's document in view (#552: an iframe's rows past its bottom, at
+    // places on the page a click would not reach them). --click's clip has every ancestor's already.
+    else if (depth > 0 && hasb && have_doc && !opt_all && !meet(b, doc_clip, (int[4]){0})) {
+        skip = 1;
+    }
     if (skip) goto done;
+    if (hasb && !strcmp(role, "document web")) {
+        if (have_doc) meet(b, was_doc, doc_clip);
+        else memcpy(doc_clip, b, sizeof doc_clip);
+        have_doc = 1;
+    }
 
     if (!*name && !in(role, CONTAINERS) && strcmp(role, "label")) {
         char *l = label_of(a);
@@ -707,8 +724,9 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name) {
     }
 done:
 #undef HAS
-    off_x = ox, off_y = oy, hidden = was_hidden, have_clip = had_clip;
+    off_x = ox, off_y = oy, hidden = was_hidden, have_clip = had_clip, have_doc = had_doc;
     memcpy(clip, was_clip, sizeof clip);
+    memcpy(doc_clip, was_doc, sizeof doc_clip);
     g_ptr_array_free(states, TRUE);
     if (ss) g_object_unref(ss);
     g_free(role);
@@ -738,6 +756,20 @@ static int chromium_like(long pid) {
         g_free(f);
     }
     g_dir_close(d);
+    return hit;
+}
+
+// Whether PID's command line has --force-renderer-accessibility (#551): Chromium rewrites its own
+// cmdline as one line of all its words, so the flag is looked for anywhere in it.
+static int has_a11y_flag(long pid) {
+    char f[64];
+    snprintf(f, sizeof f, "/proc/%ld/cmdline", pid);
+    char *cl = NULL;
+    gsize n = 0;
+    if (!g_file_get_contents(f, &cl, &n, NULL)) return 0;
+    static const char FLAG[] = "--force-renderer-accessibility";
+    int hit = n >= sizeof FLAG - 1 && memmem(cl, n, FLAG, sizeof FLAG - 1) != NULL;
+    g_free(cl);
     return hit;
 }
 
@@ -1246,6 +1278,9 @@ static int tree_main(int argc, char **argv) {
     }
     long pid = -1;
     const char *title = NULL;
+    // (#551) IsEnabled on, before a Chromium started with the flag: one started while it is off never
+    // joins the bus, flag or not. Exit 0 when it is on, 4 without a bus.
+    if (argc == 2 && !strcmp(argv[1], "--bus-on")) return a11y_bus() < 0 ? 4 : 0;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
         if (!strcmp(a, "--all")) opt_all = 1;
@@ -1348,9 +1383,17 @@ static int tree_main(int argc, char **argv) {
                 const char *slash = strrchr(cl, '/');
                 prog = slash ? slash + 1 : cl;
             }
-            fprintf(stderr, "no accessibility tree: pid %ld, a Chromium or Electron app, is not on the box's "
-                    "accessibility bus: start it again with the flag: omabox stop %ld, then omabox run -d -- %s "
-                    "--force-renderer-accessibility ARG...\n", pid, pid, prog);
+            // (#551) one with the flag already started before the bus was on (the first tree turns it
+            // on, as omabox run does before a command with the flag): the same command again joins.
+            if (has_a11y_flag(pid))
+                fprintf(stderr, "no accessibility tree: pid %ld, a Chromium or Electron app with "
+                        "--force-renderer-accessibility, started before the box's accessibility bus was on, "
+                        "so it never joined it (it is on now): start it again: omabox stop %ld, then the same "
+                        "omabox run\n", pid, pid);
+            else
+                fprintf(stderr, "no accessibility tree: pid %ld, a Chromium or Electron app, is not on the box's "
+                        "accessibility bus: start it again with the flag: omabox stop %ld, then omabox run -d -- %s "
+                        "--force-renderer-accessibility ARG...\n", pid, pid, prog);
             g_free(cl);
         }
         else if (no_sre) fprintf(stderr, "no accessibility tree: pid %ld is not on the box's accessibility bus (an egui/winit app on "

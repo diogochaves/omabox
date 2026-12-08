@@ -17191,6 +17191,29 @@ from them.
     RAM HOME through homeram, homeram removes its folder with `rm_tree`); ready now calls
     teardown (`kill_reapers`, `owner_alive`) and nothing calls back.
 
+883. **A Chromium run with the flag joins the bus however early** (2026-12-07, #551; follows 317,
+    597). In a fresh box, `run -d -- chromium --force-renderer-accessibility ...` before any `tree`:
+    the first `tree` said "not on the box's accessibility bus: start it again with the flag", to a
+    Chromium that had it. IsEnabled was still off when it started (only `tree` turns it on, finding
+    317), and a Chromium started while it is off never joins, flag or not (597). Now `run`, on a
+    box that is up, turns the bus on first when a word of its command holds the flag (the flag is
+    the ask, so a box nobody asks still keeps Qt and the shell off it): `omabox-tree --bus-on`,
+    a11y_bus() alone, quiet. A throwaway box's command ends with its box, so nothing for it. A
+    Chromium with the flag that started off the bus another way (its flag out of `run`'s sight, an
+    autostart) is told so: "with --force-renderer-accessibility, started before the box's
+    accessibility bus was on, so it never joined it (it is on now): start it again: omabox stop N,
+    then the same omabox run" (its `/proc/PID/cmdline`, where Chromium keeps all its words, holds
+    the flag), not to add a flag it has. Test: t_tree (IsEnabled off, then a `run` with the flag:
+    the first read has the page; the flag passed through `--env` and `sh -c`: the new words).
+884. **An iframe's rows outside it are left out** (2026-12-07, #552). A page with a 300x100 iframe
+    of 40 paragraphs: plain `tree` printed the rows down to the window's bottom, at places inside
+    the iframe's scrolled-off part (`--find "row 25"` answered `@18,987`, somewhere else on the
+    page); only the window clipped them. Now a node wholly outside its nearest `document web`'s
+    part in view (each nested document's bounds met with its parent's) is left out as one outside
+    the window is, and its children with it; `--all` keeps them. `--click` already clipped by every
+    ancestor's bounds and refused one with nothing in view. Test: t_tree (the iframe page: row 2
+    read, row 25 neither printed nor found, `--all --find` has it).
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.

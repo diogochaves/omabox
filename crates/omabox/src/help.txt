@@ -837,7 +837,9 @@ what it read and says so.
 accesskit_unix 0.22+ (eframe 0.37+) with at-spi2-core 2.61+: an older one waits only for
 ScreenReaderEnabled, which those no longer have (`tree` sets it where it is), so it never joins the
 bus and has no tree, said so; update the app's AccessKit. Chromium and Electron only
-when started with --force-renderer-accessibility; terminals have none: "no accessibility tree", exit 1.
+when started with --force-renderer-accessibility (omabox run turns the bus on first for a command
+with it); terminals have none: "no accessibility tree", exit 1. A page's nodes outside the part of
+their document in view (an iframe's scrolled-off rows) are left out, as those outside the window.
 An app that publishes only some of its windows (egui's root viewport, not its child ones): a window it
 does not publish has no tree, and its only one stands for a window of another title only at that
 window's size, and when no other window of the app is that size (else "cannot be told"), exit 1.

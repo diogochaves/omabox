@@ -27,7 +27,8 @@ Sections:
   (AccessKit) apps have a tree (`tree` turns Qt's and AccessKit's on). AccessKit needs
   accesskit_unix 0.22+ (eframe 0.37+) on at-spi2-core 2.61+ (Arch has it): an older one never joins
   the bus, `tree` says so, and only updating the app's AccessKit helps; Chromium and Electron only
-  when started with `--force-renderer-accessibility` (start them so when you will ask); terminals
+  when started with `--force-renderer-accessibility` through `omabox run` (start them so when
+  you will ask; `run` turns the box's accessibility bus on for it); terminals
   (foot) have none and say "no accessibility tree": shots for those. Hyprland's own `hyprland-dialog`
   has none either; when it is the not-responding one, `tree` says so and names the app it is up for. An unnamed control takes its
   label's name where the app links them; one that does not (a switch beside its label) matches by

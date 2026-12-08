@@ -306,6 +306,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         crate::repo::mount_gone_notes(ctx); // a folder bound at up, replaced on the host since (#391)
         let words = [cmd.as_slice(), &ctx.envkv].concat();
         crate::repo::host_path_notes(ctx, "down, then up", &words); // one the box has elsewhere, or not (#301)
+        crate::cmd::tree::bus_on_for(ctx, &cmd); // a Chromium with the flag joins its bus (#551)
         if detach {
             return detached(ctx, &mut st, quiet, print_log, replace, &cmd);
         }

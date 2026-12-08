@@ -11638,6 +11638,43 @@ HTML
     check_eq "Chromium without --force-renderer-accessibility, off the bus: said so, with the commands that start it again with it (#471), exit 1" "1 yes" \
       "$rc $(head -1 <<<"$out" | grep -qE 'a Chromium or Electron app, is not on the box.s accessibility bus: start it again with the flag: omabox stop [0-9]+, then omabox run -d -- chromium --force-renderer-accessibility ARG\.\.\.$' && echo yes)"
     ob run -b "$B" -- pkill -f tree-chromium-noflag >/dev/null 2>&1 || true
+    # #551: one with the flag, started by run while IsEnabled is off (a fresh box before its first
+    # tree): run turns the bus on first, so the first tree reads its page.
+    ob wait -b "$B" --timeout 10s window 'title:Tree combo web' --gone >/dev/null 2>&1 || true
+    ob run -b "$B" -- busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b false >/dev/null 2>&1
+    ob run -b "$B" -d -- chromium --force-renderer-accessibility --no-first-run --user-data-dir=/home/sbx/tree-chromium-first \
+      --app=file:///home/sbx/tree-combo.html >/dev/null 2>&1
+    ob wait -b "$B" --timeout 30s window 'title:Tree combo web' >/dev/null
+    until_ok 15 bash -c "'$CLI' tree -b '$B' --window 'Tree combo web' --find closed >/dev/null 2>&1" || true
+    check_match "Chromium with the flag, run while the bus was off: run turned it on, its page is read (#551)" \
+      'combo box "closed" =two @' "$(ob tree -b "$B" --window 'Tree combo web' --find closed 2>&1)"
+    ob run -b "$B" -- pkill -f tree-chromium-first >/dev/null 2>&1 || true
+    # ...one with the flag that started off the bus another way (here the flag in its environment,
+    # out of run's sight): told to start it again, not to add a flag it has.
+    ob wait -b "$B" --timeout 10s window 'title:Tree combo web' --gone >/dev/null 2>&1 || true
+    ob run -b "$B" -- busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b false >/dev/null 2>&1
+    ob run -b "$B" -d --env F=--force-renderer-accessibility -- sh -c 'exec chromium "$F" --no-first-run --user-data-dir=/home/sbx/tree-chromium-late --app=file:///home/sbx/tree-combo.html' >/dev/null 2>&1
+    ob wait -b "$B" --timeout 30s window 'title:Tree combo web' >/dev/null
+    rc=0; out=$(ob tree -b "$B" --window 'Tree combo web' 2>&1) || rc=$?
+    check_eq "...with the flag, started before the bus was on: exit 1 (#551)" "1" "$rc"
+    check_match "...said so: start it again, not add a flag it has" \
+      "with --force-renderer-accessibility, started before the box.s accessibility bus was on, so it never joined it \\(it is on now\\): start it again: omabox stop [0-9]+, then the same omabox run$" "$(sed -n 1p <<<"$out")"
+    ob run -b "$B" -- pkill -f tree-chromium-late >/dev/null 2>&1 || true
+    # #552: an iframe whose 40 rows overflow it: those past its bottom lie inside the window but
+    # outside the iframe, at places a click would miss; left out, as those outside the window are.
+    { echo '<!doctype html><title>Tree iframe web</title><iframe height=100 width=300 srcdoc="'; for i in $(seq 1 40); do echo "&lt;p&gt;row $i&lt;/p&gt;"; done; echo '"></iframe>'; } > "$H/tree-iframe.html"
+    ob wait -b "$B" --timeout 10s window 'title:Tree combo web' --gone >/dev/null 2>&1 || true
+    ob run -b "$B" -d -- chromium --force-renderer-accessibility --no-first-run --user-data-dir=/home/sbx/tree-chromium-iframe \
+      --app=file:///home/sbx/tree-iframe.html >/dev/null 2>&1
+    ob wait -b "$B" --timeout 30s window 'title:Tree iframe web' >/dev/null
+    until_ok 15 bash -c "'$CLI' tree -b '$B' --window 'Tree iframe web' --find 'row 1' >/dev/null 2>&1" || true
+    out=$(ob tree -b "$B" --window 'Tree iframe web' 2>&1)
+    check_match "an iframe's rows in view are read (#552)" "paragraph 'row 2' @" "$out"
+    check_fails "...those past its bottom are not" grep -q "'row 25'" <<<"$out"
+    rc=0; ob tree -b "$B" --window 'Tree iframe web' --find 'row 25' >/dev/null 2>&1 || rc=$?
+    check_eq "...nor found, with a place a click would miss (exit 1)" "1" "$rc"
+    check_match "...--all keeps them" "'row 25' @" "$(ob tree -b "$B" --window 'Tree iframe web' --all --find 'row 25' 2>&1)"
+    ob run -b "$B" -- pkill -f tree-chromium-iframe >/dev/null 2>&1 || true
   else
     skip "tree of an editable combo box (Chromium)" "no chromium"
   fi

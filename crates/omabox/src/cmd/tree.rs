@@ -244,6 +244,20 @@ pub fn read_within(
     })
 }
 
+/// The flag that has a Chromium or Electron app export its page to the accessibility bus.
+pub const A11Y_FLAG: &[u8] = b"--force-renderer-accessibility";
+
+/// Before `run` starts CMD in a box that is up (#551): a command with --force-renderer-accessibility
+/// asks for a tree, so the box's accessibility bus is turned on first (IsEnabled, as the first `tree`
+/// does): a Chromium started while it is off never joins it, flag or not. A box nobody asks keeps it
+/// off (finding 317). Quiet, and nothing when the box has no omabox-tree or no bus.
+pub fn bus_on_for(ctx: &mut Ctx, cmd: &[Vec<u8>]) {
+    if !cmd.iter().any(|w| crate::exit::contains(w, A11Y_FLAG)) {
+        return;
+    }
+    let _ = crate::layer::box_sys_out(ctx, &[BOX_TREE.as_bytes().to_vec(), b"--bus-on".to_vec()]);
+}
+
 /// The tool's own deadline for a read given SECS (`timeout`'s duration, #542): three quarters of it,
 /// so a read cut there, and a call the app takes its quarter to refuse, end before timeout kills it
 /// with nothing kept; 30 s when SECS does not read.
