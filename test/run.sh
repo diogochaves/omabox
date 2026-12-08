@@ -538,7 +538,7 @@ ws_binds() {
 }
 # Finding 125: whether the boxes an omabox starts lack aquamarine's fix for nested Wayland outputs
 # (the system's 0.15.1 or older, no private build or OMABOX_AQUAMARINE=system). ARGS: that omabox.
-aq_unfixed() { "$@" --version 2>/dev/null | grep -q '^aquamarine: .*without the fix'; }
+aq_unfixed() { "$@" --version 2>/dev/null | grep '^aquamarine: .*without the fix' >/dev/null; }
 # box_aq_unfixed ARGS: the same for the boxes an omabox in a stand-in starts with HYPR_IN: under an
 # OMABOX_HYPRLAND folder with an aquamarine of its own, that one's (fixed from 0.15.2, as up counts it
 # by the version its soname links to), which `--version` does not describe (finding 651).
@@ -849,9 +849,15 @@ host_same() {
     last=$(grep -E '^[0-9.]* (~ |activewindowv2>>$)' "$log" | tail -n 1 | cut -d' ' -f2-)
     { [ -n "$3" ] && [[ $last == "~ $3 "* ]]; } || { [ -z "$3" ] && [ "$last" = "activewindowv2>>" ]; } && seen=1
   fi
-  if [ -n "$seen" ] && ! leak_scan "$P-" "$HWS" < "$log" | grep '^leak:' >/dev/null; then
+  local leak=""; leak_scan "$P-" "$HWS" < "$log" | grep '^leak:' >/dev/null && leak=1
+  if [ -n "$seen" ] && [ -z "$leak" ]; then
     ok "$1 by the suite (it is $3 now: focus events that were not the suite's)"
   elif [ -n "$seen" ]; then no "$1" "want [$2] got [$3]"
+  # A workspace changed with no event to it at all (#572): every switch a dispatch makes sends
+  # workspacev2, so this is Hyprland's or your shell's (a monitor re-plug renumbering workspaces, the
+  # shell restoring one), not the suite's; unless it is the suite's own workspace or a leak was seen.
+  elif [ "$4" = workspace ] && [ -z "$leak" ] && [ "$3" != "$HWS" ]; then
+    ok "$1 by the suite (it is $3 now with no event to it in the host's log: no switch of the suite's)"
   else no "$1" "want [$2] got [$3]; no event to it in the host's log"; fi
 }
 
@@ -981,7 +987,7 @@ t_unit_rec_ff() {
   check_eq "every ffmpeg and ffprobe a recording runs in the box goes through rec_ff: bounded, run once more on a timeout (finding 356)" "" "$out"
   check "...the check read them ($calls)" test "${calls% calls}" -ge 15
   # (the check's own: the crate with rec_ff's calls renamed, each of them unbounded)
-  m=$TMP/recff-crate; rm -rf "$m"; cp -r "$src" "$m"; chmod -R u+w "$m"   # (an install's tree is read-only)
+  m=$TMP/recff-crate; rm -rf "$m"; cp -R "$src" "$m"; chmod -R u+w "$m"   # (an install's tree is read-only)
   sed -i 's/\brec_ff(/sys_ff(/g; s/\bff_line(/sys_line(/g; s/\brec_ff_subst(/sys_subst(/g; s/\bff_at(/sys_at(/g' "$m/cmd/record_stop.rs" "$m/cmd/record_sheet.rs"
   check_eq "...it finds the 16 calls bounded (finding 356, #260's --changed, finding 693's copy, #488's frames log), rec_ff's and ff_at's taken away" 16 "$(python3 -c "$REC_FF" "$m" | sed '$d' | wc -l)"
   # (rec_ff itself, a run out of time run once more, stuck once, a failure not a timeout:
@@ -1437,7 +1443,7 @@ t_unit_cli_contract() {
     [ "$(tail -n 1 <<<"$l")" = "omabox help: every command." ] || more+=" $c(long)"
     # what the short form has but its @short lines, the long one has
     comm -23 <(sed '$d' <<<"$s" | grep -vxF -- "$shorts" | sort -u) \
-      <(sort -u <<<"$l") | grep -q . && sub+=" $c"
+      <(sort -u <<<"$l") | grep . >/dev/null && sub+=" $c"
     # never an @short line in --long
     ! grep -qxF -- "$shorts" <<<"$l" || sec+=" $c"
   done
@@ -1455,7 +1461,7 @@ t_unit_cli_contract() {
     "$(tail -n 2 <<<"$bare" | sed 's/^more: //' | paste -sd '|')|$(grep -q '^  omabox up ' <<<"$bare" && echo yes || echo no)|$(grep -q '^  shot  ' <<<"$bare" && echo yes || echo no)"
   check_eq "...help --all: every command's lines" "  omabox up [NAME]" "$(ob help --all | sed -n 3p | cut -c1-18)"
   check_eq "...a fifth of help --long at most, which has no @short line" "yes no" \
-    "$( (( ${#bare} * 5 < $(ob help --long | wc -c) )) && echo yes) $(ob help --long | grep -qxF -- "$shorts" && echo yes || echo no)"
+    "$( (( ${#bare} * 5 < $(ob help --long | wc -c) )) && echo yes) $(ob help --long | grep -xF -- "$shorts" >/dev/null && echo yes || echo no)"
   check_eq "...every command with options has a CMD_OPTS line" "" \
     "$(for c in $(ob help --all | awk 'NR > 2 && $0 == "" {exit} NR > 2 && $1 == "omabox" {print $2}' | sort -u); do
          case $c in help|--version|which|guard|host|broker|check) continue ;; esac
@@ -1478,7 +1484,7 @@ t_unit_cli_contract() {
   local on="" off="" bad=""
   for c in lua log events setup config pixel tree cpu output monitor gdb ports keys-to-box save saves scroll run up; do
     out=$(ob "$c" --json --help 2>&1); rc=$?
-    if probe cmd_opts "$c" | grep -qx -- --json; then
+    if probe cmd_opts "$c" | grep -x -- --json >/dev/null; then
       on+=" $c"; [ "$rc|$out" = "0|$(ob help "$c")" ] || bad+=" $c"
     else
       off+=" $c"; [[ $rc = 2 && $out == "omabox: $c: unknown option --json "* ]] || bad+=" $c"
@@ -1543,7 +1549,7 @@ t_unit_json() {
   # The promise written down: each command that takes --json has its row in the JSON table (skill/ref/cli.md).
   local tab c bad=""
   tab=$(awk '/^## JSON$/ {on = 1; next} on && /^## / {exit} on && /^\| `/' "$ROOT/skill/ref/cli.md")
-  for c in $(probe cmd_opts_keys | while read -r k; do probe cmd_opts "$k" | grep -qx -- --json && echo "$k"; done | sort); do
+  for c in $(probe cmd_opts_keys | while read -r k; do probe cmd_opts "$k" | grep -x -- --json >/dev/null && echo "$k"; done | sort); do
     case $c in run|keys|click|scroll|drag) c=--wait ;; esac
     grep -qF -- "\`$c " <<<"$tab" || grep -qF -- "\`$c\`" <<<"$tab" || bad+=" $c"
   done
@@ -1554,7 +1560,7 @@ t_unit_json() {
   while IFS= read -r f; do
     read -r c w _ <<<"$f"
     case $w in "" | -*) continue ;; esac
-    "$CLI" help "$c" 2>/dev/null | grep -qw -- "$w" || bad+=" $c-$w"
+    "$CLI" help "$c" 2>/dev/null | grep -w -- "$w" >/dev/null || bad+=" $c-$w"
   done < <(cut -d'|' -f2 <<<"$tab" | grep -o '`[^`]*`' | tr -d '`')
   check_eq "...each sub-form it documents is in its command's help" "" "$bad"
   # #547: the error row names every code a refusal site sets, and an action's --wait row its delivery.
@@ -2031,7 +2037,7 @@ t_unit_ns_fds() {
   check_eq "every child entering a box's pid namespace keeps only the fds it is given, in the binary (finding 345)" "" "$(sed '$d' <<<"$out")"
   check "...the check read its entries ($n)" test "$n" -ge 8
   # The check itself, on a copy: an entry applied elsewhere, and command's rule taken out, found.
-  t=$TMP/nsfds-rs; rm -rf "$t"; cp -r "$ROOT/crates/omabox/src" "$t"; chmod -R u+w "$t"   # (an install's tree is read-only)
+  t=$TMP/nsfds-rs; rm -rf "$t"; cp -R "$ROOT/crates/omabox/src" "$t"; chmod -R u+w "$t"   # (an install's tree is read-only)
   printf 'fn planted(c: &mut Command, p: Plan) {\n    p.apply(&mut c);\n}\n' > "$t/planted.rs"
   sed -i 's/let only = fds.only || fds.enter.is_some_and(|p| p.pid_ns());/let only = fds.only;/' "$t/exec.rs"
   check_eq "...on a copy: an entry applied outside command, and command's rule gone, both found" \
@@ -2125,7 +2131,7 @@ t_unit_host_dispatch() {
   check "...the check read host.rs's Lua ($n)" test "$n" -ge 8
   # The check itself, on a copy: a hyprctl, a signature, a socket and a HostAsked planted outside
   # host.rs; there, host_eval made public, peek's window not silent and a focus in HostSilent.
-  t=$TMP/hostdsp-rs; rm -rf "$t"; cp -r "$ROOT/crates/omabox/src" "$t"; chmod -R u+w "$t"   # (an install's tree is read-only)
+  t=$TMP/hostdsp-rs; rm -rf "$t"; cp -R "$ROOT/crates/omabox/src" "$t"; chmod -R u+w "$t"   # (an install's tree is read-only)
   cat > "$t/planted.rs" <<'PLANTED'
 fn a(sig: &[u8]) {
     let mut c = crate::sig::command("hyprctl");
@@ -3088,7 +3094,7 @@ t_unit_skill_tools() {
   check_eq "...each a command omabox has" "" "$bad"
   bad=''
   for v in $verbs; do awk '/^## Commands that run without a prompt$/ { f = 1; next } /^## / { f = 0 } f' "$ROOT/skill/ref/agents.md" |
-    grep -qF "\`$v\`" || bad+="$v "; done
+    grep -F "\`$v\`" >/dev/null || bad+="$v "; done
   check_eq "...each named in ref/agents.md's section on them" "" "$bad"
   # The check itself: another tool, a whole-omabox rule, a verb not on the list, one never on it.
   printf '%s\n' '---' 'name: x' 'allowed-tools: "Bash(omabox shot *) Read Bash(omabox *) Bash(omabox host *) Bash(omabox shot:*)"' '---' 'body' > "$TMP/tools.md"
@@ -3344,7 +3350,7 @@ t_unit_omarchy_contract() {
   check_eq "every shell method the skill names is in the contract (OMARCHY_IPC)" "" "$missing"
   # The check itself, on a copy of that tree (links, two files real) with one method's arguments
   # changed and the bar's layer renamed: those two fail, nothing else.
-  local t=$TMP/omarchy; rm -rf "$t"; cp -rs "$(readlink -f "$o")" "$t"
+  local t=$TMP/omarchy; rm -rf "$t"; cp -Rs "$(readlink -f "$o")" "$t"
   rm "$t/shell/shell.qml" "$t/shell/plugins/bar/Bar.qml"
   sed 's/function moveBarWidget(id: string, /function moveBarWidget(/' "$o/shell/shell.qml" > "$t/shell/shell.qml"
   sed 's/"omarchy-bar"/"omarchy-topbar"/' "$o/shell/plugins/bar/Bar.qml" > "$t/shell/plugins/bar/Bar.qml"
@@ -3448,7 +3454,7 @@ t_unit_bash_changes() {
   for l in a-x B-x; do mkdir -p "$r/lsrt/omabox/$l/home" "$r/lsrt/omabox/$l/run"; echo '{"mode":"headless"}' > "$r/lsrt/omabox/$l/box.json"; done
   # (a locale whose `[A-Za-z]` takes é and whose collation puts a before B, where the system has one;
   # said where it has none: the cases that need it are then skipped, not passed)
-  if locale -a 2>/dev/null | grep -qix 'en_US.utf-\{0,1\}8'; then locs+=" en_US.UTF-8"
+  if locale -a 2>/dev/null | grep -ix 'en_US.utf-\{0,1\}8' >/dev/null; then locs+=" en_US.UTF-8"
   else skip "box names and lists under en_US.UTF-8 (findings 445, 446)" "no en_US.UTF-8 on this system, whose ranges and collation they need"; fi
   bc() { (cd "$r/norepo" && env -u OMABOX -u OMABOX_NAME XDG_RUNTIME_DIR="$r/rt" XDG_CACHE_HOME="$r/cache" XDG_STATE_HOME="$r/state" "$@" 2>&1); }
   for l in $locs; do
@@ -5614,6 +5620,12 @@ t_unit_leak_scan() {
   check_match "...nor workspace 9" "ok.*by the suite" "$(EVID=$TMP/hs HWS=9 P=t1 host_same w 1 9 workspace)"
   sed -i 's/ OMABOX_PEEK_BY=you//' "$TMP/hs/host-events.log"
   check_match "...on an unmarked one: a failure" "FAIL.* f" "$(EVID=$TMP/hs HWS=9 P=t1 CUR=hs host_same f 0xz 0xa window)"
+  # A workspace that changed with no event to it (#572: a re-plug renumbered it): not the suite's,
+  # unless it is the suite's workspace.
+  printf '1.000 %s\n' 'activelayout>>kbd,English (US)' > "$TMP/hs/host-events.log"
+  check_match "a workspace changed with no event to it: not the suite's" "ok.*no event to it" "$(EVID=$TMP/hs HWS=9 P=t1 CUR=hs host_same w 11 2 workspace)"
+  check_match "...to the suite's workspace: a failure" "FAIL.* w" "$(EVID=$TMP/hs HWS=9 P=t1 CUR=hs host_same w 11 9 workspace)"
+  check_match "...a window with no event to it: still a failure" "FAIL.* f" "$(EVID=$TMP/hs HWS=9 P=t1 CUR=hs host_same f 0xz 0xa window)"
   # A check a peek of yours holds up is skipped (a stand-in process, named and marked as that peek).
   local fake="omabox-peek --box $XDG_RUNTIME_DIR/omabox/$P-held/run/wayland-1"
   env OMABOX_PEEK_BY=you bash -c 'exec -a "$0" sleep 30' "$fake" & local fp=$!
@@ -8310,7 +8322,7 @@ print(s6.accept()[1][0])' 2>&1)
 # both), so the server that answers is the test's own.
 free_port() {
   local p
-  while p=$((20000 + RANDOM % 12000)); ss -Htuln "sport = :$p" | grep -q .; do :; done
+  while p=$((20000 + RANDOM % 12000)); ss -Htuln "sport = :$p" | grep . >/dev/null; do :; done
   echo "$p"
 }
 
@@ -9117,7 +9129,7 @@ t_ports() {
     no "ports: up two boxes" "$UP_OUT"; ob down "$A" >/dev/null 2>&1; ob down "$B" >/dev/null 2>&1; return
   fi
   # The shared port low, so the ones checked after it are above it.
-  while shared=$((20000 + RANDOM % 1000)); ss -Htuln "sport = :$shared" | grep -q .; do :; done
+  while shared=$((20000 + RANDOM % 1000)); ss -Htuln "sport = :$shared" | grep . >/dev/null; do :; done
   until own=$(free_port); [ "$own" != "$shared" ]; do :; done
   until local6=$(free_port); [ "$local6" != "$own" ] && [ "$local6" != "$shared" ]; do :; done
   until hostp=$(free_port); [ "$hostp" != "$own" ] && [ "$hostp" != "$shared" ] && [ "$hostp" != "$local6" ]; do :; done
@@ -9178,7 +9190,7 @@ t_ports() {
   for b in "$B ::1" "$A 127.0.0.1"; do
     ob run -b "${b% *}" -d -- sh -c "while [ \$(date +%s%N) -lt $at ]; do sleep 0.01; done; exec python3 -m http.server $two --bind ${b#* } --directory /home/sbx" >/dev/null
   done
-  both_on() { [ "$(ob ports --json | jq --argjson p "$two" '[.[] | select(.port == $p)] | length')" = 2 ] && ss -Htln "sport = :$two" | grep -q .; }
+  both_on() { [ "$(ob ports --json | jq --argjson p "$two" '[.[] | select(.port == $p)] | length')" = 2 ] && ss -Htln "sport = :$two" | grep . >/dev/null; }
   check "...two boxes' servers on one port, ::1 and 127.0.0.1, both listen and the host has the port" until_ok 10 both_on
   out=$(ob ports --json)
   check_eq "...each names both" "shared $A,$B|shared $A,$B" "$(q "$A" "$two")|$(q "$B" "$two")"
@@ -11010,7 +11022,7 @@ t_unit_check() {
   # Whether a box's screen can show holes (check/tests.rs holes_off_as_bash); --keep and what a clean box
   # is (upspec.rs clean_as_bash).
   # The clean locale (finding 363): en_US.UTF-8 when the system has it, else C.UTF-8.
-  if locale -a 2>/dev/null | grep -qix 'en_US.utf-\{0,1\}8'; then
+  if locale -a 2>/dev/null | grep -ix 'en_US.utf-\{0,1\}8' >/dev/null; then
     check_eq "clean_locale: en_US.UTF-8 (this system has it)" en_US.UTF-8 "$(probe clean_locale)"
   else
     check_eq "clean_locale: C.UTF-8 (this system has no en_US)" C.UTF-8 "$(probe clean_locale)"
@@ -11639,7 +11651,7 @@ HTML
     ob wait -b "$B" --timeout 30s window 'title:Tree combo web' >/dev/null
     rc=0; out=$(ob tree -b "$B" --window 'Tree combo web' 2>&1) || rc=$?
     check_eq "Chromium without --force-renderer-accessibility, off the bus: said so, with the commands that start it again with it (#471), exit 1" "1 yes" \
-      "$rc $(head -1 <<<"$out" | grep -qE 'a Chromium or Electron app, is not on the box.s accessibility bus: start it again with the flag: omabox stop [0-9]+, then omabox run -d -- chromium --force-renderer-accessibility ARG\.\.\.$' && echo yes)"
+      "$rc $(head -1 <<<"$out" | grep -E 'a Chromium or Electron app, is not on the box.s accessibility bus: start it again with the flag: omabox stop [0-9]+, then omabox run -d -- chromium --force-renderer-accessibility ARG\.\.\.$' >/dev/null && echo yes)"
     ob run -b "$B" -- pkill -f tree-chromium-noflag >/dev/null 2>&1 || true
     # #551: one with the flag, started by run while IsEnabled is off (a fresh box before its first
     # tree): run turns the bus on first, so the first tree reads its page.
@@ -12884,7 +12896,7 @@ t_up_signals_window() {
   up_ok "$S" --no-shell --net isolated || { no "up the stand-in" "$UP_OUT"; return; }
   local in=("$CLI" run -b "$S" -- "${HYPR_IN[@]}" "${GUARDED[@]}" "$CLI")
   if box_aq_unfixed "${in[@]}"; then skip "up -i --monitor and a signal" "the stand-in's aquamarine lacks the fix"; ob down "$S" >/dev/null; return; fi
-  if ! "${in[@]}" --version 2>/dev/null | grep -Eq '^aquamarine: (a private build|the --hyprland folder.s), .*\+appid'; then
+  if ! "${in[@]}" --version 2>/dev/null | grep -E '^aquamarine: (a private build|the --hyprland folder.s), .*\+appid' >/dev/null; then
     skip "up -i --monitor and a signal" "not omabox's aquamarine build with +appid (omabox setup --aquamarine)"; ob down "$S" >/dev/null; return
   fi
   local r=$TMP/upsigw sig how i=0 B bd rc out st
@@ -13424,7 +13436,7 @@ t_desk_shell_slot() {
   # (with the suite's profile t-bar below), the tools and aquamarine build linked. The stand-in HOME
   # has a Hyprland config (up needs one); each case's own is --seed's, over its copy.
   desk_lua "$fh/.config"
-  cp "$(readlink -f "$CLI")" "$sr/build/omabox"; cp -r "$ROOT/share" "$sr/share"; ln -s "$ROOT"/tools/* "$sr/tools/"
+  cp "$(readlink -f "$CLI")" "$sr/build/omabox"; cp -R "$ROOT/share" "$sr/share"; ln -s "$ROOT"/tools/* "$sr/tools/"
   chmod -R u+w "$sr/share"   # (an install's tree is read-only: the profile below is written into it)
   pre=$ROOT/build/prefix
   [ -d "$pre" ] || pre=$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/../build/prefix
@@ -14085,7 +14097,7 @@ t_desk_lua() {
   dl run -b "$B" -- sh -c 'echo "this is (" >> "$HOME/.config/hypr/hyprland.lua"' >/dev/null 2>&1
   check "a config with a syntax error: hyprctl reload still answers" dl hyprctl -b "$B" reload
   check_match "...said in autostart.log" "^reload error config dofile $(re_q "$fh/.config/hypr/hyprland.lua")  \(.*syntax error" "$(tail -n 1 "$H/autostart.log")"
-  hl_err() { dl log -b "$B" hyprland -n all 2>/dev/null | grep -q 'ERR from omabox \]: .*hyprland\.lua.*syntax error'; }
+  hl_err() { dl log -b "$B" hyprland -n all 2>/dev/null | grep 'ERR from omabox \]: .*hyprland\.lua.*syntax error' >/dev/null; }
   check "...and in Hyprland's log" until_ok 10 hl_err
   check_eq "...the box's settings still over it" "debug:suppress_errors true" "$(desk_opts "$B" dl | grep '^debug:')"
   check_box_safety "$B" dl
@@ -14111,8 +14123,8 @@ t_desk_omarchy() {
   cp "$ROOT"/test/desk/hypr/fixture/bin/* "$bin/"
   printf '%s\n' "-- a desk's own lines (#321)" 'hl.config({ general = { gaps_out = 23 } })' 'o.launch_on_start("hypridle")' \
     "o.launch_on_start(\"$bin/fixture-bar\")" >> "$fh/.config/hypr/hyprland.lua"
-  if [ -d /etc/skel/.config/omarchy ]; then cp -r /etc/skel/.config/omarchy "$fh/.config/omarchy"; else mkdir -p "$fh/.config/omarchy"; fi
-  cp -r "$o/themes/nord" "$fh/.local/state/omarchy/current/theme"; echo nord > "$fh/.local/state/omarchy/current/theme.name"
+  if [ -d /etc/skel/.config/omarchy ]; then cp -R /etc/skel/.config/omarchy "$fh/.config/omarchy"; else mkdir -p "$fh/.config/omarchy"; fi
+  cp -R "$o/themes/nord" "$fh/.local/state/omarchy/current/theme"; echo nord > "$fh/.local/state/omarchy/current/theme.name"
   dm() { HOME=$fh XDG_RUNTIME_DIR=$rt XDG_CACHE_HOME=$c XDG_STATE_HOME=$st XDG_CONFIG_HOME=$fh/.config XDG_DATA_HOME=$base/data "$CLI" "$@"; }
   out=$(cd "$base" && dm up "$B" --desktop desk --net isolated --seed "$fh/.config/hypr:.config/hypr" 2>&1) ||
     { no "up --desktop desk on an Omarchy desk" "$out"; dm down "$B" >/dev/null 2>&1; return; }
@@ -14167,9 +14179,9 @@ t_desk_wallpaper() {
   mkdir -p "$fh/.config/omabox" "$fh/.config/hypr" "$fh/walls" "$cur" "$rt" "$c" "$st" "$base/data"
   chmod 700 "$rt"; : > "$fh/.config/omabox/config"
   cp "$o"/config/hypr/*.lua "$fh/.config/hypr/"
-  if [ -d /etc/skel/.config/omarchy ]; then cp -r /etc/skel/.config/omarchy "$fh/.config/omarchy"; else mkdir -p "$fh/.config/omarchy"; fi
+  if [ -d /etc/skel/.config/omarchy ]; then cp -R /etc/skel/.config/omarchy "$fh/.config/omarchy"; else mkdir -p "$fh/.config/omarchy"; fi
   mkdir -p "$fh/.config/omarchy/backgrounds"
-  cp -r "$o/themes/nord" "$cur/theme"; echo nord > "$cur/theme.name"
+  cp -R "$o/themes/nord" "$cur/theme"; echo nord > "$cur/theme.name"
   magick -size 64x64 'xc:#1a8c8c' "$fh/walls/a.png"; magick -size 64x64 "xc:$pink" "$fh/walls/b.png"
   ln -s "$fh/walls" "$fh/.config/omarchy/backgrounds/nord"
   ln -s "$fh/walls/b.png" "$cur/background"
@@ -20463,7 +20475,7 @@ t_monitors_window() {
   local in=("$CLI" run -b "$S" -- "${HYPR_IN[@]}" "${GUARDED[@]}" "$CLI")
   if box_aq_unfixed "${in[@]}"; then skip "monitors as windows" "the stand-in's aquamarine lacks the fix"; ob down "$S" >/dev/null; return; fi
   # (finding 429: a monitor's window needs a class of its own, which only omabox's build gives)
-  if ! "${in[@]}" --version 2>/dev/null | grep -Eq '^aquamarine: (a private build|the --hyprland folder.s), .*\+appid'; then
+  if ! "${in[@]}" --version 2>/dev/null | grep -E '^aquamarine: (a private build|the --hyprland folder.s), .*\+appid' >/dev/null; then
     skip "monitors as windows" "not omabox's aquamarine build with +appid (omabox setup --aquamarine)"; ob down "$S" >/dev/null; return
   fi
   ob run -b "$S" -d -- foot >/dev/null 2>&1
@@ -20531,7 +20543,7 @@ t_monitors_window() {
   # (+layout). 0.57 places it on the output the point names itself, with any aquamarine, and omabox's
   # build for it has no +layout (finding 655).
   ob hyprctl -b "$S" dispatch "hl.dsp.focus({ workspace = '9' })" >/dev/null
-  if hypr_ge 0.57 || ob --version 2>/dev/null | grep -Eq '^aquamarine: (a private build|the --hyprland folder.s), .*\+layout'; then
+  if hypr_ge 0.57 || ob --version 2>/dev/null | grep -E '^aquamarine: (a private build|the --hyprland folder.s), .*\+layout' >/dev/null; then
     local at="" shown="" x y
     # Each window, then back to the first two: a window entered again is where the cursor went (a
     # first visit gets a cursor set a frame later, which showed it again).
@@ -20553,7 +20565,7 @@ t_monitors_window() {
         print bad ? "off" : "ok" }' <<<"$at")"
     # Crossing into another monitor's window hid the cursor: aquamarine hid it for the window the
     # pointer had left with a set_cursor the stand-in took for the one it entered (#175, finding 239).
-    if ob --version 2>/dev/null | grep -Eq '^aquamarine: (a private build|the --hyprland folder.s), .*\+cursor'; then
+    if ob --version 2>/dev/null | grep -E '^aquamarine: (a private build|the --hyprland folder.s), .*\+cursor' >/dev/null; then
       check_eq "...and the cursor shown in each window, crossing from one to another and back (finding 239; colours at it: $shown)" ok \
         "$(awk '{ for (i = 1; i <= 5; i++) if ($i < 2) { print "hidden"; exit } print "ok" }' <<<"$shown")"
     else
@@ -22090,11 +22102,11 @@ t_held_keys() {
   # (Asked of this omabox: the stand-in's own sees the build it binds at /opt/omabox/lib, not its name.
   # An OMABOX_HYPRLAND folder with an aquamarine of its own runs that one: omabox's build only when the
   # folder holds one, its .omabox-commit beside its lib dir, as --version says; finding 655.)
-  if folder_aq && ! ob --version 2>/dev/null | grep -Eq '^aquamarine: the --hyprland folder.s, .*\+keys'; then
+  if folder_aq && ! ob --version 2>/dev/null | grep -E '^aquamarine: the --hyprland folder.s, .*\+keys' >/dev/null; then
     skip "a key held when focus leaves an interactive box is released there" "OMABOX_HYPRLAND's folder brings its own aquamarine, not omabox's build with +keys"
     ob down "$B" >/dev/null; return
   fi
-  if ! ob --version 2>/dev/null | grep -Eq '^aquamarine: (a private build|the --hyprland folder.s), .*\+keys'; then
+  if ! ob --version 2>/dev/null | grep -E '^aquamarine: (a private build|the --hyprland folder.s), .*\+keys' >/dev/null; then
     skip "a key held when focus leaves an interactive box is released there" "not omabox's aquamarine build (omabox setup --aquamarine)"
     ob down "$B" >/dev/null; return
   fi
@@ -22185,7 +22197,7 @@ t_desk_backgrounds() {
   local B=$P-db fh=$TMP/$P-db-home c u cur=/home/sbx/.local/state/omarchy/current D
   c=$fh/.local/state/omarchy/current u=$fh/.config/omarchy/backgrounds
   rm -rf "$fh"; mkdir -p "$c" "$u/tokyo-night" "$u/nord" "$fh/.config/omarchy/themes/gitty/.git" "$fh/.config/omarchy/themes/mine"
-  cp -r /usr/share/omarchy/themes/tokyo-night "$c/theme"; echo tokyo-night > "$c/theme.name"
+  cp -R /usr/share/omarchy/themes/tokyo-night "$c/theme"; echo tokyo-night > "$c/theme.name"
   magick -size 64x64 xc:'#ff00ff' "$u/tokyo-night/zz-mine.png"; magick -size 64x64 xc:'#00ffff' "$u/nord/zz-mine.png"
   ln -s "$u/tokyo-night/zz-mine.png" "$c/background"
   for t in gitty mine; do
@@ -22264,7 +22276,7 @@ t_desk_copy() {
   # --no-shell, and a stand-in dms profile whose start is a program the box has, so the copy guesses
   # dms as it does where it is: finding 701 leaves out a shell whose program is not installed)
   local ns=() pd=$base/profiles
-  rm -rf "$pd"; cp -r "$ROOT/share/desk-shells" "$pd"
+  rm -rf "$pd"; cp -R "$ROOT/share/desk-shells" "$pd"
   if ! command -v dms >/dev/null; then
     ns=(--no-shell); sed -i 's/^start dms run$/start true dms run/' "$pd/dms"
   fi
@@ -22383,7 +22395,7 @@ t_desk_idle_links() {
   rm -rf "$base"
   mkdir -p "$fh/.config/omabox" "$fh/.config/hypr" "$fh/.config/caelestia" "$fh/.config/x" "$rt" "$c" "$st" "$base/data"
   chmod 700 "$rt"; : > "$fh/.config/omabox/config"
-  cp -r "$ROOT/share/desk-shells" "$pd"
+  cp -R "$ROOT/share/desk-shells" "$pd"
   if ! command -v caelestia >/dev/null; then
     sed -i 's/^start caelestia shell -d$/start true caelestia shell -d/' "$pd/caelestia"
   fi
@@ -22502,7 +22514,7 @@ t_stock() {
   rm -rf "$fh"
   mkdir -p "$c" "$u/tokyo-night" "$fh/.config/foot" "$fh/.config/omarchy/branding" "$fh/.config/omarchy/extensions" \
     "$fh/.config/omarchy/themes/mine" "$fh/.config/omarchy/themes/tokyo-night" "$fh/.local/state/omarchy/toggles/hypr" "$fh/.local/share/fonts"
-  cp -r /usr/share/omarchy/themes/nord "$c/theme"; echo nord > "$c/theme.name"
+  cp -R /usr/share/omarchy/themes/nord "$c/theme"; echo nord > "$c/theme.name"
   magick -size 64x64 xc:'#00ffff' "$u/tokyo-night/zz-mine.png"
   echo "# $M" > "$fh/.config/foot/foot.ini"
   echo "$M.desktop" > "$fh/.config/xdg-terminals.list"
@@ -26164,14 +26176,14 @@ look_plugin_checks() {
   check_match "...--open: its panel's" $'\n''panel text: panel holds 126'$'\n' "$out"
   out=$(ob look plugin "$TMP/$P-lookp-t467" --stock-bar 2>&1)
   check_match "...without --open: the widget's text, no panel text" $'\n''text: tally 42'$'\n''problems: none' "$out"
-  rm -rf "$bad"; cp -r "$ROOT/plugin" "$bad"
+  rm -rf "$bad"; cp -R "$ROOT/plugin" "$bad"
   sed -i '0,/^\(\s*\)id: /s//\1property var boom: undefinedThing.name\n&/' "$bad/Panel.qml"
   out=$(ob look plugin "$bad" --stock-bar 2>&1); rc=$?
   check_eq "a plugin with a QML error: 1" 1 "$rc"
   check_match "...the error named, with its file and line" $'\n''problems:'$'\n''  .*chaves\.omabox/Panel\.qml\[[0-9]+:.*undefinedThing is not defined' "$out"
   check_match "a folder with no manifest: refused" "has no manifest.json with an id: not a plugin's folder" "$(ob look plugin "$TMP" 2>&1)"
   # #478: a folder whose subfolder is the plugin: that subfolder named, as the look to run
-  rm -rf "$TMP/$P-lookp-par"; mkdir -p "$TMP/$P-lookp-par"; cp -r "$ROOT/plugin" "$TMP/$P-lookp-par/widget"
+  rm -rf "$TMP/$P-lookp-par"; mkdir -p "$TMP/$P-lookp-par"; cp -R "$ROOT/plugin" "$TMP/$P-lookp-par/widget"
   out=$(cd "$TMP/$P-lookp-par" && ob look plugin . --open 2>&1); rc=$?
   check_eq "...the folder above a plugin: refused, its subfolder's look named, no box started" \
     "2 omabox: look plugin: . has no manifest.json with an id: not a plugin's folder; its subfolder widget is one: omabox look plugin ./widget --open (omabox help look)" "$rc $out"
@@ -26345,7 +26357,7 @@ HTML
 look_theme_checks() {
   local out rc d=$TMP/$P-lookt shot=$TMP/$P-lookt.png left
   if ! omarchy_here; then skip "look theme" "no Omarchy here"; return; fi
-  rm -rf "$d"; mkdir -p "$d"; cp -r /usr/share/omarchy/themes/catppuccin "$d/catp"
+  rm -rf "$d"; mkdir -p "$d"; cp -R /usr/share/omarchy/themes/catppuccin "$d/catp"
   out=$(ob look theme "$d/catp" -o "$shot" 2>&1); rc=$?
   check_eq "look theme on a stock theme's copy: 0 ($out)" 0 "$rc"
   check_match "...the desktop shot" "^screenshot: $shot"$'\n' "$out"

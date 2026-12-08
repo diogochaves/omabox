@@ -98,6 +98,9 @@ user about a bar, a theme or Omarchy's menus in a plain box: it has none.
   `restart-shell` stops all of it and starts CMD again, a crash is said as the shell's. An app the
   shell launches itself counts as the shell. `--quickshell PATH` makes the build CMD's `qs`. `dnd`,
   `dock` and `plugin` stay refused (they ask Omarchy's shell).
+  `omabox run -- command -v X` answers with `run`'s PATH, not the shell's: a shell whose CMD puts a
+  folder first on its PATH (a shell tried from a folder) finds X there; read `/proc/$(omabox pid shell)/exe`
+  or the shell's `environ` to see which program it runs.
 - A plain box has no bar, launcher, tray host, notification server or wallpaper but what its
   `--shell` runs: a tray or notification test needs a shell that has them (`omabox tray` says when
   the box has none; `restart-shell` and `log shell` need `--shell`). Omarchy's binds and menus are

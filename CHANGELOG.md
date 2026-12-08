@@ -29,6 +29,9 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   settings that lock it by themselves off in the box's copy. Checked on 2.1.2.
 
 ### Fixed
+- The suite no longer fails "host workspace untouched" when Hyprland or your shell changes the
+  host's workspace with no event (a monitor re-plug), and test/run.sh is clean under shellcheck 0.12
+  (#572, #573).
 - **A stock box names nobody** (#570): `up --stock`, the box for a showcase or a shot for someone
   else, had your login name, your hostname and git's name and email, which a shell's user tile, a
   terminal's title or a `git log` shows. It is `user` on `omabox` now, as a clean box, git's

@@ -17380,6 +17380,19 @@ from them.
     launcher `t569-bar` of the same bar: not given it, tree says so), t_plain_dms (Dux's bar text read),
     deskshell's parser and `shipped_profiles` (which are `qt yes`).
 
+893. **The suite's host-workspace check: a change with no event to it is not the suite's** (2026-12-08,
+    #572). Two runs failed "host workspace untouched" (11 → 2, 12 → 2) with every box check passing,
+    "no event to it in the host's log": the log held no workspacev2 to 2 at all. The desktop's shell
+    had closed and reopened all its layers and the workspaces had moved (13, 1, 11) at the same moment,
+    in both runs at once, so Hyprland or the shell changed the focused workspace without an event (a
+    re-plug renumbering workspaces, upstream behaviour also seen on wakes). Every switch a dispatch
+    makes sends workspacev2, so a change with no event cannot be one of the suite's: `host_same` now
+    passes it (and says so) unless a leak was seen or the workspace is the suite's own (`HWS`). A
+    window that changed with no event still fails. Tests: t_unit_leak_scan's three new cases. The
+    same session made test/run.sh clean under shellcheck 0.12 (#573: SC2337, `grep -q` at the end of
+    a pipe under pipefail is a race, now `grep ... >/dev/null`; SC2336, `cp -r` → `cp -R`) and pinned
+    CI's shellcheck to 0.12.0.
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.
