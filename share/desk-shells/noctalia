@@ -1,12 +1,19 @@
-# Noctalia (#321): `key value` lines, crates/omabox/src/deskshell.rs says the keys.
-# Not installed here: to verify in the Arch VM (finding 675).
-start qs -c noctalia-shell
-match qs -c noctalia-shell
-match quickshell -c noctalia-shell
-# unverified
+# Noctalia v5 (#553): `key value` lines, crates/omabox/src/deskshell.rs says the keys. A native
+# program (`noctalia`, C++, TOML config), not v4's Quickshell config (that is noctalia-v4). Started
+# by the Hyprland config (`noctalia`, `noctalia --daemon`) or by its user unit, which its docs link
+# under uwsm's wayland-session@hyprland.desktop.target.
+checked 5.6.0
+start noctalia
+unit noctalia.service
 config .config/noctalia
-# unverified
-state .cache/noctalia
-# unverified: its wallpaper folder and the wallpapers it shows, as its docs name them (finding 710)
-images .config/noctalia/settings.json wallpaper.directory
-images .cache/noctalia/wallpapers.json defaultWallpaper wallpapers
+# settings.toml (what its settings window writes, read over the config's *.toml), its setup mark,
+# launcher and notification history
+state .local/state/noctalia
+# Its lock asks PAM (`login`), which cannot check a password in a box: off in settings.toml, which
+# wins over the config. Its idle timers heed an idle inhibitor, so the box's idle hold covers them:
+# no idle line.
+lock .local/state/noctalia/settings.toml lockscreen.enabled false
+# Its wallpaper (finding 710): the one its settings window chose, per monitor too, in settings.toml;
+# the config's folder and default.
+images .local/state/noctalia/settings.toml wallpaper.default.path wallpaper.last.path wallpaper.monitors
+images .config/noctalia/config.toml wallpaper.directory wallpaper.default.path

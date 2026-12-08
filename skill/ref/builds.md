@@ -74,12 +74,15 @@ user about a bar, a theme or Omarchy's menus in a plain box: it has none.
   config is said in `log autostart` and `log hyprland`, and the box still starts. Its idle is held
   off (an idle inhibitor, `tools/idlehold`), so your shell's own idle timeouts never lock or blank it
   between your steps; a shell's idle client that ignores inhibitors still goes idle.
-- **Its shell**, on a plain base, is the one your config starts (`dms run`, `qs -c noctalia-shell`,
-  `caelestia shell -d`, `waybar`, `qs -c NAME`, `qs -p DIR`; around it `uwsm app`/`uwsm-app`/`app2unit`
+  A shell's own lock whose PAM cannot unlock in a box is turned off in the box's copy where its
+  profile knows how (Noctalia v5: `lockscreen.enabled` in its settings.toml); `up` says so.
+- **Its shell**, on a plain base, is the one your config starts (`dms run`, `noctalia`, `qs -c
+  noctalia-shell`, `caelestia shell -d`, `waybar`, `qs -c NAME`, `qs -p DIR`; around it `uwsm app`/`uwsm-app`/`app2unit`
   [options] [--], `systemd-run` [options] [--], `env` [-i] [-u NAME] [-C DIR] [VAR=x], `setsid`,
   `nohup`, `exec` and `sh`/`bash -c` (other options before `-c` too) are seen through, one list read
   the same by the autostart policy and the shell slot), taken into the same slot as `--shell CMD`'s (`take` in `log
-  autostart`): `up` waits for its layer and says `its shell: CMD (PROFILE, from your config)`, and
+  autostart`): `up` waits for its layer and says `its shell: CMD (PROFILE profile, checked on VERSION, from
+  your config)` (the versions its profile was checked on, or `unverified`), and
   `ls` (`shell: CMD (from your config)`; `ls --json`'s `shell_cmd` and `shell_from`), `pid shell`,
   `log shell`, `restart-shell` and the crash notes work on it. A second shell the config starts is
   dropped (one bar). When the config starts none but `up` found one (its systemd unit, say), the

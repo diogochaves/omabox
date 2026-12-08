@@ -9,11 +9,17 @@
 //! - `unit NAME`: its systemd user unit, linked under the session targets' .wants/. Once.
 //! - `config PATH`, `state PATH`, `cache PATH`: HOME-relative folders a desk box copies (step 2).
 //! - `layer NS`: the layer namespace that shows it is up.
-//! - `idle FILE KEY VALUE`: how its own idle timeouts are turned off in the copied FILE (step 5).
+//! - `idle FILE KEY VALUE`: how its own idle timeouts are turned off in the copied FILE (step 5):
+//!   JSON, or TOML when FILE's name ends in .toml.
+//! - `lock FILE KEY VALUE`: how its own lock screen is turned off, as `idle` (#553: a lock whose PAM
+//!   cannot unlock in a box); FILE is made when the copy has none (a settings file it reads last).
+//! - `checked TEXT`: the versions of it the profile was checked on (`5.6.0`, `4.7.8 to 4.7.8`), or
+//!   `unverified`; said when a desk box takes it, so a shell that changed under its name is noticed
+//!   (#553, F13). Once.
 //! - `images FILE [KEY...]`: where it keeps the wallpaper it shows, so a desk box copies that
 //!   picture in (finding 710): FILE (HOME-relative, one the copy brought) is JSON and each dotted
 //!   KEY's value (a string, or the strings in it) names a picture or a folder of them; no KEY, FILE's
-//!   first line is the path. Nothing else a copied file names comes in.
+//!   first line is the path. FILE is TOML when its name ends in .toml. Nothing else a copied file names comes in.
 //!
 //! Step 0 has the profiles and their parser; steps 2 (what to copy), 4 (the slot) and 5 (idle) use
 //! them. OMABOX_DESK_SHELL_DIR, test-only and never a jailed caller's, reads another folder.
@@ -36,7 +42,9 @@ pub struct Profile {
     pub cache: Vec<Vec<u8>>,
     pub layer: Vec<Vec<u8>>,
     pub idle: Vec<Vec<u8>>,
+    pub lock: Vec<Vec<u8>>,
     pub images: Vec<Vec<u8>>,
+    pub checked: Vec<u8>,
 }
 
 /// A profile's name: a file name of lowercase letters, digits and `-`, not starting with `-`.
@@ -90,9 +98,11 @@ pub fn parse(name: &[u8], text: &[u8]) -> Result<Profile, String> {
         match key {
             b"start" => once(&mut p.start)?,
             b"unit" => once(&mut p.unit)?,
+            b"checked" => once(&mut p.checked)?,
             b"match" => p.matches.push(v),
             b"layer" => p.layer.push(v),
             b"idle" => p.idle.push(v),
+            b"lock" => p.lock.push(v),
             b"images" => {
                 let file = val
                     .split(|c| c.is_ascii_whitespace())
@@ -471,9 +481,13 @@ pub fn after_ready(ctx: &Ctx, u: &Up) -> Res<()> {
     }
     let cmd = slot_cmd(ctx);
     let raw = crate::boxes::run_read(&ctx.d, DESK_SHELL_CMD).unwrap_or_default();
-    let name = all(&dir())
-        .ok()
-        .and_then(|ps| profile_for(&raw, &ps).map(|p| p.name.clone()));
+    let name = all(&dir()).ok().and_then(|ps| {
+        profile_for(&raw, &ps).map(|p| match p.checked.as_slice() {
+            b"" => p.name.clone(),
+            c if c.starts_with(b"unverified") => cat!(p.name, " profile, ", c),
+            c => cat!(p.name, " profile, checked on ", c),
+        })
+    });
     let from = match desk_slot(ctx) {
         DeskSlot::Guess => "guessed: your config starts none omabox knows",
         _ => "from your config",
@@ -506,6 +520,7 @@ mod tests {
             b"# a comment\n\nstart  x run -d \nmatch qs -c x\nmatch quickshell -c x\nunit x.service\n\
               config .config/x\nstate .local/state/x\ncache .cache/x\nlayer x:bar\n\
               idle .config/x/a.json general.idle.timeouts []\n\
+              lock .local/state/x/s.toml lockscreen.enabled false\nchecked 1.2 to 1.3\n\
               images .local/state/x/s.json wallpaper a.b\nimages .local/state/x/path.txt\n",
         )
         .unwrap();
@@ -518,6 +533,11 @@ mod tests {
         assert_eq!(p.cache, w(&[".cache/x"]));
         assert_eq!(p.layer, w(&["x:bar"]));
         assert_eq!(p.idle, w(&[".config/x/a.json general.idle.timeouts []"]));
+        assert_eq!(
+            p.lock,
+            w(&[".local/state/x/s.toml lockscreen.enabled false"])
+        );
+        assert_eq!(p.checked, b"1.2 to 1.3");
         assert_eq!(
             p.images,
             w(&[
@@ -532,6 +552,10 @@ mod tests {
         let e = |name: &[u8], t: &str| parse(name, t.as_bytes()).unwrap_err();
         assert_eq!(e(b"x", "start a\nstart b\n"), "line 2: a second start");
         assert_eq!(e(b"x", "unit a\nunit b\n"), "line 2: a second unit");
+        assert_eq!(
+            e(b"x", "start a\nchecked 1\nchecked 2\n"),
+            "line 3: a second checked"
+        );
         assert_eq!(e(b"x", "start a\nshell b\n"), "line 2: no key shell");
         assert_eq!(e(b"x", "start a\nlayer\n"), "line 2: layer has no value");
         assert_eq!(
@@ -572,6 +596,7 @@ mod tests {
                 &b"caelestia"[..],
                 b"dms",
                 b"noctalia",
+                b"noctalia-v4",
                 b"quickshell",
                 b"quickshell-path",
                 b"waybar"
@@ -583,7 +608,20 @@ mod tests {
         assert_eq!(dms.config, w(&[".config/DankMaterialShell"]));
         assert_eq!(dms.state, w(&[".local/state/DankMaterialShell"]));
         assert_eq!(dms.layer, w(&["dms:bar"]));
-        let qs = &all[3];
+        assert!(
+            all.iter().all(|p| !p.checked.is_empty()),
+            "every shipped profile says what it was checked on (#553)"
+        );
+        let n5 = &all[2];
+        assert_eq!(n5.start, b"noctalia");
+        assert_eq!(n5.unit, b"noctalia.service");
+        assert_eq!(n5.checked, b"5.6.0");
+        assert_eq!(
+            n5.lock,
+            w(&[".local/state/noctalia/settings.toml lockscreen.enabled false"])
+        );
+        assert_eq!(all[3].start, b"qs -c noctalia-shell");
+        let qs = &all[4];
         assert_eq!(qs.matches, w(&["qs -c {name}", "quickshell -c {name}"]));
         assert_eq!(qs.config, w(&[".config/quickshell/{name}"]));
     }

@@ -5,6 +5,18 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
 ## Unreleased
 
+### Added
+- **Noctalia v5 in a desk box** (#553): its own profile (`noctalia`, started by the config or by
+  its user unit, also under uwsm's `wayland-session@hyprland.desktop.target`), its config and state
+  copied, its lock off in the box's copy of its `settings.toml` (its PAM cannot unlock in a box),
+  and the wallpaper it shows copied in. Checked on 5.6.0. v4's Quickshell config keeps its profile,
+  renamed `noctalia-v4` (`OMABOX_DESK_SHELL` and box.json's `shell_guess` say that name for it).
+- **A desk profile says what it was checked on** (#553): `up` says `its shell: CMD (PROFILE
+  profile, checked on VERSION, from your config)`, or `unverified`, so a shell that changed under
+  its name is noticed.
+- Desk profiles read and edit TOML files as well as JSON (`images`, `idle`, the new `lock`), the
+  rest of the file kept as written.
+
 ### Fixed
 - **A Chromium started with `--force-renderer-accessibility` before a box's first `tree` has a
   tree** (#551): `run` turns the box's accessibility bus on before a command with the flag (a

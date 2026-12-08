@@ -1,5 +1,6 @@
 # Any other Quickshell config (#321), the fallback: `qs -c NAME` runs ~/.config/quickshell/NAME.
 # `key value` lines, crates/omabox/src/deskshell.rs says the keys; {name} is the config's name.
+checked quickshell 0.3.2 (the suite's own configs)
 match qs -c {name}
 match quickshell -c {name}
 config .config/quickshell/{name}

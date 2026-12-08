@@ -13406,7 +13406,7 @@ t_desk_shell_slot() {
   D=$(sb path -b "$B")
   desk_guard "$B" "$D" "$fh" "$c" sb || { sb down "$B" >/dev/null 2>&1; return; }
   check_match "...up says it: the command, its profile, from your config" \
-    "box '$B': its shell: env OMABOX_T=1 qs -p $(re_q "$bar") \(quickshell-path, from your config\)" "$out"
+    "box '$B': its shell: env OMABOX_T=1 qs -p $(re_q "$bar") \(quickshell-path profile, checked on quickshell 0.3.2 \(the suite's own configs\), from your config\)" "$out"
   check_eq "box.json: desk, a shell, no shell_cmd" "desk true null" "$(jq -r '"\(.desktop) \(.shell) \(.shell_cmd)"' "$D/box.json")"
   check_eq "the slot's files: the command as the config wrote it, from the config" "env OMABOX_T=1 qs -p $bar|config" \
     "$(cat "$D/run/omabox-shell.cmd")|$(cat "$D/run/omabox-desk-shell")"
@@ -22342,7 +22342,7 @@ t_unit_desk_copy() {
   check_eq "...what it leaves out, and why" \
     ".config/hypr/.git/|a git dir (its config can hold credentials) .config/hypr/fifo|not a regular file .config/hypr/k.lua|it leads to $fh/.ssh/id_k .config/hypr/p.lua|it leads to $fh/private/p.lua .config/hypr/sub/loop/|a loop: a link to a folder it is in" \
     "$(sed -n 's/^skipped //p' <<<"$out" | sed -E 's/: (it is inside|a secret).*//' | tr '\t' '|' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
-  check_eq "...the shell it guessed, and from what" "noctalia	--shell" "$(sed -n 's/^guess //p' <<<"$out")"
+  check_eq "...the shell it guessed, and from what" "noctalia-v4	--shell" "$(sed -n 's/^guess //p' <<<"$out")"
   check_eq "...no link in the copy but the one into /usr" "$d/e-box/.config/hypr/share" "$(command find "$d/e-box" -type l)"
   check_fails "...nothing of .ssh" test -e "$d/e-box/.config/hypr/k.lua"
   # Your real Hyprland config: copied (read-only on yours; names only, into the test's folder).

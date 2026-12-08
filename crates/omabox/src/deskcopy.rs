@@ -274,8 +274,13 @@ fn is_link_at(dir: &Fd, name: &std::ffi::CStr) -> bool {
 /// The folder REL's file is in (REL a clean path in the box HOME H), held open, and its last name:
 /// H opened, then each folder on the way from the one above it, O_NOFOLLOW|O_DIRECTORY, so a link
 /// anywhere on the way (a save's, which up restored before the copy) is never followed (finding
-/// 710). Ok(None) when a folder on the way is not there; Err(~/PATH) of the first link met.
-fn held_parent(h: &[u8], rel: &[u8]) -> Result<Option<(Fd, std::ffi::CString)>, Vec<u8>> {
+/// 710). Ok(None) when a folder on the way is not there (with MAKE, it is made, 0700, and opened the
+/// same way); Err(~/PATH) of the first link met.
+fn held_parent(
+    h: &[u8],
+    rel: &[u8],
+    make: bool,
+) -> Result<Option<(Fd, std::ffi::CString)>, Vec<u8>> {
     let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
     let Some(hc) = cstr(h) else {
         return Ok(None);
@@ -302,7 +307,12 @@ fn held_parent(h: &[u8], rel: &[u8]) -> Result<Option<(Fd, std::ffi::CString)>, 
             return Ok(None);
         };
         // SAFETY: openat from a folder fd of ours; the new fd is owned by Fd.
-        let fd = unsafe { libc::openat(dir.0, pc.as_ptr(), flags) };
+        let mut fd = unsafe { libc::openat(dir.0, pc.as_ptr(), flags) };
+        // SAFETY: mkdirat in a folder fd of ours (a name already there fails, never followed), then
+        // openat as above.
+        if fd < 0 && make && unsafe { libc::mkdirat(dir.0, pc.as_ptr(), 0o700) } == 0 {
+            fd = unsafe { libc::openat(dir.0, pc.as_ptr(), flags) };
+        }
         if fd < 0 {
             if is_link_at(&dir, &pc) {
                 return Err(cat!("~/", parts[..=i].join(&b'/')));
@@ -314,15 +324,18 @@ fn held_parent(h: &[u8], rel: &[u8]) -> Result<Option<(Fd, std::ffi::CString)>, 
     Ok(cstr(last).map(|n| (dir, n)))
 }
 
-/// idle_edit H LINE: a profile's `idle FILE KEY VALUE` (#321 step 5, finding 709) on the box's copy
-/// of FILE (a JSON file in the box HOME H, a file of its own: the copy's, never a link): KEY, dotted,
-/// set to VALUE (JSON; a word that is none as a string), the folders on its way made objects. So the
-/// shell's own idle timeouts never lock or blank the box (the idle hold covers the shells that heed
-/// an inhibitor). Ok(Some(FILE)) when it was edited; Ok(None) when the box HOME has no such file, or
-/// it is no JSON object; Err(link) when a link is on its way or is the file (finding 710: the box
-/// HOME may hold a save's links and the edit is the host's, so none is followed: each folder is
-/// opened from the one above, the temp file made anew beside the file, O_EXCL, and renamed there).
-fn idle_edit(h: &[u8], line: &[u8]) -> Result<Option<Vec<u8>>, Vec<u8>> {
+/// key_edit H LINE MAKE: a profile's `idle FILE KEY VALUE` (#321 step 5, finding 709) or `lock FILE
+/// KEY VALUE` (#553) on the box's copy of FILE (a file in the box HOME H, of its own: the copy's,
+/// never a link): KEY, dotted, set to VALUE, the tables on its way made. FILE is JSON (VALUE JSON; a
+/// word that is none as a string), or TOML when its name ends in .toml (VALUE a TOML value, else a
+/// string; the rest of the file, its comments and layout kept). So the shell's own idle timeouts
+/// never lock or blank the box (the idle hold covers the shells that heed an inhibitor), and a lock
+/// a box cannot unlock (its PAM) is off. Ok(Some(FILE)) when it was edited; Ok(None) when the box
+/// HOME has no such file (with MAKE, it is made, its folders too, as an empty document), or it is
+/// none of its kind; Err(link) when a link is on its way or is the file (finding 710: the box HOME
+/// may hold a save's links and the edit is the host's, so none is followed: each folder is opened
+/// from the one above, the temp file made anew beside the file, O_EXCL, and renamed there).
+fn key_edit(h: &[u8], line: &[u8], make: bool) -> Result<Option<Vec<u8>>, Vec<u8>> {
     use std::io::{Read, Write};
     use std::os::fd::FromRawFd;
     let mut it = line
@@ -334,61 +347,48 @@ fn idle_edit(h: &[u8], line: &[u8]) -> Result<Option<Vec<u8>>, Vec<u8>> {
     if !clean_rel(file) || key.is_empty() || val.is_empty() {
         return Ok(None);
     }
-    let Some((dir, name)) = held_parent(h, file)? else {
+    let Some((dir, name)) = held_parent(h, file, make)? else {
         return Ok(None);
     };
     if is_link_at(&dir, &name) {
         return Err(cat!("~/", file));
     }
+    let toml = file.ends_with(b".toml");
     let rd =
         libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOCTTY;
     // SAFETY: openat from a folder fd of ours.
     let fd = unsafe { libc::openat(dir.0, name.as_ptr(), rd) };
-    if fd < 0 {
-        return Ok(None);
-    }
-    // SAFETY: FD was just opened and nothing else owns it.
-    let mut f = unsafe { std::fs::File::from_raw_fd(fd) };
-    let Ok(m) = f.metadata() else {
-        return Ok(None);
-    };
-    if !m.is_file() || m.len() > SHELL.file {
-        return Ok(None);
-    }
     let mut bytes = Vec::new();
-    if (&mut f)
-        .take(SHELL.file + 1)
-        .read_to_end(&mut bytes)
-        .is_err()
-    {
-        return Ok(None);
-    }
-    let Ok(mut doc) = serde_json::from_slice::<Value>(&bytes) else {
-        return Ok(None);
-    };
-    let new: Value = serde_json::from_slice(val).unwrap_or_else(|_| crate::json::bytes(val));
-    let keys: Vec<String> = String::from_utf8_lossy(key)
-        .split('.')
-        .map(str::to_owned)
-        .collect();
-    let mut at = &mut doc;
-    for (i, k) in keys.iter().enumerate() {
-        let Some(o) = at.as_object_mut() else {
+    if fd < 0 {
+        if !make {
+            return Ok(None);
+        }
+        if !toml {
+            bytes.extend_from_slice(b"{}");
+        }
+    } else {
+        // SAFETY: FD was just opened and nothing else owns it.
+        let mut f = unsafe { std::fs::File::from_raw_fd(fd) };
+        let Ok(m) = f.metadata() else {
             return Ok(None);
         };
-        if i + 1 == keys.len() {
-            o.insert(k.clone(), new);
-            break;
+        if !m.is_file() || m.len() > SHELL.file {
+            return Ok(None);
         }
-        let next = o
-            .entry(k.clone())
-            .or_insert_with(|| Value::Object(Map::new()));
-        if !next.is_object() {
-            *next = Value::Object(Map::new());
+        if (&mut f)
+            .take(SHELL.file + 1)
+            .read_to_end(&mut bytes)
+            .is_err()
+        {
+            return Ok(None);
         }
-        at = next;
     }
-    let Ok(text) = serde_json::to_vec_pretty(&doc) else {
+    let edited = if toml {
+        toml_set(&bytes, key, val)
+    } else {
+        json_set(&bytes, key, val)
+    };
+    let Some(text) = edited else {
         return Ok(None);
     };
     let Some(tmp) = cstr(&cat!(name.as_bytes(), ".omabox-idle")) else {
@@ -416,6 +416,92 @@ fn idle_edit(h: &[u8], line: &[u8]) -> Result<Option<Vec<u8>>, Vec<u8>> {
         return Ok(None);
     }
     Ok(Some(file.to_vec()))
+}
+
+/// json_set BYTES KEY VAL: the JSON object BYTES with dotted KEY set to VAL (JSON; a word that is
+/// none as a string), the folders on its way made objects; None when BYTES is no JSON object.
+fn json_set(bytes: &[u8], key: &[u8], val: &[u8]) -> Option<Vec<u8>> {
+    let mut doc = serde_json::from_slice::<Value>(bytes).ok()?;
+    let new: Value = serde_json::from_slice(val).unwrap_or_else(|_| crate::json::bytes(val));
+    let keys: Vec<String> = String::from_utf8_lossy(key)
+        .split('.')
+        .map(str::to_owned)
+        .collect();
+    let mut at = &mut doc;
+    for (i, k) in keys.iter().enumerate() {
+        let o = at.as_object_mut()?;
+        if i + 1 == keys.len() {
+            o.insert(k.clone(), new);
+            break;
+        }
+        let next = o
+            .entry(k.clone())
+            .or_insert_with(|| Value::Object(Map::new()));
+        if !next.is_object() {
+            *next = Value::Object(Map::new());
+        }
+        at = next;
+    }
+    serde_json::to_vec_pretty(&doc).ok()
+}
+
+/// toml_set BYTES KEY VAL: the TOML document BYTES with dotted KEY set to VAL (a TOML value, else a
+/// string), the tables on its way made (a key in the way that is no table replaced by one); its
+/// other lines, comments and layout as they were. None when BYTES is no TOML document.
+fn toml_set(bytes: &[u8], key: &[u8], val: &[u8]) -> Option<Vec<u8>> {
+    use toml_edit::{DocumentMut, Item, Table};
+    let mut doc: DocumentMut = std::str::from_utf8(bytes).ok()?.parse().ok()?;
+    let val = String::from_utf8_lossy(val).into_owned();
+    let new: toml_edit::Value = val.parse().unwrap_or_else(|_| val.into());
+    let key = String::from_utf8_lossy(key).into_owned();
+    let keys: Vec<&str> = key.split('.').collect();
+    if keys.iter().any(|k| k.is_empty()) {
+        return None;
+    }
+    fn set(t: &mut dyn toml_edit::TableLike, keys: &[&str], new: toml_edit::Value) -> Option<()> {
+        let (k, rest) = keys.split_first()?;
+        if rest.is_empty() {
+            t.insert(k, Item::Value(new));
+            return Some(());
+        }
+        if !t.get(k).is_some_and(Item::is_table_like) {
+            let mut nt = Table::new();
+            nt.set_implicit(true);
+            t.insert(k, Item::Table(nt));
+        }
+        set(t.get_mut(k)?.as_table_like_mut()?, rest, new)
+    }
+    set(doc.as_table_mut(), &keys, new)?;
+    Some(doc.to_string().into_bytes())
+}
+
+/// The TOML document TEXT as JSON (its strings, tables and arrays; other values null): what
+/// key_paths reads a .toml file as. None when it is no TOML document.
+fn toml_json(text: &[u8]) -> Option<Value> {
+    use toml_edit::{Item, Value as T};
+    fn value(v: &T) -> Value {
+        match v {
+            T::String(s) => Value::String(s.value().clone()),
+            T::Array(a) => Value::Array(a.iter().map(value).collect()),
+            T::InlineTable(t) => {
+                Value::Object(t.iter().map(|(k, v)| (k.to_owned(), value(v))).collect())
+            }
+            _ => Value::Null,
+        }
+    }
+    fn item(i: &Item) -> Value {
+        match i {
+            Item::Value(v) => value(v),
+            Item::Table(t) => table(t),
+            Item::ArrayOfTables(a) => Value::Array(a.iter().map(table).collect()),
+            Item::None => Value::Null,
+        }
+    }
+    fn table(t: &toml_edit::Table) -> Value {
+        Value::Object(t.iter().map(|(k, i)| (k.to_owned(), item(i))).collect())
+    }
+    let doc: toml_edit::DocumentMut = std::str::from_utf8(text).ok()?.parse().ok()?;
+    Some(table(doc.as_table()))
 }
 
 /// The walk: what it copied and skipped, its caps.
@@ -979,7 +1065,7 @@ fn hyprpaper_paths(text: &[u8], home: &[u8]) -> Vec<Vec<u8>> {
 fn read_in_box(h: &[u8], rel: &[u8], cap: u64) -> Option<Vec<u8>> {
     use std::io::Read;
     use std::os::fd::FromRawFd;
-    let (dir, name) = held_parent(h, rel).ok()??;
+    let (dir, name) = held_parent(h, rel, false).ok()??;
     let rd =
         libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOCTTY;
     // SAFETY: openat from a folder fd of ours.
@@ -1011,7 +1097,8 @@ fn json_strings(v: &Value, out: &mut Vec<Vec<u8>>) {
 }
 
 /// A profile's `images FILE [KEY...]` (finding 710) read in the box's copy of FILE in H: the paths
-/// each dotted KEY's value names (JSON), or FILE's first line with no KEY.
+/// each dotted KEY's value names (JSON, or TOML when FILE's name ends in .toml), or FILE's first
+/// line with no KEY.
 fn key_paths(h: &[u8], line: &[u8], home: &[u8]) -> Vec<Vec<u8>> {
     let mut words = line
         .split(|c| c.is_ascii_whitespace())
@@ -1029,7 +1116,11 @@ fn key_paths(h: &[u8], line: &[u8], home: &[u8]) -> Vec<Vec<u8>> {
             .split(|&c| c == b'\n')
             .find(|l| !l.trim_ascii().is_empty());
         vals.extend(first.map(<[u8]>::to_vec));
-    } else if let Ok(doc) = serde_json::from_slice::<Value>(&text) {
+    } else if let Some(doc) = if file.ends_with(b".toml") {
+        toml_json(&text)
+    } else {
+        serde_json::from_slice::<Value>(&text).ok()
+    } {
         for k in keys {
             let mut at = Some(&doc);
             for part in String::from_utf8_lossy(k).split('.') {
@@ -1137,8 +1228,9 @@ fn program_found(
 
 /// The desk shells to copy and guess (#321 step 2): what --shell CMD starts, then what the copied
 /// Lua files of the box's ~/.config/hypr start (hyprland.lua first; `--` comments skipped), then the
-/// profiles whose unit is linked under ~/.config/systemd/user's hyprland-session.target.wants or
-/// graphical-session.target.wants. Each profile (and Quickshell config) once, in that order.
+/// profiles whose unit is linked under ~/.config/systemd/user's hyprland-session.target.wants,
+/// graphical-session.target.wants or uwsm's wayland-session@hyprland.desktop.target.wants (#553:
+/// Noctalia's docs link it there). Each profile (and Quickshell config) once, in that order.
 fn detect(profiles: &[Profile], shell_cmd: &[u8], luas: &[Vec<u8>], config: &[u8]) -> Vec<Found> {
     let mut found: Vec<Found> = Vec::new();
     let mut add = |i: usize, name: Option<Vec<u8>>, from: &'static str, prog: Vec<u8>| {
@@ -1170,6 +1262,7 @@ fn detect(profiles: &[Profile], shell_cmd: &[u8], luas: &[Vec<u8>], config: &[u8
         let linked = [
             "hyprland-session.target.wants",
             "graphical-session.target.wants",
+            "wayland-session@hyprland.desktop.target.wants",
         ]
         .iter()
         .any(|t| {
@@ -1325,9 +1418,16 @@ pub fn copy(ctx: &Ctx, plan: &SeedPlan, h: &[u8]) -> Res<Vec<u8>> {
             }
         }
     }
-    // Each found shell's own idle timeouts off in its copy (its profile's `idle` lines), said.
+    // Each found shell's own idle timeouts off in its copy (its profile's `idle` lines), and its own
+    // lock (its `lock` lines, the file made when its copy has none: #553), said.
     for f in &found {
-        for line in &profiles[f.i].idle {
+        let pr = &profiles[f.i];
+        let edits = pr
+            .idle
+            .iter()
+            .map(|l| (l, false, "idle timeouts", "idle"))
+            .chain(pr.lock.iter().map(|l| (l, true, "lock", "lock")));
+        for (line, make, what, short) in edits {
             let mut words = line
                 .split(u8::is_ascii_whitespace)
                 .filter(|x| !x.is_empty());
@@ -1335,12 +1435,14 @@ pub fn copy(ctx: &Ctx, plan: &SeedPlan, h: &[u8]) -> Res<Vec<u8>> {
                 words.next().unwrap_or_default(),
                 words.next().unwrap_or_default(),
             );
-            match idle_edit(h, line) {
+            match key_edit(h, line, make) {
                 Ok(Some(file)) => {
                     say(cat!(
                         "up: ",
-                        profiles[f.i].name,
-                        "'s own idle timeouts off in the box's ~/",
+                        pr.name,
+                        "'s own ",
+                        what,
+                        " off in the box's ~/",
                         file,
                         " (",
                         key,
@@ -1353,8 +1455,10 @@ pub fn copy(ctx: &Ctx, plan: &SeedPlan, h: &[u8]) -> Res<Vec<u8>> {
                     let why = cat!("a link on its way (", link, "), not followed");
                     say(cat!(
                         "up: ",
-                        profiles[f.i].name,
-                        "'s own idle timeouts not turned off in the box's ~/",
+                        pr.name,
+                        "'s own ",
+                        what,
+                        " not turned off in the box's ~/",
                         file,
                         ": ",
                         why
@@ -1362,7 +1466,9 @@ pub fn copy(ctx: &Ctx, plan: &SeedPlan, h: &[u8]) -> Res<Vec<u8>> {
                     w.out.extend(cat!(
                         "skipped ",
                         seed::one_line(file),
-                        "\tits idle edit: ",
+                        "\tits ",
+                        short,
+                        " edit: ",
                         seed::one_line(&why),
                         "\n"
                     ));
@@ -1749,7 +1855,7 @@ mod tests {
             std::fs::create_dir_all(format!("{}/out", fx.base)).unwrap();
             // (the shipped profiles' programs, where the box finds them: its HOME's ~/.local/bin, so
             // a shell found is one installed wherever this runs; finding 701's test has its own)
-            for n in ["dms", "caelestia", "qs", "quickshell", "waybar"] {
+            for n in ["dms", "caelestia", "qs", "quickshell", "waybar", "noctalia"] {
                 prog(&format!("{}/.local/bin/{n}", fx.bx));
             }
             fx
@@ -2548,7 +2654,7 @@ mod tests {
             names(&found),
             [
                 "dms/--shell",
-                "noctalia/config",
+                "noctalia-v4/config",
                 "quickshell(mybar)/config",
                 "caelestia/config"
             ]
@@ -2564,8 +2670,13 @@ mod tests {
             "/usr/lib/systemd/user/waybar.service",
             ".config/systemd/user/default.target.wants/waybar.service",
         );
+        // (#553: uwsm's session target, where Noctalia's docs link its unit)
+        f.ln(
+            "/home/u/.config/systemd/user/noctalia.service",
+            ".config/systemd/user/wayland-session@hyprland.desktop.target.wants/noctalia.service",
+        );
         let found = detect(&all, b"", &[], cfg.as_bytes());
-        assert_eq!(names(&found), ["dms/unit"]);
+        assert_eq!(names(&found), ["dms/unit", "noctalia/unit"]);
         // (each part's shell, read as desk-shell.lua reads it: deskshell::hits)
         let h = |s: &str| names(&detect(&all, s.as_bytes(), &[], none));
         assert_eq!(h("env A=1 B=2 exec dms run"), ["dms/--shell"]);
@@ -2852,11 +2963,11 @@ mod tests {
             host
         );
         assert!(f.real_file(".config/caelestia/shell.json"));
-        // (idle_edit alone: made on the way, a string value, a file that is not JSON left)
+        // (key_edit alone: made on the way, a string value, a file that is not JSON left)
         let h = f.bx.as_bytes();
         std::fs::write(f.in_box("a.json"), b"{}").unwrap();
         assert_eq!(
-            idle_edit(h, b"a.json b.c off"),
+            key_edit(h, b"a.json b.c off", false),
             Ok(Some(b"a.json".to_vec()))
         );
         assert_eq!(
@@ -2867,12 +2978,82 @@ mod tests {
             r#"{"b":{"c":"off"}}"#
         );
         std::fs::write(f.in_box("t.json"), b"not json").unwrap();
-        assert_eq!(idle_edit(h, b"t.json a []"), Ok(None));
-        assert_eq!(idle_edit(h, b"../t.json a []"), Ok(None));
-        assert_eq!(idle_edit(h, b"none.json a []"), Ok(None));
+        assert_eq!(key_edit(h, b"t.json a []", false), Ok(None));
+        assert_eq!(key_edit(h, b"../t.json a []", false), Ok(None));
+        assert_eq!(key_edit(h, b"none.json a []", false), Ok(None));
     }
 
-    /// idle_edit never follows a link a box (a save restored first) left in its HOME (finding 710):
+    /// Noctalia v5's profile (#553): TOML. Its lock off in the box's settings.toml (the user's other
+    /// keys, comments and tables kept; the host's file as it was), the file made when the copy has
+    /// none; the wallpapers settings.toml and config.toml name copied in.
+    #[test]
+    fn noctalia_toml() {
+        if !crate::exec::tools_or_skip("noctalia_toml", &["grep", "cp"]) {
+            return;
+        }
+        let f = Fx::new("noct");
+        f.put(".config/hypr/hyprland.lua", LUA);
+        let fh = f.fh.clone();
+        let host = format!(
+            "# mine\n[lockscreen]\nenabled = true # on\nblurred_desktop = true\n\n\
+             [wallpaper.default]\npath = \"~/Pictures/w.png\"\n\n\
+             [wallpaper.monitors.DP-1]\npath = \"{fh}/Pictures/m.png\"\n"
+        );
+        f.put(".local/state/noctalia/settings.toml", host.as_bytes());
+        f.put(
+            ".config/noctalia/config.toml",
+            b"[wallpaper]\ndirectory = \"~/Walls\"\n[bar]\nposition = \"top\"\n",
+        );
+        for n in [
+            "Pictures/w.png",
+            "Pictures/m.png",
+            "Pictures/other.png",
+            "Walls/1.png",
+        ] {
+            f.put(n, PNG);
+        }
+        let (r, said) = f.run("noctalia");
+        let r = r.unwrap();
+        assert!(said.contains("up: noctalia's own lock off in the box's ~/.local/state/noctalia/settings.toml (lockscreen.enabled)"), "{said}");
+        let got = std::fs::read_to_string(f.in_box(".local/state/noctalia/settings.toml")).unwrap();
+        assert_eq!(
+            got,
+            host.replace("enabled = true # on", "enabled = false"),
+            "{got}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(format!("{fh}/.local/state/noctalia/settings.toml")).unwrap(),
+            host
+        );
+        for c in ["Pictures/w.png", "Pictures/m.png", "Walls/1.png"] {
+            assert!(lines(&r, "copied ").contains(&c), "{c}: {r}");
+        }
+        assert!(!lines(&r, "copied ").contains(&"Pictures/other.png"), "{r}");
+        // (no settings.toml in the copy: made, its folder too, holding only the lock's key)
+        let g = Fx::new("noct2");
+        g.put(".config/hypr/hyprland.lua", LUA);
+        g.put(".config/noctalia/config.toml", b"[bar]\n");
+        let (r, said) = g.run("noctalia --daemon");
+        r.unwrap();
+        assert!(said.contains("noctalia's own lock off"), "{said}");
+        assert_eq!(
+            std::fs::read_to_string(g.in_box(".local/state/noctalia/settings.toml")).unwrap(),
+            "[lockscreen]\nenabled = false\n"
+        );
+        // (toml_set alone: dotted keys and an inline table kept as written; no TOML, None)
+        assert_eq!(
+            toml_set(b"a.b = 1\nc = { d = 2 }\n", b"c.d", b"3").unwrap(),
+            b"a.b = 1\nc = { d = 3 }\n"
+        );
+        assert_eq!(
+            toml_set(b"a = 1\n", b"x.y", b"word").unwrap(),
+            b"a = 1\n\n[x]\ny = \"word\"\n"
+        );
+        assert_eq!(toml_set(b"a = = 1", b"x", b"1"), None);
+        assert_eq!(toml_set(b"a = 1", b"x..y", b"1"), None);
+    }
+
+    /// key_edit never follows a link a box (a save restored first) left in its HOME (finding 710):
     /// its temp file's name a link to a host file, a folder on the way a link to a host folder. The
     /// host's files as they were; the second said, not edited.
     #[test]
@@ -2928,13 +3109,13 @@ mod tests {
         f.put("victim.json", b"{}");
         std::fs::create_dir_all(f.in_box("c")).unwrap();
         symlink(format!("{}/victim.json", f.fh), f.in_box("c/a.json")).unwrap();
-        assert!(idle_edit(f.bx.as_bytes(), b"c/a.json k []").is_err());
+        assert!(key_edit(f.bx.as_bytes(), b"c/a.json k []", false).is_err());
         // (H itself a link, as up's box dir `home` is: followed, it is omabox's own)
         std::fs::write(f.in_box("c/b.json"), b"{}").unwrap();
         let hl = format!("{}/home-link", f.base);
         symlink(&f.bx, &hl).unwrap();
         assert_eq!(
-            idle_edit(hl.as_bytes(), b"c/b.json k []"),
+            key_edit(hl.as_bytes(), b"c/b.json k []", false),
             Ok(Some(b"c/b.json".to_vec()))
         );
         assert_eq!(

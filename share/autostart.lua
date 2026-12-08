@@ -77,6 +77,8 @@ local function classify(w, env)
   if b == "herdr" and w[2] == "server" then return "omarchy", WHY.omarchy end
   if b == "dms" and w[2] == "run" then return "shell", nil end
   if b == "caelestia" and w[2] == "shell" then return "shell", nil end
+  -- (Noctalia v5, #553: `noctalia` or with options; `noctalia msg ...` is its CLI)
+  if b == "noctalia" and (w[2] == nil or w[2]:sub(1, 1) == "-") then return "shell", nil end
   if b == "wl-paste" then
     for _, a in ipairs(w) do if a == "--watch" or a == "-w" then return "look", nil end end
     return "other", nil

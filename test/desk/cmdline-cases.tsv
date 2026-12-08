@@ -12,6 +12,9 @@ qs -c bar	qs -c bar	quickshell	run shell
 quickshell -p /x	quickshell -p /x	quickshell-path	run shell
 dms run	dms run	dms	run shell
 caelestia shell -d	caelestia shell -d	caelestia	run shell
+noctalia	noctalia	noctalia	run shell
+noctalia --daemon	noctalia --daemon	noctalia	run shell
+uwsm app -- noctalia	noctalia	noctalia	run shell
 noctalia-shell	noctalia-shell	-	run shell
 waybar	waybar	waybar	run shell
 ags run	ags run	-	run shell
@@ -97,8 +100,8 @@ uwsm app -s b -- qs -c x	qs -c x	quickshell	run shell
 app2unit -- waybar	waybar	waybar	run shell
 systemd-run --user --scope -- waybar -c x	waybar -c x	waybar	run shell
 /usr/bin/waybar	/usr/bin/waybar	waybar	run shell
-setsid -f qs -c noctalia-shell	qs -c noctalia-shell	noctalia	run shell
-nohup quickshell -c noctalia-shell &	quickshell -c noctalia-shell	noctalia	run shell
+setsid -f qs -c noctalia-shell	qs -c noctalia-shell	noctalia-v4	run shell
+nohup quickshell -c noctalia-shell &	quickshell -c noctalia-shell	noctalia-v4	run shell
 qs -c caelestia	qs -c caelestia	caelestia	run shell
 qs -c mybar	qs -c mybar	quickshell	run shell
 qs -p /home/me/bar	qs -p /home/me/bar	quickshell-path	run shell

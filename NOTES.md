@@ -17214,6 +17214,30 @@ from them.
     ancestor's bounds and refused one with nothing in view. Test: t_tree (the iframe page: row 2
     read, row 25 neither printed nor found, `--all --find` has it).
 
+885. **Noctalia v5 in a desk box; profiles say what they were checked on** (2026-12-08, #553; F13).
+    v5 is another program than the v4 the `noctalia` profile described (`noctalia`, C++, TOML; v4 was
+    `qs -c noctalia-shell`). The profile is now v5's (`start noctalia`, `unit noctalia.service`,
+    `.config/noctalia`, `.local/state/noctalia`); v4's is `noctalia-v4`. v5 reads every `*.toml` of
+    its config folder, then `~/.local/state/noctalia/settings.toml` over them (what its settings
+    window writes, and where its wallpaper choice lives: `wallpaper.default.path`, `.last.path`,
+    `.monitors.*.path`). So profiles read TOML (`images`, a file ending in `.toml`, through
+    `toml_edit`, the crate's first dependency past serde) and edit it (`idle`, and the new `lock FILE
+    KEY VALUE`, which makes FILE and its folders when the copy has none: settings.toml wins over the
+    config, so the lock is turned off there). Its lock asks PAM `login` (5.6.0 through its own
+    non-setuid `noctalia-pam-helper`), which never unlocks in a box (F12). Its idle behaviours use
+    `get_idle_notification`, which heeds an inhibitor: in a plain box (no idle hold) a 5 s idle lock
+    did lock; in a desk box (`omabox-idlehold`) it never fired in 20 s, so the profile has no idle
+    line. Its docs link the unit under uwsm's `wayland-session@hyprland.desktop.target`: `detect`
+    looks there too. `checked TEXT` (once) is the versions a profile was checked on or `unverified`,
+    said in up's `its shell:` line. The autostart policy takes `noctalia` (alone or with options) as a
+    shell, `noctalia msg ...` not. Checked on Arch's `noctalia 5.6.0-2` unpacked into a folder (a
+    plain box: its three layers, a click and a key into its launcher, restart-shell, down leaving
+    nothing; a desk box from a stand-in HOME: its wallpaper, no welcome, `msg session lock` answered
+    "lock screen disabled"). Tests: deskcopy's `noctalia_toml`, `detect_profiles` (the uwsm target),
+    deskshell's `parses_every_key`, `shipped_profiles`, test/desk/cmdline-cases.tsv. A profile's
+    `start` matches any command beginning with it, so `noctalia msg ...` started by a config would
+    take the slot; none was seen.
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.

@@ -1,0 +1,13 @@
+# Noctalia v4 (#321), a Quickshell config, `noctalia-legacy-v4` since v5 replaced it (#553):
+# `key value` lines, crates/omabox/src/deskshell.rs says the keys. v5 is the noctalia profile.
+# Its plain box was run on 4.7.8 in an Arch VM (finding 675); this profile is not checked yet.
+checked unverified (written for 4.x)
+start qs -c noctalia-shell
+match quickshell -c noctalia-shell
+# unverified
+config .config/noctalia
+# unverified
+state .cache/noctalia
+# unverified: its wallpaper folder and the wallpapers it shows, as its docs name them (finding 710)
+images .config/noctalia/settings.json wallpaper.directory
+images .cache/noctalia/wallpapers.json defaultWallpaper wallpapers
