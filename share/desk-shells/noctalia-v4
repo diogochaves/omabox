@@ -4,6 +4,7 @@
 checked unverified (written for 4.x)
 start qs -c noctalia-shell
 match quickshell -c noctalia-shell
+qt yes
 # unverified
 config .config/noctalia
 # unverified

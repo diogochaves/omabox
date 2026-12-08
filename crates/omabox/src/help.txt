@@ -855,8 +855,10 @@ also gives its text (#467): each Text, TextInput or TextEdit it draws, visible, 
 wxh` one level under the frame (`frame "omarchy-bar"` when nothing is on AT-SPI; `[cut]` when only
 part of it shows, past the bar or a clip), after what AT-SPI has; --find, --json and `click --find`
 take them as any node. Icon-font glyphs are left out. So `tree --layer omarchy-bar --find TEXT` finds
-what a bar widget shows. Another Quickshell (a config you run with `omabox run -- qs -p`) gives only
-its AT-SPI items: "the layer publishes no accessible items", exit 1, when none. Two layers of one
+what a bar widget shows. So does a `--shell` or desk shell whose command runs Quickshell (`qs`,
+`quickshell`, `dms run`, `caelestia shell`: #569). Another Quickshell (a config you run with `omabox
+run -- qs -p`) gives only its AT-SPI items, unless its command has
+LD_PRELOAD=/opt/omabox/bin/omabox-qtext: "the layer publishes no accessible items", exit 1, when none. Two layers of one
 process with one size cannot be told apart on AT-SPI (their frames have no names) unless one of them
 holds the keyboard (a launcher, an Omarchy 4.5 bar popup): said so, exit 1; the shell's text is read
 by the layer's namespace.

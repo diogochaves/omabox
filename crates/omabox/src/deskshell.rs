@@ -14,6 +14,9 @@
 //! - `lock FILE KEY VALUE`: how its own lock screen is turned off, as `idle` (#553: a lock whose PAM
 //!   cannot unlock in a box); FILE is made when the copy has its folder but not it (a settings file
 //!   it reads last).
+//! - `qt yes`: it is a Quickshell (Qt Quick) program, or starts one, by the words of its start and
+//!   match lines: the shell slot (share/shell.sh) preloads omabox's text reader into a command with
+//!   one of those programs, as into `qs` and `quickshell` (#569, finding 892). Once.
 //! - `checked TEXT`: the versions of it the profile was checked on (`5.6.0`, `4.7.8 to 4.7.8`), or
 //!   `unverified`; said when a desk box takes it, so a shell that changed under its name is noticed
 //!   (#553, F13). Once.
@@ -46,6 +49,7 @@ pub struct Profile {
     pub lock: Vec<Vec<u8>>,
     pub images: Vec<Vec<u8>>,
     pub checked: Vec<u8>,
+    pub qt: bool,
 }
 
 /// A profile's name: a file name of lowercase letters, digits and `-`, not starting with `-`.
@@ -100,6 +104,18 @@ pub fn parse(name: &[u8], text: &[u8]) -> Result<Profile, String> {
             b"start" => once(&mut p.start)?,
             b"unit" => once(&mut p.unit)?,
             b"checked" => once(&mut p.checked)?,
+            b"qt" => {
+                if val != b"yes" {
+                    return Err(format!(
+                        "line {n}: qt is yes or not there, got {}",
+                        lossy(val)
+                    ));
+                }
+                if p.qt {
+                    return Err(format!("line {n}: a second qt"));
+                }
+                p.qt = true;
+            }
             b"match" => p.matches.push(v),
             b"layer" => p.layer.push(v),
             b"idle" => p.idle.push(v),
@@ -521,7 +537,7 @@ mod tests {
             b"# a comment\n\nstart  x run -d \nmatch qs -c x\nmatch quickshell -c x\nunit x.service\n\
               config .config/x\nstate .local/state/x\ncache .cache/x\nlayer x:bar\n\
               idle .config/x/a.json general.idle.timeouts []\n\
-              lock .local/state/x/s.toml lockscreen.enabled false\nchecked 1.2 to 1.3\n\
+              lock .local/state/x/s.toml lockscreen.enabled false\nchecked 1.2 to 1.3\nqt yes\n\
               images .local/state/x/s.json wallpaper a.b\nimages .local/state/x/path.txt\n",
         )
         .unwrap();
@@ -539,6 +555,7 @@ mod tests {
             w(&[".local/state/x/s.toml lockscreen.enabled false"])
         );
         assert_eq!(p.checked, b"1.2 to 1.3");
+        assert!(p.qt);
         assert_eq!(
             p.images,
             w(&[
@@ -558,6 +575,11 @@ mod tests {
             "line 3: a second checked"
         );
         assert_eq!(e(b"x", "start a\nshell b\n"), "line 2: no key shell");
+        assert_eq!(
+            e(b"x", "start a\nqt no\n"),
+            "line 2: qt is yes or not there, got no"
+        );
+        assert_eq!(e(b"x", "start a\nqt yes\nqt yes\n"), "line 3: a second qt");
         assert_eq!(e(b"x", "start a\nlayer\n"), "line 2: layer has no value");
         assert_eq!(
             e(b"x", "config .config/x\n"),
@@ -601,6 +623,23 @@ mod tests {
                 b"quickshell",
                 b"quickshell-path",
                 b"waybar"
+            ]
+        );
+        // (#569: the shell slot preloads the text reader into these, Quickshell programs; never
+        // into a native one)
+        let qt: Vec<&[u8]> = all
+            .iter()
+            .filter(|p| p.qt)
+            .map(|p| p.name.as_slice())
+            .collect();
+        assert_eq!(
+            qt,
+            [
+                &b"caelestia"[..],
+                b"dms",
+                b"noctalia-v4",
+                b"quickshell",
+                b"quickshell-path"
             ]
         );
         let dms = &all[1];

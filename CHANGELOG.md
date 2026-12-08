@@ -38,6 +38,10 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   starts by a full path outside /usr and HOME, made visible with `--ro-bind DIR`, was said not
   installed and its config, state and lock or idle edits left out, while the box started it all the
   same. The copy now sees what the box mounts, as the box does.
+- **`tree --layer` reads the text of a `--shell` or desk shell that runs Quickshell** (#569): Dux
+  Shell, Caelestia or a `qs -p` bar started by `--shell` (or as a desk box's shell) now gets the text
+  reader Omarchy's shell has; a native shell (Waybar, Noctalia v5) is not given it. tree's message
+  no longer says the box's shell always has it, and says how to add it to another Qt Quick program.
 - A desk profile's `lock` line no longer makes its file's folders in the box, only the file in a
   folder the copy brought.
 - **A Chromium started with `--force-renderer-accessibility` before a box's first `tree` has a

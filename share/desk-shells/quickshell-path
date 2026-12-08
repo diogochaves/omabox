@@ -6,3 +6,4 @@ match qs -p {path}
 match quickshell -p {path}
 match qs --path {path}
 match quickshell --path {path}
+qt yes

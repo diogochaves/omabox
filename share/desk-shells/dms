@@ -6,6 +6,8 @@
 # that is a link to the new one is copied once, at the new name.
 checked 2.1.2 (dux-shell; dms-shell 1.6.3 before it)
 start dms run
+# Quickshell under it: the shell slot preloads omabox's text reader (finding 892)
+qt yes
 unit dms.service
 config .config/dms
 config .config/DankMaterialShell

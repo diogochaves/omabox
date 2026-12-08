@@ -3,6 +3,8 @@
 # its CLI) and CLI at their main of 2026-11-08, run from a folder; on plain Arch, the VM's to do.
 checked shell 2.5.0-59 (f80a9807), cli 1.1.3-50 (bf6dd70)
 start caelestia shell -d
+# Quickshell under its CLI: the shell slot preloads omabox's text reader (finding 892)
+qt yes
 match qs -c caelestia
 config .config/caelestia
 # its scheme.json, wallpaper/ and the rest; made empty in the box when yours has none, since the

@@ -96,8 +96,10 @@ most people will. Then:
   hyprctl -j layers` names it, e.g. `omarchy-keyboard-panel`). The box's shell is started with
   omabox's text reader, which gives every Text, TextInput and TextEdit it draws, whatever the QML
   sets (`[cut]`: only part of it shows); icon-font glyphs are left out. `look plugin` prints the
-  widget's (`text:`) and with `--open` its panel's. A Quickshell config you run yourself (`omabox run
-  -- qs -p`) gives only the items that set an Accessible role.
+  widget's (`text:`) and with `--open` its panel's. A `--shell` or desk shell that runs Quickshell
+  (`qs`, `dms run`, `caelestia shell`) has the reader too; a Quickshell config you run yourself
+  (`omabox run -- qs -p`) gives only the items that set an Accessible role, unless you start it with
+  `LD_PRELOAD=/opt/omabox/bin/omabox-qtext`.
 - **Its settings** are the desk's (`~/.config/omarchy/extensions/NAME.json`, copied at `up`, which
   says so): an on/off switch off on the desk is off in the box. `up --no-seed extensions` starts
   without them; `--seed` a fixture for a known state (Mounts, HOME and the session in session.md).

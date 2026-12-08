@@ -17357,10 +17357,28 @@ from them.
     copied 6 files, skipped the two old-name links as above, and said `dms profile, checked on 2.1.2`.
     The copy had every timeout 0 and the three lock settings false, its other keys kept. The host's
     `settings.json` had the same hash and the stand-in HOME the same tree after `down`. The shot showed
-    the bar and the wallpaper `session.json` names, no lock. `restart-shell` gave one dms and one qs
-    with a new pid. `down` left no process. Tests: deskcopy's `dux_shell_2` (a 2.x, a 1.x and an empty
-    HOME), deskshell's `shipped_profiles`, and t_desk_dms/t_desk_copy (1.x names, now migrated in the
-    box by 2.1.2).
+    the bar and the wallpaper `session.json` names, no lock. `tree --layer dms:bar` read the bar's text
+    (892), and `restart-shell` gave one dms and one qs with a new pid. `down` left no process. Tests:
+    deskcopy's `dux_shell_2` (a 2.x, a 1.x and an empty HOME), deskshell's `shipped_profiles`, and
+    t_desk_dms/t_desk_copy (1.x names, now migrated in the box by 2.1.2).
+
+892. **A `--shell` or desk shell that runs Quickshell gets omabox's text reader** (2026-12-08, #569).
+    `share/shell.sh` preloaded `omabox-qtext` only into Omarchy's shell. A plain or desk box's `--shell
+    CMD` slot started without it, so `tree --layer` read no text from Dux, Caelestia or a `qs -p` bar,
+    and tree's message said "the box's shell is" started with it. Now the slot preloads it when one of
+    CMD's words (quotes and operators dropped, the folder too) is `qs`, `quickshell`, or the program of
+    a desk profile's `start` or `match` line in a profile that says `qt yes` (a new key: caelestia, dms,
+    noctalia-v4, quickshell, quickshell-path). It is a word check, not a parse, so `env X=1 qs -p DIR`
+    and `dms run` match, and a launcher of the user's under another name does not. A native shell
+    (Waybar, Noctalia v5) never loads Qt for it, which was the point of not always preloading. What the
+    shell starts inherits it, as Omarchy's shell's children do; it does nothing without a
+    QGuiApplication. tree's message is now true in each case. A pid whose environment has the reader but
+    does not answer is "not a Qt Quick program, or started by an older omabox". Otherwise it names what
+    is preloaded (Omarchy's shell and a slot command that runs Quickshell) and the
+    `LD_PRELOAD=/opt/omabox/bin/omabox-qtext` to add for another one. Tests: t_shell_qtext (`env T569=1
+    qs -p BAR`: the bar's text read, the reader in its environment, again after restart-shell; a
+    launcher `t569-bar` of the same bar: not given it, tree says so), t_plain_dms (Dux's bar text read),
+    deskshell's parser and `shipped_profiles` (which are `qt yes`).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

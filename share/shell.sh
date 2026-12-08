@@ -61,6 +61,26 @@ if [ -n "$cmd" ]; then
   slot=$$-${EPOCHREALTIME//[!0-9]/}
   echo "$slot" > "$slotfile"
   echo $$ > "$pidfile"
+  # The text reader `tree --layer` asks (#467), preloaded as into Omarchy's shell below, when CMD runs
+  # Quickshell (#569, finding 892): one of its words (quotes and operators taken off, the folder too)
+  # is qs, quickshell, or the program of a desk profile's start or match line whose profile says
+  # `qt yes` (dms, caelestia). Not into anything else: Waybar or Noctalia v5 would load Qt for
+  # nothing. It is inherited by what the shell starts, as Omarchy's is, and does nothing in a program
+  # with no QGuiApplication.
+  qtext=/opt/omabox/bin/omabox-qtext
+  if [ -f "$qtext" ]; then
+    qtnames=" qs quickshell "
+    for f in "$(dirname "${BASH_SOURCE[0]}")"/desk-shells/*; do
+      grep -qE '^[[:space:]]*qt[[:space:]]+yes[[:space:]]*$' "$f" 2>/dev/null || continue
+      qtnames="$qtnames$(sed -nE 's/^[[:space:]]*(start|match)[[:space:]]+([^[:space:]]+).*/\2/p' "$f" | tr '\n' ' ')"
+    done
+    read -ra words <<< "$(printf '%s' "$cmd" | tr "\"'();|&\n\t" ' ')"
+    for w in "${words[@]}"; do
+      [[ $qtnames == *" ${w##*/} "* ]] || continue
+      export LD_PRELOAD="${LD_PRELOAD:+$LD_PRELOAD:}$qtext"
+      break
+    done
+  fi
   OMABOX_SHELL_SLOT=$slot exec sh -c "$cmd" >> "$HOME/shell.log" 2>&1
 fi
 # The Omarchy shell only: its recorded pid and any other instance of its config, which the new one's

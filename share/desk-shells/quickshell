@@ -3,4 +3,5 @@
 checked quickshell 0.3.2 (the suite's own configs)
 match qs -c {name}
 match quickshell -c {name}
+qt yes
 config .config/quickshell/{name}

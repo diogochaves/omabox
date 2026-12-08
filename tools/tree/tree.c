@@ -992,8 +992,8 @@ static struct { int w, h, active; char *ns; GArray *items; } qwin;
 enum { QT_NONE, QT_NOWIN, QT_TIED, QT_OK };
 static char *qt_why; // why there is no text (QT_NONE, QT_NOWIN, QT_TIED)
 
-// PID's answer on its socket, NULL (and qt_why) without one: not started with the library (anything
-// but the box's shell), or one from before it (an omabox without it).
+// PID's answer on its socket, NULL (and qt_why) without one: not started with the library (a program
+// share/shell.sh does not preload it into), not a Qt Quick program, or one from before it.
 static char *qtext_ask(long pid) {
     const char *rt = getenv("XDG_RUNTIME_DIR");
     char *path = g_strdup_printf("%s/omabox-qtext/%ld", rt && *rt ? rt : "/run/user/0", pid);
@@ -1006,8 +1006,24 @@ static char *qtext_ask(long pid) {
     g_free(path);
     if (fd >= 0 && connect(fd, (struct sockaddr *)&a, sizeof a) < 0) close(fd), fd = -1;
     if (fd < 0) {
-        qt_why = g_strdup_printf("its text is not read either: pid %ld was not started with omabox's text reader "
-                                 "(the box's shell is, from omabox 1.5 on)", pid);
+        // (#569: whether the reader is in it, from its environment: in it but no answer is a program
+        // with no Qt Quick, or one from before the reader; not in it, what is started with it)
+        char *env = NULL, *f = g_strdup_printf("/proc/%ld/environ", pid);
+        gsize len = 0;
+        int in_it = 0;
+        if (g_file_get_contents(f, &env, &len, NULL))
+            for (gsize i = 0; i < len; i += strlen(env + i) + 1)
+                if (!strncmp(env + i, "LD_PRELOAD=", 11) && strstr(env + i, "omabox-qtext")) in_it = 1;
+        g_free(env);
+        g_free(f);
+        qt_why = in_it ? g_strdup_printf("its text is not read either: pid %ld has omabox's text reader but does not "
+                                         "answer (not a Qt Quick program, or an omabox older than the reader started it)",
+                                         pid)
+                       : g_strdup_printf("its text is not read either: pid %ld was not started with omabox's text reader, "
+                                         "which a box preloads into Omarchy's shell and into a --shell or desk shell that "
+                                         "runs Quickshell (qs, quickshell, or a desk profile marked `qt yes`); for another "
+                                         "Qt Quick program, put LD_PRELOAD=/opt/omabox/bin/omabox-qtext in its command",
+                                         pid);
         return NULL;
     }
     struct timeval tv = {3, 0};
