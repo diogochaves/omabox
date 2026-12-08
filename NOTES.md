@@ -17264,6 +17264,25 @@ from them.
     Tests: deskcopy's `ro_bind_shell_found`; t_desk_copy's third box (a stand-in shell under
     `--ro-bind`: not said missing, its folder copied, guessed, the slot starts it).
 
+888. **Dux Shell 2.1.2 tried from a folder: what a box shows of it** (2026-12-08, #555; no code
+    change). Arch's `dux-shell 2.1.2-1` and `matugen 4.2.0-1`, signatures checked, unpacked into a
+    folder, run as a plain box's `--shell` (`--net isolated --ro-bind DIR --seed …:.config/dms`) on a
+    machine that also has the package installed. Dux is one Go binary (`dms`) with its QML embedded,
+    extracted into the box's runtime dir and run as `qs -p` there; its QML calls `dms` by bare name, so
+    the launcher puts the folder's `usr/bin` first on PATH (`--env` refuses PATH). That the box ran the
+    folder's copy: `/proc/<dms>/exe` is the folder's path and device/inode (the host's `/usr/bin/dms`
+    has another, same bytes), `DMS_EXECUTABLE` in qs's environment the same, and qs's PATH resolves
+    `dms` to it; `omabox run -- command -v dms` names `/usr/bin/dms`, since `run`'s PATH is not the
+    shell's. Seen: layers `dms:bar` and `quickshell`, its launcher started foot, restart-shell, down
+    leaving nothing in the host's runtime dir. Its lock (PAM `dankshell`) fails every password with
+    code 9 under no_new_privs, and `dms ipc call lock unlock` frees the box at once; every idle
+    timeout is 0 by default. Two gaps, not fixed: `tree --layer` reads no text from a `--shell`
+    command's Quickshell (`share/shell.sh` preloads `omabox-qtext` into Omarchy's shell only, and
+    tree's message says the box's shell has it; preloaded by the launcher, Dux's bar and control
+    centre read in full), and a box passes the host's `USER` and hostname, which a shell's user tile
+    and a terminal's title show in any shot. Config moved to `~/.config/dms` in 2.x; the `dms` desk
+    profile still names `.config/DankMaterialShell` (followed through the link 2.x leaves, 776).
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.
