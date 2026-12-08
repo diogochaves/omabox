@@ -17521,6 +17521,16 @@ from them.
     t_plain_profile (the layer line, `wait layer` on the drawn name; a desk box from a stand-in HOME
     whose config starts the suite's profile's shell: taken into the slot, `the slot runs it (t559)`).
 
+903. **`tree`'s word for a program not on the accessibility bus is one possibility, not the reason**
+    (2026-12-08, #555; follows 368, #237). Where at-spi2-core has no ScreenReaderEnabled (2.61 on),
+    a pid not on the box's bus was said to be "an egui/winit app on AccessKit before accesskit_unix
+    0.22", the only case the message knew. Noctalia v5 (C++, its own GL drawing, no AT-SPI at all)
+    got that line in a plain box with `--pkg noctalia` (first seen on 5.4.1, 2026-11-11), which sends
+    an agent hunting for an AccessKit version. Now it says first that a program drawing its own UI
+    may publish none at all, then the older AccessKit case. Telling the two apart from outside was
+    not tried: an egui app links its D-Bus client statically, so its maps name no accessibility
+    library either. Test: t_tree's no-ScreenReaderEnabled check, on the new words.
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.

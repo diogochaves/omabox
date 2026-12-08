@@ -1412,9 +1412,12 @@ static int tree_main(int argc, char **argv) {
                         "--force-renderer-accessibility ARG...\n", pid, pid, prog);
             g_free(cl);
         }
-        else if (no_sre) fprintf(stderr, "no accessibility tree: pid %ld is not on the box's accessibility bus (an egui/winit app on "
-                                 "AccessKit before accesskit_unix 0.22 never joins it here: it waits for ScreenReaderEnabled, which "
-                                 "at-spi2-core 2.61 and later do not have)\n", pid);
+        // (finding 903) one possibility, not the reason: a program that draws its own UI with no
+        // accessibility library (a native shell, a game) publishes nothing anywhere.
+        else if (no_sre) fprintf(stderr, "no accessibility tree: pid %ld is not on the box's accessibility bus: a program "
+                                 "that draws its own UI may publish none at all; or, an egui/winit app on AccessKit before "
+                                 "accesskit_unix 0.22, it never joins it here: it waits for ScreenReaderEnabled, which "
+                                 "at-spi2-core 2.61 and later do not have\n", pid);
         else fprintf(stderr, "no accessibility tree: pid %ld is not on the box's accessibility bus\n", pid);
         return 3;
     }

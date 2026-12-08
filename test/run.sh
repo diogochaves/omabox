@@ -11706,7 +11706,7 @@ HTML
       "$(ob run -b "$B" -- busctl --user get-property org.a11y.Bus /org/a11y/bus org.a11y.Status ScreenReaderEnabled 2>&1)"
   else
     check_match "...not on the bus, with no ScreenReaderEnabled to set: an older AccessKit app's reason said" \
-      "not on the box's accessibility bus \(an egui/winit app on AccessKit before accesskit_unix 0.22 never joins it here" "$out"
+      "not on the box's accessibility bus: a program that draws its own UI may publish none at all; or, an egui/winit app on AccessKit before accesskit_unix 0.22, it never joins it here" "$out"
   fi
   check_match "a window that is not there: the box's windows listed" "no window matches nosuchwindow" "$(ob tree -b "$B" --window nosuchwindow 2>&1)"
   check "down" ob down "$B"

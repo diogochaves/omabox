@@ -32,6 +32,9 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   %h/.config/waybar/other.jsonc`), its drop-ins and `%h`-style specifiers, instead of the bare
   program, and `up` says the shell was found by its unit. An ExecStart it cannot run as written is
   said, and the profile's start runs.
+- `tree` no longer tells a program with no accessibility support at all (a shell that draws its
+  own UI, as Noctalia v5) that it is an old AccessKit app: it says it may publish none, then the
+  AccessKit case.
 
 ## 1.13.0 — 2026-12-08
 
