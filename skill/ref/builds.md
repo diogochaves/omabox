@@ -113,8 +113,19 @@ user about a bar, a theme or Omarchy's menus in a plain box: it has none.
   under that name): those are what `wait layer` and `tree --layer` take. A shell no profile knows
   gets none of this.
   `omabox run -- command -v X` answers with `run`'s PATH, not the shell's: a shell whose CMD puts a
-  folder first on its PATH (a shell tried from a folder) finds X there; read `/proc/$(omabox pid shell)/exe`
+  folder first on its PATH finds X there; read `/proc/$(omabox pid shell)/exe`
   or the shell's `environ` to see which program it runs.
+- **A shell tried without installing it: `--pkg NAME,...` (Arch).** No hand-made folder, no launcher
+  setting PATH or LD_LIBRARY_PATH: `omabox up try --desktop plain --net isolated --pkg waybar --seed
+  cfg:.config/waybar --shell waybar` lays the repository package and what it needs that the host
+  lacks over the box's `/usr` (a read-only overlay; its `/etc` under the box's, `/opt/NAME` mounted),
+  so the shell, its own helpers called by name and its libraries, QML modules and fonts are found
+  where an installed one finds them, and `run -- command -v X` answers `/usr/bin/X`. Each signature is
+  checked against pacman's keyring before anything is unpacked (a bad one is refused, no box); the
+  packages are cached in `~/.cache/omabox/.pkg`, never installed, scriptlets never run (said). `up`
+  says them in one line, `ls --json`'s `pkgs` lists them. Repository packages only: an AUR one is
+  refused. `pacman -Sp` reads your sync databases as they are: when the mirror
+  moved on, `up` says so; refreshing them (`sudo pacman -Syu`) is the user's. Not on other distros.
 - A plain box has no bar, launcher, tray host, notification server or wallpaper but what its
   `--shell` runs: a tray or notification test needs a shell that has them (`omabox tray` says when
   the box has none; `restart-shell` and `log shell` need `--shell`). Omarchy's binds and menus are

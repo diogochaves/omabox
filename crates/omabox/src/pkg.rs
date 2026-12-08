@@ -1,0 +1,1094 @@
+//! `up --pkg NAME...` (#557, findings 894-896): repository packages laid over the box's `/usr`,
+//! never installed. Arch only: pacman resolves NAME and the dependencies the host lacks (`pacman -Sp`,
+//! as the user: it reads the sync databases and needs no root), each package and its `.sig` are taken
+//! from pacman's own cache when it has both, else fetched, into the user's cache ($HOMES/.pkg), and
+//! every signature is checked against pacman's keyring as pacman checks it (a good signature by a key
+//! that keyring trusts fully) before anything is unpacked. Each package is then unpacked once per
+//! version with bsdtar (no .PKGINFO, .INSTALL, .MTREE; a scriptlet is never run, only said), and the
+//! box mounts its `usr` as a layer of an overlay over the host's `/usr`, its `etc` as a layer of the
+//! box's `/etc` overlay and each `opt/NAME` read-only at `/opt/NAME` (SECURITY.md S11). The host's
+//! files are never written; nothing is run as root.
+
+use crate::cat;
+use crate::shell;
+use serde_json::{Map, Value};
+
+/// pacman's keyring, as pacman reads it (pacman.conf's GPGDir default).
+pub const KEYRING: &str = "/etc/pacman.d/gnupg";
+/// pacman's package cache, read only: a package and its `.sig` found there are copied, not fetched.
+const PACMAN_CACHE: &str = "/var/cache/pacman/pkg";
+const SYNC_DIR: &str = "/var/lib/pacman/sync";
+/// The archive's own files, never unpacked: metadata, and the install scriptlet (never run).
+const META: [&str; 5] = [".PKGINFO", ".INSTALL", ".MTREE", ".BUILDINFO", ".CHANGELOG"];
+/// The record an unpacked tree holds of the file it came from (beside its usr, etc and opt).
+const STAMP: &str = ".omabox-pkg";
+/// The overlay's lower layers go to the kernel as one mount option, at most a page: well under it.
+const OVERLAY_MAX: usize = 3500;
+
+/// One package pacman listed: what it is, where it comes from, and whether it was asked for (a
+/// dependency the host lacks otherwise).
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Target {
+    pub name: Vec<u8>,
+    pub version: Vec<u8>,
+    pub repo: Vec<u8>,
+    pub url: Vec<u8>,
+    pub asked: bool,
+}
+
+impl Target {
+    /// The package file's name, the URL's last part.
+    pub fn file(&self) -> &[u8] {
+        self.url.rsplit(|&c| c == b'/').next().unwrap_or_default()
+    }
+
+    /// The file's name without `.pkg.tar.*`: the unpacked tree's name.
+    pub fn stem(&self) -> Vec<u8> {
+        let f = self.file();
+        crate::cmd::up::before(f, b".pkg.tar").to_vec()
+    }
+}
+
+/// A package laid into a box: its tree in the cache and what of it the box gets.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Laid {
+    pub t: Target,
+    /// The unpacked tree ($HOMES/.pkg/root/STEM).
+    pub root: Vec<u8>,
+    /// It has a `usr` (a layer of /usr), an `etc` (a layer of /etc).
+    pub usr: bool,
+    pub etc: bool,
+    /// The folders under its `opt`, each mounted at /opt/NAME.
+    pub opt: Vec<Vec<u8>>,
+    /// What of it the box does not get (`var`, a file right under `opt`...).
+    pub left_out: Vec<Vec<u8>>,
+    /// It has an install scriptlet (never run).
+    pub scriptlet: bool,
+    /// Who signed it, as the keyring names the key.
+    pub signer: Vec<u8>,
+}
+
+/// $HOMES/.pkg: the user's package cache (a dot name: never taken for a gone box's HOME).
+pub fn cache() -> Vec<u8> {
+    cat!(crate::paths::homes(), "/.pkg")
+}
+
+/// $HOMES/.pkg/root: the unpacked trees, the only folders the box's layers come from.
+pub fn roots() -> Vec<u8> {
+    cat!(cache(), "/root")
+}
+
+/// A package name as pacman takes one, optionally `REPO/NAME`.
+pub fn name_ok(n: &[u8]) -> bool {
+    let part = |p: &[u8]| {
+        !p.is_empty()
+            && !p.starts_with(b"-")
+            && !p.starts_with(b".")
+            && p.iter()
+                .all(|&c| c.is_ascii_alphanumeric() || b"@._+-".contains(&c))
+    };
+    match n.iter().position(|&c| c == b'/') {
+        Some(i) => part(&n[..i]) && part(&n[i + 1..]),
+        None => part(n),
+    }
+}
+
+/// `--pkg LIST` (comma-separated, repeatable) into HAVE, each name once; Err: what is wrong.
+pub fn names_spec(list: &[u8], have: &mut Vec<Vec<u8>>) -> Result<(), Vec<u8>> {
+    let words: Vec<&[u8]> = list
+        .split(|&c| c == b',')
+        .filter(|w| !w.is_empty())
+        .collect();
+    if words.is_empty() {
+        return Err(
+            b"up: --pkg takes package names, comma-separated (--pkg waybar,matugen)".to_vec(),
+        );
+    }
+    for w in words {
+        if !name_ok(w) {
+            return Err(cat!(
+                "up: --pkg takes repository package names (NAME or REPO/NAME), got '",
+                w,
+                "'"
+            ));
+        }
+        if !have.iter().any(|h| h == w) {
+            have.push(w.to_vec());
+        }
+    }
+    Ok(())
+}
+
+/// Why --pkg cannot work here, or None: Arch only (pacman and its keyring).
+pub fn not_here() -> Option<&'static str> {
+    let pacman = std::path::Path::new("/usr/bin/pacman").is_file();
+    let keyring = std::path::Path::new(&format!("{KEYRING}/pubring.gpg")).is_file();
+    if pacman && keyring {
+        return None;
+    }
+    Some(
+        "up: --pkg is Arch only for now: it takes packages from pacman's repositories and checks them with pacman's keyring, and this machine has no pacman (or no keyring in /etc/pacman.d/gnupg)",
+    )
+}
+
+/// The name a word asks for (REPO/NAME's NAME).
+fn bare(n: &[u8]) -> &[u8] {
+    n.rsplit(|&c| c == b'/').next().unwrap_or(n)
+}
+
+/// `pacman -Sp --print-format '%n %v %r %l'`'s lines into targets, in pacman's order (each after
+/// what it needs); ASKED marks the ones named. Err: a line not in that form, or a URL omabox does not
+/// fetch from.
+pub fn parse_targets(out: &[u8], asked: &[Vec<u8>]) -> Result<Vec<Target>, Vec<u8>> {
+    let mut v = Vec::new();
+    for l in out.split(|&c| c == b'\n').filter(|l| !l.is_empty()) {
+        let f: Vec<&[u8]> = l.split(|&c| c == b' ').collect();
+        let [name, version, repo, url] = f.as_slice() else {
+            return Err(cat!("pacman listed a line omabox cannot read: ", l));
+        };
+        if !name_ok(name) || version.is_empty() || repo.is_empty() {
+            return Err(cat!("pacman listed a line omabox cannot read: ", l));
+        }
+        let scheme_ok = [b"https://".as_slice(), b"http://", b"file://"]
+            .iter()
+            .any(|s| url.starts_with(s));
+        let t = Target {
+            name: name.to_vec(),
+            version: version.to_vec(),
+            repo: repo.to_vec(),
+            url: url.to_vec(),
+            asked: asked.iter().any(|a| bare(a) == *name),
+        };
+        let f = t.file();
+        if !scheme_ok || !f.contains_str(b".pkg.tar") || f.starts_with(b".") {
+            return Err(cat!(
+                "pacman's server for ",
+                name,
+                " is not a package URL omabox fetches (https, http or file): ",
+                url
+            ));
+        }
+        if !v.iter().any(|x: &Target| x.name == t.name) {
+            v.push(t);
+        }
+    }
+    if v.is_empty() {
+        return Err(b"pacman listed no package".to_vec());
+    }
+    Ok(v)
+}
+
+trait ContainsStr {
+    fn contains_str(&self, s: &[u8]) -> bool;
+}
+impl ContainsStr for [u8] {
+    fn contains_str(&self, s: &[u8]) -> bool {
+        self.windows(s.len()).any(|w| w == s)
+    }
+}
+
+/// What pacman said on stderr, as a refusal: a name in no repository, no sync databases.
+pub fn pacman_refusal(err: &[u8]) -> Vec<u8> {
+    let text = String::from_utf8_lossy(err);
+    let missing: Vec<&str> = text
+        .lines()
+        .filter_map(|l| l.strip_prefix("error: target not found: "))
+        .collect();
+    if !missing.is_empty() {
+        return cat!(
+            "up: --pkg: ",
+            missing.join(", "),
+            if missing.len() == 1 { " is" } else { " are" },
+            " in none of pacman's repositories (an AUR package, or a typo? --pkg takes repository packages only)"
+        );
+    }
+    if text.contains("database file for") {
+        return b"up: --pkg: pacman has no sync databases yet (update the system first: sudo pacman -Syu; omabox never runs it)".to_vec();
+    }
+    let last = text.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("");
+    cat!("up: --pkg: pacman could not resolve the packages: ", last)
+}
+
+/// When the sync databases were last refreshed, as a date, or empty.
+fn sync_age() -> Vec<u8> {
+    let newest = shell::glob_ext(SYNC_DIR.as_bytes(), b".db")
+        .iter()
+        .filter_map(|p| std::fs::metadata(shell::path(p)).ok()?.modified().ok())
+        .max();
+    let Some(t) = newest else {
+        return Vec::new();
+    };
+    let s = t
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let mut c = crate::sig::command("date");
+    c.arg("-d").arg(format!("@{s}")).arg("+%Y-%m-%d %H:%M");
+    c.stdin(std::process::Stdio::null());
+    crate::sig::run_output(c)
+        .ok()
+        .filter(|(rc, _)| *rc == 0)
+        .map(|(_, o)| o.trim_ascii().to_vec())
+        .unwrap_or_default()
+}
+
+/// pacman's targets for NAMES: the named ones and what they need that the host lacks.
+pub fn resolve(names: &[Vec<u8>]) -> Result<Vec<Target>, Vec<u8>> {
+    let mut c = crate::sig::command("pacman");
+    c.args(["-Sp", "--noconfirm", "--print-format", "%n %v %r %l", "--"])
+        .args(names.iter().map(|n| shell::path(n).as_os_str().to_owned()))
+        .env("LC_ALL", "C")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let r = crate::sig::run_child(c, false, |ch| {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        if let Some(mut o) = ch.stdout.take() {
+            let _ = std::io::Read::read_to_end(&mut o, &mut out);
+        }
+        if let Some(mut e) = ch.stderr.take() {
+            let _ = std::io::Read::read_to_end(&mut e, &mut err);
+        }
+        (out, err)
+    });
+    let ((out, err), rc) = match r {
+        Ok((oe, (rc, _))) => (oe, rc),
+        Err(e) => return Err(cat!("up: --pkg: cannot run pacman: ", e.to_string())),
+    };
+    if rc != 0 {
+        return Err(pacman_refusal(&err));
+    }
+    parse_targets(&out, names).map_err(|e| cat!("up: --pkg: ", e))
+}
+
+/// gpg's `--status-fd` lines for one `--verify`, and its status, as pacman would judge them: every
+/// signature good, by a key in the keyring, trusted fully or ultimately (pacman's default SigLevel,
+/// TrustedOnly). Ok: who signed it; Err: why not.
+pub fn status_verdict(status: &[u8], rc: i32) -> Result<Vec<u8>, Vec<u8>> {
+    #[derive(Default)]
+    struct One {
+        good: Option<Vec<u8>>,
+        valid: bool,
+        trusted: bool,
+        bad: Option<Vec<u8>>,
+        key: Vec<u8>,
+    }
+    let mut sigs: Vec<One> = Vec::new();
+    for l in status.split(|&c| c == b'\n') {
+        let Some(l) = l.strip_prefix(b"[GNUPG:] ".as_slice()) else {
+            continue;
+        };
+        let mut w = l.splitn(3, |&c| c == b' ');
+        let kw = w.next().unwrap_or_default();
+        let a1 = w.next().unwrap_or_default().to_vec();
+        let rest = w.next().unwrap_or_default().to_vec();
+        if kw == b"NEWSIG" {
+            sigs.push(One::default());
+            continue;
+        }
+        if sigs.is_empty() {
+            sigs.push(One::default());
+        }
+        let s = sigs.last_mut().unwrap_or_else(|| unreachable!());
+        let bad = |why: &str| Some(cat!(why, " (key ", a1, ")"));
+        match kw {
+            b"GOODSIG" => {
+                s.good = Some(rest);
+                s.key = a1;
+            }
+            b"VALIDSIG" => s.valid = true,
+            b"TRUST_FULLY" | b"TRUST_ULTIMATE" => s.trusted = true,
+            b"BADSIG" => s.bad = bad("a bad signature: the file is not what was signed"),
+            b"EXPSIG" => s.bad = bad("an expired signature"),
+            b"EXPKEYSIG" => s.bad = bad("signed by an expired key"),
+            b"REVKEYSIG" => s.bad = bad("signed by a revoked key"),
+            b"NO_PUBKEY" => s.bad = bad("signed by a key not in pacman's keyring"),
+            b"ERRSIG" if s.bad.is_none() => s.bad = bad("a signature gpg could not check"),
+            b"NODATA" => s.bad = Some(b"no signature in the .sig file".to_vec()),
+            _ => {}
+        }
+    }
+    if sigs.is_empty() {
+        return Err(b"no signature in the .sig file".to_vec());
+    }
+    for s in &sigs {
+        if let Some(b) = &s.bad {
+            return Err(b.clone());
+        }
+        if s.good.is_none() || !s.valid {
+            return Err(b"no good signature".to_vec());
+        }
+        if !s.trusted {
+            return Err(cat!(
+                "signed by key ",
+                s.key,
+                ", which pacman's keyring does not trust (pacman would refuse it too)"
+            ));
+        }
+    }
+    if rc != 0 {
+        return Err(cat!("gpg refused it (status ", rc.to_string(), ")"));
+    }
+    Ok(sigs[0].good.clone().unwrap_or_default())
+}
+
+/// FILE's detached signature SIG checked against the keyring in HOMEDIR (pacman's: KEYRING), read
+/// only: no lock, no trustdb update, no agent, no key fetched. Ok: who signed it.
+pub fn verify(file: &[u8], sig: &[u8], homedir: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
+    let mut c = crate::sig::command("gpg");
+    c.arg("--homedir")
+        .arg(shell::path(homedir))
+        .args([
+            "--batch",
+            "--no-tty",
+            "--no-autostart",
+            "--lock-never",
+            "--no-auto-check-trustdb",
+            "--no-permission-warning",
+            "--no-auto-key-retrieve",
+            "--status-fd",
+            "1",
+            "--verify",
+            "--",
+        ])
+        .arg(shell::path(sig))
+        .arg(shell::path(file))
+        .env("LC_ALL", "C")
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    match crate::sig::run_output(c) {
+        Ok((rc, out)) => status_verdict(&out, rc),
+        Err(e) => Err(cat!("cannot run gpg: ", e.to_string())),
+    }
+}
+
+/// The archive's .PKGINFO says it is T (its name and version): a validly signed file of another
+/// package, or an older one served under T's name, is refused.
+pub fn pkginfo_check(info: &[u8], t: &Target) -> Result<(), Vec<u8>> {
+    let key = |k: &[u8]| -> Option<Vec<u8>> {
+        info.split(|&c| c == b'\n').find_map(|l| {
+            let (a, b) = l.split_at(l.iter().position(|&c| c == b'=')?);
+            (a.trim_ascii() == k).then(|| b[1..].trim_ascii().to_vec())
+        })
+    };
+    let (n, v) = (key(b"pkgname"), key(b"pkgver"));
+    if n.as_deref() == Some(t.name.as_slice()) && v.as_deref() == Some(t.version.as_slice()) {
+        return Ok(());
+    }
+    Err(cat!(
+        "its .PKGINFO says ",
+        n.unwrap_or_default(),
+        " ",
+        v.unwrap_or_default(),
+        ", not ",
+        t.name,
+        " ",
+        t.version
+    ))
+}
+
+/// The cache's folder D made (as the user's), and refused when it is not the user's own (S11: the
+/// cache is the user's, never root's).
+fn own_dir(d: &[u8]) -> Result<(), Vec<u8>> {
+    use std::os::unix::fs::MetadataExt;
+    let p = shell::path(d);
+    let _ = std::fs::create_dir_all(&p);
+    let m =
+        std::fs::symlink_metadata(&p).map_err(|e| cat!("cannot make ", d, ": ", e.to_string()))?;
+    if !m.is_dir() || m.uid() != crate::procfs::uid() {
+        return Err(cat!(
+            "up: --pkg: ",
+            d,
+            " is not a folder of yours (the package cache is the user's, never root's): remove it"
+        ));
+    }
+    Ok(())
+}
+
+/// `curl` URL to OUT (a `.part` renamed when whole). Err: its words, or "404" for a file the mirror
+/// does not have.
+fn download(url: &[u8], out: &[u8]) -> Result<(), Vec<u8>> {
+    let part = cat!(out, ".part");
+    let mut c = crate::sig::command("curl");
+    c.args([
+        "-fsSL",
+        "--proto",
+        "=https,http,file",
+        "--connect-timeout",
+        "15",
+        "--retry",
+        "2",
+        "-w",
+        "%{http_code}",
+        "-o",
+    ])
+    .arg(shell::path(&part))
+    .arg("--")
+    .arg(shell::path(url))
+    .stdin(std::process::Stdio::null())
+    .stderr(std::process::Stdio::null());
+    let r = crate::sig::run_output(c);
+    match r {
+        Ok((0, _)) => std::fs::rename(shell::path(&part), shell::path(out))
+            .map_err(|e| e.to_string().into_bytes()),
+        Ok((_, code)) => {
+            let _ = std::fs::remove_file(shell::path(&part));
+            Err(if code == b"404" {
+                b"404".to_vec()
+            } else if code.is_empty() || code == b"000" {
+                b"no answer (no network?)".to_vec()
+            } else {
+                cat!("HTTP ", code)
+            })
+        }
+        Err(e) => Err(cat!("cannot run curl: ", e.to_string())),
+    }
+}
+
+/// T's file and signature in FILES: already there, copied from pacman's cache (both there), or
+/// fetched from pacman's server. Nothing here is trusted yet: verify comes next.
+pub fn fetch(
+    t: &Target,
+    files: &[u8],
+    fetched: &mut Vec<Vec<u8>>,
+) -> Result<(Vec<u8>, Vec<u8>), Vec<u8>> {
+    let f = cat!(files, "/", t.file());
+    let s = cat!(f, ".sig");
+    if shell::path(&f).is_file() && shell::path(&s).is_file() {
+        return Ok((f, s));
+    }
+    let pc = cat!(PACMAN_CACHE, "/", t.file());
+    let pcs = cat!(pc, ".sig");
+    if shell::path(&pc).is_file() && shell::path(&pcs).is_file() {
+        let copy = |a: &[u8], b: &[u8]| {
+            let part = cat!(b, ".part");
+            std::fs::copy(shell::path(a), shell::path(&part))
+                .and_then(|_| std::fs::rename(shell::path(&part), shell::path(b)))
+        };
+        if copy(&pcs, &s).is_ok() && copy(&pc, &f).is_ok() {
+            return Ok((f, s));
+        }
+    }
+    let fail = |what: &str, why: Vec<u8>| {
+        let stale = if why == b"404" {
+            let age = sync_age();
+            cat!(
+                ": the mirror no longer has it, so your sync databases",
+                if age.is_empty() {
+                    Vec::new()
+                } else {
+                    cat!(" (refreshed ", age, ")")
+                },
+                " are older than the mirror (update the system: sudo pacman -Syu; omabox never runs it)"
+            )
+        } else {
+            cat!(": ", why)
+        };
+        cat!(
+            "up: --pkg: cannot fetch ",
+            what,
+            " of ",
+            t.name,
+            " ",
+            t.version,
+            " from ",
+            t.url,
+            stale
+        )
+    };
+    fetched.push(t.name.clone());
+    download(&cat!(t.url, ".sig"), &s).map_err(|w| fail("the signature", w))?;
+    if let Err(w) = download(&t.url, &f) {
+        let _ = std::fs::remove_file(shell::path(&s));
+        return Err(fail("the package", w));
+    }
+    Ok((f, s))
+}
+
+/// `sha256sum FILE`'s hash.
+fn sha256(f: &[u8]) -> Vec<u8> {
+    let mut c = crate::sig::command("sha256sum");
+    c.arg("--")
+        .arg(shell::path(f))
+        .stdin(std::process::Stdio::null());
+    crate::sig::run_output(c)
+        .ok()
+        .filter(|(rc, _)| *rc == 0)
+        .and_then(|(_, o)| o.split(|&c| c == b' ').next().map(<[u8]>::to_vec))
+        .unwrap_or_default()
+}
+
+/// `bsdtar ARGS` on FILE: its stdout, or Err with its stderr's last line.
+fn bsdtar(args: &[&[u8]]) -> Result<Vec<u8>, Vec<u8>> {
+    let mut c = crate::sig::command("bsdtar");
+    c.args(args.iter().map(|a| shell::path(a).as_os_str().to_owned()))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let r = crate::sig::run_child(c, false, |ch| {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        if let Some(mut o) = ch.stdout.take() {
+            let _ = std::io::Read::read_to_end(&mut o, &mut out);
+        }
+        if let Some(mut e) = ch.stderr.take() {
+            let _ = std::io::Read::read_to_end(&mut e, &mut err);
+        }
+        (out, err)
+    });
+    match r {
+        Ok(((out, _), (0, _))) => Ok(out),
+        Ok(((_, err), _)) => Err(String::from_utf8_lossy(&err)
+            .lines()
+            .rfind(|l| !l.trim().is_empty())
+            .unwrap_or("bsdtar failed")
+            .as_bytes()
+            .to_vec()),
+        Err(e) => Err(cat!("cannot run bsdtar: ", e.to_string())),
+    }
+}
+
+/// An archive's member names, refused when one leaves its tree (absolute, or a `..` part).
+pub fn members_ok(list: &[u8]) -> Result<(), Vec<u8>> {
+    for m in list.split(|&c| c == b'\n').filter(|m| !m.is_empty()) {
+        let m = m.strip_prefix(b"./".as_slice()).unwrap_or(m);
+        if m.starts_with(b"/") || m.split(|&c| c == b'/').any(|p| p == b"..") {
+            return Err(cat!("a member outside its tree: ", m));
+        }
+    }
+    Ok(())
+}
+
+/// `rm -rf D`, made writable first (a package's read-only folders).
+fn rm_tree(d: &[u8]) {
+    let p = shell::path(d);
+    if std::fs::symlink_metadata(&p).is_err() {
+        return;
+    }
+    let mut c = crate::sig::command("chmod");
+    c.args(["-R", "u+rwX", "--"])
+        .arg(&p)
+        .stdin(std::process::Stdio::null());
+    let _ = crate::sig::run_status(c);
+    let _ = std::fs::remove_dir_all(&p);
+}
+
+/// FILE (verified as T's) unpacked into ROOTS/STEM, once per version: a tree whose stamp names this
+/// file's hash is kept. Never its metadata nor its scriptlet (said, never run).
+pub fn unpack(t: &Target, file: &[u8], roots: &[u8], signer: &[u8]) -> Result<Laid, Vec<u8>> {
+    let dest = cat!(roots, "/", t.stem());
+    let sum = sha256(file);
+    let stamp_of = |d: &[u8]| std::fs::read(shell::path(&cat!(d, "/", STAMP))).unwrap_or_default();
+    let line = |st: &[u8], k: &[u8]| -> Option<Vec<u8>> {
+        st.split(|&c| c == b'\n')
+            .find_map(|l| l.strip_prefix(&cat!(k, " ")[..]).map(<[u8]>::to_vec))
+    };
+    let st = stamp_of(&dest);
+    let scriptlet;
+    if !sum.is_empty() && line(&st, b"sha256").as_deref() == Some(sum.as_slice()) {
+        scriptlet = line(&st, b"scriptlet").as_deref() == Some(b"yes");
+    } else {
+        let why = |w: Vec<u8>| cat!("up: --pkg: cannot unpack ", t.file(), ": ", w);
+        let list = bsdtar(&[b"-tf", file]).map_err(why)?;
+        members_ok(&list).map_err(why)?;
+        scriptlet = list
+            .split(|&c| c == b'\n')
+            .any(|m| m == b".INSTALL" || m == b"./.INSTALL");
+        let info = bsdtar(&[b"-xOf", file, b".PKGINFO"]).map_err(why)?;
+        pkginfo_check(&info, t).map_err(why)?;
+        let tmp = cat!(
+            roots,
+            "/.tmp-",
+            std::process::id().to_string(),
+            "-",
+            t.stem()
+        );
+        rm_tree(&tmp);
+        std::fs::create_dir_all(shell::path(&tmp)).map_err(|e| why(e.to_string().into_bytes()))?;
+        let mut a: Vec<&[u8]> = vec![b"-xf", file, b"-C", &tmp, b"--no-same-owner"];
+        for m in META {
+            a.push(b"--exclude");
+            a.push(m.as_bytes());
+        }
+        if let Err(e) = bsdtar(&a) {
+            rm_tree(&tmp);
+            return Err(why(e));
+        }
+        let rec = cat!(
+            "sha256 ",
+            sum,
+            "\nname ",
+            t.name,
+            "\nversion ",
+            t.version,
+            "\nsigner ",
+            signer,
+            "\nscriptlet ",
+            if scriptlet { "yes" } else { "no" },
+            "\n"
+        );
+        if std::fs::write(shell::path(&cat!(tmp, "/", STAMP)), rec).is_err() {
+            rm_tree(&tmp);
+            return Err(why(b"cannot write its stamp".to_vec()));
+        }
+        rm_tree(&dest);
+        if let Err(e) = std::fs::rename(shell::path(&tmp), shell::path(&dest)) {
+            rm_tree(&tmp);
+            return Err(why(e.to_string().into_bytes()));
+        }
+    }
+    Ok(layout(t, &dest, scriptlet, signer))
+}
+
+/// What of the tree at ROOT the box gets: usr, etc, each folder of opt (but omabox's own); the rest
+/// is said as left out.
+pub fn layout(t: &Target, root: &[u8], scriptlet: bool, signer: &[u8]) -> Laid {
+    let dir = |p: &[u8]| std::fs::symlink_metadata(shell::path(p)).is_ok_and(|m| m.is_dir());
+    let mut l = Laid {
+        t: t.clone(),
+        root: root.to_vec(),
+        scriptlet,
+        signer: signer.to_vec(),
+        ..Laid::default()
+    };
+    for n in shell::glob(&shell::path(root), false) {
+        let p = cat!(root, "/", n);
+        match n.as_slice() {
+            b"usr" if dir(&p) => l.usr = true,
+            b"etc" if dir(&p) => l.etc = true,
+            b"opt" if dir(&p) => {
+                for o in shell::glob(&shell::path(&p), false) {
+                    if o != b"omabox" && dir(&cat!(p, "/", o)) {
+                        l.opt.push(o);
+                    } else {
+                        l.left_out.push(cat!("/opt/", o));
+                    }
+                }
+            }
+            _ => l.left_out.push(cat!("/", n)),
+        }
+    }
+    l
+}
+
+/// The whole of `--pkg NAMES`: resolved, fetched, every signature checked against KEYRING, then
+/// unpacked. Nothing is unpacked unless every package's signature is good.
+pub fn lay(names: &[Vec<u8>]) -> Result<Vec<Laid>, Vec<u8>> {
+    if crate::procfs::uid() == 0 {
+        return Err(
+            b"up: --pkg is refused as root: its cache is the user's, never root's".to_vec(),
+        );
+    }
+    let cache = cache();
+    let files = cat!(cache, "/files");
+    let roots = roots();
+    for d in [&cache, &files, &roots] {
+        own_dir(d)?;
+    }
+    let targets = resolve(names)?;
+    let mut fetched = Vec::new();
+    let mut checked = Vec::new();
+    for t in &targets {
+        let (f, s) = fetch(t, &files, &mut fetched)?;
+        match verify(&f, &s, KEYRING.as_bytes()) {
+            Ok(who) => checked.push((t, f, who)),
+            Err(why) => {
+                // (never kept: the next up fetches it again)
+                let _ = std::fs::remove_file(shell::path(&f));
+                let _ = std::fs::remove_file(shell::path(&s));
+                return Err(cat!(
+                    "up: --pkg: refusing ",
+                    t.name,
+                    " ",
+                    t.version,
+                    ": ",
+                    why,
+                    "; nothing was unpacked"
+                ));
+            }
+        }
+    }
+    let mut laid = Vec::new();
+    for (t, f, who) in checked {
+        laid.push(unpack(t, &f, &roots, &who)?);
+    }
+    Ok(laid)
+}
+
+/// The lower layers of an overlay too long for one mount option: refused, with the count.
+pub fn overlay_too_long(layers: &[Vec<u8>]) -> bool {
+    layers.iter().map(|l| l.len() + 1).sum::<usize>() > OVERLAY_MAX
+}
+
+/// up's one line about them: `packages over /usr: waybar 0.16.0-3 (extra), with 11 the host
+/// lacks: ...; signatures good (pacman's keyring)`.
+pub fn up_line(laid: &[Laid]) -> Vec<u8> {
+    let word = |l: &Laid| cat!(l.t.name, " ", l.t.version);
+    let asked: Vec<Vec<u8>> = laid.iter().filter(|l| l.t.asked).map(word).collect();
+    let deps: Vec<Vec<u8>> = laid.iter().filter(|l| !l.t.asked).map(word).collect();
+    let mut s = cat!("packages over the box's /usr: ", asked.join(&b", "[..]));
+    if !deps.is_empty() {
+        s = cat!(
+            s,
+            if asked.is_empty() { "" } else { ", " },
+            "with ",
+            deps.len().to_string(),
+            " the host lacks (",
+            deps.join(&b", "[..]),
+            ")"
+        );
+    }
+    cat!(
+        s,
+        "; every signature good in pacman's keyring, nothing installed"
+    )
+}
+
+/// The notes beside up_line: a scriptlet not run, what was left out.
+pub fn notes(laid: &[Laid]) -> Vec<Vec<u8>> {
+    let mut v = Vec::new();
+    let sc: Vec<&[u8]> = laid
+        .iter()
+        .filter(|l| l.scriptlet)
+        .map(|l| l.t.name.as_slice())
+        .collect();
+    if !sc.is_empty() {
+        v.push(cat!(
+            "note: --pkg: ",
+            sc.join(&b", "[..]),
+            if sc.len() == 1 { " has" } else { " have" },
+            " an install scriptlet, not run (what it would do as root, users, groups, services, is not in the box)"
+        ));
+    }
+    for l in laid.iter().filter(|l| !l.left_out.is_empty()) {
+        v.push(cat!(
+            "note: --pkg: ",
+            l.t.name,
+            "'s ",
+            l.left_out.join(&b", "[..]),
+            " not in the box (only its /usr, /etc and /opt are laid in)"
+        ));
+    }
+    v
+}
+
+/// box.json's `pkgs`: each package laid in, with its version and repository, whether it was asked
+/// for, who signed it and whether it has a scriptlet (not run).
+pub fn json(laid: &[Laid]) -> Value {
+    let s = crate::json::bytes;
+    Value::Array(
+        laid.iter()
+            .map(|l| {
+                let mut m = Map::new();
+                m.insert("name".into(), s(&l.t.name));
+                m.insert("version".into(), s(&l.t.version));
+                m.insert("repo".into(), s(&l.t.repo));
+                m.insert("asked".into(), Value::Bool(l.t.asked));
+                m.insert("signer".into(), s(&l.signer));
+                m.insert("scriptlet".into(), Value::Bool(l.scriptlet));
+                Value::Object(m)
+            })
+            .collect(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FIX: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../test/pkg");
+    const T_FILE: &str = "omabox-t-1-1-any.pkg.tar.zst";
+
+    fn fixture() -> Target {
+        Target {
+            name: b"omabox-t".to_vec(),
+            version: b"1-1".to_vec(),
+            repo: b"test".to_vec(),
+            url: cat!("file://", FIX, "/", T_FILE),
+            asked: true,
+        }
+    }
+
+    /// A scratch dir under the test's temp dir, empty.
+    fn scratch(tag: &str) -> Vec<u8> {
+        let d = std::env::temp_dir().join(format!("omabox-pkg-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        shell::bytes(&d).to_vec()
+    }
+
+    /// A keyring like pacman's: the fixture's signer trusted, the other key in it but untrusted
+    /// (WITH_UNTRUSTED), or not in it at all. None when gpg is not here.
+    fn keyring(tag: &str, with_untrusted: bool) -> Option<Vec<u8>> {
+        if !crate::exec::executable_on_path(b"gpg") {
+            return None;
+        }
+        let h = cat!(scratch(tag), "/gnupg");
+        std::fs::create_dir_all(shell::path(&h)).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(shell::path(&h), std::fs::Permissions::from_mode(0o700)).unwrap();
+        // (a pubring.gpg and a common.conf: gpg keeps its old keyring, no keyboxd started)
+        std::fs::write(shell::path(&cat!(h, "/common.conf")), b"").unwrap();
+        std::fs::write(shell::path(&cat!(h, "/pubring.gpg")), b"").unwrap();
+        let g = |args: &[&str]| {
+            let st = std::process::Command::new("gpg")
+                .arg("--homedir")
+                .arg(shell::path(&h))
+                .args(["--batch", "--quiet", "--no-autostart"])
+                .args(args)
+                .stderr(std::process::Stdio::null())
+                .status()
+                .unwrap();
+            assert!(st.success(), "gpg {args:?}");
+        };
+        g(&["--import", &format!("{FIX}/trusted.asc")]);
+        if with_untrusted {
+            g(&["--import", &format!("{FIX}/untrusted.asc")]);
+        }
+        g(&["--import-ownertrust", &format!("{FIX}/ownertrust.txt")]);
+        g(&["--check-trustdb"]);
+        Some(h)
+    }
+
+    #[test]
+    fn names() {
+        let mut have = Vec::new();
+        names_spec(b"waybar,matugen", &mut have).unwrap();
+        names_spec(b"extra/libfoo++,waybar", &mut have).unwrap();
+        assert_eq!(
+            have,
+            vec![
+                b"waybar".to_vec(),
+                b"matugen".to_vec(),
+                b"extra/libfoo++".to_vec()
+            ]
+        );
+        for bad in [
+            &b""[..],
+            b",",
+            b"-Syu",
+            b"a b",
+            b"../x",
+            b"a/b/c",
+            b".x",
+            b"x;rm",
+        ] {
+            assert!(names_spec(bad, &mut Vec::new()).is_err(), "{bad:?}");
+        }
+        assert!(name_ok(b"lib32-glibc") && name_ok(b"gtk-layer-shell") && name_ok(b"python@3"));
+    }
+
+    #[test]
+    fn targets_parsed() {
+        let out = b"libsigc++ 2.12.2-1 extra https://m.example/extra/os/x86_64/libsigc++-2.12.2-1-x86_64.pkg.tar.zst\n\
+waybar 0.16.0-3 extra https://m.example/extra/os/x86_64/waybar-0.16.0-3-x86_64.pkg.tar.zst\n\
+local 1-1 mine file:///srv/repo/local-1-1-any.pkg.tar.xz\n";
+        let v = parse_targets(out, &[b"extra/waybar".to_vec()]).unwrap();
+        assert_eq!(v.len(), 3);
+        assert_eq!(v[0].name, b"libsigc++");
+        assert!(!v[0].asked && v[1].asked && !v[2].asked);
+        assert_eq!(v[1].file(), b"waybar-0.16.0-3-x86_64.pkg.tar.zst");
+        assert_eq!(v[1].stem(), b"waybar-0.16.0-3-x86_64");
+        assert_eq!(v[2].stem(), b"local-1-1-any");
+        for bad in [
+            &b"waybar 0.16.0-3 extra\n"[..],
+            b"waybar 0.16.0-3 extra ftp://m/waybar-0.16.0-3-x86_64.pkg.tar.zst\n",
+            b"waybar 0.16.0-3 extra https://m/waybar.tar.gz\n",
+            b"waybar 0.16.0-3 extra https://m/.pkg.tar.zst\n",
+            b"-x 1 extra https://m/x-1-any.pkg.tar.zst\n",
+            b"",
+        ] {
+            assert!(
+                parse_targets(bad, &[]).is_err(),
+                "{:?}",
+                String::from_utf8_lossy(bad)
+            );
+        }
+    }
+
+    #[test]
+    fn pacman_said() {
+        let r = pacman_refusal(b"error: target not found: caelestia-shell\n");
+        assert!(r.ends_with(b"caelestia-shell is in none of pacman's repositories (an AUR package, or a typo? --pkg takes repository packages only)"), "{}", String::from_utf8_lossy(&r));
+        let r = pacman_refusal(b"warning: database file for 'core' does not exist (use '-Sy')\n");
+        assert!(r.contains_str(b"no sync databases"));
+        assert!(r.contains_str(b"omabox never runs it"));
+    }
+
+    #[test]
+    fn verdicts() {
+        let good = b"[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG 9B7A287D9A2EC608 David Runge <dvzrv@archlinux.org>\n[GNUPG:] VALIDSIG 62CC 2026-08-09 0 4 0 22 10 00 991F\n[GNUPG:] TRUST_FULLY 0 pgp\n";
+        assert_eq!(
+            status_verdict(good, 0).unwrap(),
+            b"David Runge <dvzrv@archlinux.org>"
+        );
+        assert!(status_verdict(good, 1).is_err(), "gpg's status counts too");
+        let untrusted = b"[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG AB x\n[GNUPG:] VALIDSIG AB\n[GNUPG:] TRUST_UNDEFINED 0 pgp\n";
+        assert!(
+            status_verdict(untrusted, 0)
+                .unwrap_err()
+                .contains_str(b"does not trust")
+        );
+        let marginal = b"[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG AB x\n[GNUPG:] VALIDSIG AB\n[GNUPG:] TRUST_MARGINAL 0 pgp\n";
+        assert!(status_verdict(marginal, 0).is_err());
+        let bad = b"[GNUPG:] NEWSIG\n[GNUPG:] BADSIG AB x\n";
+        assert!(
+            status_verdict(bad, 1)
+                .unwrap_err()
+                .contains_str(b"bad signature")
+        );
+        let nokey =
+            b"[GNUPG:] NEWSIG\n[GNUPG:] ERRSIG AB 22 10 00 1 9 FPR\n[GNUPG:] NO_PUBKEY AB\n";
+        assert!(
+            status_verdict(nokey, 2)
+                .unwrap_err()
+                .contains_str(b"not in pacman's keyring")
+        );
+        let revoked = b"[GNUPG:] NEWSIG\n[GNUPG:] REVKEYSIG AB x\n[GNUPG:] VALIDSIG AB\n[GNUPG:] TRUST_FULLY 0 pgp\n";
+        assert!(
+            status_verdict(revoked, 0)
+                .unwrap_err()
+                .contains_str(b"revoked")
+        );
+        // two signatures: both must hold
+        let two = [&good[..], &untrusted[..]].concat();
+        assert!(status_verdict(&two, 0).is_err());
+        assert!(status_verdict(b"", 2).is_err());
+        assert!(status_verdict(b"[GNUPG:] NODATA 1\n", 2).is_err());
+    }
+
+    #[test]
+    fn pkginfo() {
+        let t = fixture();
+        assert!(pkginfo_check(b"pkgname = omabox-t\npkgver = 1-1\n", &t).is_ok());
+        assert!(
+            pkginfo_check(b"pkgname = omabox-t\npkgver = 0-1\n", &t).is_err(),
+            "an older one under its name"
+        );
+        assert!(pkginfo_check(b"pkgname = other\npkgver = 1-1\n", &t).is_err());
+        assert!(pkginfo_check(b"", &t).is_err());
+    }
+
+    #[test]
+    fn members() {
+        assert!(members_ok(b".PKGINFO\nusr/\nusr/bin/x\n./etc/x\n").is_ok());
+        assert!(members_ok(b"usr/../../x\n").is_err());
+        assert!(members_ok(b"/etc/passwd\n").is_err());
+    }
+
+    /// The fixture's real signature, checked with gpg: good by the trusted key; refused tampered,
+    /// by a key the keyring does not trust, or by one it lacks.
+    #[test]
+    fn signatures_with_gpg() {
+        let Some(h) = keyring("sig", true) else {
+            return;
+        };
+        let f = cat!(FIX, "/", T_FILE);
+        let who = verify(&f, &cat!(f, ".sig"), &h).unwrap();
+        assert_eq!(who, b"omabox test signer <signer@omabox.invalid>");
+        assert!(
+            verify(&f, &cat!(FIX, "/untrusted.sig"), &h)
+                .unwrap_err()
+                .contains_str(b"does not trust")
+        );
+        let d = scratch("sigt");
+        let bad = cat!(d, "/", T_FILE);
+        let mut bytes = std::fs::read(shell::path(&f)).unwrap();
+        bytes.push(b'x');
+        std::fs::write(shell::path(&bad), bytes).unwrap();
+        assert!(
+            verify(&bad, &cat!(f, ".sig"), &h)
+                .unwrap_err()
+                .contains_str(b"bad signature")
+        );
+        let h2 = keyring("sig2", false).unwrap();
+        assert!(
+            verify(&f, &cat!(FIX, "/untrusted.sig"), &h2)
+                .unwrap_err()
+                .contains_str(b"not in pacman's keyring")
+        );
+        // (a signature file that is no signature)
+        let junk = cat!(d, "/junk.sig");
+        std::fs::write(shell::path(&junk), b"not a signature").unwrap();
+        assert!(verify(&f, &junk, &h).is_err());
+    }
+
+    /// The verified fixture unpacked: its usr, etc and opt kept, its metadata and scriptlet not,
+    /// /var said as left out; a second unpack reuses the tree; a tampered tree's stamp is redone.
+    #[test]
+    fn unpacked() {
+        if !crate::exec::executable_on_path(b"bsdtar") {
+            return;
+        }
+        let roots = scratch("unpack");
+        let t = fixture();
+        let f = cat!(FIX, "/", T_FILE);
+        let l = unpack(&t, &f, &roots, b"signer").unwrap();
+        assert_eq!(l.root, cat!(roots, "/omabox-t-1-1-any"));
+        assert!(l.usr && l.etc && l.scriptlet);
+        assert_eq!(l.opt, vec![b"omabox-t".to_vec()]);
+        assert_eq!(l.left_out, vec![b"/var".to_vec()]);
+        let r = shell::path(&l.root).to_path_buf();
+        assert!(r.join("usr/bin/omabox-t").is_file());
+        for m in META {
+            assert!(!r.join(m).exists(), "{m} unpacked");
+        }
+        let n: Vec<_> = std::fs::read_dir(shell::path(&roots))
+            .unwrap()
+            .flatten()
+            .collect();
+        assert_eq!(n.len(), 1, "no temp tree left");
+        // (kept: a file made in it stays)
+        std::fs::write(r.join("kept"), b"").unwrap();
+        let again = unpack(&t, &f, &roots, b"signer").unwrap();
+        assert!(again.scriptlet && r.join("kept").exists());
+        // (another file under the same name: unpacked afresh, the stamp no longer matching)
+        std::fs::write(r.join(STAMP), b"sha256 0\n").unwrap();
+        unpack(&t, &f, &roots, b"signer").unwrap();
+        assert!(!r.join("kept").exists());
+        // (a file whose .PKGINFO is another package's: refused, nothing left)
+        let mut other = t.clone();
+        other.version = b"2-1".to_vec();
+        other.url = cat!("file:///x/omabox-t-2-1-any.pkg.tar.zst");
+        assert!(
+            unpack(&other, &f, &roots, b"")
+                .unwrap_err()
+                .contains_str(b".PKGINFO says omabox-t 1-1")
+        );
+        assert!(!shell::path(&cat!(roots, "/omabox-t-2-1-any")).exists());
+        let n: Vec<_> = std::fs::read_dir(shell::path(&roots))
+            .unwrap()
+            .flatten()
+            .collect();
+        assert_eq!(n.len(), 1, "nothing of the refused one");
+    }
+
+    #[test]
+    fn said() {
+        let mk = |n: &str, asked: bool| Laid {
+            t: Target {
+                name: n.as_bytes().to_vec(),
+                version: b"1-1".to_vec(),
+                asked,
+                ..Target::default()
+            },
+            ..Laid::default()
+        };
+        let mut v = vec![mk("libx", false), mk("waybar", true)];
+        assert_eq!(
+            String::from_utf8_lossy(&up_line(&v)),
+            "packages over the box's /usr: waybar 1-1, with 1 the host lacks (libx 1-1); every signature good in pacman's keyring, nothing installed"
+        );
+        v[0].scriptlet = true;
+        v[1].left_out = vec![b"/var".to_vec()];
+        let n = notes(&v);
+        assert_eq!(n.len(), 2);
+        assert!(n[0].starts_with(b"note: --pkg: libx has an install scriptlet, not run"));
+        assert!(n[1].starts_with(b"note: --pkg: waybar's /var not in the box"));
+        let j = json(&v);
+        assert_eq!(j[1]["name"], "waybar");
+        assert_eq!(j[1]["asked"], true);
+        assert_eq!(j[0]["scriptlet"], true);
+    }
+}

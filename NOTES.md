@@ -17393,6 +17393,69 @@ from them.
     a pipe under pipefail is a race, now `grep ... >/dev/null`; SC2336, `cp -r` → `cp -R`) and pinned
     CI's shellcheck to 0.12.0.
 
+894. **`up --pkg NAME,...`: repository packages over the box's `/usr`, never installed** (2026-12-08,
+    #557; follows 889, 891; .local's try-a-setup F1, F5, F6, F11, F16). Trying a shell meant a hand
+    prefix (pacman -Sp, gpgv, bsdtar) and a launcher setting PATH and LD_LIBRARY_PATH, which `--env`
+    refuses; a prefix also broke builds (`.pc` files with `/usr` written in, headers found only in
+    `/usr/include`). Now pacman resolves the names and what the host lacks (`pacman -Sp --print-format
+    '%n %v %r %l'` as the user: it reads the sync databases, takes no lock, needs no root; named
+    packages are listed even when installed, so a newer repository build can be tried), and the box's
+    `/usr` is a read-only overlay, `--overlay-src /usr --overlay-src PKG1/usr ... --ro-overlay /usr`
+    (bwrap: the last source is on top, the reverse of the kernel's lowerdir; every box's `/etc` already
+    needs bwrap 0.11's overlays and an unprivileged overlayfs, so no new requirement). No upper layer:
+    nothing is written anywhere. Checked on waybar 0.16.0 with the 11 packages the host lacked (as
+    #556 fetched them by hand): `up --desktop plain --net isolated --pkg waybar --seed cfg:.config/waybar
+    --shell waybar` up in 5.9 s with the fetch, the bar drawn in its style, `/proc/<pid>/exe` the box's
+    `/usr/bin/waybar`, `ldd` with nothing missing, Arch's `/etc/xdg/waybar` defaults there through the
+    `/etc` layer, `restart-shell` a new pid; the host has neither file. Files outside `/usr`: `etc` is
+    a layer of the box's `/etc` overlay, between the host's and the box's own (a box whose `/etc` was
+    binds only becomes an overlay then); each `opt/NAME` is mounted read-only at `/opt/NAME` (a box
+    has no `/opt` of the host's; `/opt/omabox` is refused); the rest (`/var`, a file right in `opt`)
+    is left out and said. Rejected: a merged prefix with PATH, LD_LIBRARY_PATH, QML_IMPORT_PATH and
+    fontconfig set (what F1 first asked; F5's `.pc` and include problems stay, and every program the
+    shell runs by name needs the PATH, F16); hardlinking the packages into one tree per set (one layer,
+    but a copy per set of names); `pacman -Sw --cachedir` (needs the lock, so root). The overlay's
+    layers go to the kernel as one mount option, so more than ~3500 bytes of layer paths is refused
+    (about 50 packages). Gaps: no pacman hook runs, so caches the host builds after an install are the
+    host's (`gschemas.compiled`, gdk-pixbuf loaders, GIO modules, the icon and desktop caches; a
+    library in a folder of its own under `/usr/lib` that only `ld.so.conf.d` names is not found);
+    a font package's faces rely on fontconfig rescanning a folder whose time differs from its cache's
+    (not yet checked with one).
+895. **`--pkg`'s trust: pacman's keyring as pacman reads it, every signature before any unpacking**
+    (2026-12-08, #557, SECURITY.md S11). `gpgv --keyring pubring.gpg` (the hand trials') accepts a
+    good signature by any key in the keyring, also one pacman does not trust (a packager key no master
+    key signs, a revoked or expired one). pacman (gpgme) asks for full or ultimate validity. gpg itself
+    reads `/etc/pacman.d/gnupg` as a user with `--lock-never --no-auto-check-trustdb --no-autostart`
+    (the trustdb is root's, read only; "trustdb not writable" is only a note) and says it on its status
+    fd: `GOODSIG`, `VALIDSIG` and `TRUST_FULLY` for Arch's packager keys (David Runge's, checked by
+    hand). `status_verdict` wants, for every signature, GOODSIG and VALIDSIG and TRUST_FULLY or
+    TRUST_ULTIMATE, and nothing of BADSIG, ERRSIG, NO_PUBKEY, EXPSIG, EXPKEYSIG, REVKEYSIG, plus gpg's
+    status 0; anything else refuses the whole up before one package is unpacked, and the pair is
+    deleted from the cache (the next up fetches it again). After the check, the archive's `.PKGINFO`
+    must name the package and version pacman resolved (a validly signed older file served under the
+    name is refused), and no member may be absolute or climb out (`..`). The suite signs its own small
+    package with a test key (`test/pkg/`: a trusted key with ultimate ownertrust, an untrusted one)
+    for the unit tests, built into a keyring of the test's own (an empty `pubring.gpg` and
+    `common.conf`, so gpg starts no keyboxd; `--no-autostart`, no agent left); `t_up_pkg` swaps a real
+    package's `.sig` for that test key's (refused: not in pacman's keyring) and adds a byte to the
+    package (refused: a bad signature), each with no tree and no box after.
+896. **`--pkg`'s cache: the user's, in `$HOMES/.pkg`, one tree per package file** (2026-12-08, #557).
+    `~/.cache/omabox/pkg` would be taken for a gone box's HOME by `sweep_homes` (every folder there not
+    a box's is removed) and would clash with a box named `pkg`; a dot name is never globbed there, so
+    the cache is `~/.cache/omabox/.pkg` (`files/` the packages and signatures, `root/STEM/` each
+    unpacked). A package and its `.sig` found together in pacman's cache are copied from there (no
+    network: an installed or once-downloaded version), else fetched with curl from the URL pacman gave
+    (https, http or file; the signature is what is trusted, not the transport). Each up checks every
+    signature again; a tree is reused while its stamp (`.omabox-pkg`, beside its usr) names the
+    sha256 of the verified file, else unpacked afresh into a temporary folder renamed into place (a
+    half-made tree is never laid in). Refused as root, and when a cache folder is not the user's. A
+    404 from the mirror means the sync databases are older than it: up says so with the databases'
+    date and that `sudo pacman -Syu` is the user's to run (a `pacman -Sy` alone would be a partial
+    upgrade on the host). A name in no repository (an AUR package) is refused saying so. Off Arch (no
+    `/usr/bin/pacman` or no keyring) `--pkg` is refused plainly, and inside ai-jail (it would fetch
+    over the host's network into the user's cache). box.json records `pkg_asked` (for up_already: the
+    same names in any order are no difference, others are said) and `pkgs` (name, version, repo,
+    asked, signer, scriptlet), which `ls --json` lists.
 897. **A shell found by its systemd unit runs as the unit runs it** (2026-12-08, #571; F19, follows
     889). A desk box has no user manager, so a shell found by its unit link (`systemctl --user enable
     waybar`) was started by its profile's `start`: a unit running `waybar -c ~/.config/waybar/other.jsonc`

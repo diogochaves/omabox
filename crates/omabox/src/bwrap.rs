@@ -603,19 +603,106 @@ impl Bwrap {
         Ok(())
     }
 
-    /// /etc as a read-only overlay with the box dir's ETC on top (findings 135, 363).
-    pub fn etc_overlay(&mut self, etc: &[u8]) -> Result<(), Refused> {
+    /// /etc as a read-only overlay with the box dir's ETC on top (findings 135, 363), and between
+    /// the two the `etc` of each `up --pkg` package (#557, S11: LAYERS, under ROOTS).
+    pub fn etc_overlay(
+        &mut self,
+        etc: &[u8],
+        roots: &[u8],
+        layers: &[Vec<u8>],
+    ) -> Result<(), Refused> {
         self.check_bind(b"/etc", b"/etc")?;
+        self.pkg_layers_ok(roots, layers, b"etc")?;
         self.check_bind(etc, b"/etc")?;
-        for w in [
-            b"--overlay-src".as_slice(),
-            b"/etc",
-            b"--overlay-src",
-            etc,
-            b"--ro-overlay",
-            b"/etc",
-        ] {
+        self.args.push(b"--overlay-src".to_vec());
+        self.args.push(b"/etc".to_vec());
+        for l in layers {
+            self.args.push(b"--overlay-src".to_vec());
+            self.args.push(l.clone());
+        }
+        for w in [b"--overlay-src".as_slice(), etc, b"--ro-overlay", b"/etc"] {
             self.args.push(w.to_vec());
+        }
+        Ok(())
+    }
+
+    /// The box's /usr (#557, S4, S11): the host's read-only, as SYS_RO's; with `up --pkg`'s LAYERS
+    /// (each package's `usr` under ROOTS, the user's unpacked trees), a read-only overlay with the
+    /// host's /usr at the bottom and the packages on top, in pacman's order. Nothing is written
+    /// anywhere: no upper layer.
+    pub fn usr(&mut self, roots: &[u8], layers: &[Vec<u8>]) -> Result<(), Refused> {
+        if layers.is_empty() {
+            return self.sys_ro("/usr");
+        }
+        self.check_bind(b"/usr", b"/usr")?;
+        self.pkg_layers_ok(roots, layers, b"usr")?;
+        self.args.push(b"--overlay-src".to_vec());
+        self.args.push(b"/usr".to_vec());
+        for l in layers {
+            self.args.push(b"--overlay-src".to_vec());
+            self.args.push(l.clone());
+        }
+        self.args.push(b"--ro-overlay".to_vec());
+        self.args.push(b"/usr".to_vec());
+        Ok(())
+    }
+
+    /// A package's `opt/NAME` (#557), read-only at /opt/NAME: never omabox's own /opt/omabox.
+    pub fn pkg_opt(&mut self, roots: &[u8], src: &[u8], name: &[u8]) -> Result<(), Refused> {
+        let dest = cat!("/opt/", name);
+        let ok_name = !name.is_empty()
+            && name != b"omabox"
+            && !name.contains(&b'/')
+            && name != b"."
+            && name != b"..";
+        if !ok_name {
+            return Err(Refused(cat!("refusing a package's /opt folder ", name)));
+        }
+        self.pkg_layers_ok(
+            roots,
+            std::slice::from_ref(&src.to_vec()),
+            &cat!("opt/", name),
+        )?;
+        self.push_bind(b"--ro-bind", src, &dest)
+    }
+
+    /// Each of LAYERS a real folder ROOTS/TREE/PART (one unpacked package's), no link on the way, and
+    /// no seat path; and few enough for one overlay's mount option.
+    fn pkg_layers_ok(&self, roots: &[u8], layers: &[Vec<u8>], part: &[u8]) -> Result<(), Refused> {
+        let r = lexical(roots);
+        if crate::pkg::overlay_too_long(layers) {
+            return Err(Refused(cat!(
+                "refusing ",
+                layers.len().to_string(),
+                " packages in one overlay: too many for the kernel's mount option (fewer --pkg names)"
+            )));
+        }
+        for l in layers {
+            let p = lexical(l);
+            let tree = under(&p, &r)
+                .and_then(|rel| rel.strip_suffix(&cat!("/", part)[..]))
+                .filter(|t| !t.is_empty() && !t.contains(&b'/') && !t.starts_with(b"."));
+            // (no link inside the tree on the way: it resolves where ROOTS resolves, plus the same)
+            let canon = |x: &[u8]| {
+                std::fs::canonicalize(crate::shell::path(x))
+                    .ok()
+                    .map(|c| crate::shell::bytes(&c).to_vec())
+            };
+            let real = match (canon(&r), canon(&p), under(&p, &r)) {
+                (Some(rc), Some(pc), Some(rel)) => pc == cat!(rc, "/", rel),
+                _ => false,
+            } && crate::shell::path(&p).is_dir();
+            if tree.is_none() || !real {
+                return Err(Refused(cat!(
+                    "refusing ",
+                    l,
+                    " as a package layer: not an unpacked package's ",
+                    part,
+                    " in ",
+                    roots
+                )));
+            }
+            self.check_bind(&p, &cat!("/", part))?;
         }
         Ok(())
     }
@@ -900,6 +987,109 @@ mod tests {
 
     // #321: a box with a HOME set checks binds under it: refuse_dest against that HOME (a desk box's
     // at the user's path), and no link along a destination's way in the HOME's host folder.
+    /// #557 (S11): `up --pkg`'s layers. None: /usr read-only as before. Some: one read-only overlay,
+    /// the host's /usr at the bottom and each package's usr on top in order, the /etc overlay with the
+    /// packages' etc between the host's and the box's; refused outside the unpacked trees, through a
+    /// link, as another part, and /opt/omabox.
+    #[test]
+    fn pkg_layers() {
+        let base = std::env::temp_dir().join(format!("omabox-bwrap-pkg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let roots = base.join("root");
+        for t in [
+            "a-1-1-any/usr",
+            "b-2-1-any/usr",
+            "b-2-1-any/etc",
+            "b-2-1-any/opt/b",
+            "elsewhere/usr",
+        ] {
+            std::fs::create_dir_all(roots.join(t)).unwrap();
+        }
+        std::os::unix::fs::symlink(roots.join("a-1-1-any"), roots.join("l-1-1-any")).unwrap();
+        let r = crate::shell::bytes(&roots).to_vec();
+        let new = || Bwrap::new(RT, b"/run/user/1000/omabox/b", Vec::new(), Vec::new()).unwrap();
+        let words = |b: Bwrap| -> Vec<String> {
+            b.into_args()
+                .iter()
+                .map(|w| String::from_utf8_lossy(w).into_owned())
+                .collect()
+        };
+        let mut b = new();
+        b.usr(&r, &[]).unwrap();
+        assert_eq!(
+            words(b),
+            ["--ro-bind", "/usr", "/usr"],
+            "nothing changes without --pkg"
+        );
+        let (a, bu) = (cat!(r, "/a-1-1-any/usr"), cat!(r, "/b-2-1-any/usr"));
+        let mut b = new();
+        b.usr(&r, &[a.clone(), bu.clone()]).unwrap();
+        let (sa, sb) = (String::from_utf8_lossy(&a), String::from_utf8_lossy(&bu));
+        assert_eq!(
+            words(b),
+            [
+                "--overlay-src",
+                "/usr",
+                "--overlay-src",
+                &*sa,
+                "--overlay-src",
+                &*sb,
+                "--ro-overlay",
+                "/usr"
+            ]
+        );
+        let be = cat!(r, "/b-2-1-any/etc");
+        let mut b = new();
+        b.etc_overlay(
+            b"/run/user/1000/omabox/b/etc",
+            &r,
+            std::slice::from_ref(&be),
+        )
+        .unwrap();
+        assert_eq!(
+            words(b),
+            [
+                "--overlay-src",
+                "/etc",
+                "--overlay-src",
+                &*String::from_utf8_lossy(&be),
+                "--overlay-src",
+                "/run/user/1000/omabox/b/etc",
+                "--ro-overlay",
+                "/etc"
+            ]
+        );
+        let mut b = new();
+        b.pkg_opt(&r, &cat!(r, "/b-2-1-any/opt/b"), b"b").unwrap();
+        assert_eq!(words(b)[2], "/opt/b");
+        for bad in [
+            cat!(crate::shell::bytes(&base), "/usr"),
+            cat!(r, "/elsewhere/usr/x/usr"),
+            cat!(r, "/l-1-1-any/usr"),
+            cat!(r, "/b-2-1-any/etc"),
+            cat!(r, "/.tmp-1-a/usr"),
+            cat!(r, "/missing-1-1/usr"),
+        ] {
+            assert!(
+                new().usr(&r, std::slice::from_ref(&bad)).is_err(),
+                "{}",
+                String::from_utf8_lossy(&bad)
+            );
+        }
+        assert!(
+            new()
+                .pkg_opt(&r, &cat!(r, "/b-2-1-any/opt/b"), b"omabox")
+                .is_err()
+        );
+        assert!(new().pkg_opt(&r, &cat!(r, "/b-2-1-any/usr"), b"b").is_err());
+        let many: Vec<Vec<u8>> = (0..200).map(|_| a.clone()).collect();
+        assert!(
+            new().usr(&r, &many).is_err(),
+            "too many for one mount option"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn binds_under_the_box_home() {
         let base = std::env::temp_dir().join(format!("omabox-bwrap-home-{}", std::process::id()));
@@ -1289,7 +1479,10 @@ mod tests {
                         3 => b.checked_ro(s, d),
                         4 => b.tmp_overlay(s),
                         5 => b.resolv(s),
-                        6 => b.etc_overlay(s),
+                        // (a package layer named by S, refused unless it is a real tree there)
+                        6 => b
+                            .etc_overlay(s, d, &[])
+                            .and_then(|()| b.usr(d, &[cat!(s, "/usr")])),
                         7 => b.etc_file(s, d),
                         8 => b.sys_ro(&String::from_utf8_lossy(s)),
                         _ => match DevNode::new(s) {

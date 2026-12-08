@@ -23,8 +23,9 @@ use std::os::unix::ffi::OsStrExt;
 use std::time::Duration;
 
 /// up's options, for a throwaway box: those that take a value, and the flags.
-pub(crate) const UP_VALUED: [&str; 21] = [
+pub(crate) const UP_VALUED: [&str; 22] = [
     "--size",
+    "--pkg",
     "--plugin",
     "--ro-bind",
     "--overlay",

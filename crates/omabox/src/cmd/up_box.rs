@@ -86,6 +86,11 @@ pub fn make(ctx: &mut Ctx, mut u: Up) -> Res<()> {
     {
         return Err(ctx.usage_die(why));
     }
+    // `up --pkg` (#557): resolved, fetched, every signature checked and unpacked before anything of
+    // the box is made, so a refusal leaves nothing.
+    if !u.pkg_names.is_empty() {
+        u.pkgs = crate::pkg::lay(&u.pkg_names).map_err(|e| ctx.die(e))?;
+    }
     // A HOME under this name that is another box's (one up in another runtime dir, which this up
     // cannot see): never removed, nor shared (finding 584).
     if let Some(why) = crate::teardown::home_taken(ctx) {
@@ -655,6 +660,13 @@ fn up_said(ctx: &mut Ctx, u: &mut Up, end: UpEnd) -> Res<()> {
         ") in ",
         d
     ));
+    // `up --pkg` (#557): what was laid over its /usr, in one line, and what of it was not.
+    if !u.pkgs.is_empty() {
+        say(crate::pkg::up_line(&u.pkgs));
+        for n in crate::pkg::notes(&u.pkgs) {
+            say(n);
+        }
+    }
     // The GPU it renders on nearly out of VRAM (#470): said, never acted on.
     if let Some(l) = u.vram.take().and_then(crate::render::VramWatch::note) {
         say(l);
@@ -1095,6 +1107,11 @@ fn box_json(
         let opt = |v: &Option<Vec<u8>>| v.as_deref().map_or(Value::Null, s);
         o.insert("shell_guess".into(), opt(&u.desk_copy.guess));
         o.insert("shell_from".into(), opt(&u.desk_copy.from));
+    }
+    // `up --pkg` (#557): the names asked for, for up_already, and each package laid in.
+    if !u.pkgs.is_empty() {
+        o.insert("pkg_asked".into(), arr(&u.pkg_names));
+        o.insert("pkgs".into(), crate::pkg::json(&u.pkgs));
     }
     // `up --shell CMD` (#247): the plain box's shell, for restart-shell, ls and up_already.
     if !u.shell_cmd.is_empty() {
@@ -1552,7 +1569,16 @@ fn bwrap_args(
     } else {
         hostname()
     });
-    b.sys_ro("/usr").map_err(refused)?;
+    // The host's /usr, or `up --pkg`'s packages laid over it (#557, S11).
+    let roots = crate::pkg::roots();
+    let layers = |part: &str| -> Vec<Vec<u8>> {
+        u.pkgs
+            .iter()
+            .filter(|l| if part == "usr" { l.usr } else { l.etc })
+            .map(|l| cat!(l.root, "/", part))
+            .collect()
+    };
+    b.usr(&roots, &layers("usr")).map_err(refused)?;
     // --desktop plain (#247): the box sees no Omarchy tree, as on a machine without Omarchy, so
     // nothing of it loads by accident (a require, a stand-in, a file seeded pointing there). An empty
     // tmpfs, never a bind: nothing of the host's goes in.
@@ -1563,8 +1589,10 @@ fn bwrap_args(
     for (target, link) in crate::bwrap::root_links(b"") {
         b.words(&[b"--symlink", &target, link.as_bytes()]);
     }
-    if etc.overlay {
-        b.etc_overlay(&cat!(d, "/etc")).map_err(refused)?;
+    let etc_layers = layers("etc");
+    if etc.overlay || !etc_layers.is_empty() {
+        b.etc_overlay(&cat!(d, "/etc"), &roots, &etc_layers)
+            .map_err(refused)?;
     } else {
         b.sys_ro("/etc").map_err(refused)?;
         for (src, dest) in &etc.files {
@@ -1611,6 +1639,13 @@ fn bwrap_args(
     if profiles != cat!(root, "/share/desk-shells") {
         b.checked_ro(&profiles, b"/opt/omabox/share/desk-shells")
             .map_err(refused)?;
+    }
+    // Each `up --pkg` package's /opt folders, read-only at their place (#557).
+    for l in &u.pkgs {
+        for o in &l.opt {
+            b.pkg_opt(&roots, &cat!(l.root, "/opt/", o), o)
+                .map_err(refused)?;
+        }
     }
     // The helpers, one file each (#421: box.json's `helpers` records the same list).
     for h in helpers {
@@ -3039,8 +3074,10 @@ mod tests {
 
     /// box.json's keys `up` writes that no Rust reader reads (jq programs, `ls --json`, people do):
     /// every other key it writes is one BoxMeta reads (#530 item 3).
-    const WRITE_ONLY: [&str; 15] = [
+    const WRITE_ONLY: [&str; 17] = [
         "name",
+        "pkg_asked",
+        "pkgs",
         "stock",
         "identity",
         "home_ram",

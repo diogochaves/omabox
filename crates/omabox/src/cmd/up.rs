@@ -69,6 +69,7 @@ const GIVEN: &[&str] = &[
     "stock",
     "desktop",
     "shell",
+    "pkg",
 ];
 
 /// cmd_up's state: what the options set, then what up worked out from them.
@@ -162,6 +163,9 @@ pub struct Up {
     pub desk_copy: crate::deskcopy::Report,
     /// Each --seed as given, read with seed_spec once the box's HOME is known (the end of parse).
     pub seed_args: Vec<Vec<u8>>,
+    /// `--pkg NAME...` (#557): the names, each once, as given; and what make laid in for them.
+    pub pkg_names: Vec<Vec<u8>>,
+    pub pkgs: Vec<crate::pkg::Laid>,
     /// `--shell CMD` (#247): a plain box's shell is CMD, run by share/shell.sh's slot.
     pub shell_cmd: Vec<u8>,
     pub nopointer: bool,
@@ -557,6 +561,19 @@ fn parse(ctx: &mut Ctx, args: &[Vec<u8>], u: &mut Up) -> Res<bool> {
             b"--scene" => {
                 optarg(ctx, a, v)?;
                 u.scene = Some(crate::cmd::scene::load(ctx, "up: --scene", &val)?);
+            }
+            // #557: repository packages over the box's /usr, never installed (Arch only).
+            b"--pkg" => {
+                optarg(ctx, a, v)?;
+                if jailed {
+                    return Err(ctx.die(
+                        "up: --pkg is not for an agent inside ai-jail: it fetches packages over the host's network into your cache, outside what the jail was given",
+                    ));
+                }
+                crate::pkg::names_spec(&val, &mut u.pkg_names).map_err(|e| ctx.usage_die(e))?;
+                if let Some(why) = crate::pkg::not_here() {
+                    return Err(ctx.die(why));
+                }
             }
             b"--keep" => {
                 optarg(ctx, a, v)?;
@@ -2228,6 +2245,22 @@ pub fn up_already(ctx: &mut Ctx, u: &Up) -> Res<()> {
             desktop.name(),
             ")"
         ));
+    }
+    // --pkg (#557): laid in only when a box starts; the same names (in any order) are no difference.
+    if u.has("pkg") {
+        let theirs = jqr(r#"(.pkg_asked // []) | sort | join(",")"#);
+        let mut mine = u.pkg_names.clone();
+        mine.sort();
+        let mine = mine.join(&b',');
+        if theirs.trim_ascii() != mine.as_slice() {
+            diff.push(cat!(
+                "--pkg ",
+                mine,
+                " (it has ",
+                or(theirs.trim_ascii().to_vec(), "none"),
+                ")"
+            ));
+        }
     }
     if u.has("shell") && m.shell_cmd != u.shell_cmd {
         // (a desk box's, #321 step 4: what its slot runs from its config, when it runs one)

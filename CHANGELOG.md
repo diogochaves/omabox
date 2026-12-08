@@ -6,6 +6,15 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 ## Unreleased
 
 ### Added
+- **`up --pkg NAME,...`: repository packages over the box's /usr, never installed** (#557, Arch
+  only): try a shell without a hand-made folder or launcher (`up --desktop plain --net isolated
+  --pkg waybar --shell waybar`), or test an app against a library the host lacks or a newer one.
+  pacman resolves the names and what the host lacks; each package's signature is checked against
+  pacman's keyring as pacman checks it before anything is unpacked; the packages are cached in your
+  `~/.cache/omabox/.pkg` and laid in as a read-only overlay of the box's `/usr` (their `/etc` and
+  `/opt` too), so programs find their libraries, QML modules and fonts where they always look.
+  Install scriptlets never run. `up` says them in one line, `ls --json` lists them (`pkgs`). Other
+  distributions get a plain refusal. Nothing changes without `--pkg`.
 - **A known shell in a plain box is handled as in a desk box** (#559): `--shell CMD` that runs a
   shell omabox has a profile for (`dms run`, `caelestia shell -d`, `noctalia`, `waybar`, a
   Quickshell config) gets its lock and idle turned off in what `--seed` brought, its first-run state

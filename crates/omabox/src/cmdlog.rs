@@ -90,6 +90,7 @@ const KEEP: &[&str] = &[
     "--overlay",
     "--pass",
     "--pid",
+    "--pkg",
     "--plugin",
     "--prompt",
     "--quickshell",

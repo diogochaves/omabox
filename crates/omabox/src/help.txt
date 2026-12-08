@@ -13,7 +13,7 @@ omabox: a contained, invisible Hyprland desktop for agents, Omarchy's or plain.
             [--no-pointer] [--dnd] [--no-dock]           no pointer (pointer show); Do Not Disturb on; Omarchy's dock off
             [--stock | --clean [--keep animations,bar,clock,fonts,identity,locale,pointer,wallpaper]]   a new user's look; --clean: frozen too
             [--hyprland PATH]                            a Hyprland build or folder of yours, not the installed one
-            [--quickshell PATH]                          a Quickshell build of yours for the box's shell
+            [--quickshell PATH] [--pkg NAME,...]...      a Quickshell build for the box's shell; repository packages over its /usr (Arch)
             [--omarchy DIR | --desktop plain|desk [--shell CMD]]   an Omarchy tree (a checkout); plain: nothing of Omarchy's, CMD its shell; desk: plain at your HOME's path
             [--workspace WS] [--confirm-close | --no-confirm-close]      (interactive)
             [--new]                                      start it under a free name, box-1, box-2, ... (printed)
@@ -363,6 +363,20 @@ shell.toml [bar]"). Plugins are placed as without it. --stock: the rest of a new
   its idle and lock turned off in what --seed brought (each said; nothing seeded: said, it runs on
   its defaults), its idle held off, up saying `its shell: CMD (NAME profile, checked on VERSION)`
   and, when the profile's layer is not drawn, the namespaces it drew. Another shell: none of it.
+@ up run
+--pkg NAME,... (#557, Arch only): repository packages laid over the box's /usr, never installed: try a
+shell (`--desktop plain --pkg waybar --shell waybar`), or test against a library the host lacks or a
+newer one. pacman resolves NAME (or REPO/NAME) and what it needs that the host lacks (`pacman -Sp`, as
+you: it reads the sync databases, needs no root, and omabox never refreshes them: when the mirror has
+moved on, up says so); each package and its .sig are copied from pacman's cache or fetched into yours
+(~/.cache/omabox/.pkg), and every signature must be good by a key pacman's keyring trusts, as pacman
+checks it, before anything is unpacked (refused otherwise, nothing unpacked, no box). Unpacked once per
+version, never its install scriptlet (said when it has one). In the box, /usr is a read-only overlay of
+the host's and the packages' (programs find their libraries, QML modules and fonts with no PATH or
+LD_LIBRARY_PATH); their /etc is a layer under the box's /etc, each /opt/NAME is mounted read-only, the
+rest (/var) is left out (said). up says them in one line; box.json and `ls --json` have `pkgs`. AUR
+packages are refused (not in a repository). Comma-separated, repeatable; not for an agent inside
+ai-jail (it fetches over the host's network). Elsewhere refused: Arch only for now.
 @ up run
 --stock: Omarchy as a new user sees it, for a showcase or a shot for someone else: Omarchy's bar
 (--stock-bar) on tokyo-night (or --theme) with the theme's own wallpaper (never yours for it),
