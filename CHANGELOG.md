@@ -22,6 +22,10 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   rest of the file kept as written.
 
 ### Fixed
+- **A desk box copies the config of a shell `--ro-bind` brings** (#568): a shell your Hyprland config
+  starts by a full path outside /usr and HOME, made visible with `--ro-bind DIR`, was said not
+  installed and its config, state and lock or idle edits left out, while the box started it all the
+  same. The copy now sees what the box mounts, as the box does.
 - **A Chromium started with `--force-renderer-accessibility` before a box's first `tree` has a
   tree** (#551): `run` turns the box's accessibility bus on before a command with the flag (a
   Chromium started while it was off never joined it), and one that started off the bus with the

@@ -22128,6 +22128,8 @@ t_desk_backgrounds() {
 # Then (finding 701) a second stand-in whose unit link names a shell whose program is not installed
 # (a stand-in profile's, as a dms.service left when dms went) and, where waybar is not installed, whose
 # config starts waybar: up, a box with no shell, each said once and in desk_copy's skipped.
+# Then (#568) a third whose config starts a stand-in noctalia by a full path outside /usr and HOME that
+# --ro-bind brings: not said missing, its config copied and lock edit made, guessed, the slot starts it.
 t_desk_copy() {
   local B=$P-dcp base=$TMP/$P-dcp D out before lua='hl.config({ general = { gaps_out = 7 } })'
   local fh=$base/home rt=$base/rt c=$base/cache st=$base/state hy
@@ -22231,6 +22233,32 @@ t_desk_copy() {
   fi
   check_box_safety "$B2" dc2
   check "down" dc2 down "$B2"
+  check_fails "no box process left" pgrep -f "$rt/omabox/"
+  # #568: a shell the config starts by a full path outside /usr and HOME that --ro-bind brings (a
+  # stand-in `noctalia`, so the box's autostart policy takes it as a shell): the copy finds it as the
+  # slot does (its folder copied, guessed, its lock edit made), and the slot starts it.
+  local B3=$P-dcp3 fh3=$base/home3 tree=$base/tree568
+  rm -rf "$fh3" "$tree"; mkdir -p "$fh3/.config/omabox" "$fh3/.config/hypr" "$fh3/.config/noctalia" "$tree/usr/bin" "$tree/bar"
+  : > "$fh3/.config/omabox/config"
+  # (it draws a bar, so up's wait for the shell's layer ends)
+  printf 'import QtQuick\nimport Quickshell\nimport Quickshell.Wayland\nPanelWindow {\n  WlrLayershell.namespace: "t568"\n  anchors { top: true; left: true; right: true }\n  implicitHeight: 30\n}\n' > "$tree/bar/shell.qml"
+  printf '#!/bin/sh\nexec qs -p %s/bar\n' "$tree" > "$tree/usr/bin/noctalia"; chmod +x "$tree/usr/bin/noctalia"
+  echo '# t568' > "$fh3/.config/noctalia/config.toml"
+  printf 'hl.on("hyprland.start", function()\n  hl.exec_cmd("env LD_LIBRARY_PATH=%s/usr/lib %s/usr/bin/noctalia")\nend)\n' "$tree" "$tree" > "$fh3/.config/hypr/hyprland.lua"
+  dc3() { HOME=$fh3 XDG_RUNTIME_DIR=$rt XDG_CACHE_HOME=$c XDG_STATE_HOME=$fh3/.local/state XDG_CONFIG_HOME=$fh3/.config XDG_DATA_HOME=$base/data OMABOX_DESK_SHELL_DIR=$pd "$CLI" "$@"; }
+  out=$(cd "$base" && dc3 up "$B3" --desktop desk --net isolated --ro-bind "$tree" 2>&1) ||
+    { no "up --desktop desk, a --ro-bind shell the config starts (#568)" "$out"; dc3 down "$B3" >/dev/null 2>&1; return; }
+  ok "up --desktop desk, a --ro-bind shell the config starts (#568)"
+  check_fails "...not said not installed" grep -q "not the noctalia shell" <<<"$out"
+  check_match "...guessed from the config" "its shell, first guessed: noctalia \(from config\)" "$out"
+  D=$(dc3 path -b "$B3")
+  check_eq "box.json: shell_guess, no shell left out" "noctalia|0" \
+    "$(jq -r '"\(.shell_guess)|\([.desk_copy.skipped[]? | select(.path | startswith("(shell"))] | length)"' "$D/box.json")"
+  check_eq "...its config copied" "# t568" "$(cat "$D/home/.config/noctalia/config.toml" 2>&1)"
+  check_match "...its lock edit made" "enabled = false" "$(cat "$D/home/.local/state/noctalia/settings.toml" 2>&1)"
+  check_match "...and the slot starts it" "$(re_q "$tree")/usr/bin/noctalia" "$(cat "$D/run/omabox-shell.cmd" 2>&1)"
+  check_box_safety "$B3" dc3
+  check "down" dc3 down "$B3"
   check_fails "no box process left" pgrep -f "$rt/omabox/"
 }
 

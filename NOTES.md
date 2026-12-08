@@ -17252,6 +17252,18 @@ from them.
     HOME's scheme set recoloured (131317 → 101415); on 175755b it stayed (191114). Plain boxes are not
     profile-aware: `--seed EMPTY:.local/state/caelestia` there. Test: deskcopy's `state_folder_made`.
 
+887. **A desk shell `--ro-bind` brings is found by the copy too** (2026-12-08, #568; follows 701, 885,
+    886). A config that starts its shell by a full path outside /usr and HOME (a shell tried from a
+    folder, made visible with `--ro-bind DIR`): the copy said "its program ... is not installed" and
+    copied none of its profile's folders (nor made its idle or lock edits), then the slot found the
+    same program (`command -v` in the box) and started it, on defaults; with a lock on by default
+    (Noctalia's) that can trap the box. The copy's `box_sees` knew only the box HOME and /usr; it now
+    reads the box's mounts first (SeedPlan's `mounts`: --ro-bind's and --overlay's, deepest
+    destination first, as bwrap stacks them), so a path, or a folder of PATH, under one is its
+    source's. Noctalia's and Caelestia's runs (885, 886) passed their shell with `--shell` instead.
+    Tests: deskcopy's `ro_bind_shell_found`; t_desk_copy's third box (a stand-in shell under
+    `--ro-bind`: not said missing, its folder copied, guessed, the slot starts it).
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.

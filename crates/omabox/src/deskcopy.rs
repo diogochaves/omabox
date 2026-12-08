@@ -1172,12 +1172,17 @@ struct Found {
 /// (CALLER, exec::caller_path's) as the box sees it, then /usr/bin (the box's own start). A folder
 /// of CALLER under HOME (HOMES: HOME/ and where it leads) is the box HOME's (a desk box's HOME is
 /// at the user's HOME path); one under /usr, /bin or /sbin the host's (the box has /usr, the rest
-/// links into it); any other the box has not. /opt/omabox/share/bin is left out: omabox's
-/// stand-ins, never a shell.
-fn box_path(h: &[u8], homes: &[Vec<u8>], caller: &[u8]) -> Vec<Vec<u8>> {
+/// links into it); one MOUNTS mounts (SeedPlan's: --ro-bind's, --overlay's) its source's; any other
+/// the box has not. /opt/omabox/share/bin is left out: omabox's stand-ins, never a shell.
+fn box_path(
+    h: &[u8],
+    homes: &[Vec<u8>],
+    mounts: &[(Vec<u8>, Vec<u8>)],
+    caller: &[u8],
+) -> Vec<Vec<u8>> {
     let mut dirs = vec![cat!(h, "/.local/bin")];
     for d in caller.split(|&c| c == b':') {
-        if let Some(t) = box_sees(h, homes, d)
+        if let Some(t) = box_sees(h, homes, mounts, d)
             && !dirs.contains(&t)
         {
             dirs.push(t);
@@ -1189,12 +1194,31 @@ fn box_path(h: &[u8], homes: &[Vec<u8>], caller: &[u8]) -> Vec<Vec<u8>> {
     dirs
 }
 
-/// box_sees H HOMES P: the host path the absolute path P is in a desk box (box_path says which).
-fn box_sees(h: &[u8], homes: &[Vec<u8>], p: &[u8]) -> Option<Vec<u8>> {
+/// box_sees H HOMES MOUNTS P: the host path the absolute path P is in a desk box (box_path says
+/// which). A mount wins over the HOME and /usr (it sits on top of them in the box), the deepest
+/// destination first, as bwrap stacks them: so a program `up --ro-bind DIR` brings is found where
+/// the box's own slot (share/desk-shell.lua's `command -v`) finds it (#568).
+fn box_sees(
+    h: &[u8],
+    homes: &[Vec<u8>],
+    mounts: &[(Vec<u8>, Vec<u8>)],
+    p: &[u8],
+) -> Option<Vec<u8>> {
     if !p.starts_with(b"/") {
         return None;
     }
     let t = p.strip_suffix(b"/").filter(|t| !t.is_empty()).unwrap_or(p);
+    let mount = mounts
+        .iter()
+        .filter_map(|(src, dest)| crate::paths::under(t, dest).map(|rest| (src, dest, rest)))
+        .max_by_key(|(_, dest, _)| dest.len());
+    if let Some((src, _, rest)) = mount {
+        return Some(if rest.is_empty() {
+            src.clone()
+        } else {
+            cat!(src, "/", rest)
+        });
+    }
     for hm in homes {
         match crate::paths::under(t, hm) {
             Some([]) => return Some(h.to_vec()),
@@ -1208,22 +1232,23 @@ fn box_sees(h: &[u8], homes: &[Vec<u8>], p: &[u8]) -> Option<Vec<u8>> {
         .then(|| t.to_vec())
 }
 
-/// program_found PROG DIRS H HOMES QUICKSHELL: whether a desk box finds PROG, a command's first
-/// word: a path (with a `/`) as the box sees it (box_sees; a relative one is taken as found: it
-/// depends on where it runs), else an executable file of that name in one of DIRS (box_path's).
+/// program_found PROG DIRS H HOMES MOUNTS QUICKSHELL: whether a desk box finds PROG, a command's
+/// first word: a path (with a `/`) as the box sees it (box_sees; a relative one is taken as found:
+/// it depends on where it runs), else an executable file of that name in one of DIRS (box_path's).
 /// QUICKSHELL (`up --quickshell`): its build is the box's `qs` and `quickshell`.
 fn program_found(
     prog: &[u8],
     dirs: &[Vec<u8>],
     h: &[u8],
     homes: &[Vec<u8>],
+    mounts: &[(Vec<u8>, Vec<u8>)],
     quickshell: bool,
 ) -> bool {
     if prog.contains(&b'/') {
         if !prog.starts_with(b"/") {
             return true;
         }
-        return box_sees(h, homes, prog)
+        return box_sees(h, homes, mounts, prog)
             .is_some_and(|p| crate::exec::executable(&p) && shell::path(&p).is_file());
     }
     if quickshell && (prog == b"qs" || prog == b"quickshell") {
@@ -1370,11 +1395,11 @@ pub fn copy(ctx: &Ctx, plan: &SeedPlan, h: &[u8]) -> Res<Vec<u8>> {
     // starts a program that is not there (finding 701). --shell's runs as asked.
     {
         let homes = [cat!(home, "/"), cat!(w.home_r, "/")];
-        let dirs = box_path(h, &homes, &crate::exec::caller_path(true));
+        let dirs = box_path(h, &homes, &plan.mounts, &crate::exec::caller_path(true));
         found.retain(|f| {
             if f.from == "--shell"
                 || f.prog.is_empty()
-                || program_found(&f.prog, &dirs, h, &homes, plan.quickshell)
+                || program_found(&f.prog, &dirs, h, &homes, &plan.mounts, plan.quickshell)
             {
                 return true;
             }
@@ -2758,7 +2783,7 @@ mod tests {
         let homes = [format!("{}/", f.fh).into_bytes()];
         let (fh, bx, out) = (&f.fh, &f.bx, format!("{}/out", f.base));
         let caller = format!("{fh}/bin:/usr/local/bin:{out}:rel:{fh}:/usr/bin/:/opt/x");
-        let dirs = box_path(bx.as_bytes(), &homes, caller.as_bytes());
+        let dirs = box_path(bx.as_bytes(), &homes, &[], caller.as_bytes());
         let shown: Vec<String> = dirs
             .iter()
             .map(|d| String::from_utf8_lossy(d).into_owned())
@@ -2774,7 +2799,7 @@ mod tests {
             ]
         );
         let found =
-            |p: &str, qs: bool| program_found(p.as_bytes(), &dirs, bx.as_bytes(), &homes, qs);
+            |p: &str, qs: bool| program_found(p.as_bytes(), &dirs, bx.as_bytes(), &homes, &[], qs);
         // (the host's own copy in HOME/bin, or a folder the box has not, is not the box's)
         prog(&format!("{fh}/bin/t-701"));
         prog(&format!("{out}/t-701"));
@@ -2884,6 +2909,78 @@ mod tests {
         };
         let (r, _) = f.run_in(&shell, &dir, Some(&path));
         assert!(r.unwrap().ends_with("guess t701b\t--shell"));
+    }
+
+    /// #568: a shell the config starts by a full path outside /usr and HOME, which `up --ro-bind
+    /// DIR` brings: the copy finds it where the box's slot does (the mount's source), so its
+    /// folders are copied and it is guessed; without the mount, not installed, as before. A mount
+    /// at another destination maps to its own source, the deepest destination winning.
+    #[test]
+    fn ro_bind_shell_found() {
+        if !crate::exec::tools_or_skip("ro_bind_shell_found", &["grep", "cp"]) {
+            return;
+        }
+        let f = Fx::new("robind");
+        let dir = format!("{}/profiles", f.base);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            format!("{dir}/t568"),
+            "start omabox-t568-prog\nconfig .config/t568\n",
+        )
+        .unwrap();
+        let tree = format!("{}/tree", f.base);
+        let prog_at = format!("{tree}/usr/bin/omabox-t568-prog");
+        f.put(
+            ".config/hypr/hyprland.lua",
+            format!("hl.exec_cmd(\"env LD_LIBRARY_PATH={tree}/usr/lib {prog_at}\")\n").as_bytes(),
+        );
+        f.put(".config/t568/a.json", b"{}\n");
+        prog(&prog_at);
+        let path = format!("{}/bin", f.fh);
+        let plan = |mounts: Vec<(Vec<u8>, Vec<u8>)>| SeedPlan {
+            plain: true,
+            desk_box: true,
+            mounts,
+            ..SeedPlan::default()
+        };
+        // (no mount: the box has no such path)
+        let (r, said) = f.run_in(&plan(Vec::new()), &dir, Some(&path));
+        let out = r.unwrap();
+        assert!(said.contains("not the t568 shell"), "{said}");
+        assert!(!f.there(".config/t568"), "{out}");
+        // (--ro-bind DIR: there, at its own path)
+        let own = (tree.clone().into_bytes(), tree.clone().into_bytes());
+        let (r, said) = f.run_in(&plan(vec![own]), &dir, Some(&path));
+        let out = r.unwrap();
+        assert!(!said.contains("not installed"), "{said}");
+        assert!(out.ends_with("guess t568\tconfig"), "{out}");
+        assert!(f.real_file(".config/t568/a.json"), "{out}");
+        assert!(Report::parse(out.as_bytes()).missing().is_empty(), "{out}");
+        // (box_sees: a mount at another destination is its source's; the deepest one wins)
+        let homes = [format!("{}/", f.fh).into_bytes()];
+        let m = |s: &str, d: &str| (s.as_bytes().to_vec(), d.as_bytes().to_vec());
+        let mounts = [m(&tree, "/opt/t568"), m("/src/deep", "/opt/t568/usr/lib")];
+        let sees = |p: &str| {
+            box_sees(f.bx.as_bytes(), &homes, &mounts, p.as_bytes())
+                .map(|v| String::from_utf8(v).unwrap())
+        };
+        assert_eq!(
+            sees("/opt/t568/usr/bin/omabox-t568-prog").as_deref(),
+            Some(prog_at.as_str())
+        );
+        assert_eq!(sees("/opt/t568/").as_deref(), Some(tree.as_str()));
+        assert_eq!(sees("/opt/t568/usr/lib/x").as_deref(), Some("/src/deep/x"));
+        assert_eq!(sees("/opt/t5680/x"), None, "part by part");
+        assert_eq!(sees("/opt/other"), None);
+        let dirs = box_path(f.bx.as_bytes(), &homes, &mounts, b"/opt/t568/usr/bin");
+        assert!(program_found(
+            b"omabox-t568-prog",
+            &dirs,
+            f.bx.as_bytes(),
+            &homes,
+            &mounts,
+            false
+        ));
     }
 
     /// Refused, no copy: a Hyprland config folder that is a link to a secret store; a hyprland.lua,
