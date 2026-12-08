@@ -3,7 +3,13 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
-## Unreleased
+## 1.13.0 — 2026-12-08
+
+Your shell's desktop in a box: Noctalia v5, Caelestia, Waybar and Dux Shell 2.x come up as their
+users have them under `--desktop desk`, each profile saying what it was checked on, and a shell
+tried from a folder with `--ro-bind` gets its config copied as an installed one does. `tree` reads
+the text of a Quickshell shell started with `--shell`. A stock box no longer shows your login name,
+hostname or git identity. Also 1.12.1's two `tree` fixes, which ship here.
 
 ### Added
 - **Noctalia v5 in a desk box** (#553): its own profile (`noctalia`, started by the config or by
