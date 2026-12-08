@@ -297,6 +297,11 @@ impl SeedPlan {
             .split(|&c| c == b',')
             .any(|w| w == what.as_bytes())
     }
+
+    /// No name of the user's in the box (#570): up's Up::neutral.
+    pub fn neutral(&self) -> bool {
+        (self.clean || self.stock) && !self.clean_has("identity")
+    }
 }
 
 fn listed(list: &[Vec<u8>], id: &[u8]) -> bool {
@@ -2036,15 +2041,21 @@ fn base64_decode(s: &str) -> Vec<u8> {
 }
 
 /// Git's identity only (finding 48): never the rest of the user's git config (credential helpers,
-/// tokens in URLs). From /, so a broken repo here cannot fail it.
-fn seed_git(h: &[u8]) -> Res<()> {
-    for key in ["user.name", "user.email"] {
-        let mut c = crate::sig::command("git");
-        c.args(["-C", "/", "config", "--global", key])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null());
-        let Ok((0, v)) = crate::sig::run_output(c) else {
-            continue;
+/// tokens in URLs). From /, so a broken repo here cannot fail it. A box with no name of the user's
+/// (SeedPlan::neutral, #570) gets git_neutral's instead, so a commit in it still works.
+fn seed_git(h: &[u8], neutral: bool) -> Res<()> {
+    for (key, own) in ["user.name", "user.email"].into_iter().zip(git_neutral()) {
+        let v = if neutral {
+            own
+        } else {
+            let mut c = crate::sig::command("git");
+            c.args(["-C", "/", "config", "--global", key])
+                .stdin(Stdio::null())
+                .stderr(Stdio::null());
+            let Ok((0, v)) = crate::sig::run_output(c) else {
+                continue;
+            };
+            v
         };
         let mut c = crate::sig::command("git");
         c.args(["-C", "/", "config", "--file"])
@@ -2060,10 +2071,18 @@ fn seed_git(h: &[u8]) -> Res<()> {
     Ok(())
 }
 
+/// A neutral box's git name and email (#570): CLEAN_USER, CLEAN_USER@CLEAN_HOST.
+fn git_neutral() -> [Vec<u8>; 2] {
+    [
+        crate::upspec::CLEAN_USER.as_bytes().to_vec(),
+        cat!(crate::upspec::CLEAN_USER, "@", crate::upspec::CLEAN_HOST),
+    ]
+}
+
 /// A plain box's HOME (#247): nothing of Omarchy's (no /etc/skel, bar, theme, terminal configs,
 /// branding or toggles): the session bus's service dir and git's name and email, as every box has
 /// them. A save's (--from) stays as it was, but for those.
-fn seed_plain(ctx: &Ctx, h: &[u8]) -> Res<Vec<u8>> {
+fn seed_plain(ctx: &Ctx, plan: &SeedPlan, h: &[u8]) -> Res<Vec<u8>> {
     for rel in [
         ".local/share/dbus-1/services",
         ".gitconfig",
@@ -2072,7 +2091,7 @@ fn seed_plain(ctx: &Ctx, h: &[u8]) -> Res<Vec<u8>> {
         home_unlink(ctx, h, &Dest::of(rel))?;
     }
     mkdir_p(ctx, &cat!(h, "/.local/share/dbus-1/services"))?;
-    seed_git(h)?;
+    seed_git(h, plan.neutral())?;
     Ok(Vec::new())
 }
 
@@ -2112,7 +2131,7 @@ pub fn seed_home(ctx: &Ctx, plan: &SeedPlan, h: &[u8]) -> Res<Vec<u8>> {
 /// seed_home's work; seed_home says what home_links_out left out after it.
 fn seed_home_look(ctx: &Ctx, plan: &SeedPlan, h: &[u8]) -> Res<Vec<u8>> {
     if plan.plain {
-        let out = seed_plain(ctx, h)?;
+        let out = seed_plain(ctx, plan, h)?;
         // A desk box (#321 step 2): the user's desktop, before --seed's (which win).
         if plan.desk_box {
             return crate::deskcopy::copy(ctx, plan, h);
@@ -2425,7 +2444,7 @@ fn seed_home_look(ctx: &Ctx, plan: &SeedPlan, h: &[u8]) -> Res<Vec<u8>> {
             }
         }
     }
-    seed_git(h)?;
+    seed_git(h, plan.neutral())?;
     // --desk-shell (#206): the desk's other config files, last, and said.
     if !plan.desk_shell {
         return Ok(Vec::new());
@@ -4086,6 +4105,39 @@ mod tests {
         for x in [".config/omarchy", ".local/state/omarchy", ".config/foot"] {
             assert!(!sc_there(&format!("{h}/{x}")), "no {x}");
         }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// #570: a neutral box (clean or stock, no --keep identity) gets git's name and email as
+    /// user@omabox, whatever the user's are; --keep identity, or a box neither, does not.
+    #[test]
+    fn neutral_git_identity() {
+        if !crate::exec::tools_or_skip("neutral_git_identity", &["git"]) {
+            return;
+        }
+        let d = sc_tmp("neutral-git");
+        let h = format!("{d}/home");
+        sc_mk(&h);
+        seed_git(h.as_bytes(), true).unwrap();
+        let g = sc_read(&format!("{h}/.gitconfig"));
+        let l: Vec<&str> = g.lines().map(str::trim).collect();
+        assert_eq!(l, ["[user]", "name = user", "email = user@omabox"], "{g}");
+        let plan = |stock, clean, keep: &str| SeedPlan {
+            stock,
+            clean,
+            clean_keep: keep.as_bytes().to_vec(),
+            ..SeedPlan::default()
+        };
+        assert!(plan(true, false, "").neutral(), "stock");
+        assert!(
+            plan(false, true, "fonts").neutral(),
+            "clean (a plain one: stock unset)"
+        );
+        assert!(
+            !plan(true, true, "wallpaper,identity").neutral(),
+            "--keep identity"
+        );
+        assert!(!plan(false, false, "").neutral(), "a box neither");
         std::fs::remove_dir_all(&d).unwrap();
     }
 

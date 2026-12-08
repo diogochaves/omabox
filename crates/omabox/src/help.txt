@@ -362,9 +362,12 @@ not your terminal configs and terminal choice, branding, themes (but the one --t
 is yours and not Omarchy's), wallpapers, plugins' settings (as --no-seed extensions), Hyprland
 toggles or fonts; a new user's HOME (/etc/skel's) instead. The clock, pointer, network and animations
 are as in any box; --plugin, --theme-dir and the rest work on top (`ls --json`: stock, a clean box's too).
-Your git name and email stay (git config --global user.name and user.email, so a commit in the box
-works): a shot of a git log shows them. Over a --from save, the save's HOME stays as saved (said);
-the bar, theme and locale are stock. Not with --desk-shell.
+No name of yours either, as --clean: the user is `user` (no full name; USER, LOGNAME, the passwd and
+group entries), the host `omabox` (hostname, /etc/hostname), and git's name and email `user` and
+`user@omabox` (a commit in the box still works). --keep identity, the one --keep a stock box takes,
+keeps yours. Still the host's: its uptime, kernel, machine-id, disk sizes and mounts, and a folder
+mounted at its own path (a repo's), which a prompt showing the directory names. Over a --from save,
+the save's HOME stays as saved (said); the bar, theme and locale are stock. Not with --desk-shell.
 @ up run ls path
 --home-ram SIZE (512M, 2G: K, M, G, T): the box's HOME in RAM, a tmpfs of its own capped at SIZE, for
 a run that writes hundreds of MB or more into HOME it needn't keep (big test files, downloads, a
@@ -383,11 +386,12 @@ or /dev/shm, RAM in every box. Not for an agent inside ai-jail.
 compared across runs (`check`): a #ff00ff wallpaper (no theme has it: any of it inside a window or
 the bar is a hole), the bar's clock frozen at "Friday 12:00" (in its place, at its width), no
 pointer, no network (--net connected gives it back), animations off (over reloads too), and no name
-of yours: the user is `user` (no full name) and the host `omabox`. --keep LIST takes any of
-animations, bar (yours), clock, fonts (yours), identity (your user and host names), locale (yours
-and your timezone), pointer, wallpaper (the theme's) back. A theme set later in the box brings that
-theme's wallpaper. On a plain box: no bar, theme or clock (--keep bar and clock refused), and the
-sentinel is its Hyprland's background colour (misc:background_color), not a wallpaper.
+of yours, as --stock: the user is `user` (no full name), the host `omabox`, git's `user@omabox`.
+--keep LIST takes any of animations, bar (yours), clock, fonts (yours), identity (your user, host
+and git names), locale (yours and your timezone), pointer, wallpaper (the theme's) back. A theme set
+later in the box brings that theme's wallpaper. On a plain box: no bar, theme or clock (--keep bar
+and clock refused), and the sentinel is its Hyprland's background colour (misc:background_color),
+not a wallpaper.
 @ up run audio record
 --audio: the box's own PipeWire, WirePlumber and pipewire-pulse (PipeWire and Pulse apps both play),
 its only devices a speaker nobody hears (omabox-speaker, a null sink: the default output) and a

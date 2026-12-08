@@ -86,7 +86,8 @@ Sections:
   sheet to read instead of twelve shots. `-o DIR` again clears the frames and sheet an earlier burst
   left there (nothing else); without `-o` each burst gets a folder of its own.
 - **A demo or README capture**: shots of a box are clean (a fresh HOME, no notifications of the
-  user's). Without the pointer: `shot --no-pointer` and `record --no-pointer` (it comes back after),
+  user's), but a plain `up` box has the user's login name and hostname: `up --stock` for a shot for
+  others (ref: agents.md, what still shows the host). Without the pointer: `shot --no-pointer` and `record --no-pointer` (it comes back after),
   or `omabox pointer hide` once for a series (kept over reloads and theme switches; it still moves
   and gives focus) and `pointer show` after. Video: `omabox record start -o demo.mp4`, act, `omabox record stop` (prints the file: an
   H.264 MP4 at a steady `--fps`, 30 by default, at CRF 18; footage someone will zoom or encode

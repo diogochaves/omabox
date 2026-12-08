@@ -942,8 +942,23 @@ pub fn stock_over_save_text(save: &[u8]) -> Vec<u8> {
 }
 
 /// stock_text THEME CLEAN_LANG CLEAN_ZONE: what a stock box is (#265, finding 613), as up says it.
-pub fn stock_text(theme: &[u8], clean_lang: &[u8], clean_zone: &[u8]) -> Vec<u8> {
-    look_text(false, b"", theme, b"", clean_lang, clean_zone)
+/// KEEP is --keep's (identity, or nothing): a stock box has no name of yours either (#570).
+pub fn stock_text(keep: &[u8], theme: &[u8], clean_lang: &[u8], clean_zone: &[u8]) -> Vec<u8> {
+    let mut t = look_text(false, keep, theme, b"", clean_lang, clean_zone);
+    if !clean_has(keep, "identity") {
+        t.extend_from_slice(&cat!(", as ", CLEAN_USER, "@", CLEAN_HOST));
+    }
+    t
+}
+
+/// identity_rec NEUTRAL (#570): box.json's `identity`, CLEAN_USER@CLEAN_HOST for a box with no
+/// name of the user's (Up::neutral), else "your".
+pub fn identity_rec(neutral: bool) -> Vec<u8> {
+    if neutral {
+        cat!(CLEAN_USER, "@", CLEAN_HOST)
+    } else {
+        b"your".to_vec()
+    }
 }
 
 /// The words of a stock box, and with CLEAN those of a clean one (a stock box with the run-to-run
@@ -1319,10 +1334,18 @@ mod tests {
         );
         // up --stock (#265, finding 613): the same words, less the freezes.
         assert_eq!(
-            String::from_utf8(stock_text(b"tokyo-night", b"en_US.UTF-8", b"UTC")).unwrap(),
-            "Omarchy's bar, theme tokyo-night with its own wallpaper, locale en_US.UTF-8 in UTC, none of your look (terminal configs, branding, themes, wallpapers, the plugins' settings, Hyprland toggles, fonts)",
+            String::from_utf8(stock_text(b"", b"tokyo-night", b"en_US.UTF-8", b"UTC")).unwrap(),
+            "Omarchy's bar, theme tokyo-night with its own wallpaper, locale en_US.UTF-8 in UTC, none of your look (terminal configs, branding, themes, wallpapers, the plugins' settings, Hyprland toggles, fonts), as user@omabox",
             "stock_text"
         );
+        // (#570: --keep identity, the one --keep a stock box takes, keeps your names)
+        assert_eq!(
+            String::from_utf8(stock_text(b"identity", b"nord", b"C.UTF-8", b"UTC")).unwrap(),
+            "Omarchy's bar, theme nord with its own wallpaper, locale C.UTF-8 in UTC, none of your look (terminal configs, branding, themes, wallpapers, the plugins' settings, Hyprland toggles, fonts)",
+            "stock_text --keep identity"
+        );
+        assert_eq!(identity_rec(true), b"user@omabox");
+        assert_eq!(identity_rec(false), b"your");
     }
 
     #[test]

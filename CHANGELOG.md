@@ -25,6 +25,11 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   rest of the file kept as written.
 
 ### Fixed
+- **A stock box names nobody** (#570): `up --stock`, the box for a showcase or a shot for someone
+  else, had your login name, your hostname and git's name and email, which a shell's user tile, a
+  terminal's title or a `git log` shows. It is `user` on `omabox` now, as a clean box, git's
+  `user@omabox` too (a clean box had kept your git name and email as well); `--keep identity` keeps
+  yours. Boxes that are neither keep your names, as before.
 - **A desk box copies the config of a shell `--ro-bind` brings** (#568): a shell your Hyprland config
   starts by a full path outside /usr and HOME, made visible with `--ro-bind DIR`, was said not
   installed and its config, state and lock or idle edits left out, while the box started it all the

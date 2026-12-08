@@ -703,7 +703,7 @@ fn up_said(ctx: &mut Ctx, u: &mut Up, end: UpEnd) -> Res<()> {
     } else if u.stock {
         say(cat!(
             "stock: ",
-            crate::upspec::stock_text(&u.theme, &u.clean_lang, &u.clean_zone)
+            crate::upspec::stock_text(&u.clean_keep, &u.theme, &u.clean_lang, &u.clean_zone)
         ));
     }
     if u.stock && !u.from.is_empty() {
@@ -1038,6 +1038,10 @@ fn box_json(
     };
     o.insert("bar".into(), s(bar));
     o.insert("stock".into(), Value::Bool(u.stock));
+    o.insert(
+        "identity".into(),
+        s(&crate::upspec::identity_rec(u.neutral())),
+    );
     o.insert("systemd".into(), Value::Bool(u.systemd));
     o.insert("audio".into(), Value::Bool(u.audio));
     o.insert("polkit".into(), Value::Bool(u.polkit));
@@ -1406,9 +1410,9 @@ fn clean_lines(u: &Up) -> Vec<u8> {
     l.join(&b'\n')
 }
 
-/// A clean box's own identity (#247): user@omabox, unless --keep identity.
+/// A clean or stock box's own identity (#247, #570): user@omabox, unless --keep identity.
 fn clean_identity(u: &Up) -> bool {
-    u.clean && !u.clean_has("identity")
+    u.neutral()
 }
 
 /// `uname -n`.
@@ -2914,6 +2918,63 @@ mod tests {
         );
     }
 
+    /// #570: the box's UTS name. A clean or stock box (no --keep identity) is CLEAN_HOST, every
+    /// other the host's (finding 54); always in a UTS namespace of its own.
+    #[test]
+    fn hostname_by_identity() {
+        let base = std::env::temp_dir().join(format!("omabox-up-uts-{}", std::process::id()));
+        let d = cat!(shell::bytes(&base), "/box");
+        let _ = std::fs::create_dir_all(shell::path(&cat!(d, "/run")));
+        let name = |stock: bool, clean: bool, keep: &str| -> Vec<u8> {
+            let mut ctx = Ctx::new(b"up", shell::bytes(&base).to_vec());
+            ctx.name = b"box".to_vec();
+            ctx.d = d.clone();
+            let u = Up {
+                stock,
+                clean,
+                clean_keep: keep.as_bytes().to_vec(),
+                net: b"isolated".to_vec(),
+                size: b"1920x1080@60".to_vec(),
+                scale: b"1".to_vec(),
+                ..Up::default()
+            };
+            let render = RenderNode::new(b"/dev/dri/renderD128").unwrap();
+            let devs = Devices {
+                render: render.clone(),
+                renders: vec![render],
+                nvidia: Vec::new(),
+                wayland_screen: false,
+            };
+            let etc = Etc {
+                overlay: false,
+                files: Vec::new(),
+            };
+            let a = crate::exit::muted(|| {
+                bwrap_args(&ctx, &u, &devs, &etc, &[], &helper_binds(false, false))
+            })
+            .unwrap();
+            assert!(a.iter().any(|w| w == b"--unshare-uts"), "a UTS namespace");
+            let i = a.iter().position(|w| w == b"--hostname").unwrap();
+            a[i + 1].clone()
+        };
+        let host = hostname();
+        assert_eq!(name(false, false, ""), host, "a box: the host's");
+        assert_eq!(name(true, false, ""), b"omabox", "--stock");
+        assert_eq!(name(true, true, "wallpaper"), b"omabox", "--clean");
+        assert_eq!(name(false, true, ""), b"omabox", "a plain --clean");
+        assert_eq!(
+            name(true, false, "identity"),
+            host,
+            "--stock --keep identity"
+        );
+        assert_eq!(
+            name(true, true, "identity"),
+            host,
+            "--clean --keep identity"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn locale_order() {
         let v = host_locale_vars();
@@ -2950,9 +3011,10 @@ mod tests {
 
     /// box.json's keys `up` writes that no Rust reader reads (jq programs, `ls --json`, people do):
     /// every other key it writes is one BoxMeta reads (#530 item 3).
-    const WRITE_ONLY: [&str; 14] = [
+    const WRITE_ONLY: [&str; 15] = [
         "name",
         "stock",
+        "identity",
         "home_ram",
         "desk_copy",
         "omarchy_version",

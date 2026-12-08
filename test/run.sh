@@ -11018,7 +11018,8 @@ t_unit_check() {
   # Refused before any box is made.
   check_match "up --keep without --clean refused" "--keep goes with --clean" "$(ob up "$P-uck" --keep clock 2>&1)"
   check_match "up --clean --desk-shell refused" "$(omre "--clean or --desk-shell, not both" --desk-shell)" "$(ob up "$P-uck" --clean --desk-shell 2>&1)"
-  # up --stock (#265, finding 613): a new user's desktop, not the desk's; --keep is --clean's.
+  # up --stock (#265, finding 613): a new user's desktop, not the desk's; --keep is --clean's, but
+  # --keep identity (#570).
   check_match "up --stock --desk-shell refused" "$(omre "--stock or --desk-shell, not both" --stock)" "$(ob up "$P-uck" --stock --desk-shell 2>&1)"
   check_match "up --stock --keep refused: --keep goes with --clean" "$(omre "--keep goes with --clean" --stock)" "$(ob up "$P-uck" --stock --keep fonts 2>&1)"
   check_match "run --stock --desk-shell refused as up's" "$(omre "--stock or --desk-shell, not both" --stock)" "$(env -u OMABOX "$CLI" run --stock --desk-shell -- true 2>&1)"
@@ -11108,6 +11109,8 @@ t_clean() {
   # the passwd entry a shell reads too, and the user's uid.
   check_eq "...as user@omabox: id, hostname, USER, the passwd entry" "user|omabox|user|user:x:$(id -u):$(id -g)::/home/sbx" \
     "$(ob run -b "$B" -- sh -c 'echo "$(id -un)|$(uname -n)|$USER|$(getent passwd "$(id -u)" | cut -d: -f1-6)"' 2>&1)"
+  check_eq "...git's name and email too (#570)" "user|user@omabox" \
+    "$(ob run -b "$B" -- sh -c 'echo "$(git config --global user.name)|$(git config --global user.email)"' 2>&1)"
   check_eq "...and in the shell's environment" "USER=user" \
     "$(ob run -b "$B" -- sh -c 'tr "\0" "\n" < "/proc/$(pgrep -x quickshell | head -n 1)/environ" | grep "^USER="' 2>&1)"
   check_match "up again with another --keep: refused, saying what it keeps" "--keep clock \\(it keeps nothing\\)" \
@@ -22486,7 +22489,7 @@ t_stock() {
   UP_OUT=$(fake up "$B" --stock 2>&1) || { no "up --stock on a fake desk" "$UP_OUT"; return; }
   D=$(ob path -b "$B"); H=$D/home
   check_match "up says what a stock box is" \
-    "stock: Omarchy's bar, theme tokyo-night with its own wallpaper, locale $lang in UTC, none of your look \(terminal configs, branding, themes, wallpapers, the plugins' settings, Hyprland toggles, fonts\)" "$UP_OUT"
+    "stock: Omarchy's bar, theme tokyo-night with its own wallpaper, locale $lang in UTC, none of your look \(terminal configs, branding, themes, wallpapers, the plugins' settings, Hyprland toggles, fonts\), as user@omabox" "$UP_OUT"
   check_eq "...ls --json: stock, the stock bar, tokyo-night, the network as usual, not clean, none of the desk's fonts" \
     '[true,"stock","tokyo-night","connected",null,[]]' \
     "$(ob ls --json | jq -c --arg n "$B" '.[] | select(.name == $n) | [.stock, .bar, .theme, .net, .clean, .desk_fonts]')"
@@ -22505,8 +22508,21 @@ t_stock() {
   check_fails "...no frozen shell defaults" test -e "$D/shell-defaults.json"
   check_eq "...animations on" true "$(ob lua -b "$B" 'hl.get_config("animations:enabled")' 2>&1)"
   check_fails "...the pointer not hidden" grep -qs '^hidden' "$D/pointer"
+  # #570: a stock box is a showcase's, so no name of yours either: user@omabox, as a clean one.
+  check_eq "...as user@omabox: id, hostname, USER, LOGNAME, the passwd entry, /etc/hostname, git's name and email" \
+    "user|omabox|omabox|user|user|user:x:$(id -u):$(id -g)::/home/sbx|omabox|user|user@omabox" \
+    "$(ob run -b "$B" -- sh -c 'echo "$(id -un)|$(hostname)|$(cat /proc/sys/kernel/hostname)|$USER|$LOGNAME|$(getent passwd "$(id -u)" | cut -d: -f1-6)|$(cat /etc/hostname 2>/dev/null || echo omabox)|$(git config --global user.name)|$(git config --global user.email)"' 2>&1)"
+  check_eq "...box.json: identity user@omabox" user@omabox "$(jq -r .identity "$D/box.json")"
   check "up again with --stock: fine" fake up "$B" --stock
   check_match "...with --clean: refused, it is not clean" "--clean \(it is not clean\)" "$(fake up "$B" --clean 2>&1)"
+  check_match "...with --stock --keep identity: refused, saying it is user@omabox" "--keep identity \(it is user@omabox\)" \
+    "$(fake up "$B" --stock --keep identity 2>&1)"
+  fake down "$B" >/dev/null 2>&1
+  UP_OUT=$(fake up "$B" --stock --keep identity --no-shell --net isolated 2>&1) || { no "up --stock --keep identity" "$UP_OUT"; return; }
+  check_fails "up --stock --keep identity: not said as user@omabox" grep -qF "as user@omabox" <<<"$UP_OUT"
+  check_eq "...your names: id, hostname, USER, git's name" "$(id -un)|$(uname -n)|$(id -un)|$(env HOME="$fh" XDG_CONFIG_HOME="$fh/.config" git config --global user.name 2>/dev/null || true)" \
+    "$(ob run -b "$B" -- sh -c 'echo "$(id -un)|$(uname -n)|$USER|$(git config --global user.name 2>/dev/null || true)"' 2>&1)"
+  check_match "...up again with --stock alone: refused, it has your names" "--stock \(it has your names\)" "$(fake up "$B" --stock 2>&1)"
   fake down "$B" >/dev/null 2>&1
   UP_OUT=$(fake up "$B" --stock --theme mine --no-shell --net isolated 2>&1) || { no "up --stock --theme mine" "$UP_OUT"; return; }
   H=$(ob path -b "$B")/home

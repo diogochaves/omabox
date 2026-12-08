@@ -50,8 +50,13 @@ inside a box.**
 - How it looks to a new Omarchy user (a showcase, a screenshot for someone else, "with a default
   look") → `omabox up --stock`: Omarchy's bar on tokyo-night (or `--theme NAME`) with the theme's
   own wallpaper, English in UTC, and nothing of the desktop's look (terminal configs, branding, the
-  user's themes and wallpapers, the plugins' settings, Hyprland toggles, fonts); the clock live,
-  animations on, the network as usual; `--plugin`, `--theme-dir` and the rest on top. `--theme NAME
+  user's themes and wallpapers, the plugins' settings, Hyprland toggles, fonts) and no name of
+  theirs: the user `user`, the host `omabox`, git's `user@omabox` (a shell's user tile, a terminal's
+  `user@host` title, `git log`); the clock live, animations on, the network as usual; `--plugin`,
+  `--theme-dir` and the rest on top. Still the host's in any box, so keep them out of the frame: its
+  uptime, kernel, disk sizes (a disk tile shows the host's `/usr`) and a folder mounted at its own
+  path, which a prompt showing the directory names (`/home/NAME/...`: `cd ~` first). A plain box
+  has no `--stock`: `--clean --keep wallpaper,pointer,animations` is its showcase. `--theme NAME
   --stock-bar` alone still has the rest of the desktop's look. Shots compared across runs →
   `omabox up --clean` (`--stock` plus the freezes: ref: Visual checks in checks.md); never for a showcase (a
   `#ff00ff` wallpaper, the clock frozen at "Friday 12:00", no network, animations off).

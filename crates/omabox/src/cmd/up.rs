@@ -202,6 +202,13 @@ impl Up {
         upspec::clean_has(&self.clean_keep, k)
     }
 
+    /// No name of the user's in the box (#247, #570): a clean or stock box is CLEAN_USER on
+    /// CLEAN_HOST (its hostname, USER and LOGNAME, its passwd and group entries, git's name and
+    /// email), unless --keep identity.
+    pub fn neutral(&self) -> bool {
+        (self.clean || self.stock) && !self.clean_has("identity")
+    }
+
     /// Plain, or desk on a plain base (#247, #321): Desktop::plain_like with this box's desk_base.
     pub fn plain_like(&self) -> bool {
         self.desktop.plain_like(self.desk_base)
@@ -978,10 +985,13 @@ fn check_desktop(ctx: &Ctx, u: &mut Up, jailed: bool) -> Res<()> {
         if !u.net_set {
             u.net = b"isolated".to_vec();
         }
+    } else if u.stock && u.clean_keep == b"identity" {
+        // (#570: a stock box is a showcase's, so it has no name of yours either; --keep identity,
+        // the one --keep it takes, gives yours back)
     } else if !u.clean_keep.is_empty() {
-        return Err(
-            ctx.die("up: --keep goes with --clean (what of the clean desktop to keep as it is)")
-        );
+        return Err(ctx.die(
+            "up: --keep goes with --clean (what of the clean desktop to keep as it is), and --keep identity with --stock too",
+        ));
     }
     Ok(())
 }
@@ -2031,6 +2041,9 @@ fn robind_line(raw: &[u8]) -> Option<Vec<u8>> {
     (!t.is_empty()).then_some(t)
 }
 
+/// box.json's `identity` (#570), and for a box made before it what its --clean said.
+const IDENTITY_JQ: &str = r#".identity // (if .clean != null and ((.clean.keep // []) | index("identity")) == null then "user@omabox" else "your" end)"#;
+
 /// What `up` says of a box that is up already, which counts as use. The options given that the box
 /// does not have are refused (finding 134); only those given. Mounts, --env and --idle are not
 /// compared.
@@ -2150,6 +2163,18 @@ pub fn up_already(ctx: &mut Ctx, u: &Up) -> Res<()> {
     // (a clean box is a stock one too)
     if u.has("stock") && jqr(".stock // (.clean != null)") != b"true" {
         diff.push(b"--stock (it has your look)".to_vec());
+    }
+    // (#570: a stock box's names, which --keep identity keeps; a clean one's go with its --keep)
+    if u.has("stock") && !u.has("clean") && jqr(".stock // (.clean != null)") == b"true" {
+        let theirs = jqr(IDENTITY_JQ);
+        let want = upspec::identity_rec(u.neutral());
+        if theirs != want {
+            diff.push(if u.neutral() {
+                cat!("--stock (it has ", theirs, " names)")
+            } else {
+                cat!("--keep identity (it is ", theirs, ")")
+            });
+        }
     }
     if u.has("clean") {
         if jqr(".clean != null") != b"true" {

@@ -17304,6 +17304,32 @@ from them.
     its folder whole with it), and t_desk_waybar (both ways in boxes, on a stand-in bar, or on Waybar
     itself with `OMABOX_T_WAYBAR=PREFIX`).
 
+890. **A stock box had your names; a clean one your git's** (2026-12-08, #570; follows 888, 613). #555
+    saw a box show the login name and hostname to a shell's user tile and foot's `user@host` title
+    and asked for `--clean` to hide them. It already did (#247): a clean box is `user` on `omabox` in
+    its own UTS namespace (`--unshare-uts --hostname omabox`, so `hostname`, `uname -n`,
+    `/proc/sys/kernel/hostname` agree), its `/etc/hostname`, passwd and group entries the box's own
+    files over the host's (uid and gid kept, so nothing matched by uid changes), USER and LOGNAME in
+    the launcher's `env -i`; checked again in a box. The #555 box was a plain one without `--clean`.
+    What did leak: (1) `--stock`, which the help and the skill name for a showcase or a shot for
+    someone else (`--clean` is for shots compared across runs, never a showcase), kept every name;
+    (2) both kept git's `user.name` and `user.email`, seeded into every box HOME (finding 48). Now a
+    stock box has the clean identity too (`Up::neutral`: clean or stock, no `--keep identity`), git's
+    name and email are `user` / `user@omabox` in such a box (written, not dropped: a commit there
+    still works, finding 91's failure otherwise), and `--keep identity`, alone, is the one `--keep`
+    a stock box takes. box.json's `identity` (`user@omabox` or `your`) lets `up` again tell a stock
+    box with your names from one without (an older box: what its `--clean` said). Not the default
+    for every box: a box is the agent's test bench, and finding 54 names it after the host on
+    purpose (shots alike across network modes, a program that keys on the hostname or the login name
+    sees the host's); a desk box refuses `--clean` (its HOME's path is your login name). Nested boxes
+    and pasta need nothing: bwrap sets the name inside its UTS namespace, after pasta's own (finding
+    54). Still the host's in any box: uptime, kernel, `/etc/machine-id`, `/proc/mounts` (sources under
+    `/home/NAME`), the sizes of the host's disks (a disk tile reads `/usr`'s), other users' passwd
+    entries, `/etc` files nothing reads for a name (fstab, `passwd-`), and a folder mounted at its own
+    path (a repo's), whose `/home/NAME/...` a prompt showing the directory names. Tests: up_box's
+    `hostname_by_identity`, seed's `neutral_git_identity`, upspec's `clean_as_bash` (stock_text),
+    t_stock and t_clean.
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.
