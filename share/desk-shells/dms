@@ -1,12 +1,39 @@
-# DankMaterialShell (#321): `key value` lines, crates/omabox/src/deskshell.rs says the keys.
-# Verified on this machine's dms-shell 1.6.3 (the plain box's spikes, t_plain_dms). Its idle
-# timeouts are 0 already: no idle line.
-checked 1.6.3 (dms-shell; dux-shell not yet)
+# Dux Shell, DankMaterialShell's successor (#321, #510): `key value` lines,
+# crates/omabox/src/deskshell.rs says the keys. Both are `dms run` (Go + Quickshell), its unit
+# dms.service. 2.x keeps its config in ~/.config/dms and its state in ~/.local/state/dms, and moves
+# 1.x's DankMaterialShell folders there at its start, leaving the old names links (finding 891): both
+# are listed, so a 1.x HOME is copied as it is (and moved by a 2.x box's own start), and an old name
+# that is a link to the new one is copied once, at the new name.
+checked 2.1.2 (dux-shell; dms-shell 1.6.3 before it)
 start dms run
 unit dms.service
+config .config/dms
 config .config/DankMaterialShell
+state .local/state/dms
 state .local/state/DankMaterialShell
 layer dms:bar
-# Its wallpaper (finding 710): session.json's wallpaperPath (t_desk_dms); the light and dark ones and
-# the per-monitor maps are names dms 1.6.3 has (its strings), unverified.
+# Its own idle (settings.json): every timeout is 0 by default; a user's own set back to 0, on AC and
+# on battery, in a settings.json the copy brought.
+idle .config/dms/settings.json acMonitorTimeout 0
+idle .config/dms/settings.json acLockTimeout 0
+idle .config/dms/settings.json acSuspendTimeout 0
+idle .config/dms/settings.json acPostLockMonitorTimeout 0
+idle .config/dms/settings.json batteryMonitorTimeout 0
+idle .config/dms/settings.json batteryLockTimeout 0
+idle .config/dms/settings.json batterySuspendTimeout 0
+idle .config/dms/settings.json batteryPostLockMonitorTimeout 0
+idle .config/DankMaterialShell/settings.json acLockTimeout 0
+idle .config/DankMaterialShell/settings.json batteryLockTimeout 0
+# Its lock asks PAM (`dankshell`), which cannot check a password in a box (#553). No setting turns it
+# off, so the three that start it by themselves are: at its start, before a suspend, on logind's Lock
+# (false, false and true by default). The file is made only where the copy has its folder.
+lock .config/dms/settings.json lockAtStartup false
+lock .config/dms/settings.json lockBeforeSuspend false
+lock .config/dms/settings.json loginctlLockIntegration false
+lock .config/DankMaterialShell/settings.json lockAtStartup false
+lock .config/DankMaterialShell/settings.json lockBeforeSuspend false
+lock .config/DankMaterialShell/settings.json loginctlLockIntegration false
+# Its wallpaper (finding 710): session.json's wallpaperPath (t_desk_dms), the light and dark ones and
+# the per-monitor maps (2.1.2's SessionData names all six).
+images .local/state/dms/session.json wallpaperPath wallpaperPathLight wallpaperPathDark monitorWallpapers monitorWallpapersLight monitorWallpapersDark
 images .local/state/DankMaterialShell/session.json wallpaperPath wallpaperPathLight wallpaperPathDark monitorWallpapers monitorWallpapersLight monitorWallpapersDark

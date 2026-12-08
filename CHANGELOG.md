@@ -23,6 +23,10 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   copied (what it includes, its scripts). Checked on 0.16.0.
 - Desk profiles read and edit TOML files as well as JSON (`images`, `idle`, the new `lock`), the
   rest of the file kept as written.
+- **Dux Shell 2.x in a desk box, checked** (#510): the `dms` profile copies 2.x's `~/.config/dms`
+  and `~/.local/state/dms` (and 1.x's `DankMaterialShell` folders, which 2.x moves at its start; a
+  2.x user's old names, links to the new ones, are copied once), and turns its idle timeouts and the
+  settings that lock it by themselves off in the box's copy. Checked on 2.1.2.
 
 ### Fixed
 - **A stock box names nobody** (#570): `up --stock`, the box for a showcase or a shot for someone
@@ -34,6 +38,8 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   starts by a full path outside /usr and HOME, made visible with `--ro-bind DIR`, was said not
   installed and its config, state and lock or idle edits left out, while the box started it all the
   same. The copy now sees what the box mounts, as the box does.
+- A desk profile's `lock` line no longer makes its file's folders in the box, only the file in a
+  folder the copy brought.
 - **A Chromium started with `--force-renderer-accessibility` before a box's first `tree` has a
   tree** (#551): `run` turns the box's accessibility bus on before a command with the flag (a
   Chromium started while it was off never joined it), and one that started off the bus with the

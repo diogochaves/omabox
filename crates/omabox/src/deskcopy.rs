@@ -347,7 +347,10 @@ fn key_edit(h: &[u8], line: &[u8], make: bool) -> Result<Option<Vec<u8>>, Vec<u8
     if !clean_rel(file) || key.is_empty() || val.is_empty() {
         return Ok(None);
     }
-    let Some((dir, name)) = held_parent(h, file, make)? else {
+    // (only the file is made: a folder the copy has none of stays out (finding 891), or a profile's
+    // lock line for one version's folder would make it in a box from another's, as Dux Shell 2.x's
+    // ~/.config/dms in a 1.x user's, which 2.x would then read instead of moving the old one there)
+    let Some((dir, name)) = held_parent(h, file, false)? else {
         return Ok(None);
     };
     if is_link_at(&dir, &name) {
@@ -1438,19 +1441,45 @@ pub fn copy(ctx: &Ctx, plan: &SeedPlan, h: &[u8]) -> Res<Vec<u8>> {
         let folders = (pr.config.iter().map(|r| (r, false)))
             .chain(pr.state.iter().map(|r| (r, true)))
             .chain(pr.cache.iter().map(|r| (r, false)));
-        for (rel, state) in folders {
-            let rel = if crate::exit::contains(rel, b"{name}") {
-                let Some(n) = &f.name else { continue };
-                let s = String::from_utf8_lossy(rel).replace("{name}", &String::from_utf8_lossy(n));
-                s.into_bytes()
-            } else {
-                rel.clone()
-            };
-            if !clean_rel(&rel) {
+        let folders: Vec<(Vec<u8>, bool)> = folders
+            .filter_map(|(rel, state)| {
+                let rel = if crate::exit::contains(rel, b"{name}") {
+                    let n = f.name.as_ref()?;
+                    let s =
+                        String::from_utf8_lossy(rel).replace("{name}", &String::from_utf8_lossy(n));
+                    s.into_bytes()
+                } else {
+                    rel.clone()
+                };
+                clean_rel(&rel).then_some((rel, state))
+            })
+            .collect();
+        // (a folder of the profile that is a link to another of its folders is copied once, at the
+        // name it leads to: Dux Shell 2.x moves ~/.config/DankMaterialShell to ~/.config/dms and
+        // leaves the old name a link; the box has the new name only, which is the one 2.x reads (finding
+        // 891))
+        let is_link =
+            |x: &[u8]| std::fs::symlink_metadata(p(x)).is_ok_and(|m| m.file_type().is_symlink());
+        let srcs: Vec<Vec<u8>> = folders.iter().map(|(r, _)| host_of(&home, r)).collect();
+        for (i, (rel, state)) in folders.iter().enumerate() {
+            let src = &srcs[i];
+            let to = is_link(src).then(|| readlink_e(src)).flatten();
+            let twin = to.as_ref().and_then(|t| {
+                (0..folders.len()).find(|&j| {
+                    j != i
+                        && (j < i || !is_link(&srcs[j]))
+                        && readlink_e(&srcs[j]).as_ref() == Some(t)
+                })
+            });
+            if let Some(j) = twin {
+                w.skip(
+                    &cat!(rel, "/"),
+                    &cat!("a link to ~/", folders[j].0, ", copied there"),
+                );
                 continue;
             }
-            let src = host_of(&home, &rel);
-            if let Err(why) = w.root(&src, &rel)? {
+            let (rel, state) = (rel.clone(), *state);
+            if let Err(why) = w.root(src, &rel)? {
                 w.skip(&cat!(rel, "/"), &why);
             }
             // (its state folder there before it starts, empty when yours has none (#554): a shell
@@ -1462,7 +1491,7 @@ pub fn copy(ctx: &Ctx, plan: &SeedPlan, h: &[u8]) -> Res<Vec<u8>> {
         }
     }
     // Each found shell's own idle timeouts off in its copy (its profile's `idle` lines), and its own
-    // lock (its `lock` lines, the file made when its copy has none: #553), said.
+    // lock (its `lock` lines, the file made when its copy has its folder but not it: #553), said.
     for f in &found {
         let pr = &profiles[f.i];
         let edits = pr
@@ -1470,6 +1499,8 @@ pub fn copy(ctx: &Ctx, plan: &SeedPlan, h: &[u8]) -> Res<Vec<u8>> {
             .iter()
             .map(|l| (l, false, "idle timeouts", "idle"))
             .chain(pr.lock.iter().map(|l| (l, true, "lock", "lock")));
+        // (said once per file and kind, its keys together: Dux Shell's are eleven in one file)
+        let mut done: Vec<(&str, Vec<u8>, Vec<u8>)> = Vec::new();
         for (line, make, what, short) in edits {
             let mut words = line
                 .split(u8::is_ascii_whitespace)
@@ -1480,18 +1511,14 @@ pub fn copy(ctx: &Ctx, plan: &SeedPlan, h: &[u8]) -> Res<Vec<u8>> {
             );
             match key_edit(h, line, make) {
                 Ok(Some(file)) => {
-                    say(cat!(
-                        "up: ",
-                        pr.name,
-                        "'s own ",
-                        what,
-                        " off in the box's ~/",
-                        file,
-                        " (",
-                        key,
-                        ")"
-                    ));
                     w.out.extend(cat!("edited ", file, "\t", key, "\n"));
+                    match done
+                        .iter_mut()
+                        .find(|(wh, fi, _)| *wh == what && *fi == file)
+                    {
+                        Some((_, _, keys)) => keys.extend(cat!(", ", key)),
+                        None => done.push((what, file, key.to_vec())),
+                    }
                 }
                 Ok(None) => {}
                 Err(link) => {
@@ -1517,6 +1544,19 @@ pub fn copy(ctx: &Ctx, plan: &SeedPlan, h: &[u8]) -> Res<Vec<u8>> {
                     ));
                 }
             }
+        }
+        for (what, file, keys) in done {
+            say(cat!(
+                "up: ",
+                pr.name,
+                "'s own ",
+                what,
+                " off in the box's ~/",
+                file,
+                " (",
+                keys,
+                ")"
+            ));
         }
     }
     // 3. The pictures the desk shows (finding 710): what each found shell's profile names in its
@@ -3156,6 +3196,94 @@ mod tests {
         assert_eq!(key_edit(h, b"t.json a []", false), Ok(None));
         assert_eq!(key_edit(h, b"../t.json a []", false), Ok(None));
         assert_eq!(key_edit(h, b"none.json a []", false), Ok(None));
+    }
+
+    /// Dux Shell 2.x's HOME (finding 891): its config and state at ~/.config/dms and
+    /// ~/.local/state/dms, the old DankMaterialShell names links to them. Each copied once, at the
+    /// new name, the link said; its lock and idle settings off in the copy, the rest kept, the
+    /// host's file as it was. A 1.x HOME (only the old names): no ~/.config/dms made for a lock
+    /// line, its own settings.json edited instead.
+    #[test]
+    fn dux_shell_2() {
+        if !crate::exec::tools_or_skip("dux_shell_2", &["grep", "cp"]) {
+            return;
+        }
+        let f = Fx::new("dux2");
+        f.put(".config/hypr/hyprland.lua", LUA);
+        let host = br#"{"acLockTimeout": 300, "acMonitorTimeout": 600, "lockAtStartup": true, "barPosition": 1}"#;
+        f.put(".config/dms/settings.json", host);
+        f.put(".local/state/dms/session.json", b"{}\n");
+        f.ln("dms", ".config/DankMaterialShell");
+        f.ln("dms", ".local/state/DankMaterialShell");
+        let (r, said) = f.run("dms run");
+        let r = r.unwrap();
+        assert!(f.real_file(".config/dms/settings.json"), "{r}");
+        assert!(f.real_file(".local/state/dms/session.json"), "{r}");
+        assert!(!f.there(".config/DankMaterialShell"), "{r}");
+        assert!(!f.there(".local/state/DankMaterialShell"), "{r}");
+        let sk = lines(&r, "skipped ");
+        assert!(
+            sk.contains(&".config/DankMaterialShell/\ta link to ~/.config/dms, copied there"),
+            "{r}"
+        );
+        assert!(
+            sk.contains(
+                &".local/state/DankMaterialShell/\ta link to ~/.local/state/dms, copied there"
+            ),
+            "{r}"
+        );
+        // (one line per file and kind, its keys together)
+        assert!(said.contains("up: dms's own lock off in the box's ~/.config/dms/settings.json (lockAtStartup, lockBeforeSuspend, loginctlLockIntegration)"), "{said}");
+        assert_eq!(
+            said.matches("dms's own idle timeouts off").count(),
+            1,
+            "{said}"
+        );
+        assert!(
+            said.contains("~/.config/dms/settings.json (acMonitorTimeout, acLockTimeout, "),
+            "{said}"
+        );
+        let v: Value =
+            serde_json::from_slice(&std::fs::read(f.in_box(".config/dms/settings.json")).unwrap())
+                .unwrap();
+        for (k, want) in [
+            ("acLockTimeout", serde_json::json!(0)),
+            ("acMonitorTimeout", serde_json::json!(0)),
+            ("lockAtStartup", serde_json::json!(false)),
+            ("lockBeforeSuspend", serde_json::json!(false)),
+            ("loginctlLockIntegration", serde_json::json!(false)),
+            ("barPosition", serde_json::json!(1)),
+        ] {
+            assert_eq!(v[k], want, "{k}: {v}");
+        }
+        assert_eq!(
+            std::fs::read(format!("{}/.config/dms/settings.json", f.fh)).unwrap(),
+            host
+        );
+        // (1.x: the old names only; nothing made at the new one but the state folder, empty)
+        let g = Fx::new("dux1");
+        g.put(".config/hypr/hyprland.lua", LUA);
+        g.put(
+            ".config/DankMaterialShell/settings.json",
+            br#"{"lockBeforeSuspend": true}"#,
+        );
+        let (r, _) = g.run("dms run");
+        let r = r.unwrap();
+        assert!(!g.there(".config/dms"), "{r}");
+        let v: Value = serde_json::from_slice(
+            &std::fs::read(g.in_box(".config/DankMaterialShell/settings.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(v["lockBeforeSuspend"], serde_json::json!(false), "{v}");
+        // (no settings.json at all, no config folder: none made)
+        let e = Fx::new("dux0");
+        e.put(".config/hypr/hyprland.lua", LUA);
+        let (r, _) = e.run("dms run");
+        let r = r.unwrap();
+        assert!(
+            !e.there(".config/dms") && !e.there(".config/DankMaterialShell"),
+            "{r}"
+        );
     }
 
     /// A found shell's state folder is in the box before it starts, empty when the HOME has none

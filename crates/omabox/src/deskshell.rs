@@ -12,7 +12,8 @@
 //! - `idle FILE KEY VALUE`: how its own idle timeouts are turned off in the copied FILE (step 5):
 //!   JSON, or TOML when FILE's name ends in .toml.
 //! - `lock FILE KEY VALUE`: how its own lock screen is turned off, as `idle` (#553: a lock whose PAM
-//!   cannot unlock in a box); FILE is made when the copy has none (a settings file it reads last).
+//!   cannot unlock in a box); FILE is made when the copy has its folder but not it (a settings file
+//!   it reads last).
 //! - `checked TEXT`: the versions of it the profile was checked on (`5.6.0`, `4.7.8 to 4.7.8`), or
 //!   `unverified`; said when a desk box takes it, so a shell that changed under its name is noticed
 //!   (#553, F13). Once.
@@ -605,9 +606,29 @@ mod tests {
         let dms = &all[1];
         assert_eq!(dms.start, b"dms run");
         assert_eq!(dms.unit, b"dms.service");
-        assert_eq!(dms.config, w(&[".config/DankMaterialShell"]));
-        assert_eq!(dms.state, w(&[".local/state/DankMaterialShell"]));
+        // (Dux Shell 2.1.2's folders first, 1.x's after; its lock's three settings, #510, finding 891)
+        assert_eq!(dms.config, w(&[".config/dms", ".config/DankMaterialShell"]));
+        assert_eq!(
+            dms.state,
+            w(&[".local/state/dms", ".local/state/DankMaterialShell"])
+        );
         assert_eq!(dms.layer, w(&["dms:bar"]));
+        assert_eq!(dms.checked, b"2.1.2 (dux-shell; dms-shell 1.6.3 before it)");
+        for k in [
+            "lockAtStartup",
+            "lockBeforeSuspend",
+            "loginctlLockIntegration",
+        ] {
+            assert!(
+                dms.lock
+                    .contains(&format!(".config/dms/settings.json {k} false").into_bytes()),
+                "{k}"
+            );
+        }
+        assert!(
+            dms.idle
+                .contains(&b".config/dms/settings.json acLockTimeout 0".to_vec())
+        );
         assert!(
             all.iter().all(|p| !p.checked.is_empty()),
             "every shipped profile says what it was checked on (#553)"

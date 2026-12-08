@@ -17330,6 +17330,38 @@ from them.
     `hostname_by_identity`, seed's `neutral_git_identity`, upspec's `clean_as_bash` (stock_text),
     t_stock and t_clean.
 
+891. **The `dms` desk profile checked on Dux Shell 2.1.2** (2026-12-08, #510, #456; follows 888). Dux
+    Shell 2.x keeps its config in `~/.config/dms` and its state in `~/.local/state/dms`; at its start it
+    moves 1.x's `DankMaterialShell` folders (config, state, cache, data) there and leaves the old names
+    as relative links (`DankMaterialShell -> dms`). When both names are real folders it merges the old
+    one in and keeps a file that differs at the new name. The profile now lists both names, the new ones
+    first. Before this, a 2.x user's desk box followed the old link and copied the folder a second time
+    under the old name, and 2.x in the box then found two real folders. Now a profile folder that is a
+    link to another folder of the same profile is copied once, at the name it leads to, and the link is
+    reported as skipped ("a link to ~/.config/dms, copied there"). The box has the new names only; 2.x
+    reads those and makes no link when the old name is missing. A 1.x HOME is copied as it is, and a 2.x
+    box moves it at its start as it would on the host. Its lock asks PAM `dankshell`, which fails every
+    password in a box (888), and no setting turns it off, so the three settings that start it by
+    themselves are set false in the copy's `settings.json`: `lockAtStartup`, `lockBeforeSuspend` and
+    `loginctlLockIntegration` (2.1.2's defaults are false, false and true). Its own idle is also turned
+    off: every `ac*`/`battery*` monitor, lock, suspend and post-lock timeout is set to 0 (0 is its
+    default; a user may have set others). The keys are from 2.1.2's `SettingsSpec.js`. A `lock` line
+    used to make its file's folders too. Now it makes only the file, in a folder the copy has: the 2.x
+    line would otherwise make `~/.config/dms` in a 1.x user's box, and 2.x would then read that
+    near-empty settings file and never move the old folder in. Noctalia's lock file sits in its state
+    folder, which the copy always makes, so it is unchanged. `up` now says a shell's edits once per file
+    and kind, with the keys together, instead of a line per key (eleven for Dux). The profile says
+    `checked 2.1.2 (dux-shell; dms-shell 1.6.3 before it)`. It was checked in a desk box from a stand-in
+    HOME of a 2.1.2 user (settings with `lockAtStartup` true and timeouts set, the old names as links,
+    the wallpaper in `session.json`, the config starting `dms run`), on the host's dux-shell 2.1.2. `up`
+    copied 6 files, skipped the two old-name links as above, and said `dms profile, checked on 2.1.2`.
+    The copy had every timeout 0 and the three lock settings false, its other keys kept. The host's
+    `settings.json` had the same hash and the stand-in HOME the same tree after `down`. The shot showed
+    the bar and the wallpaper `session.json` names, no lock. `restart-shell` gave one dms and one qs
+    with a new pid. `down` left no process. Tests: deskcopy's `dux_shell_2` (a 2.x, a 1.x and an empty
+    HOME), deskshell's `shipped_profiles`, and t_desk_dms/t_desk_copy (1.x names, now migrated in the
+    box by 2.1.2).
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.
