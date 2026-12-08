@@ -32,6 +32,9 @@ const ADOPT_JQ: &str = "first(.[].pid) // empty";
 const SHELL_LAYER_JQ: &str = r#"first(.. | objects | select(has("namespace") and .w > 1 and .h > 1
       and ($pids == null or (.pid as $p | any($pids[]; . == $p))))
     | .namespace) // empty"#;
+/// Every namespace the shell's processes ($pids) drew a layer in, a line each, sorted.
+const SHELL_LAYERS_JQ: &str = r#"[.. | objects | select(has("namespace") and .w > 1 and .h > 1
+      and ($pids == null or (.pid as $p | any($pids[]; . == $p)))) | .namespace] | unique | .[]"#;
 /// `qs list --all -j`'s instances of this start of the shell: one of its processes ($pids, #438),
 /// or, with no slot ($pids null), its own pid ($shell, shell.sh's, which CMD's exec keeps) or one
 /// started after its mark ($mark; all the box's numbering). The folders of their configs, one a line
@@ -568,6 +571,7 @@ pub fn wait_ready(ctx: &mut Ctx, r: &mut Ready, want_shell: bool) -> Res<()> {
             }
             poll();
         }
+        profile_layer(ctx, r, deadline)?;
         r.bar_at = mono_ms();
         shell_configs_note(ctx);
         return Ok(());
@@ -688,6 +692,59 @@ pub fn wait_ready(ctx: &mut Ctx, r: &mut Ready, want_shell: bool) -> Res<()> {
         return Err(Exit(u8::try_from(rc).unwrap_or(1)));
     }
     bar_settle(ctx, r, &g.text(), deadline)
+}
+
+/// The slot's shell drew a layer; when its profile names the layer that shows it is up (`layer`,
+/// #559), that one too, 3 s more at most: a shell that draws its wallpaper before its bar is up once
+/// its bar is. Not drawn by then, the box is up all the same, and up says the namespaces it did draw:
+/// a bar its config renames (a Waybar bar's `"name"` is its namespace) is the one `wait layer`,
+/// `tree --layer` and `shot --layer` take.
+fn profile_layer(ctx: &Ctx, r: &Ready, deadline: Instant) -> Res<()> {
+    let Some(p) = crate::deskshell::slot_profile(ctx) else {
+        return Ok(());
+    };
+    if p.layer.is_empty() {
+        return Ok(());
+    }
+    let grace = after(3);
+    let mut drawn: Vec<Vec<u8>>;
+    loop {
+        let l = layers(ctx, ErrTo::Null);
+        let pids = pids_json(crate::shellnote::shell_pids_with(&RealBox, ctx));
+        drawn = Args::new(&["-r", "--argjson", "pids"])
+            .arg(&pids)
+            .arg(SHELL_LAYERS_JQ)
+            .run(Some(&l.out), jq::Err::Null)
+            .text()
+            .split(|&c| c == b'\n')
+            .filter(|n| !n.is_empty())
+            .map(<[u8]>::to_vec)
+            .collect();
+        if drawn.iter().any(|n| p.layer.contains(n)) {
+            return Ok(());
+        }
+        if past(grace) || past(deadline) {
+            break;
+        }
+        starting_ok(ctx, r)?;
+        poll();
+    }
+    let shown: Vec<Vec<u8>> = drawn
+        .iter()
+        .map(|n| crate::term::plain_cap(n, 64))
+        .collect();
+    say(cat!(
+        "box '",
+        ctx.name,
+        "': its shell's layers are ",
+        shown.join(&b", "[..]),
+        ", not ",
+        p.layer.join(&b", "[..]),
+        " (the ",
+        p.name,
+        " profile's): a bar its config renames? Those are the names wait layer and tree --layer take"
+    ));
+    Ok(())
 }
 
 /// `${S#* }`: what follows S's first space (S itself when it has none).

@@ -17419,6 +17419,45 @@ from them.
     t_desk_waybar's third box (a unit of the user's own, `waybar -c %h/.../other.jsonc`: the stand-in
     gets those arguments, up says it was found by its unit).
 
+898. **A plain box's `--shell` that a profile knows gets what a desk box does for it** (2026-12-08,
+    #559; F7, F8, F12, F15). Desk profiles were only a desk box's: a plain box running Caelestia or
+    Noctalia v5 with `--shell` kept their PAM lock and idle timeouts on (F12's trap: a 5 s idle lock
+    locked a plain Noctalia box, 885), made no first-run folder (886's Caelestia recolour needed
+    `--seed EMPTY:.local/state/caelestia`) and said nothing of the version its profile was checked on.
+    Now `deskshell::recognize` tells the profile: a part of CMD that starts it as profile_for reads it
+    (`/opt/x/usr/bin/dms run`, `env A=1 qs -p DIR`), else a word of CMD that is a program only one
+    profile has, read as shell.sh reads words for the text reader (892: quotes and operators dropped,
+    the folder too), so `dbus-run-session waybar` is Waybar's; `qs` is caelestia's, noctalia-v4's and
+    both Quickshell profiles' program, so never told by the word alone. With one, once the seeds are in
+    (`deskcopy::plain_shell`, after `--seed`, so the edits apply to what was seeded): its first `state`
+    folder made empty when the box has none of them (the first only: dms lists 2.x's and 1.x's, and an
+    empty 1.x folder would make 2.x merge it, 891); its `idle` and `lock` edits (the desk copy's, now
+    `edits()`), a lock file made in a folder the box has (Noctalia's settings.toml in the folder just
+    made); and, when none of the files those lines name is there, one line saying it runs on its
+    defaults. Its idle is held off as a desk box's (`idle_held`: the idlehold helper bound and started),
+    so a shell that heeds an inhibitor never idle-locks the box (885's plain-box lock, F15). `up` says
+    `its shell: CMD (NAME profile, checked on VERSION)`. A shell no profile knows: nothing of it, no
+    idle hold. Tests: deskshell's `recognizes_a_shell`, deskcopy's `plain_shell_profiles`,
+    t_plain_profile (the suite's profile t559: the folder, the lock file made, the seeded idle edited,
+    the hold, the line; a shell no profile knows: none of it).
+
+899. **A profile's `layer` is waited for; `OMABOX_DESK_SHELL_DIR`'s profiles reach the box** (2026-12-08,
+    #559; 889, F19). (1) The `layer` key was parsed and read by nothing. Now, once the slot's shell (a
+    desk box's or a plain box's) has drawn a layer, ready waits up to 3 s more for one of its profile's
+    (`profile_layer`: a shell drawing its wallpaper first is up once its bar is); not drawn then, the
+    box is up all the same and `up` names the namespaces it drew, which are what `wait layer` and `tree
+    --layer` take. A Waybar bar with a `"name"` draws under that name (889: `main`), so a renamed bar
+    costs 3 s and a line, never a failed up; reading Waybar's config for its names was left out (one
+    shell's format, for a wait). (2) A profile from `OMABOX_DESK_SHELL_DIR` (the suite's, a user's own
+    folder; never a jailed caller's) was read by `up` but not by the box: desk-shell.lua, the autostart
+    and shell.sh read `/opt/omabox/share/desk-shells`, so a desk box whose config started that profile's
+    shell ended "started no shell omabox knows" (t_desk_shell_slot copied all of share/ to get round
+    it). That folder is now mounted over the box's (`checked_ro`, refuse_src's rule), so up and the box
+    read the same profiles. Not done, left on #559: a profile naming its shell's keybinds file for a
+    plain box to `dofile` (F14), and "where its panels open" hints for `brief`/`look` (F8). Tests:
+    t_plain_profile (the layer line, `wait layer` on the drawn name; a desk box from a stand-in HOME
+    whose config starts the suite's profile's shell: taken into the slot, `the slot runs it (t559)`).
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.

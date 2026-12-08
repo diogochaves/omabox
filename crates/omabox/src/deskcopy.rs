@@ -1409,6 +1409,79 @@ fn edits(h: &[u8], pr: &Profile, out: &mut Vec<u8>) -> Vec<(&'static str, Vec<u8
         .collect()
 }
 
+/// plain_shell CMD H: a plain box's `--shell CMD` that runs a shell a profile knows (#559,
+/// deskshell::recognize), once its HOME H is seeded (--seed's in): what a desk box's copy does for a
+/// shell it found, on the box's own files. Its first `state` folder made, empty, when H has none of
+/// them (a shell that watches it from its start, as Caelestia does, watches nothing when it is made
+/// later, and a box is always a first run; only the first: a profile of two versions' names, as
+/// dms's, would make the second one's appear); its `idle` and `lock` edits applied to what --seed
+/// brought (a `lock` file made in a folder H has); each said, and, when none was there, the files
+/// those lines name (nothing seeded: the shell runs on its defaults, its idle held off by the box's idle
+/// hold, which a plain box running a known shell gets too). A shell with no profile: nothing.
+pub fn plain_shell(ctx: &Ctx, cmd: &[u8], h: &[u8]) -> Res<()> {
+    let profiles = deskshell::all(&deskshell::dir()).map_err(|e| ctx.die(cat!("up: ", e)))?;
+    let Some((pr, name)) = deskshell::recognize(cmd, &profiles) else {
+        return Ok(());
+    };
+    let there = |rel: &[u8]| std::fs::symlink_metadata(p(&cat!(h, "/", rel))).is_ok();
+    let states: Vec<Vec<u8>> = pr
+        .state
+        .iter()
+        .filter_map(|rel| {
+            if !crate::exit::contains(rel, b"{name}") {
+                return Some(rel.clone());
+            }
+            let n = name.as_ref()?;
+            Some(
+                String::from_utf8_lossy(rel)
+                    .replace("{name}", &String::from_utf8_lossy(n))
+                    .into_bytes(),
+            )
+        })
+        .filter(|rel| clean_rel(rel))
+        .collect();
+    if let Some(first) = states.first()
+        && !states.iter().any(|r| there(r))
+    {
+        make_folder(h, first);
+        if there(first) {
+            say(cat!(
+                "up: ",
+                pr.name,
+                "'s ~/",
+                first,
+                " made, empty, in the box (a box is always its first run)"
+            ));
+        }
+    }
+    let done = edits(h, pr, &mut Vec::new());
+    let mut absent: Vec<Vec<u8>> = Vec::new();
+    for line in pr.idle.iter().chain(&pr.lock) {
+        let file = line
+            .split(u8::is_ascii_whitespace)
+            .find(|x| !x.is_empty())
+            .unwrap_or_default();
+        if !done.iter().any(|(_, f)| f == file) && !there(file) {
+            let f = file.to_vec();
+            if !absent.contains(&f) {
+                absent.push(f);
+            }
+        }
+    }
+    // (said when none of them was there: a profile of two versions' files has one of them seeded)
+    if done.is_empty() && !absent.is_empty() {
+        let files: Vec<Vec<u8>> = absent.iter().map(|f| cat!("~/", f)).collect();
+        say(cat!(
+            "up: ",
+            pr.name,
+            "'s own idle and lock are its defaults: ",
+            files.join(&b", "[..]),
+            " not in the box (seed one to set them); its idle is held off by the box"
+        ));
+    }
+    Ok(())
+}
+
 /// What a skip's REL is shown as: ~/REL, an absolute path as it is.
 fn shown(rel: &[u8]) -> Vec<u8> {
     if rel.starts_with(b"/") || rel.starts_with(b"(") {
@@ -3233,6 +3306,67 @@ mod tests {
         let out = r.unwrap();
         assert!(said.contains("up: the waybar shell's unit waybar.service: its ExecStart uses %t, which omabox does not expand: the box starts `waybar` (its profile's) instead"), "{said}");
         assert!(out.ends_with("guess waybar\tunit"), "{out}");
+    }
+
+    /// #559: a plain box's --shell that a profile knows, on the box's own (seeded) HOME: its first
+    /// state folder made, its idle off in a seeded file, its lock file made in a folder it has, what
+    /// is not there said; a shell no profile knows: nothing.
+    #[test]
+    fn plain_shell_profiles() {
+        let f = Fx::new("plain559");
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../share/desk-shells");
+        let run = |cmd: &str| -> String {
+            let ctx = {
+                let mut c = Ctx::new(b"up", b"/nonexistent".to_vec());
+                c.parsed();
+                c
+            };
+            let vars = [("OMABOX_DESK_SHELL_DIR", Some(dir)), ("OMABOX_JAIL", None)];
+            let (r, said) = shell::with_env(&vars, || {
+                crate::exit::heard(|| plain_shell(&ctx, cmd.as_bytes(), f.bx.as_bytes()))
+            });
+            r.unwrap();
+            said
+        };
+        let bx = |rel: &str| format!("{}/{rel}", f.bx);
+        let is = |rel: &str| std::fs::symlink_metadata(bx(rel)).is_ok();
+        // (Caelestia, its shell.json seeded: idle off, the rest kept; its state folder made)
+        std::fs::create_dir_all(bx(".config/caelestia")).unwrap();
+        std::fs::write(
+            bx(".config/caelestia/shell.json"),
+            "{\"general\": {\"idle\": {\"timeouts\": [1]}}, \"x\": 1}",
+        )
+        .unwrap();
+        let said = run("caelestia shell -d");
+        assert!(
+            said.contains("up: caelestia's ~/.local/state/caelestia made, empty, in the box"),
+            "{said}"
+        );
+        assert!(said.contains("up: caelestia's own idle timeouts off in the box's ~/.config/caelestia/shell.json (general.idle.timeouts)"), "{said}");
+        assert!(!said.contains("defaults"), "{said}");
+        let v: Value =
+            serde_json::from_slice(&std::fs::read(bx(".config/caelestia/shell.json")).unwrap())
+                .unwrap();
+        assert_eq!(v["general"]["idle"]["timeouts"], serde_json::json!([]));
+        assert_eq!(v["x"], 1);
+        assert!(is(".local/state/caelestia"));
+        // (again: the folder there, not said again)
+        assert!(!run("caelestia shell -d").contains("made, empty"));
+        // (Noctalia v5: its state folder made, its lock file made in it)
+        let said = run("noctalia");
+        assert!(said.contains("up: noctalia's own lock off in the box's ~/.local/state/noctalia/settings.toml (lockscreen.enabled)"), "{said}");
+        let t = std::fs::read_to_string(bx(".local/state/noctalia/settings.toml")).unwrap();
+        assert!(t.contains("enabled = false"), "{t}");
+        // (Dux, nothing seeded: the first state folder only, its defaults said)
+        let said = run("dms run");
+        assert!(
+            is(".local/state/dms") && !is(".local/state/DankMaterialShell"),
+            "{said}"
+        );
+        assert!(said.contains("up: dms's own idle and lock are its defaults: ~/.config/dms/settings.json, ~/.config/DankMaterialShell/settings.json not in the box"), "{said}");
+        // (no profile's: nothing)
+        assert_eq!(run("mybar --x"), "");
+        assert!(!is(".local/state/mybar"));
     }
 
     /// Refused, no copy: a Hyprland config folder that is a link to a secret store; a hyprland.lua,

@@ -277,6 +277,11 @@ fn make_home(ctx: &mut Ctx, u: &mut Up) -> Res<Made> {
         crate::seed::seed_copy_in(ctx, &h, &crate::seed::Src::asked(src.clone()), &dest)
             .map_err(gone)?;
     }
+    // A plain box's --shell that a profile knows (#559): its first-run folder, its idle and lock off
+    // in what the seeds brought, as a desk box's copy does.
+    if u.desktop == Desktop::Plain && u.shell && !u.shell_cmd.is_empty() {
+        crate::deskcopy::plain_shell(ctx, &u.shell_cmd, &h).map_err(gone)?;
+    }
     // (after the seeds: one into its folder keeps the box's own)
     let desk_fonts = crate::seed::seed_fonts(ctx, &plan, &h).map_err(gone)?;
     // What up seeded, recorded before anything in the box runs: `diff --seed` starts from it (#446).
@@ -331,7 +336,7 @@ fn launch(
     // session is a person's, on purpose: never an orphan.
     let starter = crate::upspec::box_starter().unwrap_or_default();
     let at_term = crate::exec::isatty(0) && crate::select::agent_var().is_none() && !in_jail();
-    let helpers = helper_binds(u.polkit, u.desktop == Desktop::Desk);
+    let helpers = helper_binds(u.polkit, idle_held(u));
     let bj = box_json(
         ctx,
         u,
@@ -550,6 +555,10 @@ fn wait_up(
     // A desk box once it is ready (#321): its shell's step (4) and its guards' (5).
     if u.desktop == Desktop::Desk {
         crate::deskshell::after_ready(ctx, u)?;
+        crate::deskguard::after_ready(ctx, u)?;
+    } else if idle_held(u) {
+        // (a plain box running a shell a profile knows, #559: said as a desk box's, its idle held)
+        crate::deskshell::after_ready_plain(ctx, u);
         crate::deskguard::after_ready(ctx, u)?;
     }
     // The shell crashing just after its bar came (#126): the box stays up, and up says so, exit 1.
@@ -1429,6 +1438,12 @@ fn hostname() -> Vec<u8> {
     }
 }
 
+/// Whether box U's idle is held off (tools/idlehold, deskguard::after_ready): a desk box's, and a
+/// plain box's whose --shell a profile knows (#559: a known shell's own idle would lock it, F15).
+pub(crate) fn idle_held(u: &Up) -> bool {
+    u.desktop == Desktop::Desk || crate::deskshell::plain_profile(u).is_some()
+}
+
 /// One in-box helper `up` binds as a single file: its name, its host file, where the box has it.
 pub(crate) struct HelperBind {
     pub name: &'static str,
@@ -1437,7 +1452,7 @@ pub(crate) struct HelperBind {
 }
 
 /// The helpers a box gets, read once a box: bwrap_args binds them and box.json records them (#421),
-/// so the two never disagree on one built in between. DESK: a desk box's own too (its idle hold).
+/// so the two never disagree on one built in between. DESK: the idle hold too (idle_held's boxes).
 pub(crate) fn helper_binds(polkit: bool, desk: bool) -> Vec<HelperBind> {
     let mut v: Vec<HelperBind> = [
         ("keyboard", BOX_KEYBOARD),
@@ -1589,6 +1604,14 @@ fn bwrap_args(
     b.set_home(&home_dir, u.box_home()).map_err(refused)?;
     b.own_ro(&cat!(root, "/share"), b"/opt/omabox/share")
         .map_err(refused)?;
+    // The desk shells' profiles (#559): OMABOX_DESK_SHELL_DIR's (a test's or a user's own folder of
+    // them, never a jailed caller's) over share's, so the box's slot, its autostart and shell.sh
+    // read the same profiles up did.
+    let profiles = crate::deskshell::dir();
+    if profiles != cat!(root, "/share/desk-shells") {
+        b.checked_ro(&profiles, b"/opt/omabox/share/desk-shells")
+            .map_err(refused)?;
+    }
     // The helpers, one file each (#421: box.json's `helpers` records the same list).
     for h in helpers {
         b.own_ro(&h.src, h.dest.as_bytes()).map_err(refused)?;
@@ -2901,7 +2924,7 @@ mod tests {
                         &devs,
                         &etc,
                         &fonts,
-                        &helper_binds(u.polkit, u.desktop == Desktop::Desk),
+                        &helper_binds(u.polkit, idle_held(&u)),
                     )
                 });
                 match r {

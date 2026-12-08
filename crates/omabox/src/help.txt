@@ -357,6 +357,12 @@ shell.toml [bar]"). Plugins are placed as without it. --stock: the rest of a new
   restart-shell stops all of it and starts CMD again, a Quickshell crash of its config is the
   shell's. An app the shell starts itself counts as the shell (not one through `hyprctl dispatch
   exec`). --quickshell PATH: the build is CMD's `qs` and `quickshell` (on the session's PATH).
+  A shell a desk profile knows (#559: a part of CMD starts it, or a word of CMD is a program only
+  one profile has: `dms`, `caelestia`, `noctalia`, `waybar`; `qs` alone is several's) gets what a
+  desk box does for it, on the box's own files: its state folder made empty when none was seeded,
+  its idle and lock turned off in what --seed brought (each said; nothing seeded: said, it runs on
+  its defaults), its idle held off, up saying `its shell: CMD (NAME profile, checked on VERSION)`
+  and, when the profile's layer is not drawn, the namespaces it drew. Another shell: none of it.
 @ up run
 --stock: Omarchy as a new user sees it, for a showcase or a shot for someone else: Omarchy's bar
 (--stock-bar) on tokyo-night (or --theme) with the theme's own wallpaper (never yours for it),

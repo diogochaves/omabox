@@ -13201,6 +13201,67 @@ t_plain_auto() {
   check_fails "...nothing made" test -e "$(ob path -b "$B" 2>/dev/null || echo "$XDG_RUNTIME_DIR/omabox/$B")"
 }
 
+# #559: a plain box whose --shell runs a shell a profile knows gets what a desk box's copy does for
+# it, on its own files: its first state folder made empty, its lock and idle off in what --seed
+# brought (a lock file made in a folder it has), the version its profile was checked on said, its idle
+# held off, and its profile's `layer` waited for (a bar under another name said, with the names it
+# drew). The profile is the suite's own (t559), from OMABOX_DESK_SHELL_DIR, which also reaches the
+# box: a desk box whose config starts t559-bar has it taken into the slot. A shell no profile knows:
+# none of it.
+t_plain_profile() {
+  local why; if why=$(no_qs); then skip "a plain box running a shell a profile knows" "$why"; return; fi
+  local base=$TMP/$P-ppro tree=$TMP/$P-ppro/tree pd=$TMP/$P-ppro/profiles B=$P-ppro D H out
+  rm -rf "$base"; mkdir -p "$tree/bin" "$tree/bar" "$base/seed" "$pd"
+  printf 'import QtQuick\nimport Quickshell\nimport Quickshell.Wayland\nPanelWindow {\n  WlrLayershell.namespace: "t559-renamed"\n  anchors { top: true; left: true; right: true }\n  implicitHeight: 30\n  color: "#336699"\n}\n' > "$tree/bar/shell.qml"
+  printf '#!/bin/sh\nexec qs -p %s/bar\n' "$tree" > "$tree/bin/t559-bar"
+  cp "$tree/bin/t559-bar" "$tree/bin/t559-other"
+  chmod +x "$tree/bin/"*
+  cp -R "$ROOT/share/desk-shells/." "$pd/"
+  printf 'checked t559 1.0\nstart t559-bar\nstate .local/state/t559\nlock .local/state/t559/settings.json lockscreen.enabled false\nidle .config/t559/shell.json idle.timeouts []\nlayer t559-main\n' > "$pd/t559"
+  echo '{ "idle": { "timeouts": [5] }, "kept": 1 }' > "$base/seed/shell.json"
+  pp() { OMABOX_DESK_SHELL_DIR=$pd "$CLI" "$@"; }
+  out=$(cd "$base" && pp up "$B" --desktop plain --net isolated --ro-bind "$tree" --seed "$base/seed:.config/t559" --shell "$tree/bin/t559-bar" 2>&1) ||
+    { no "up --desktop plain --shell T559-BAR (a profile's)" "$out"; pp down "$B" >/dev/null 2>&1; return; }
+  ok "up --desktop plain --shell T559-BAR (a profile's)"
+  D=$(pp path -b "$B") H=$(pp path -b "$B" --home)
+  check_match "...its shell said with its profile and what it was checked on" "box '$B': its shell: $(re_q "$tree")/bin/t559-bar \(t559 profile, checked on t559 1\.0\)" "$out"
+  check_match "...its first-run folder made, said" "up: t559's ~/\.local/state/t559 made, empty, in the box" "$out"
+  check "...there, empty" test -d "$H/.local/state/t559"
+  check_match "...its lock off, the file made in it" "up: t559's own lock off in the box's ~/\.local/state/t559/settings\.json \(lockscreen\.enabled\)" "$out"
+  check_eq "...lockscreen.enabled false" false "$(jq -r .lockscreen.enabled "$H/.local/state/t559/settings.json")"
+  check_match "...its idle off in the seeded file" "up: t559's own idle timeouts off in the box's ~/\.config/t559/shell\.json \(idle\.timeouts\)" "$out"
+  check_eq "...the seeded file's other keys kept" "[] 1" "$(jq -c '"\(.idle.timeouts) \(.kept)"' -r "$H/.config/t559/shell.json")"
+  check_eq "...the seed itself as it was" '{ "idle": { "timeouts": [5] }, "kept": 1 }' "$(cat "$base/seed/shell.json")"
+  check_match "...its idle held off" "holding idle off on " "$(cat "$D/run/omabox-idlehold.log" 2>&1)"
+  check_match "...its profile's layer not drawn: the names it drew said" "box '$B': its shell's layers are t559-renamed, not t559-main \(the t559 profile's\)" "$out"
+  check "...wait layer takes the drawn one" pp wait -b "$B" --timeout 2s layer t559-renamed
+  check "down" pp down "$B"
+  # A shell no profile knows: nothing of it.
+  out=$(cd "$base" && pp up "$B" --desktop plain --net isolated --ro-bind "$tree" --shell "$tree/bin/t559-other" 2>&1) ||
+    { no "up --desktop plain --shell T559-OTHER (no profile's)" "$out"; pp down "$B" >/dev/null 2>&1; return; }
+  D=$(pp path -b "$B") H=$(pp path -b "$B" --home)
+  check_fails "...no shell line, no folder made, no edit said" grep -E "its shell:|made, empty|own (lock|idle)|its shell's layers" <<<"$out"
+  check_fails "...no state folder" test -e "$H/.local/state/t559"
+  check_fails "...no idle hold" test -e "$D/run/omabox-idlehold.log"
+  check "down" pp down "$B"
+  # The same profiles in the box (#559's second item): a desk box whose config starts t559-bar.
+  local fh=$base/home rt=$base/rt c=$base/cache
+  mkdir -p "$fh/.config/omabox" "$fh/.config/hypr" "$fh/.local/state" "$fh/.local/share" "$rt" "$c"; chmod 700 "$rt"
+  : > "$fh/.config/omabox/config"
+  printf 'hl.on("hyprland.start", function()\n  hl.exec_cmd("%s")\nend)\n' "$tree/bin/t559-bar" > "$fh/.config/hypr/hyprland.lua"
+  dp() { HOME=$fh XDG_RUNTIME_DIR=$rt XDG_CACHE_HOME=$c XDG_CONFIG_HOME=$fh/.config XDG_STATE_HOME=$fh/.local/state XDG_DATA_HOME=$fh/.local/share OMABOX_DESK_SHELL_DIR=$pd "$CLI" "$@"; }
+  B=$P-ppro2
+  out=$(cd "$base" && dp up "$B" --desktop desk --net isolated --ro-bind "$tree" 2>&1) ||
+    { no "up --desktop desk, its config starting the suite's profile's shell" "$out"; dp down "$B" >/dev/null 2>&1; return; }
+  ok "up --desktop desk, its config starting the suite's profile's shell"
+  D=$(dp path -b "$B")
+  desk_guard "$B" "$D" "$fh" "$c" dp || { dp down "$B" >/dev/null 2>&1; return; }
+  check_match "...said as the profile's, from your config" "its shell: $(re_q "$tree")/bin/t559-bar \(t559 profile, checked on t559 1\.0, from your config\)" "$out"
+  check_match "...the box's slot took it (its profiles are OMABOX_DESK_SHELL_DIR's)" "take shell exec_cmd $(re_q "$tree")/bin/t559-bar  \(the slot runs it \(t559\)\)" "$(cat "$D/home/autostart.log")"
+  check "down" dp down "$B"
+  check_fails "no box process left" pgrep -f "$rt/omabox/"
+}
+
 # #247 (finding 652): up --desktop plain --shell CMD, a shell of the user's in a plain box: a tiny
 # Quickshell bar (one PanelWindow) as CMD, through share/shell.sh's slot. up waits for a layer drawn,
 # not Omarchy's bar; box.json, ls and ls --json name it; restart-shell starts it again; its crash is
@@ -27318,7 +27379,7 @@ t_gpu_shared_nvidia() {
 
 UNIT=(t_unit_json t_unit_frames t_unit_fd_exposed t_unit_flag_forms t_unit_exit_codes t_unit_cli_contract t_unit_tree_layer t_unit_ns_fds t_unit_rec_ff t_unit_gdb_crashes t_unit_home_secrets t_unit_down_jail_race t_unit_calibrate t_unit_git_dirs t_unit_on_box_kill t_unit_monitors t_unit_agent_session t_unit_orphan t_unit_clip t_unit_keys_to_box t_unit_shot_hidden t_unit_config t_unit_shot_fit t_unit_bar_seed_note t_unit_bar_filter t_unit_wait t_unit_wait_facts t_unit_pixel t_unit_gpu t_unit_cpu t_unit_pointer t_unit_window_select t_unit_guard_exec_host t_unit_guard_omarchy_shell t_unit_guard_theme_set t_unit_layout t_unit_parse_mode t_unit_record t_unit_scene t_unit_duration t_unit_deprecated t_unit_mount_rules t_unit_refusals t_unit_run_named_dead t_unit_cli t_unit_uwsm_guard t_unit_install t_unit_host_session t_unit_guard_settings t_unit_guard_codex_merge t_unit_theme_dir t_unit_plugin_cmd t_unit_plugin_link t_unit_shell_warnings t_unit_xwayland t_unit_desk_shell t_unit_no_seed t_unit_desk_fonts t_unit_version t_unit_skill_tools t_unit_bash_changes t_unit_omarchy_contract t_unit_omarchy45 t_unit_inotifywait t_unit_monitor_add_window t_unit_signal_cleanup t_unit_capture_errors t_unit_jailed_caller t_unit_broker_side t_unit_cli_opts t_unit_skill_opts t_unit_rust_ignored t_unit_saves t_unit_host_dispatch t_unit_bench_checks
   t_unit_aquamarine t_unit_aq_runpath t_unit_theme_check t_unit_aq_worktree t_unit_setup t_unit_no_theme t_unit_hyprland t_unit_quickshell t_unit_registry t_unit_leak_scan t_unit_evidence t_unit_jail_policy t_unit_jail_covers t_unit_jail_paths t_unit_relay t_unit_broker_units t_unit_inspect t_unit_parallel t_unit_which t_unit_brief t_unit_run_job t_unit_replace_others t_unit_link_out t_unit_user_unit t_unit_run_cwd_note t_unit_check t_unit_standin_mounts t_unit_doctor t_unit_session_scan t_unit_desk_copy t_unit_autostart t_unit_desk_shell_lua t_unit_missing_hook t_unit_inbox_refusals)
-BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_home_standin t_desk_dms t_desk_waybar t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_cpu t_wait t_replace t_look t_look_box t_jobs t_dbus_user_app t_tree t_wait_tree t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_input t_record_hold t_record_frames_log t_frames t_gpu_shared t_record_shared t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_stock_bar t_saves t_save_killed t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
+BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_home_standin t_desk_dms t_desk_waybar t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_cpu t_wait t_replace t_look t_look_box t_jobs t_dbus_user_app t_tree t_wait_tree t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_input t_record_hold t_record_frames_log t_frames t_gpu_shared t_record_shared t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_stock_bar t_saves t_save_killed t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
   t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
 
 # The tests of what only Omarchy has (#247): its shell, bar and widget, plugins, themes, the desk's

@@ -102,7 +102,16 @@ user about a bar, a theme or Omarchy's menus in a plain box: it has none.
   left. `up` waits until one of its processes draws a layer, `omabox log shell` is its output,
   `restart-shell` stops all of it and starts CMD again, a crash is said as the shell's. An app the
   shell launches itself counts as the shell. `--quickshell PATH` makes the build CMD's `qs`. `dnd`,
-  `dock` and `plugin` stay refused (they ask Omarchy's shell).
+  `dock` and `plugin` stay refused (they ask Omarchy's shell). A CMD a desk profile knows (a part
+  of it starts the shell, or a word of it is a program only one profile has: `dms`, `caelestia`,
+  `noctalia`, `waybar`; `qs` alone is several's) gets what a desk box does for that shell, on the
+  box's own files: its state folder made empty when none was seeded (Caelestia watches it from its
+  start), its idle and lock off in what `--seed` brought (Noctalia's lock file made; nothing seeded:
+  `up` says it runs on its defaults), its idle held off as a desk box's, and `up` says `its shell:
+  CMD (NAME profile, checked on VERSION)`. When the profile's layer (`waybar`, `dms:bar`) is not
+  drawn in 3 s, `up` names the namespaces the shell did draw (a Waybar bar with a `"name"` draws
+  under that name): those are what `wait layer` and `tree --layer` take. A shell no profile knows
+  gets none of this.
   `omabox run -- command -v X` answers with `run`'s PATH, not the shell's: a shell whose CMD puts a
   folder first on its PATH (a shell tried from a folder) finds X there; read `/proc/$(omabox pid shell)/exe`
   or the shell's `environ` to see which program it runs.

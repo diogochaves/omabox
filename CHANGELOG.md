@@ -5,6 +5,18 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
 ## Unreleased
 
+### Added
+- **A known shell in a plain box is handled as in a desk box** (#559): `--shell CMD` that runs a
+  shell omabox has a profile for (`dms run`, `caelestia shell -d`, `noctalia`, `waybar`, a
+  Quickshell config) gets its lock and idle turned off in what `--seed` brought, its first-run state
+  folder made, its idle held off, and `up` says the version its profile was checked on.
+- **`up` names the layers of a shell that renamed its bar** (#559): when a shell's profile names
+  the layer that shows it (Waybar's `waybar`, Dux's `dms:bar`) and it draws others (a Waybar bar
+  with a `"name"`), `up` waits a moment for it, then says the names it drew, for `wait layer` and
+  `tree --layer`.
+- Profiles from `OMABOX_DESK_SHELL_DIR` reach the box too, so a desk box starts a shell only such a
+  profile knows.
+
 ### Fixed
 - **A shell your systemd unit starts runs as the unit runs it** (#571): a desk box that finds your
   shell by its linked user unit runs the unit's `ExecStart`, with its arguments (`waybar -c

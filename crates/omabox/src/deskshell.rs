@@ -9,7 +9,8 @@
 //!   like are taken off (step 4's normaliser). `{name}` stands for one word (a Quickshell config's).
 //! - `unit NAME`: its systemd user unit, linked under the session targets' .wants/. Once.
 //! - `config PATH`, `state PATH`, `cache PATH`: HOME-relative folders a desk box copies (step 2).
-//! - `layer NS`: the layer namespace that shows it is up.
+//! - `layer NS`: the layer namespace that shows it is up: once the slot's shell drew a layer, up
+//!   waits 3 s at most for one of these, then names the ones it drew (ready's profile_layer, #559).
 //! - `idle FILE KEY VALUE`: how its own idle timeouts are turned off in the copied FILE (step 5):
 //!   JSON, or TOML when FILE's name ends in .toml.
 //! - `lock FILE KEY VALUE`: how its own lock screen is turned off, as `idle` (#553: a lock whose PAM
@@ -27,7 +28,9 @@
 //!   first line is the path. FILE is TOML when its name ends in .toml. Nothing else a copied file names comes in.
 //!
 //! Step 0 has the profiles and their parser; steps 2 (what to copy), 4 (the slot) and 5 (idle) use
-//! them. OMABOX_DESK_SHELL_DIR, test-only and never a jailed caller's, reads another folder.
+//! them; a plain box's `--shell` that one knows (recognize) gets its folders and edits too (#559).
+//! OMABOX_DESK_SHELL_DIR, test-only and never a jailed caller's, reads another folder, which `up`
+//! mounts over the box's own share/desk-shells (its slot, autostart and shell.sh read the same).
 
 use crate::cat;
 use crate::cmd::up::Up;
@@ -461,6 +464,49 @@ pub fn hits(cmd: &[u8], profiles: &[Profile]) -> Vec<(usize, Option<Vec<u8>>, Ve
     out
 }
 
+/// recognize CMD PROFILES: the profile of the shell `--shell CMD` runs (#559): the one a part of CMD
+/// starts (profile_for's reading, with the word its `{...}` stands for), else the one whose program
+/// (its `start`'s or a `match`'s first word) is a word of CMD, as share/shell.sh tells a Quickshell
+/// program for the text reader (#569: quotes and operators dropped, the folder too), when no other
+/// profile has that program (`qs` is several's: never told by the word alone). None: no profile's,
+/// and the box does nothing a profile says.
+pub fn recognize<'a>(
+    cmd: &[u8],
+    profiles: &'a [Profile],
+) -> Option<(&'a Profile, Option<Vec<u8>>)> {
+    if let Some((i, name, _)) = hits(cmd, profiles).into_iter().next() {
+        return Some((&profiles[i], name));
+    }
+    let progs = |p: &Profile| -> Vec<Vec<u8>> {
+        let mut v: Vec<Vec<u8>> = std::iter::once(&p.start)
+            .chain(&p.matches)
+            .filter(|s| !s.is_empty())
+            .filter_map(|s| s.split(|c| c.is_ascii_whitespace()).find(|w| !w.is_empty()))
+            .map(|w| base(w).to_vec())
+            .collect();
+        v.dedup();
+        v
+    };
+    let all: Vec<Vec<Vec<u8>>> = profiles.iter().map(progs).collect();
+    let words: Vec<Vec<u8>> = cmd
+        .iter()
+        .map(|&c| if b"\"'();|&".contains(&c) { b' ' } else { c })
+        .collect::<Vec<u8>>()
+        .split(|c| c.is_ascii_whitespace())
+        .filter(|w| !w.is_empty())
+        .map(|w| base(w).to_vec())
+        .collect();
+    for w in &words {
+        let owners: Vec<usize> = (0..profiles.len())
+            .filter(|&i| all[i].contains(w))
+            .collect();
+        if let [one] = owners.as_slice() {
+            return Some((&profiles[*one], None));
+        }
+    }
+    None
+}
+
 /// program START: the program a profile's `start` runs (its first word once stripped, as the slot
 /// runs it), empty for none.
 pub fn program(start: &[u8]) -> Vec<u8> {
@@ -470,6 +516,47 @@ pub fn program(start: &[u8]) -> Vec<u8> {
         .next()
         .and_then(|argv| argv.into_iter().next())
         .unwrap_or_default()
+}
+
+/// plain_profile U: the profile of a plain box's `--shell CMD` (#559: recognize's), with the word
+/// its `{...}` stands for; None for any other box, or a shell no profile knows.
+pub fn plain_profile(u: &Up) -> Option<(Profile, Option<Vec<u8>>)> {
+    if u.desktop != crate::upspec::Desktop::Plain || u.shell_cmd.is_empty() || !u.shell {
+        return None;
+    }
+    let ps = all(&dir()).ok()?;
+    recognize(&u.shell_cmd, &ps).map(|(p, n)| (p.clone(), n))
+}
+
+/// A plain box's shell once it is ready (#559): `its shell: CMD (PROFILE profile, checked on ...)`
+/// when a profile knows it, as a desk box says its own; nothing for another shell.
+pub fn after_ready_plain(ctx: &Ctx, u: &Up) {
+    if let Some((p, _)) = plain_profile(u) {
+        crate::exit::say(cat!(
+            "box '",
+            ctx.name,
+            "': its shell: ",
+            crate::term::plain_cap(&u.shell_cmd, 200),
+            " (",
+            said_name(&p),
+            ")"
+        ));
+    }
+}
+
+/// slot_profile: the profile of what box CTX's shell slot runs: a plain box's --shell (recognize's),
+/// a desk box's command as its slot wrote it, or the guess up made (box.json shell_guess). None: no
+/// slot, or a shell no profile knows.
+pub fn slot_profile(ctx: &Ctx) -> Option<Profile> {
+    let m = crate::boxmeta::BoxMeta::load(&ctx.d);
+    let ps = all(&dir()).ok()?;
+    if !m.shell_cmd.is_empty() {
+        return recognize(&m.shell_cmd, &ps).map(|(p, _)| p.clone());
+    }
+    let raw = crate::boxes::run_read(&ctx.d, crate::shellnote::DESK_SHELL_CMD)?;
+    recognize(&raw, &ps)
+        .map(|(p, _)| p.clone())
+        .or_else(|| ps.iter().find(|p| p.name == m.shell_guess).cloned())
 }
 
 /// How `up` names profile P: `NAME profile, checked on TEXT` (or `NAME profile, unverified...`).
@@ -717,6 +804,45 @@ mod tests {
         assert_eq!(wb.config, w(&[".config/waybar"]));
         assert_eq!(wb.layer, w(&["waybar"]));
         assert_eq!(wb.checked, b"0.16.0");
+    }
+
+    /// #559: the profile of a plain box's --shell CMD: a part that starts it (as profile_for reads
+    /// it), else a word naming a program only one profile has.
+    #[test]
+    fn recognizes_a_shell() {
+        let d = concat!(env!("CARGO_MANIFEST_DIR"), "/../../share/desk-shells");
+        let ps = all(d.as_bytes()).unwrap();
+        let r = |c: &str| {
+            recognize(c.as_bytes(), &ps).map(|(p, n)| {
+                let p = String::from_utf8_lossy(&p.name).into_owned();
+                match n {
+                    Some(n) => format!("{p}({})", String::from_utf8_lossy(&n)),
+                    None => p,
+                }
+            })
+        };
+        assert_eq!(r("dms run").as_deref(), Some("dms"));
+        assert_eq!(r("/opt/dux/usr/bin/dms run").as_deref(), Some("dms"));
+        assert_eq!(
+            r("env A=1 qs -p /x/bar").as_deref(),
+            Some("quickshell-path(/x/bar)")
+        );
+        assert_eq!(r("qs -c caelestia").as_deref(), Some("caelestia"));
+        assert_eq!(r("qs -c mybar").as_deref(), Some("quickshell(mybar)"));
+        assert_eq!(r("noctalia --daemon").as_deref(), Some("noctalia"));
+        assert_eq!(r("'/opt/n/usr/bin/noctalia'").as_deref(), Some("noctalia"));
+        // (by a word: a launcher omabox does not see through, the program one profile's)
+        assert_eq!(r("dbus-run-session waybar -c x").as_deref(), Some("waybar"));
+        assert_eq!(
+            r("dbus-run-session \"caelestia\" shell").as_deref(),
+            Some("caelestia")
+        );
+        // (`qs` is several profiles' program: never by the word alone; nor a word that is none's)
+        assert_eq!(r("dbus-run-session qs -c bar"), None);
+        assert_eq!(r("qs"), None);
+        assert_eq!(r("t-bar --wait"), None);
+        assert_eq!(r("mywaybar"), None);
+        assert_eq!(r(""), None);
     }
 
     /// The one table of cases (finding 874), test/desk/cmdline-cases.tsv: CMD, RUNS, SLOT, POLICY a
