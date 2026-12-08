@@ -17283,6 +17283,27 @@ from them.
     and a terminal's title show in any shot. Config moved to `~/.config/dms` in 2.x; the `dms` desk
     profile still names `.config/DankMaterialShell` (followed through the link 2.x leaves, 776).
 
+889. **Waybar's desk profile checked, both ways it is started** (2026-12-08, #556; follows 887).
+    Arch's `waybar 0.16.0-3` and the 11 packages the host lacked (gtkmm3, gtk-layer-shell, playerctl,
+    gpsd…), signatures checked, unpacked into a folder (32 MB). Two stand-in HOMEs of a bare-Waybar
+    Hyprland user, each a Lua config, `~/.config/waybar/config.jsonc` and a `style.css` in a colour of
+    its own: (1) the config starts Waybar by its full path in the folder (`env LD_LIBRARY_PATH=…
+    …/usr/bin/waybar`), `up --desktop desk --ro-bind DIR`; (2) it is a user service, Arch's
+    `waybar.service` (`WantedBy=graphical-session.target`, `ExecStart=/usr/bin/waybar`) linked under
+    `graphical-session.target.wants` as `systemctl --user enable waybar` makes it (dangling where
+    Waybar is not installed), the config's `systemctl --user start graphical-session.target` dropped
+    by the box, and `waybar` on the caller's PATH in a `--ro-bind` folder. Both: guessed (from config,
+    from unit), its folder copied, the slot runs it, layer `waybar` at 0,0 1920x34 in the style's
+    colour, restart-shell a new pid, down leaving no box and the stand-in HOME as it was. Both rest on
+    887: before it, the copy did not see either program. Waybar has no `--systemd` flag (its own
+    options are -c, -s, -l, -b); no idle or lock of its own (an `idle_inhibitor` module only), no
+    wallpaper. A bar's `"name"` in its config becomes its layer namespace (`main`, not `waybar`); the
+    profile's `layer` key is read but nothing uses it yet, so that changes nothing. The profile now says
+    `checked 0.16.0`. Tests: deskshell's `shipped_profiles` (waybar's keys), deskcopy's
+    `waybar_unit_on_path` (the unit and a PATH folder under a mount: left out without it, guessed and
+    its folder whole with it), and t_desk_waybar (both ways in boxes, on a stand-in bar, or on Waybar
+    itself with `OMABOX_T_WAYBAR=PREFIX`).
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.

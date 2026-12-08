@@ -1,8 +1,14 @@
 # Waybar (#321): `key value` lines, crates/omabox/src/deskshell.rs says the keys.
-# Not installed here: to verify in the Arch VM (finding 675).
-checked unverified
+# Checked in desk boxes from a Waybar user's HOME (#556): Arch's waybar 0.16.0 run from a prefix,
+# started by the Hyprland config, and as its user service (Arch's waybar.service, which
+# `systemctl --user enable waybar` links under graphical-session.target.wants). Waybar has no
+# --systemd flag; uwsm app, app2unit and systemd-run starts are read as `waybar`. Not yet on plain Arch.
+checked 0.16.0
 start waybar
 unit waybar.service
+# config.jsonc (or config), style.css, what they include and the scripts kept beside them; a -c or
+# -s path elsewhere is not copied
 config .config/waybar
-# unverified
+# Its own idle and lock: none (an idle_inhibitor module only), so no idle or lock line; it draws no
+# wallpaper, so no images line. Its layer is `waybar`, or a bar's "name" when its config gives one.
 layer waybar

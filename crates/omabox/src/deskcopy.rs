@@ -2983,6 +2983,66 @@ mod tests {
         ));
     }
 
+    /// #556: a Waybar user whose bar is its user service (`systemctl --user enable waybar`: Arch's
+    /// unit linked under graphical-session.target.wants, the link dangling on a host without it), its
+    /// program on the caller's PATH in a folder only --ro-bind brings: the shipped profile guesses
+    /// waybar from the unit and copies its whole folder (an included file, its scripts); without the
+    /// mount, left out and said once.
+    #[test]
+    fn waybar_unit_on_path() {
+        if !crate::exec::tools_or_skip("waybar_unit_on_path", &["grep", "cp"]) {
+            return;
+        }
+        let f = Fx::new("waybar");
+        std::fs::remove_file(format!("{}/.local/bin/waybar", f.bx)).unwrap();
+        let wbin = format!("{}/wbin", f.base);
+        prog(&format!("{wbin}/waybar"));
+        f.put(
+            ".config/hypr/hyprland.lua",
+            b"hl.exec_cmd(\"systemctl --user start graphical-session.target\")\n",
+        );
+        f.ln(
+            "/usr/lib/systemd/user/waybar.service",
+            ".config/systemd/user/graphical-session.target.wants/waybar.service",
+        );
+        f.put(
+            ".config/waybar/config.jsonc",
+            b"{ \"include\": [\"~/.config/waybar/modules.jsonc\"] }\n",
+        );
+        f.put(".config/waybar/modules.jsonc", b"{}\n");
+        f.put(".config/waybar/style.css", b"window#waybar { }\n");
+        f.put(".config/waybar/scripts/cpu.sh", b"#!/bin/sh\n");
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../share/desk-shells");
+        let plan = |mounts: Vec<(Vec<u8>, Vec<u8>)>| SeedPlan {
+            plain: true,
+            desk_box: true,
+            mounts,
+            ..SeedPlan::default()
+        };
+        let (r, said) = f.run_in(&plan(Vec::new()), dir, Some(&wbin));
+        let out = r.unwrap();
+        assert_eq!(said.matches("not the waybar shell").count(), 1, "{said}");
+        assert!(said.contains("up: not the waybar shell (its systemd unit is linked): its program waybar is not installed"), "{said}");
+        assert!(!f.there(".config/waybar"), "{out}");
+        let own = (wbin.clone().into_bytes(), wbin.clone().into_bytes());
+        let (r, said) = f.run_in(&plan(vec![own]), dir, Some(&wbin));
+        let out = r.unwrap();
+        assert!(!said.contains("not installed"), "{said}");
+        assert!(out.ends_with("guess waybar\tunit"), "{out}");
+        for rel in [
+            "config.jsonc",
+            "modules.jsonc",
+            "style.css",
+            "scripts/cpu.sh",
+        ] {
+            assert!(
+                f.real_file(&format!(".config/waybar/{rel}")),
+                "{rel}: {out}"
+            );
+        }
+        assert!(Report::parse(out.as_bytes()).missing().is_empty(), "{out}");
+    }
+
     /// Refused, no copy: a Hyprland config folder that is a link to a secret store; a hyprland.lua,
     /// or a module it requires, that could not be copied. No config at all: nothing, said nothing.
     #[test]

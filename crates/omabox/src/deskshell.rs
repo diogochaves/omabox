@@ -624,6 +624,14 @@ mod tests {
         let qs = &all[4];
         assert_eq!(qs.matches, w(&["qs -c {name}", "quickshell -c {name}"]));
         assert_eq!(qs.config, w(&[".config/quickshell/{name}"]));
+        // (#556: Arch's waybar.service, checked on 0.16.0; its namespace is `waybar` until a bar's
+        // config gives it a "name")
+        let wb = &all[6];
+        assert_eq!(wb.start, b"waybar");
+        assert_eq!(wb.unit, b"waybar.service");
+        assert_eq!(wb.config, w(&[".config/waybar"]));
+        assert_eq!(wb.layer, w(&["waybar"]));
+        assert_eq!(wb.checked, b"0.16.0");
     }
 
     /// The one table of cases (finding 874), test/desk/cmdline-cases.tsv: CMD, RUNS, SLOT, POLICY a

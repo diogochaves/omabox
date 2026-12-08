@@ -18,6 +18,9 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   picture it shows come up as yours, its idle timeouts off in the box's copy. Its state folder is
   made, empty, when you have none, so a scheme set in the box recolours it (it watches that folder
   from its start).
+- **Waybar in a desk box, checked** (#556): started by your Hyprland config or as its user service
+  (`systemctl --user enable waybar`), your bar comes up as yours, its whole `~/.config/waybar`
+  copied (what it includes, its scripts). Checked on 0.16.0.
 - Desk profiles read and edit TOML files as well as JSON (`images`, `idle`, the new `lock`), the
   rest of the file kept as written.
 
