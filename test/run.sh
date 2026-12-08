@@ -13575,7 +13575,7 @@ t_unit_desk_shell_lua() {
   # (and ls, which reads the profiles' folder; $bin/none: ls and qs only)
   ln -s "$(command -v ls)" "$bin/ls"; ln -s "$(command -v ls)" "$bin/none/ls"; cp "$bin/qs" "$bin/none/qs"
   rtls() { local f l=""; for f in "$rt"/*; do [ -e "$f" ] && l+="${f##*/} "; done; echo "${l:--}"; }
-  dl() { (cd / && env -u OMABOX_SHELL -u OMABOX_SHELL_CMD -u OMABOX_DESK_SHELL -u OMABOX_DESK_SHELL_MISSING XDG_RUNTIME_DIR="$rt" PATH="$bin" "$@" "$lua" "$TMP/$P-dsl.lua" "$ROOT/share" "${DL_ARGS[@]}"); }
+  dl() { (cd / && env -u OMABOX_SHELL -u OMABOX_SHELL_CMD -u OMABOX_DESK_SHELL -u OMABOX_DESK_SHELL_MISSING -u OMABOX_DESK_SHELL_START XDG_RUNTIME_DIR="$rt" PATH="$bin" "$@" "$lua" "$TMP/$P-dsl.lua" "$ROOT/share" "${DL_ARGS[@]}"); }
   # (the one table's cases, test/desk/cmdline-cases.tsv: CMD and its SLOT, the third field)
   cases=$(grep -v '^#' "$ROOT/test/desk/cmdline-cases.tsv" | grep -v '^$' | cut -f1,3)
   check "the cases read (cmdline-cases.tsv)" test "$(grep -c '' <<<"$cases")" -ge 110
@@ -13613,6 +13613,15 @@ after" "$(dl OMABOX_DESK_SHELL=dms)"
   check_eq "...its command and guess" "dms run guess" "$(cat "$rt/omabox-shell.cmd") $(cat "$rt/omabox-desk-shell")"
   DL_ARGS=(take "waybar")
   check_eq "...a shell after it (a later start): a second shell" "true|a second shell: the slot runs dms run" "$(dl OMABOX_DESK_SHELL=dms)"
+  # #571: the guess found by its unit, whose ExecStart up read: that command, its arguments kept.
+  rm -rf "$rt"; mkdir -p "$rt"
+  DL_ARGS=(take @after)
+  check_eq "after_start, a unit's guess with its ExecStart (OMABOX_DESK_SHELL_START): that command" "exec /opt/omabox/share/shell.sh take
+after waybar -c '/h/my bar.jsonc' guess" \
+    "$(dl OMABOX_DESK_SHELL=waybar OMABOX_DESK_SHELL_START="waybar -c '/h/my bar.jsonc'") $(cat "$rt/omabox-shell.cmd") $(cat "$rt/omabox-desk-shell")"
+  rm -rf "$rt"; mkdir -p "$rt"
+  check_eq "...its program not there (the unit's, not the profile's): missing, nothing started" "after missing -" \
+    "$(dl OMABOX_DESK_SHELL=waybar OMABOX_DESK_SHELL_START="/nonexistent/waybar -c x") $(cat "$rt/omabox-desk-shell") $(cat "$rt/omabox-shell.cmd" 2>/dev/null || echo -)"
   local g
   for g in "" quickshell nosuch "../dms"; do
     rm -rf "$rt"; mkdir -p "$rt"
@@ -13941,10 +13950,13 @@ t_desk_dms() {
   check_fails "no box process left" pgrep -f "$rt/omabox/"
 }
 
-# #556: a Waybar user's desk box, on the shipped profile, two ways: (1) the Hyprland config starts it
+# #556: a Waybar user's desk box, on the shipped profile, three ways: (1) the Hyprland config starts it
 # by a full path in a folder --ro-bind brings; (2) it is a user service (Arch's waybar.service linked
 # under graphical-session.target.wants, dangling here; the config starts the target, which the box
-# drops) and `waybar` is on the caller's PATH in a --ro-bind folder. Each: guessed from the config or
+# drops) and `waybar` is on the caller's PATH in a --ro-bind folder: the profile's start; (3, #571) the
+# user's own unit in ~/.config/systemd/user, its ExecStart `waybar -c %h/...other.jsonc`: run with
+# those arguments (the stand-in writes them to the box's runtime dir), up saying it was found by its
+# unit. Each: guessed from the config or
 # the unit and said checked, its folder copied (an include, a script), the slot runs it, its bar's
 # colour on screen, restart-shell a new pid, down, the stand-in HOME as it was. The bar is a stand-in
 # (a Quickshell bar in Waybar's namespace and colour) unless OMABOX_T_WAYBAR names a prefix with
@@ -13955,14 +13967,15 @@ t_desk_waybar() {
   rm -rf "$base"; mkdir -p "$tree/bin" "$tree/bar"
   if [ -n "$real" ]; then
     [ -x "$real/usr/bin/waybar" ] || { no "OMABOX_T_WAYBAR: no usr/bin/waybar in $real"; return; }
-    printf '#!/bin/sh\nLD_LIBRARY_PATH=%s/usr/lib exec %s/usr/bin/waybar "$@"\n' "$real" "$real" > "$tree/bin/waybar"
+    printf '#!/bin/sh\necho "$*" > "$XDG_RUNTIME_DIR/t571-args"\nLD_LIBRARY_PATH=%s/usr/lib exec %s/usr/bin/waybar "$@"\n' "$real" "$real" > "$tree/bin/waybar"
   else
     command -v qs >/dev/null || { skip "a Waybar user's desk box" "no qs for the stand-in bar"; return; }
     printf 'import QtQuick\nimport Quickshell\nimport Quickshell.Wayland\nPanelWindow {\n  WlrLayershell.namespace: "waybar"\n  anchors { top: true; left: true; right: true }\n  implicitHeight: 34\n  color: "%s"\n}\n' "$pink" > "$tree/bar/shell.qml"
-    printf '#!/bin/sh\nexec qs -p %s/bar\n' "$tree" > "$tree/bin/waybar"
+    printf '#!/bin/sh\necho "$*" > "$XDG_RUNTIME_DIR/t571-args"\nexec qs -p %s/bar\n' "$tree" > "$tree/bin/waybar"
   fi
   chmod +x "$tree/bin/waybar"
-  for n in 1 2; do
+  local files said args
+  for n in 1 2 3; do
     local fh=$base/home$n rt=$base/rt$n c=$base/cache$n
     mkdir -p "$fh/.config/omabox" "$fh/.config/hypr" "$fh/.config/waybar/scripts" "$fh/.local/state" "$fh/.local/share" "$rt" "$c"; chmod 700 "$rt"
     : > "$fh/.config/omabox/config"
@@ -13970,6 +13983,8 @@ t_desk_waybar() {
     echo '{ "clock": { "format": "{:%H:%M}" } }' > "$fh/.config/waybar/modules.jsonc"
     printf 'window#waybar { background-color: %s; }\n' "$pink" > "$fh/.config/waybar/style.css"
     printf '#!/bin/sh\necho t556\n' > "$fh/.config/waybar/scripts/t556.sh"
+    files="5 files \(1 of ~/\.config/hypr, 4 of the waybar shell\)" args=""
+    said="\(waybar profile, checked on 0\.16\.0, "
     if [ "$n" = 1 ]; then
       how=config run="$tree/bin/waybar"
       printf 'hl.on("hyprland.start", function()\n  hl.exec_cmd("%s")\nend)\n' "$tree/bin/waybar" > "$fh/.config/hypr/hyprland.lua"
@@ -13977,7 +13992,18 @@ t_desk_waybar() {
       how=unit run=waybar
       printf 'hl.on("hyprland.start", function()\n  hl.exec_cmd("systemctl --user start graphical-session.target")\nend)\n' > "$fh/.config/hypr/hyprland.lua"
       mkdir -p "$fh/.config/systemd/user/graphical-session.target.wants"
-      ln -s /usr/lib/systemd/user/waybar.service "$fh/.config/systemd/user/graphical-session.target.wants/waybar.service"
+      said+="found by its linked systemd unit waybar\.service, run by its profile's start\)"
+      if [ "$n" = 2 ]; then
+        ln -s /usr/lib/systemd/user/waybar.service "$fh/.config/systemd/user/graphical-session.target.wants/waybar.service"
+      else
+        # (#571: a unit of the user's own whose ExecStart names another config by %h: run as written)
+        cp "$fh/.config/waybar/config.jsonc" "$fh/.config/waybar/other.jsonc"
+        printf '[Unit]\nDescription=t571\n[Service]\nExecStart=waybar -c %%h/.config/waybar/other.jsonc\n[Install]\nWantedBy=graphical-session.target\n' > "$fh/.config/systemd/user/waybar.service"
+        ln -s "$fh/.config/systemd/user/waybar.service" "$fh/.config/systemd/user/graphical-session.target.wants/waybar.service"
+        run="waybar -c $fh/.config/waybar/other.jsonc" args="-c $fh/.config/waybar/other.jsonc"
+        files="6 files \(1 of ~/\.config/hypr, 5 of the waybar shell\)"
+        said="\(waybar profile, checked on 0\.16\.0, found by its linked systemd unit waybar\.service, run as its ExecStart runs it\)"
+      fi
     fi
     before=$(cd "$fh" && find . -printf '%p %y %s\n' | sort; find . -type f -exec sha256sum {} + | sort)
     dw() { HOME=$fh XDG_RUNTIME_DIR=$rt XDG_CACHE_HOME=$c XDG_CONFIG_HOME=$fh/.config XDG_STATE_HOME=$fh/.local/state XDG_DATA_HOME=$fh/.local/share PATH=$tree/bin:$PATH "$CLI" "$@"; }
@@ -13985,8 +14011,8 @@ t_desk_waybar() {
     out=$(cd "$base" && dw up "$B" --desktop desk --net isolated --ro-bind "$tree" ${real:+--ro-bind "$real"} 2>&1) ||
       { no "up --desktop desk, Waybar started by the $how" "$out"; dw down "$B" >/dev/null 2>&1; return; }
     ok "up --desktop desk, Waybar started by the $how"
-    check_match "...guessed from the $how, its folder copied" "copied into the box's HOME: 5 files \(1 of ~/\.config/hypr, 4 of the waybar shell\); its shell, first guessed: waybar \(from $how\)" "$out"
-    check_match "...said checked" "\(waybar profile, checked on 0\.16\.0, " "$out"
+    check_match "...guessed from the $how, its folder copied" "copied into the box's HOME: $files; its shell, first guessed: waybar \(from $how\)" "$out"
+    check_match "...said checked, and how it was found" "$said" "$out"
     D=$(dw path -b "$B")
     desk_guard "$B" "$D" "$fh" "$c" dw || { dw down "$B" >/dev/null 2>&1; return; }
     check_eq "box.json: shell_guess, shell_from" "waybar|$how" "$(jq -r '"\(.shell_guess)|\(.shell_from)"' "$D/box.json")"
@@ -13995,6 +14021,7 @@ t_desk_waybar() {
       "$(dw run -b "$B" -- sh -c 'tr -d "\\n" < "$1/modules.jsonc"; printf "|"; sh "$1/scripts/t556.sh"' sh "$fh/.config/waybar" 2>/dev/null)"
     check_match "...the slot runs it" "^$(re_q "$run")\$" "$(cat "$D/run/omabox-shell.cmd" 2>&1)"
     check "its bar (layer waybar)" dw wait -b "$B" --timeout 10s layer waybar
+    check_eq "...with the arguments it was started with" "$args" "$(cat "$D/run/t571-args" 2>&1)"
     check_eq "...in its style's colour" "$pink" "$(dw pixel -b "$B" 600 5 2>&1)"
     pid=$(dw pid -b "$B" shell 2>/dev/null) || pid=""
     check "restart-shell" dw restart-shell -b "$B"

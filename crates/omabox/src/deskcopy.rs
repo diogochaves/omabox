@@ -1162,12 +1162,15 @@ fn clean_rel(rel: &[u8]) -> bool {
 
 /// A desk shell found: its profile's index, the Quickshell config's name for a `{name}` one, what
 /// found it (`--shell`, `config`, `unit`) and the program it runs (the command's first word; for a
-/// unit, its profile's `start`'s).
+/// unit, its ExecStart's, else its profile's `start`'s).
 struct Found {
     i: usize,
     name: Option<Vec<u8>>,
     from: &'static str,
     prog: Vec<u8>,
+    /// For a unit's: what its ExecStart runs (#571, sdunit), or why the profile's `start` runs
+    /// instead (an ExecStart omabox does not run as written); neither for a dangling link.
+    unit: Option<Result<Vec<u8>, String>>,
 }
 
 /// box_path H HOMES CALLER: where a desk box's session looks for a program, as folders on
@@ -1267,27 +1270,41 @@ fn program_found(
 /// Lua files of the box's ~/.config/hypr start (hyprland.lua first; `--` comments skipped), then the
 /// profiles whose unit is linked under ~/.config/systemd/user's hyprland-session.target.wants,
 /// graphical-session.target.wants or uwsm's wayland-session@hyprland.desktop.target.wants (#553:
-/// Noctalia's docs link it there). Each profile (and Quickshell config) once, in that order.
-fn detect(profiles: &[Profile], shell_cmd: &[u8], luas: &[Vec<u8>], config: &[u8]) -> Vec<Found> {
+/// Noctalia's docs link it there). Each profile (and Quickshell config) once, in that order. A
+/// unit's ExecStart (#571) is read from where systemd finds the unit (sdunit: under CONFIG, DATA,
+/// /etc and /usr), its specifiers expanded for the box's HOME, H.
+fn detect(
+    profiles: &[Profile],
+    shell_cmd: &[u8],
+    luas: &[Vec<u8>],
+    config: &[u8],
+    data: &[u8],
+    h: &[u8],
+) -> Vec<Found> {
     let mut found: Vec<Found> = Vec::new();
-    let mut add = |i: usize, name: Option<Vec<u8>>, from: &'static str, prog: Vec<u8>| {
+    let mut add = |i: usize,
+                   name: Option<Vec<u8>>,
+                   from: &'static str,
+                   prog: Vec<u8>,
+                   unit: Option<Result<Vec<u8>, String>>| {
         if !found.iter().any(|f| f.i == i && f.name == name) {
             found.push(Found {
                 i,
                 name,
                 from,
                 prog,
+                unit,
             });
         }
     };
     for (i, n, prog) in deskshell::hits(shell_cmd, profiles) {
-        add(i, n, "--shell", prog);
+        add(i, n, "--shell", prog, None);
     }
     for text in luas {
         for line in text.split(|&c| c == b'\n') {
             for s in strings(line, true) {
                 for (i, n, prog) in deskshell::hits(&s, profiles) {
-                    add(i, n, "config", prog);
+                    add(i, n, "config", prog, None);
                 }
             }
         }
@@ -1296,20 +1313,100 @@ fn detect(profiles: &[Profile], shell_cmd: &[u8], luas: &[Vec<u8>], config: &[u8
         if pr.unit.is_empty() {
             continue;
         }
-        let linked = [
+        let link = [
             "hyprland-session.target.wants",
             "graphical-session.target.wants",
             "wayland-session@hyprland.desktop.target.wants",
         ]
         .iter()
-        .any(|t| {
-            std::fs::symlink_metadata(p(&cat!(config, "/systemd/user/", t, "/", pr.unit))).is_ok()
-        });
-        if linked {
-            add(i, None, "unit", deskshell::program(&pr.start));
-        }
+        .map(|t| cat!(config, "/systemd/user/", t, "/", pr.unit))
+        .find(|l| std::fs::symlink_metadata(p(l)).is_ok());
+        let Some(link) = link else { continue };
+        let unit = match crate::sdunit::exec_start(&pr.unit, &link, config, data, h) {
+            crate::sdunit::Start::Cmd(c) => Some(Ok(c)),
+            crate::sdunit::Start::None => None,
+            crate::sdunit::Start::Refused(why) => Some(Err(why)),
+        };
+        let prog = match &unit {
+            Some(Ok(c)) => deskshell::program(c),
+            _ => deskshell::program(&pr.start),
+        };
+        add(i, None, "unit", prog, unit);
     }
     found
+}
+
+/// edits H PR OUT: profile PR's `idle` and `lock` lines applied to the box HOME H (key_edit's), each
+/// file and kind said once with its keys together; OUT gets copy's `edited`/`skipped` lines. Ok: the
+/// files edited, as (what, file) each.
+fn edits(h: &[u8], pr: &Profile, out: &mut Vec<u8>) -> Vec<(&'static str, Vec<u8>)> {
+    let edits = pr
+        .idle
+        .iter()
+        .map(|l| (l, false, "idle timeouts", "idle"))
+        .chain(pr.lock.iter().map(|l| (l, true, "lock", "lock")));
+    // (said once per file and kind, its keys together: Dux Shell's are eleven in one file)
+    let mut done: Vec<(&str, Vec<u8>, Vec<u8>)> = Vec::new();
+    for (line, make, what, short) in edits {
+        let mut words = line
+            .split(u8::is_ascii_whitespace)
+            .filter(|x| !x.is_empty());
+        let (file, key) = (
+            words.next().unwrap_or_default(),
+            words.next().unwrap_or_default(),
+        );
+        match key_edit(h, line, make) {
+            Ok(Some(file)) => {
+                out.extend(cat!("edited ", file, "\t", key, "\n"));
+                match done
+                    .iter_mut()
+                    .find(|(wh, fi, _)| *wh == what && *fi == file)
+                {
+                    Some((_, _, keys)) => keys.extend(cat!(", ", key)),
+                    None => done.push((what, file, key.to_vec())),
+                }
+            }
+            Ok(None) => {}
+            Err(link) => {
+                let why = cat!("a link on its way (", link, "), not followed");
+                say(cat!(
+                    "up: ",
+                    pr.name,
+                    "'s own ",
+                    what,
+                    " not turned off in the box's ~/",
+                    file,
+                    ": ",
+                    why
+                ));
+                out.extend(cat!(
+                    "skipped ",
+                    seed::one_line(file),
+                    "\tits ",
+                    short,
+                    " edit: ",
+                    seed::one_line(&why),
+                    "\n"
+                ));
+            }
+        }
+    }
+    for (what, file, keys) in &done {
+        say(cat!(
+            "up: ",
+            pr.name,
+            "'s own ",
+            what,
+            " off in the box's ~/",
+            file,
+            " (",
+            keys,
+            ")"
+        ));
+    }
+    done.into_iter()
+        .map(|(what, file, _)| (what, file))
+        .collect()
 }
 
 /// What a skip's REL is shown as: ~/REL, an absolute path as it is.
@@ -1392,7 +1489,32 @@ pub fn copy(ctx: &Ctx, plan: &SeedPlan, h: &[u8]) -> Res<Vec<u8>> {
     }
     // 2. The desk shells found, each one's config, state and listed caches.
     let profiles = deskshell::all(&deskshell::dir()).map_err(|e| ctx.die(cat!("up: ", e)))?;
-    let mut found = detect(&profiles, &plan.shell_cmd, &lua_texts, &config);
+    let data = xdg("XDG_DATA_HOME", &home, ".local/share");
+    let mut found = detect(
+        &profiles,
+        &plan.shell_cmd,
+        &lua_texts,
+        &config,
+        &data,
+        &home,
+    );
+    // A unit's ExecStart the slot cannot run as written: said, and the profile's start runs (#571).
+    for f in &found {
+        if let Some(Err(why)) = &f.unit {
+            let pr = &profiles[f.i];
+            say(cat!(
+                "up: the ",
+                pr.name,
+                " shell's unit ",
+                pr.unit,
+                ": ",
+                why,
+                ": the box starts `",
+                pr.start,
+                "` (its profile's) instead"
+            ));
+        }
+    }
     // A shell found by the config or a unit whose program the box does not find (a unit link left
     // when its package went): not the box's, its folders not copied, said once, so the slot never
     // starts a program that is not there (finding 701). --shell's runs as asked.
@@ -1493,71 +1615,7 @@ pub fn copy(ctx: &Ctx, plan: &SeedPlan, h: &[u8]) -> Res<Vec<u8>> {
     // Each found shell's own idle timeouts off in its copy (its profile's `idle` lines), and its own
     // lock (its `lock` lines, the file made when its copy has its folder but not it: #553), said.
     for f in &found {
-        let pr = &profiles[f.i];
-        let edits = pr
-            .idle
-            .iter()
-            .map(|l| (l, false, "idle timeouts", "idle"))
-            .chain(pr.lock.iter().map(|l| (l, true, "lock", "lock")));
-        // (said once per file and kind, its keys together: Dux Shell's are eleven in one file)
-        let mut done: Vec<(&str, Vec<u8>, Vec<u8>)> = Vec::new();
-        for (line, make, what, short) in edits {
-            let mut words = line
-                .split(u8::is_ascii_whitespace)
-                .filter(|x| !x.is_empty());
-            let (file, key) = (
-                words.next().unwrap_or_default(),
-                words.next().unwrap_or_default(),
-            );
-            match key_edit(h, line, make) {
-                Ok(Some(file)) => {
-                    w.out.extend(cat!("edited ", file, "\t", key, "\n"));
-                    match done
-                        .iter_mut()
-                        .find(|(wh, fi, _)| *wh == what && *fi == file)
-                    {
-                        Some((_, _, keys)) => keys.extend(cat!(", ", key)),
-                        None => done.push((what, file, key.to_vec())),
-                    }
-                }
-                Ok(None) => {}
-                Err(link) => {
-                    let why = cat!("a link on its way (", link, "), not followed");
-                    say(cat!(
-                        "up: ",
-                        pr.name,
-                        "'s own ",
-                        what,
-                        " not turned off in the box's ~/",
-                        file,
-                        ": ",
-                        why
-                    ));
-                    w.out.extend(cat!(
-                        "skipped ",
-                        seed::one_line(file),
-                        "\tits ",
-                        short,
-                        " edit: ",
-                        seed::one_line(&why),
-                        "\n"
-                    ));
-                }
-            }
-        }
-        for (what, file, keys) in done {
-            say(cat!(
-                "up: ",
-                pr.name,
-                "'s own ",
-                what,
-                " off in the box's ~/",
-                file,
-                " (",
-                keys,
-                ")"
-            ));
-        }
+        edits(h, &profiles[f.i], &mut w.out);
     }
     // 3. The pictures the desk shows (finding 710): what each found shell's profile names in its
     // `images` keys (a folder too), the wallpaper commands of the Hyprland config and hyprpaper.conf
@@ -1641,6 +1699,12 @@ pub fn copy(ctx: &Ctx, plan: &SeedPlan, h: &[u8]) -> Res<Vec<u8>> {
         .first()
         .filter(|_| plan.plain)
         .map(|f| (profiles[f.i].name.clone(), f.from));
+    // (and what it runs, when a unit found it and says: its ExecStart, #571)
+    let guess_cmd = found
+        .first()
+        .filter(|_| plan.plain)
+        .and_then(|f| f.unit.clone())
+        .and_then(Result::ok);
     let n: u64 = w.parts.iter().map(|(_, c)| c).sum();
     if n > 0 || !w.nskipped.is_empty() || guess.is_some() {
         let parts: Vec<Vec<u8>> = w
@@ -1666,6 +1730,9 @@ pub fn copy(ctx: &Ctx, plan: &SeedPlan, h: &[u8]) -> Res<Vec<u8>> {
                 from,
                 ")"
             );
+            if let Some(c) = &guess_cmd {
+                line = cat!(line, ", run as its unit runs it: ", c);
+            }
         }
         say(line);
         for s in w.nskipped.iter().take(10) {
@@ -1690,6 +1757,9 @@ pub fn copy(ctx: &Ctx, plan: &SeedPlan, h: &[u8]) -> Res<Vec<u8>> {
             seed::one_line(from.as_bytes()),
             "\n"
         ));
+    }
+    if let Some(c) = guess_cmd {
+        out.extend(cat!("guess_cmd ", seed::one_line(&c), "\n"));
     }
     Ok(shell::strip_nl(&out))
 }
@@ -1827,6 +1897,9 @@ pub struct Report {
     /// and what found it (box.json shell_from).
     pub guess: Option<Vec<u8>>,
     pub from: Option<Vec<u8>>,
+    /// What the guess runs when its unit found it (its ExecStart, #571: the box's
+    /// OMABOX_DESK_SHELL_START); none: its profile's start.
+    pub cmd: Option<Vec<u8>>,
 }
 
 impl Report {
@@ -1854,6 +1927,8 @@ impl Report {
                 r.copied.push(v.to_vec());
             } else if let Some(v) = l.strip_prefix(b"skipped ".as_slice()) {
                 r.skipped.push(tab(v));
+            } else if let Some(v) = l.strip_prefix(b"guess_cmd ".as_slice()) {
+                r.cmd = Some(v.to_vec()).filter(|c| !c.is_empty());
             } else if let Some(v) = l.strip_prefix(b"guess ".as_slice()) {
                 let (name, from) = tab(v);
                 r.guess = Some(name).filter(|n| !n.is_empty());
@@ -2732,7 +2807,7 @@ mod tests {
             hl.exec_once(\"sh -c 'sleep 1; /usr/bin/caelestia shell -d'\")\n\
             hl.exec_once(\"echo dms run\")\n"
             .to_vec();
-        let found = detect(&all, b"nohup dms run", &[lua], none);
+        let found = detect(&all, b"nohup dms run", &[lua], none, none, none);
         assert_eq!(
             names(&found),
             [
@@ -2758,10 +2833,10 @@ mod tests {
             "/home/u/.config/systemd/user/noctalia.service",
             ".config/systemd/user/wayland-session@hyprland.desktop.target.wants/noctalia.service",
         );
-        let found = detect(&all, b"", &[], cfg.as_bytes());
+        let found = detect(&all, b"", &[], cfg.as_bytes(), none, none);
         assert_eq!(names(&found), ["dms/unit", "noctalia/unit"]);
         // (each part's shell, read as desk-shell.lua reads it: deskshell::hits)
-        let h = |s: &str| names(&detect(&all, s.as_bytes(), &[], none));
+        let h = |s: &str| names(&detect(&all, s.as_bytes(), &[], none, none, none));
         assert_eq!(h("env A=1 B=2 exec dms run"), ["dms/--shell"]);
         assert_eq!(
             h("uwsm app -s b -- qs -c x && waybar"),
@@ -3081,6 +3156,83 @@ mod tests {
             );
         }
         assert!(Report::parse(out.as_bytes()).missing().is_empty(), "{out}");
+    }
+
+    /// #571: a unit of the user's own (in ~/.config/systemd/user, linked as `systemctl --user
+    /// enable` links it) whose ExecStart has options and %h: the guess runs it (`guess_cmd`), said;
+    /// its program checked, not the profile's; a drop-in's ExecStart over it; one omabox does not
+    /// expand (%t): said, the profile's start instead (no guess_cmd).
+    #[test]
+    fn unit_exec_start() {
+        if !crate::exec::tools_or_skip("unit_exec_start", &["grep", "cp"]) {
+            return;
+        }
+        let f = Fx::new("t571");
+        std::fs::remove_file(format!("{}/.local/bin/waybar", f.bx)).unwrap();
+        let wbin = format!("{}/wbin", f.base);
+        prog(&format!("{wbin}/t571-waybar"));
+        prog(&format!("{wbin}/waybar"));
+        f.put(".config/hypr/hyprland.lua", b"-- none\n");
+        f.put(".config/waybar/config.jsonc", b"{}\n");
+        f.put(
+            ".config/systemd/user/waybar.service",
+            b"[Unit]\nDescription=bar\n[Service]\nExecStart=t571-waybar -c %h/.config/waybar/other.jsonc\n",
+        );
+        f.ln(
+            &format!("{}/.config/systemd/user/waybar.service", f.fh),
+            ".config/systemd/user/graphical-session.target.wants/waybar.service",
+        );
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../share/desk-shells");
+        let own = (wbin.clone().into_bytes(), wbin.clone().into_bytes());
+        let plan = SeedPlan {
+            plain: true,
+            desk_box: true,
+            mounts: vec![own],
+            ..SeedPlan::default()
+        };
+        let (r, said) = f.run_in(&plan, dir, Some(&wbin));
+        let out = r.unwrap();
+        let want = format!("t571-waybar -c {}/.config/waybar/other.jsonc", f.fh);
+        assert!(out.contains("guess waybar\tunit\n"), "{out}");
+        assert!(out.ends_with(&format!("guess_cmd {want}")), "{out}");
+        assert!(
+            said.contains(&format!(
+                "first guessed: waybar (from unit), run as its unit runs it: {want}"
+            )),
+            "{said}"
+        );
+        assert_eq!(
+            Report::parse(out.as_bytes()).cmd.as_deref(),
+            Some(want.as_bytes())
+        );
+        // (its program is the unit's: without it, not installed, by that name)
+        std::fs::remove_file(format!("{wbin}/t571-waybar")).unwrap();
+        let (r, said) = f.run_in(&plan, dir, Some(&wbin));
+        assert!(
+            said.contains("its program t571-waybar is not installed"),
+            "{said}"
+        );
+        assert!(!r.unwrap().contains("guess_cmd"));
+        prog(&format!("{wbin}/t571-waybar"));
+        // (a drop-in's: an empty ExecStart= then its own)
+        f.put(
+            ".config/systemd/user/waybar.service.d/override.conf",
+            b"[Service]\nExecStart=\nExecStart=t571-waybar -s '%h/my style.css'\n",
+        );
+        let out = f.run_in(&plan, dir, Some(&wbin)).0.unwrap();
+        assert!(
+            out.ends_with(&format!("guess_cmd t571-waybar -s '{}/my style.css'", f.fh)),
+            "{out}"
+        );
+        // (one omabox does not expand: said, the profile's start)
+        f.put(
+            ".config/systemd/user/waybar.service.d/override.conf",
+            b"[Service]\nExecStart=\nExecStart=t571-waybar -c %t/bar.jsonc\n",
+        );
+        let (r, said) = f.run_in(&plan, dir, Some(&wbin));
+        let out = r.unwrap();
+        assert!(said.contains("up: the waybar shell's unit waybar.service: its ExecStart uses %t, which omabox does not expand: the box starts `waybar` (its profile's) instead"), "{said}");
+        assert!(out.ends_with("guess waybar\tunit"), "{out}");
     }
 
     /// Refused, no copy: a Hyprland config folder that is a link to a secret store; a hyprland.lua,

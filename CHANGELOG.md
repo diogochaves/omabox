@@ -3,6 +3,15 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
+## Unreleased
+
+### Fixed
+- **A shell your systemd unit starts runs as the unit runs it** (#571): a desk box that finds your
+  shell by its linked user unit runs the unit's `ExecStart`, with its arguments (`waybar -c
+  %h/.config/waybar/other.jsonc`), its drop-ins and `%h`-style specifiers, instead of the bare
+  program, and `up` says the shell was found by its unit. An ExecStart it cannot run as written is
+  said, and the profile's start runs.
+
 ## 1.13.0 — 2026-12-08
 
 Your shell's desktop in a box: Noctalia v5, Caelestia, Waybar and Dux Shell 2.x come up as their

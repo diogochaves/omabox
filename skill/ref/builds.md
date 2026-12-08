@@ -86,7 +86,12 @@ user about a bar, a theme or Omarchy's menus in a plain box: it has none.
   `ls` (`shell: CMD (from your config)`; `ls --json`'s `shell_cmd` and `shell_from`), `pid shell`,
   `log shell`, `restart-shell` and the crash notes work on it. A second shell the config starts is
   dropped (one bar). When the config starts none but `up` found one (its systemd unit, say), the
-  slot starts that (`guessed`). None at all: `up` fails at once, saying so; `--shell CMD` names one
+  slot starts that (`guessed`). A shell found by its unit runs as the unit's `ExecStart` runs it
+  (`waybar -c %h/.config/waybar/other.jsonc` keeps its `-c`; the unit is read where systemd finds it,
+  `~/.config/systemd/user` first, with its `NAME.d/*.conf` drop-ins; `%h`, `%u`, `%U`, `%E`, `%S`,
+  `%C`, `%L`, `%T`, `%V`, `%n`, `%N`, `%p` and `%%` expanded), and `up` says `found by its linked
+  systemd unit NAME`; an ExecStart it cannot run as written (another specifier, `$VAR`, two
+  commands) is said, and the profile's start runs. None at all: `up` fails at once, saying so; `--shell CMD` names one
   (it runs instead of the config's), `--no-shell` runs none. A shell found whose program the box
   does not have (a `dms.service` link left after dms went) is never started: `up` says `not the
   NAME shell (...): its program X is not installed`, box.json's `desk_copy.skipped` has `(shell

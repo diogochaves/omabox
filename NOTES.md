@@ -17393,6 +17393,32 @@ from them.
     a pipe under pipefail is a race, now `grep ... >/dev/null`; SC2336, `cp -r` → `cp -R`) and pinned
     CI's shellcheck to 0.12.0.
 
+897. **A shell found by its systemd unit runs as the unit runs it** (2026-12-08, #571; F19, follows
+    889). A desk box has no user manager, so a shell found by its unit link (`systemctl --user enable
+    waybar`) was started by its profile's `start`: a unit running `waybar -c ~/.config/waybar/other.jsonc`
+    gave the box plain `waybar` on another config, and `up` said "guessed: your config starts none
+    omabox knows", which read as nothing found. Now the copy reads the unit (`sdunit.rs`) where the
+    user manager finds it: `~/.config/systemd/user`, /etc, `~/.local/share/systemd/user`,
+    /usr/local/lib, /usr/lib (each `systemd/user/NAME`, a link followed), then where the .wants link
+    leads; its drop-ins (`NAME.d/*.conf` in the same folders, an earlier folder's over the same name in
+    a later one, in name order) after it, an empty `ExecStart=` emptying the list. Its words are split
+    as systemd splits them (quotes, C escapes, a trailing `\` continued), the `-`, `:`, `+`, `!`, `!!`
+    prefixes dropped (`:` also turns expansion off), and the specifiers a desk box answers expanded:
+    `%%`, `%h`, `%u`, `%U`, `%n`, `%N`, `%p`, and `%E`, `%S`, `%C`, `%L`, `%T`, `%V` as the box sees those
+    folders (its HOME is yours). Refused, said, and the profile's `start` run instead: any other
+    specifier (`%t`: the box's runtime dir is not yours), `$VAR` (the unit's `Environment=` is not the
+    box's), the `@` prefix, `;` between commands, more than one ExecStart, a control character. The
+    command (each word single-quoted when it needs it) is the copy's `guess_cmd` line, the box's
+    `OMABOX_DESK_SHELL_START`, which desk-shell.lua's after_start runs in place of the profile's start,
+    its own program checked (`installed`), as is the copy's check (finding 701): the unit's program,
+    not the profile's. `up` says `found by its linked systemd unit NAME, run as its ExecStart runs it`
+    (or `run by its profile's start` for a dangling link), and the copy's line adds `run as its unit
+    runs it: CMD`. A unit's `Environment=`, `WorkingDirectory=` and the rest are not applied. Tests:
+    sdunit's `reads_exec_start`, `exec_lines_by_section`, `unit_and_drop_ins`; deskcopy's
+    `unit_exec_start`; t_unit_desk_shell_lua (OMABOX_DESK_SHELL_START, its program missing);
+    t_desk_waybar's third box (a unit of the user's own, `waybar -c %h/.../other.jsonc`: the stand-in
+    gets those arguments, up says it was found by its unit).
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.

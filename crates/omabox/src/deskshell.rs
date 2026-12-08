@@ -2,7 +2,8 @@
 //! Caelestia, Waybar, a Quickshell config) in its slot, found by a profile each in
 //! share/desk-shells/<name>. A profile is `key value` lines (`#` starts a comment line):
 //!
-//! - `start CMD`: what starts it when nothing in the user's config does (a systemd unit's shell);
+//! - `start CMD`: what starts it when nothing in the user's config does (a systemd unit's shell,
+//!   when its unit's ExecStart cannot be read or run as written: sdunit, #571);
 //!   it is a `match` too. Once.
 //! - `match CMD`: the words a command that starts it begins with, once env, exec, setsid and the
 //!   like are taken off (step 4's normaliser). `{name}` stands for one word (a Quickshell config's).
@@ -471,6 +472,15 @@ pub fn program(start: &[u8]) -> Vec<u8> {
         .unwrap_or_default()
 }
 
+/// How `up` names profile P: `NAME profile, checked on TEXT` (or `NAME profile, unverified...`).
+pub fn said_name(p: &Profile) -> Vec<u8> {
+    match p.checked.as_slice() {
+        b"" => p.name.clone(),
+        c if c.starts_with(b"unverified") => cat!(p.name, " profile, ", c),
+        c => cat!(p.name, " profile, checked on ", c),
+    }
+}
+
 /// A desk box's shell, once the box is ready (#321 step 4, finding 703): what its slot runs, said
 /// (the profile it is, by omabox's own reading of the command the box wrote). A config that never
 /// said what it started (no desk-shell.lua ran: ready took it for no shell), or whose shell is not
@@ -498,16 +508,31 @@ pub fn after_ready(ctx: &Ctx, u: &Up) -> Res<()> {
     }
     let cmd = slot_cmd(ctx);
     let raw = crate::boxes::run_read(&ctx.d, DESK_SHELL_CMD).unwrap_or_default();
-    let name = all(&dir()).ok().and_then(|ps| {
-        profile_for(&raw, &ps).map(|p| match p.checked.as_slice() {
-            b"" => p.name.clone(),
-            c if c.starts_with(b"unverified") => cat!(p.name, " profile, ", c),
-            c => cat!(p.name, " profile, checked on ", c),
-        })
-    });
-    let from = match desk_slot(ctx) {
-        DeskSlot::Guess => "guessed: your config starts none omabox knows",
-        _ => "from your config",
+    let slot = desk_slot(ctx);
+    let ps = all(&dir()).unwrap_or_default();
+    // (a guess is its profile's, by name: a unit's ExecStart may run its shell by another name,
+    // #571)
+    let guessed = (slot == DeskSlot::Guess)
+        .then_some(u.desk_copy.guess.as_ref())
+        .flatten()
+        .and_then(|g| ps.iter().find(|p| &p.name == g));
+    let name = guessed.or_else(|| profile_for(&raw, &ps)).map(said_name);
+    let unit = guessed
+        .filter(|_| u.desk_copy.from.as_deref() == Some(b"unit"))
+        .map(|p| p.unit.clone());
+    let from = match (slot, unit) {
+        (DeskSlot::Guess, Some(unit)) if u.desk_copy.cmd.is_some() => cat!(
+            "found by its linked systemd unit ",
+            unit,
+            ", run as its ExecStart runs it"
+        ),
+        (DeskSlot::Guess, Some(unit)) => cat!(
+            "found by its linked systemd unit ",
+            unit,
+            ", run by its profile's start"
+        ),
+        (DeskSlot::Guess, None) => b"guessed: your config starts none omabox knows".to_vec(),
+        _ => b"from your config".to_vec(),
     };
     crate::exit::say(cat!(
         "box '",

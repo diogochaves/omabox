@@ -11,7 +11,7 @@
 -- `up --no-shell` it is dropped too.
 -- after_start(): nothing taken, the slot starts the guess `up` made (OMABOX_DESK_SHELL: a profile,
 -- found by its systemd unit, say, which the config's `systemctl --user` would have started) by its
--- `start`; no guess: the slot is marked none, and `up` says so. A shell whose program the box does not
+-- `start`, or by the unit's ExecStart when up read one (OMABOX_DESK_SHELL_START, #571); no guess: the slot is marked none, and `up` says so. A shell whose program the box does not
 -- have (finding 701: one take dropped, the guess's, or one `up` left out, OMABOX_DESK_SHELL_MISSING)
 -- is never started: the slot is marked missing, a box with no shell (up does not fail).
 --
@@ -185,10 +185,15 @@ function M.after_start()
   if os.getenv("OMABOX_SHELL") == "0" or (os.getenv("OMABOX_SHELL_CMD") or "") ~= "" then return end
   if taken or read("omabox-shell.cmd") then return end
   local guess = os.getenv("OMABOX_DESK_SHELL") or ""
+  -- (what the guess runs: its unit's ExecStart when its systemd unit found it (#571, finding 897),
+  -- the unit's arguments kept; else its profile's start)
+  local unit_cmd = os.getenv("OMABOX_DESK_SHELL_START") or ""
   for _, p in ipairs(M.profiles()) do
-    if p.name == guess and p.start then
-      if M.installed(p.start:match("^%S+")) then
-        start(p.start, "guess")
+    if p.name == guess and (p.start or unit_cmd ~= "") then
+      local cmd = unit_cmd ~= "" and unit_cmd or p.start
+      local run1 = C.runs(cmd)[1]
+      if M.installed(run1 and run1[1]) then
+        start(cmd, "guess")
         return
       end
       dropped = true

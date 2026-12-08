@@ -342,7 +342,10 @@ shell.toml [bar]"). Plugins are placed as without it. --stock: the rest of a new
   held off (tools/idlehold): your shell's idle timeouts never lock or blank it. On a plain base its
   shell is the one your config starts (DMS, Noctalia, Caelestia, Waybar, a Quickshell config), run in
   the box's shell slot as --shell's: up waits for it and says which, and ls, pid shell, log shell and
-  restart-shell work on it; a second shell your config starts is dropped. --shell CMD runs another in
+  restart-shell work on it; a second shell your config starts is dropped. One found by its systemd
+  user unit (linked under a session target) runs as the unit's ExecStart runs it, its arguments kept
+  (%h and the folders' specifiers expanded, drop-ins read; one it cannot run as written is said, and
+  the profile's start runs). --shell CMD runs another in
   its place, --no-shell none; a config that starts none omabox knows fails up, saying so. Refused
   with --desk-shell (part of it; alone it still works, with a note), --clean (the path carries your
   login name) and inside ai-jail (not yet); `omabox config desktop` does not take desk yet, and

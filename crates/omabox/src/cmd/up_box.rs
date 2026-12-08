@@ -1756,6 +1756,11 @@ fn bwrap_args(
             b"OMABOX_DESK_SHELL",
             u.desk_copy.guess.as_deref().unwrap_or_default(),
         );
+        // (what the guess runs when its unit found it: the unit's ExecStart, #571; else the slot
+        // runs its profile's start)
+        if let Some(c) = &u.desk_copy.cmd {
+            b.setenv(b"OMABOX_DESK_SHELL_START", c);
+        }
         // (and the shells it found whose program is not installed, finding 701: no slot is then
         // `missing`, a box with no shell, not a failed up)
         let missing = u.desk_copy.missing();

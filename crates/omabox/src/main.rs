@@ -66,6 +66,7 @@ mod relay;
 mod render;
 mod repo;
 mod screen;
+mod sdunit;
 mod seed;
 mod select;
 mod settle;
