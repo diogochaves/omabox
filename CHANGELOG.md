@@ -14,6 +14,10 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 - **A desk profile says what it was checked on** (#553): `up` says `its shell: CMD (PROFILE
   profile, checked on VERSION, from your config)`, or `unverified`, so a shell that changed under
   its name is noticed.
+- **Caelestia in a desk box, checked** (#554): its config, its state (scheme, wallpaper) and the
+  picture it shows come up as yours, its idle timeouts off in the box's copy. Its state folder is
+  made, empty, when you have none, so a scheme set in the box recolours it (it watches that folder
+  from its start).
 - Desk profiles read and edit TOML files as well as JSON (`images`, `idle`, the new `lock`), the
   rest of the file kept as written.
 

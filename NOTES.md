@@ -17238,6 +17238,20 @@ from them.
     `start` matches any command beginning with it, so `noctalia msg ...` started by a config would
     take the slot; none was seen.
 
+886. **Caelestia's desk profile checked; a found shell's state folder made** (2026-12-08, #554; F8).
+    Caelestia's shell and CLI at 11-08's main (f80a9807, bf6dd70: v2.5.0-59, v1.1.3-50), from the
+    folder they were built in (one library refreshed: its cava wants `libsndio.so.7`, gone with Arch's
+    sndio 1.11, taken from the archive's signed 1.9.0), in a desk box from a stand-in HOME whose state
+    its own CLI wrote (`caelestia wallpaper -f`, `scheme set -n gruvbox`): its wallpaper, the bar in
+    gruvbox's surface (101415, the scheme's), its `bar.workspaces.shown` 7, a 5 s idle lock turned off
+    in the copy (the host's file as it was), its launcher, restart-shell, down. Its scheme watcher
+    (FileView on `scheme.json` and its folder) watches nothing when `~/.local/state/caelestia` is made
+    after it starts, so a fresh user's box never recoloured (F8, upstream's first-run bug, which a box
+    makes every run). The desk copy now makes each found shell's `state` folders, empty, when the HOME
+    has none (`make_folder`: held_parent's walk, no link followed; one there left): the same fresh
+    HOME's scheme set recoloured (131317 → 101415); on 175755b it stayed (191114). Plain boxes are not
+    profile-aware: `--seed EMPTY:.local/state/caelestia` there. Test: deskcopy's `state_folder_made`.
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.

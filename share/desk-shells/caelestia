@@ -1,13 +1,14 @@
 # Caelestia (#321): `key value` lines, crates/omabox/src/deskshell.rs says the keys.
-# Not installed here: to verify in the Arch VM (finding 675).
-checked unverified
+# Checked in a desk box from a Caelestia user's HOME (#554): its shell (`qs -c caelestia`, started by
+# its CLI) and CLI at their main of 2026-11-08, run from a folder; on plain Arch, the VM's to do.
+checked shell 2.5.0-59 (f80a9807), cli 1.1.3-50 (bf6dd70)
 start caelestia shell -d
 match qs -c caelestia
-# unverified
 config .config/caelestia
-# unverified
+# its scheme.json, wallpaper/ and the rest; made empty in the box when yours has none, since the
+# shell watches it from its start (a scheme set later recolours nothing otherwise, #554)
 state .local/state/caelestia
-# unverified
+# its own idle (180 s to a lock by default, which its PAM cannot unlock in a box)
 idle .config/caelestia/shell.json general.idle.timeouts []
-# unverified: the path of the wallpaper it shows, the file's one line (finding 710)
+# the path of the wallpaper it shows, the file's one line (finding 710)
 images .local/state/caelestia/wallpaper/path.txt

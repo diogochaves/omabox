@@ -418,6 +418,15 @@ fn key_edit(h: &[u8], line: &[u8], make: bool) -> Result<Option<Vec<u8>>, Vec<u8
     Ok(Some(file.to_vec()))
 }
 
+/// make_folder H REL: the folder REL in the box HOME H made (0700, its folders on the way too),
+/// none of them through a link (held_parent's walk); one already there, a link included, left.
+fn make_folder(h: &[u8], rel: &[u8]) {
+    if let Ok(Some((dir, name))) = held_parent(h, rel, true) {
+        // SAFETY: mkdirat in a folder fd of ours, a NUL-terminated name; an entry there fails.
+        unsafe { libc::mkdirat(dir.0, name.as_ptr(), 0o700) };
+    }
+}
+
 /// json_set BYTES KEY VAL: the JSON object BYTES with dotted KEY set to VAL (JSON; a word that is
 /// none as a string), the folders on its way made objects; None when BYTES is no JSON object.
 fn json_set(bytes: &[u8], key: &[u8], val: &[u8]) -> Option<Vec<u8>> {
@@ -1401,7 +1410,10 @@ pub fn copy(ctx: &Ctx, plan: &SeedPlan, h: &[u8]) -> Res<Vec<u8>> {
             None => cat!("the ", pr.name, " shell"),
         };
         w.part(label, SHELL);
-        for rel in pr.config.iter().chain(&pr.state).chain(&pr.cache) {
+        let folders = (pr.config.iter().map(|r| (r, false)))
+            .chain(pr.state.iter().map(|r| (r, true)))
+            .chain(pr.cache.iter().map(|r| (r, false)));
+        for (rel, state) in folders {
             let rel = if crate::exit::contains(rel, b"{name}") {
                 let Some(n) = &f.name else { continue };
                 let s = String::from_utf8_lossy(rel).replace("{name}", &String::from_utf8_lossy(n));
@@ -1415,6 +1427,12 @@ pub fn copy(ctx: &Ctx, plan: &SeedPlan, h: &[u8]) -> Res<Vec<u8>> {
             let src = host_of(&home, &rel);
             if let Err(why) = w.root(&src, &rel)? {
                 w.skip(&cat!(rel, "/"), &why);
+            }
+            // (its state folder there before it starts, empty when yours has none (#554): a shell
+            // that watches it, as Caelestia does its scheme.json, watches nothing when it is made
+            // later, and a box is always its first run)
+            if state {
+                make_folder(h, &rel);
             }
         }
     }
@@ -2981,6 +2999,26 @@ mod tests {
         assert_eq!(key_edit(h, b"t.json a []", false), Ok(None));
         assert_eq!(key_edit(h, b"../t.json a []", false), Ok(None));
         assert_eq!(key_edit(h, b"none.json a []", false), Ok(None));
+    }
+
+    /// A found shell's state folder is in the box before it starts, empty when the HOME has none
+    /// (#554: Caelestia watches its scheme.json's folder from its start); the host's HOME untouched.
+    #[test]
+    fn state_folder_made() {
+        if !crate::exec::tools_or_skip("state_folder_made", &["grep", "cp"]) {
+            return;
+        }
+        let f = Fx::new("state");
+        f.put(".config/hypr/hyprland.lua", LUA);
+        f.put(".config/caelestia/shell.json", b"{}\n");
+        let (r, _) = f.run("caelestia shell -d");
+        r.unwrap();
+        let d = f.in_box(".local/state/caelestia");
+        assert!(std::fs::metadata(&d).unwrap().is_dir(), "{d}");
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 0);
+        assert!(!std::path::Path::new(&format!("{}/.local/state", f.fh)).exists());
+        // (not a shell's that was not found)
+        assert!(!f.there(".local/state/DankMaterialShell"));
     }
 
     /// Noctalia v5's profile (#553): TOML. Its lock off in the box's settings.toml (the user's other
