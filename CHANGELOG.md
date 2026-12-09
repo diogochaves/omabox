@@ -40,6 +40,12 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   %h/.config/waybar/other.jsonc`), its drop-ins and `%h`-style specifiers, instead of the bare
   program, and `up` says the shell was found by its unit. An ExecStart it cannot run as written is
   said, and the profile's start runs.
+- **`aur build` no longer fetches a source whose host resolves to a local address** (#576,
+  security): a recipe's source on a public-looking name whose DNS points at your machine or LAN
+  (loopback, private, CGNAT, link-local, ULA, multicast, documentation ranges, their IPv4-mapped
+  forms) is refused. Each host is resolved and checked first, and curl and git are pinned to the
+  addresses checked, with no proxy; a redirect is checked again at each hop (https only), and a git
+  source that redirects is refused.
 - `tree` no longer tells a program with no accessibility support at all (a shell that draws its
   own UI, as Noctalia v5) that it is an old AccessKit app: it says it may publish none, then the
   AccessKit case.

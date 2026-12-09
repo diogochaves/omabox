@@ -453,70 +453,17 @@ fn prepare(ctx: &Ctx, j: &Job, bd: &[u8]) -> Res<()> {
             }
             Src::File { name: n, url } => {
                 say(cat!("aur build: fetching ", url));
-                fetch_file(url, &cat!(bd, "/", n))
+                aur::fetch_file(url, &cat!(bd, "/", n), &aur::system_resolve)
                     .map_err(|e| fail(cat!("cannot fetch ", url, ": ", e)))?;
             }
             Src::Git { name: n, url, .. } => {
                 say(cat!("aur build: cloning ", url));
-                let mut c = aur::git();
-                c.args(["clone", "--mirror", "-q", "--"])
-                    .arg(shell::path(url))
-                    .arg(shell::path(&cat!(bd, "/", n)))
-                    .stdout(std::process::Stdio::null());
-                match crate::sig::run_stderr(c) {
-                    Ok((0, _)) => {}
-                    Ok((_, e)) => {
-                        let last = String::from_utf8_lossy(&e)
-                            .lines()
-                            .rfind(|l| !l.trim().is_empty())
-                            .unwrap_or("git failed")
-                            .to_string();
-                        return Err(fail(cat!("cannot clone ", url, ": ", last)));
-                    }
-                    Err(e) => return Err(fail(cat!("cannot run git: ", e.to_string()))),
-                }
+                aur::clone_mirror(url, &cat!(bd, "/", n), &aur::system_resolve)
+                    .map_err(|e| fail(cat!("cannot clone ", url, ": ", e)))?;
             }
         }
     }
     Ok(())
-}
-
-/// `curl` URL to OUT, https or http, redirects to https only (a `.part` renamed when whole).
-fn fetch_file(url: &[u8], out: &[u8]) -> Result<(), Vec<u8>> {
-    let part = cat!(out, ".part");
-    let mut c = crate::sig::command("curl");
-    c.args([
-        "-qfsSL",
-        "--proto",
-        "=https,http",
-        "--proto-redir",
-        "=https",
-        "--connect-timeout",
-        "20",
-        "--retry",
-        "2",
-        "-o",
-    ])
-    .arg(shell::path(&part))
-    .arg("--")
-    .arg(shell::path(url))
-    .stdin(std::process::Stdio::null())
-    .stdout(std::process::Stdio::null());
-    match crate::sig::run_stderr(c) {
-        Ok((0, _)) => std::fs::rename(shell::path(&part), shell::path(out))
-            .map_err(|e| e.to_string().into_bytes()),
-        Ok((_, e)) => {
-            let _ = std::fs::remove_file(shell::path(&part));
-            Err(String::from_utf8_lossy(&e)
-                .lines()
-                .rfind(|l| !l.trim().is_empty())
-                .unwrap_or("curl failed")
-                .trim_start_matches("curl: ")
-                .as_bytes()
-                .to_vec())
-        }
-        Err(e) => Err(cat!("cannot run curl: ", e.to_string())),
-    }
 }
 
 /// A box name for NAME's build: aur-NAME-PID, in a box name's letters.

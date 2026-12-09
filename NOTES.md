@@ -17553,7 +17553,7 @@ from them.
     the git above as makepkg clones them (`git clone --mirror`, URL without `git+`, `#frag`, `?query`;
     the folder without `.git`), from hosts named on the internet (an address, `localhost`, a
     single-label, `.local`, `.localhost` or `.internal` name, a port-less `[v6]`, a login: refused, so a
-    recipe cannot point the host at your own services; a name that resolves to one is not caught);
+    recipe cannot point the host at your own services; a name that resolves to one: caught since 907, which resolves, checks and pins every host);
     file, ftp, ssh, svn, hg, bzr, fossil, plain git refused, said. The build box is `up --desktop plain
     --no-shell --net isolated --no-seed fonts --idle 0 --owner PID [--pkg ...]` (no ports: a loopback
     only), started from the cache's build folder (in no repository, so up mounts nothing of a
@@ -17605,6 +17605,37 @@ from them.
     may publish none at all, then the older AccessKit case. Telling the two apart from outside was
     not tried: an egui app links its D-Bus client statically, so its maps name no accessibility
     library either. Test: t_tree's no-ScreenReaderEnabled check, on the new words.
+
+907. **An AUR source's host is resolved, checked and pinned before it is fetched** (2026-12-09, #576,
+    SECURITY.md S12; amends 901). 901 refused a source URL naming an address or a local name, but a
+    public-looking name whose DNS answer is the host's loopback or the LAN (`pkgs.example.org` ->
+    127.0.0.1) was fetched. Now each source host is resolved (getaddrinfo, as curl and git resolve:
+    /etc/hosts, the DNS) and refused, named, when it has no address or any address it resolves to is
+    not global unicast (`aur::addr_global`): IPv4's 0/8, 10/8, 100.64/10, 127/8, 169.254/16,
+    172.16/12, 192.0.0/24, 192.0.2/24, 192.88.99/24, 192.168/16, 198.18/15, 198.51.100/24,
+    203.0.113/24, 224/4, 240/4; IPv6 outside 2000::/3 (::, ::1, the IPv4-compatible ::/96, 100::/64,
+    fc00::/7, fe80::/10, fec0::/10, ff00::/8, 64:ff9b:1::/48) and within it 2001::/23, 2001:db8::/32,
+    3fff::/20; the IPv4-mapped (::ffff:0:0/96), NAT64 (64:ff9b::/96) and 6to4 (2002::/16) forms
+    judged by the IPv4 address they carry. Every address checked is then the only one the fetch may
+    use: curl's `--resolve HOST:PORT:A[,B]` (all of them, so a host with v4 and v6 still connects
+    either way), with `--noproxy '*'` and the proxy variables taken away (a proxy would resolve the
+    name itself), and the address curl reached (`%{remote_ip}`) must be one of them, else the file is
+    dropped. Redirects: re-checked, not refused (a GitHub archive redirects to codeload, a release to
+    its asset host, so refusing would refuse most recipes): curl follows none itself (`--max-redirs
+    0`, no `-L`), omabox reads `%{redirect_url}`, takes https only (as before) and checks and pins the
+    new host as the first, up to 10 hops. Git sources: git 2.37+'s `http.curloptResolve` pins the clone
+    the same way (libcurl's own CURLOPT_RESOLVE), proxies off, and `http.followRedirects=false`: git
+    follows a redirect of its first request only, past any check, so a git source that redirects
+    is refused, said ("the recipe must name where it is"); GitHub serves a repository at its URL.
+    git() also drops `GIT_CONFIG_PARAMETERS`/`GIT_CONFIG_COUNT` from its environment, so no caller's
+    config comes in that way. A host name with an empty label or a trailing dot (`localhost.`, which
+    passed 901's checks) and a port of 0 or past 65535 are refused with the rest. A refused source
+    runs nothing: no curl, no git, no file. Tests: aur.rs's `addresses_classified` (each range, v4
+    and v6, and global ones beside them), `sources_pinned` (the pin and its entry; a stub resolver
+    answering loopback, the LAN, a mix, a mapped loopback or nothing: refused; the system resolver's
+    `localhost` refused), `refused_fetches_nothing` (fetch_file and clone_mirror with a stub answering
+    127.0.0.1: nothing run, nothing written), `sources_planned`'s new bad URLs; t_aur_build (pfetch's
+    GitHub archive through its codeload redirect).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

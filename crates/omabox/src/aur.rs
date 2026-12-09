@@ -230,10 +230,16 @@ impl Src {
 /// internet: an address (the host's own services, the LAN), a single-label or local name, a port of
 /// its own or a login in it.
 pub fn host_ok(url: &[u8]) -> Result<(), Vec<u8>> {
-    let rest = url
-        .windows(3)
-        .position(|w| w == b"://")
-        .map_or(url, |i| &url[i + 3..]);
+    url_host(url).map(|_| ())
+}
+
+/// URL's host name (lowercase) and port (its own, else the scheme's: 443 for https, 80 for http),
+/// refused as host_ok says.
+pub fn url_host(url: &[u8]) -> Result<(Vec<u8>, u16), Vec<u8>> {
+    let (scheme, rest) = match url.windows(3).position(|w| w == b"://") {
+        Some(i) => (&url[..i], &url[i + 3..]),
+        None => (&b""[..], url),
+    };
     let end = rest
         .iter()
         .position(|&c| b"/?#".contains(&c))
@@ -243,11 +249,11 @@ pub fn host_ok(url: &[u8]) -> Result<(), Vec<u8>> {
     if host.contains(&b'@') {
         return refuse("a login in its URL is not fetched");
     }
-    let name = match host.iter().rposition(|&c| c == b':') {
+    let (name, port) = match host.iter().rposition(|&c| c == b':') {
         Some(i) if host[i + 1..].iter().all(u8::is_ascii_digit) && !host.starts_with(b"[") => {
-            &host[..i]
+            (&host[..i], Some(&host[i + 1..]))
         }
-        _ => host,
+        _ => (host, None),
     };
     let lower = name.to_ascii_lowercase();
     let is_addr = name.starts_with(b"[")
@@ -255,6 +261,9 @@ pub fn host_ok(url: &[u8]) -> Result<(), Vec<u8>> {
     if name.is_empty()
         || is_addr
         || !name.contains(&b'.')
+        || name.starts_with(b".")
+        || name.ends_with(b".")
+        || name.windows(2).any(|w| w == b"..")
         || lower.ends_with(b".localhost")
         || lower.ends_with(b".local")
         || lower.ends_with(b".internal")
@@ -266,7 +275,325 @@ pub fn host_ok(url: &[u8]) -> Result<(), Vec<u8>> {
             "omabox fetches sources only from hosts named on the internet, never an address, a local or single-label name",
         );
     }
-    Ok(())
+    let port = match port {
+        Some(p) => match std::str::from_utf8(p)
+            .ok()
+            .and_then(|p| p.parse::<u16>().ok())
+        {
+            Some(n) if n > 0 => n,
+            _ => return refuse("not a port"),
+        },
+        None => match scheme {
+            b"http" => 80,
+            _ => 443,
+        },
+    };
+    Ok((lower, port))
+}
+
+/// An address a source may be fetched from: a global unicast one. Refused: IPv4's this-network
+/// (0/8), private (10/8, 172.16/12, 192.168/16), shared (CGNAT 100.64/10), loopback, link-local,
+/// 192.0.0/24, the documentation and benchmarking ranges, the 6to4 relay, multicast and 240/4 (the
+/// broadcast address in it); IPv6 outside 2000::/3 (unspecified, loopback, the old IPv4-compatible
+/// form, discard, ULA fc00::/7, link-local, site-local, multicast, local-use NAT64), and inside it
+/// 2001::/23 (Teredo, benchmarking, ORCHID: IETF assignments), 2001:db8::/32 and 3fff::/20
+/// (documentation). The forms that carry an IPv4 address (mapped ::ffff:0:0/96, NAT64's
+/// 64:ff9b::/96, 6to4's 2002::/16) are judged by it.
+pub fn addr_global(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(a) => v4_global(u32::from(a)),
+        std::net::IpAddr::V6(a) => v6_global(u128::from(a)),
+    }
+}
+
+fn v4_global(n: u32) -> bool {
+    const NOT: [(u32, u32); 15] = [
+        (0x0000_0000, 8),  // 0/8, this network
+        (0x0a00_0000, 8),  // 10/8
+        (0x6440_0000, 10), // 100.64/10, shared (CGNAT)
+        (0x7f00_0000, 8),  // 127/8, loopback
+        (0xa9fe_0000, 16), // 169.254/16, link-local
+        (0xac10_0000, 12), // 172.16/12
+        (0xc000_0000, 24), // 192.0.0/24, IETF protocol assignments
+        (0xc000_0200, 24), // 192.0.2/24, TEST-NET-1
+        (0xc058_6300, 24), // 192.88.99/24, 6to4 relay
+        (0xc0a8_0000, 16), // 192.168/16
+        (0xc612_0000, 15), // 198.18/15, benchmarking
+        (0xc633_6400, 24), // 198.51.100/24, TEST-NET-2
+        (0xcb00_7100, 24), // 203.0.113/24, TEST-NET-3
+        (0xe000_0000, 4),  // 224/4, multicast
+        (0xf000_0000, 4),  // 240/4, reserved and broadcast
+    ];
+    !NOT.iter()
+        .any(|&(net, len)| n >> (32 - len) == net >> (32 - len))
+}
+
+fn v6_global(n: u128) -> bool {
+    let within = |net: u128, len: u32| n >> (128 - len) == net >> (128 - len);
+    if within(0xffff_0000_0000, 96) || within(0x0064_ff9b << 96, 96) {
+        return v4_global(n as u32);
+    }
+    if within(0x2002 << 112, 16) {
+        return v4_global((n >> 80) as u32);
+    }
+    within(0x2000 << 112, 3)
+        && !within(0x2001 << 112, 23)
+        && !within(0x2001_0db8 << 96, 32)
+        && !within(0x3fff << 112, 20)
+}
+
+/// What resolves a name to its addresses: the system's (getaddrinfo, as curl and git resolve it),
+/// or a test's.
+pub type Resolver<'a> = &'a dyn Fn(&str, u16) -> std::io::Result<Vec<std::net::IpAddr>>;
+
+/// HOST resolved as curl and git would (getaddrinfo: /etc/hosts, the DNS, nsswitch).
+pub fn system_resolve(host: &str, port: u16) -> std::io::Result<Vec<std::net::IpAddr>> {
+    use std::net::ToSocketAddrs;
+    Ok((host, port).to_socket_addrs()?.map(|a| a.ip()).collect())
+}
+
+/// Where a fetch may go: the URL's host, its port, and every address that host resolved to, each
+/// checked (addr_global); the fetch is pinned to them (curl's `--resolve`, git's
+/// `http.curloptResolve`), so no later answer of the DNS is ever used.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pin {
+    pub host: Vec<u8>,
+    pub port: u16,
+    pub addrs: Vec<std::net::IpAddr>,
+}
+
+impl Pin {
+    /// libcurl's CURLOPT_RESOLVE entry: HOST:PORT:ADDR[,ADDR...], an IPv6 one in brackets.
+    pub fn entry(&self) -> Vec<u8> {
+        let a: Vec<String> = self
+            .addrs
+            .iter()
+            .map(|a| match a {
+                std::net::IpAddr::V4(_) => a.to_string(),
+                std::net::IpAddr::V6(_) => format!("[{a}]"),
+            })
+            .collect();
+        cat!(self.host, ":", self.port.to_string(), ":", a.join(","))
+    }
+}
+
+/// HOST's addresses by RESOLVE, refused when it has none or any of them is not a global unicast
+/// one: a public-looking name whose DNS points at the host's loopback or the LAN.
+pub fn addrs_checked(
+    host: &[u8],
+    port: u16,
+    resolve: Resolver,
+) -> Result<Vec<std::net::IpAddr>, Vec<u8>> {
+    let h = String::from_utf8_lossy(host);
+    let mut addrs =
+        resolve(&h, port).map_err(|e| cat!("cannot resolve ", host, ": ", e.to_string()))?;
+    let mut seen = Vec::new();
+    addrs.retain(|a| {
+        let new = !seen.contains(a);
+        seen.push(*a);
+        new
+    });
+    if addrs.is_empty() {
+        return Err(cat!("cannot resolve ", host, ": no address"));
+    }
+    if let Some(bad) = addrs.iter().find(|a| !addr_global(**a)) {
+        return Err(cat!(
+            "a source from ",
+            host,
+            ": it resolves to ",
+            bad.to_string(),
+            ", not an address on the internet (loopback, private, link-local, shared or reserved): omabox fetches nothing from it"
+        ));
+    }
+    Ok(addrs)
+}
+
+/// URL's host checked (url_host), resolved and its addresses checked (addrs_checked): the pin a
+/// fetch of it takes.
+pub fn pin_url(url: &[u8], resolve: Resolver) -> Result<Pin, Vec<u8>> {
+    let (host, port) = url_host(url)?;
+    let addrs = addrs_checked(&host, port, resolve).map_err(|e| cat!(e, " (", url, ")"))?;
+    Ok(Pin { host, port, addrs })
+}
+
+/// A command's proxies taken away: a proxy would resolve the name itself, past the pin.
+fn no_proxy(c: &mut std::process::Command) {
+    for v in [
+        "http_proxy",
+        "HTTP_PROXY",
+        "https_proxy",
+        "HTTPS_PROXY",
+        "all_proxy",
+        "ALL_PROXY",
+        "no_proxy",
+        "NO_PROXY",
+    ] {
+        c.env_remove(v);
+    }
+}
+
+/// The most redirects a file's fetch follows, each hop checked again.
+const MAX_HOPS: usize = 10;
+
+/// URL fetched with curl to OUT (a `.part` renamed when whole): https or http, each hop pinned to
+/// the addresses checked for its host (pin_url; curl's `--resolve`, no proxy, no `.curlrc`), and the
+/// address curl reached checked to be one of them. curl follows no redirect itself: omabox follows
+/// it, https only, checking the new host as the first (up to MAX_HOPS). Nothing is run for a source
+/// refused.
+pub fn fetch_file(url: &[u8], out: &[u8], resolve: Resolver) -> Result<(), Vec<u8>> {
+    let part = cat!(out, ".part");
+    let gone = || {
+        let _ = std::fs::remove_file(crate::shell::path(&part));
+    };
+    let mut url = url.to_vec();
+    for hop in 0..=MAX_HOPS {
+        let pin = pin_url(&url, resolve)?;
+        let mut c = crate::sig::command("curl");
+        no_proxy(&mut c);
+        c.args([
+            "-qfsS",
+            "--proto",
+            if hop == 0 { "=https,http" } else { "=https" },
+            "--max-redirs",
+            "0",
+            "--noproxy",
+            "*",
+            "--connect-timeout",
+            "20",
+            "--retry",
+            "2",
+            "-w",
+            "%{http_code}\\n%{remote_ip}\\n%{redirect_url}",
+            "--resolve",
+        ])
+        .arg(crate::shell::path(&pin.entry()))
+        .arg("-o")
+        .arg(crate::shell::path(&part))
+        .arg("--")
+        .arg(crate::shell::path(&url))
+        .stdin(std::process::Stdio::null());
+        let (rc, said, err) = match run_both(c) {
+            Ok(r) => r,
+            Err(e) => {
+                gone();
+                return Err(cat!("cannot run curl: ", e.to_string()));
+            }
+        };
+        if rc != 0 {
+            gone();
+            return Err(String::from_utf8_lossy(&err)
+                .lines()
+                .rfind(|l| !l.trim().is_empty())
+                .unwrap_or("curl failed")
+                .trim_start_matches("curl: ")
+                .as_bytes()
+                .to_vec());
+        }
+        let mut lines = said.split(|&c| c == b'\n');
+        let code: u16 = lines
+            .next()
+            .and_then(|c| std::str::from_utf8(c).ok()?.parse().ok())
+            .unwrap_or(0);
+        let ip = lines.next().and_then(|c| {
+            std::str::from_utf8(c)
+                .ok()?
+                .parse::<std::net::IpAddr>()
+                .ok()
+        });
+        let next = lines.next().unwrap_or_default().to_vec();
+        if !ip.is_some_and(|ip| pin.addrs.contains(&ip)) {
+            gone();
+            return Err(cat!(
+                "curl reached ",
+                ip.map(|i| i.to_string())
+                    .unwrap_or_else(|| "no address".into()),
+                ", not one checked for ",
+                pin.host
+            ));
+        }
+        if (300..400).contains(&code) {
+            gone();
+            if next.is_empty() {
+                return Err(cat!(
+                    "a redirect (",
+                    code.to_string(),
+                    ") with no place to go"
+                ));
+            }
+            if !next.starts_with(b"https://") {
+                return Err(cat!(
+                    "a redirect to other than https is not followed: ",
+                    next
+                ));
+            }
+            url = next;
+            continue;
+        }
+        return std::fs::rename(crate::shell::path(&part), crate::shell::path(out))
+            .map_err(|e| e.to_string().into_bytes());
+    }
+    gone();
+    Err(cat!("more than ", MAX_HOPS.to_string(), " redirects"))
+}
+
+/// C run with its stdout and stderr read whole (small: curl's `-w` line and its error).
+fn run_both(mut c: std::process::Command) -> std::io::Result<(i32, Vec<u8>, Vec<u8>)> {
+    c.stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    crate::sig::run_child(c, false, |ch| {
+        let o = ch.stdout.take();
+        let t = std::thread::spawn(move || {
+            let mut v = Vec::new();
+            if let Some(mut o) = o {
+                let _ = std::io::Read::read_to_end(&mut o, &mut v);
+            }
+            v
+        });
+        let mut err = Vec::new();
+        if let Some(mut e) = ch.stderr.take() {
+            let _ = std::io::Read::read_to_end(&mut e, &mut err);
+        }
+        (t.join().unwrap_or_default(), err)
+    })
+    .map(|((o, e), (rc, _))| (rc, o, e))
+}
+
+/// The git repository URL cloned as makepkg clones it (`git clone --mirror`) to DEST, with the git
+/// below, pinned to the addresses checked for its host (pin_url; git's `http.curloptResolve`, no
+/// proxy) and following no redirect (`http.followRedirects=false`: git's own following, of the
+/// first request only, would not be checked). Nothing is run for a source refused.
+pub fn clone_mirror(url: &[u8], dest: &[u8], resolve: Resolver) -> Result<(), Vec<u8>> {
+    let pin = pin_url(url, resolve)?;
+    let mut c = git();
+    no_proxy(&mut c);
+    c.arg("-c")
+        .arg(crate::shell::path(&cat!(
+            "http.curloptResolve=",
+            pin.entry()
+        )))
+        .args(["-c", "http.followRedirects=false", "-c", "http.proxy="])
+        .args(["clone", "--mirror", "-q", "--"])
+        .arg(crate::shell::path(url))
+        .arg(crate::shell::path(dest))
+        .stdout(std::process::Stdio::null());
+    match crate::sig::run_stderr(c) {
+        Ok((0, _)) => Ok(()),
+        Ok((_, e)) => {
+            let e = String::from_utf8_lossy(&e);
+            let last = e
+                .lines()
+                .rfind(|l| !l.trim().is_empty())
+                .unwrap_or("git failed")
+                .to_string();
+            let hint = if e.contains("redirect") || e.contains(" 30") {
+                " (omabox follows no redirect of a git source: the recipe must name where it is)"
+            } else {
+                ""
+            };
+            Err(cat!(last, hint))
+        }
+        Err(e) => Err(cat!("cannot run git: ", e.to_string())),
+    }
 }
 
 /// A file name makepkg would look for in the build folder: one part, not hidden.
@@ -378,6 +705,10 @@ pub fn git() -> std::process::Command {
         .env("LC_ALL", "C")
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
+        // (nothing of the caller's config through the environment either)
+        .env_remove("GIT_CONFIG_PARAMETERS")
+        .env_remove("GIT_CONFIG_COUNT")
+        .env_remove("GIT_CONFIG")
         .args([
             "-c",
             "protocol.allow=never",
@@ -894,6 +1225,11 @@ pkgname = libfoo\n\tdepends = libbar\n\npkgname = foo-tools\n\tdepends = glib2\n
             b"https://box.local/x",
             b"https://user:pw@e.example/x",
             b"https://e.example/",
+            b"https://localhost./x",
+            b"https://github.com./x",
+            b"https://e..example/x",
+            b"https://e.example:0/x",
+            b"https://e.example:99999/x",
             b"../x.patch",
             b".hidden",
         ] {
@@ -912,6 +1248,178 @@ pkgname = libfoo\n\tdepends = libbar\n\npkgname = foo-tools\n\tdepends = glib2\n
         s2.sources.pop();
         s2.sources.push(s.sources[0].clone());
         assert_eq!(plan_sources(&s2).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn addresses_classified() {
+        use std::net::IpAddr;
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        for good in [
+            "1.1.1.1",
+            "140.82.112.3",
+            "100.63.255.255",
+            "100.128.0.1",
+            "172.15.255.255",
+            "172.32.0.1",
+            "192.0.1.1",
+            "192.169.0.1",
+            "198.17.255.255",
+            "198.20.0.1",
+            "223.255.255.255",
+            "2606:4700::1111",
+            "2a00:1450:4001::1",
+            "2001:4860:4860::8888",
+            "2001:200::1",
+            "::ffff:1.1.1.1",
+            "64:ff9b::808:808",
+            "2002:0808:0808::1",
+        ] {
+            assert!(addr_global(ip(good)), "{good}");
+        }
+        for bad in [
+            // IPv4: this network, private, shared, loopback, link-local, IETF, documentation,
+            // 6to4 relay, benchmarking, multicast, reserved, broadcast
+            "0.0.0.0",
+            "0.1.2.3",
+            "10.0.0.1",
+            "10.255.255.255",
+            "100.64.0.1",
+            "100.127.255.254",
+            "127.0.0.1",
+            "127.8.9.10",
+            "169.254.169.254",
+            "172.16.0.1",
+            "172.31.255.255",
+            "192.0.0.8",
+            "192.0.2.1",
+            "192.88.99.1",
+            "192.168.15.1",
+            "198.18.0.1",
+            "198.19.255.255",
+            "198.51.100.7",
+            "203.0.113.9",
+            "224.0.0.251",
+            "239.255.255.250",
+            "240.0.0.1",
+            "255.255.255.255",
+            // IPv6: unspecified, loopback, IPv4-compatible, discard, ULA, link-local, site-local,
+            // multicast, local-use NAT64, Teredo, benchmarking, documentation (both)
+            "::",
+            "::1",
+            "::127.0.0.1",
+            "100::1",
+            "fc00::1",
+            "fd12:3456::1",
+            "fe80::1",
+            "febf::1",
+            "fec0::1",
+            "ff02::1",
+            "ff0e::1",
+            "64:ff9b:1::1",
+            "2001::1",
+            "2001:2::1",
+            "2001:db8::1",
+            "3fff::1",
+            "3fff:fff::1",
+            // the IPv4-carrying forms of local addresses
+            "::ffff:127.0.0.1",
+            "::ffff:10.0.0.1",
+            "::ffff:192.168.1.1",
+            "::ffff:100.64.0.1",
+            "::ffff:169.254.169.254",
+            "64:ff9b::7f00:1",
+            "64:ff9b::a00:1",
+            "2002:7f00:0001::1",
+            "2002:c0a8:0101::1",
+        ] {
+            assert!(!addr_global(ip(bad)), "{bad}");
+        }
+    }
+
+    #[test]
+    fn sources_pinned() {
+        use std::net::IpAddr;
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        let answer = |v: Vec<&'static str>| {
+            move |_: &str, _: u16| -> std::io::Result<Vec<IpAddr>> {
+                Ok(v.iter().map(|s| s.parse().unwrap()).collect())
+            }
+        };
+        let public = answer(vec!["140.82.112.3", "2606:50c0:8000::153", "140.82.112.3"]);
+        let p = pin_url(b"https://GitHub.com/x/y/archive/1.tar.gz", &public).unwrap();
+        assert_eq!(
+            p,
+            Pin {
+                host: b"github.com".to_vec(),
+                port: 443,
+                addrs: vec![ip("140.82.112.3"), ip("2606:50c0:8000::153")]
+            }
+        );
+        assert_eq!(
+            p.entry(),
+            b"github.com:443:140.82.112.3,[2606:50c0:8000::153]"
+        );
+        let p = pin_url(b"http://e.example.org:8443/x", &public).unwrap();
+        assert_eq!(
+            (p.port, &p.entry()[..17]),
+            (8443, &b"e.example.org:844"[..])
+        );
+        assert_eq!(
+            pin_url(b"http://e.example.org/x", &public).unwrap().port,
+            80
+        );
+        // a public-looking name the DNS points at the host or the LAN: refused, named
+        for local in [
+            vec!["127.0.0.1"],
+            vec!["::1"],
+            vec!["192.168.15.1"],
+            vec!["140.82.112.3", "10.0.0.5"],
+            vec!["::ffff:127.0.0.1"],
+            vec![],
+        ] {
+            let what = format!("{local:?}");
+            let e = pin_url(b"https://mirror.example.org/x.tar.gz", &answer(local)).unwrap_err();
+            let e = String::from_utf8_lossy(&e).into_owned();
+            assert!(
+                e.contains("not an address on the internet") || e.contains("no address"),
+                "{what}: {e}"
+            );
+            assert!(e.contains("mirror.example.org"), "{e}");
+        }
+        let failing = |_: &str, _: u16| -> std::io::Result<Vec<IpAddr>> {
+            Err(std::io::Error::other("no such host"))
+        };
+        assert!(pin_url(b"https://e.example.org/x", &failing).is_err());
+        // the system's resolver: localhost is the host's own loopback (/etc/hosts), and the
+        // check refuses it whatever the URL's checks said (they refuse that name first)
+        let e = addrs_checked(b"localhost", 443, &system_resolve).unwrap_err();
+        let e = String::from_utf8_lossy(&e).into_owned();
+        assert!(e.contains("127.0.0.1") || e.contains("::1"), "{e}");
+    }
+
+    #[test]
+    fn refused_fetches_nothing() {
+        let d = std::env::temp_dir().join(format!("omabox-aurfetch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let out = cat!(d.to_string_lossy().as_bytes(), "/x.tar.gz");
+        let asked = std::cell::Cell::new(0);
+        let loopback = |_: &str, _: u16| -> std::io::Result<Vec<std::net::IpAddr>> {
+            asked.set(asked.get() + 1);
+            Ok(vec!["127.0.0.1".parse().unwrap()])
+        };
+        // (refused before curl or git runs: no file, no part, nothing in the folder)
+        let e = fetch_file(b"https://pkgs.example.org/x.tar.gz", &out, &loopback).unwrap_err();
+        assert!(String::from_utf8_lossy(&e).contains("resolves to 127.0.0.1"));
+        let e = clone_mirror(b"https://git.example.org/x.git", &out, &loopback).unwrap_err();
+        assert!(String::from_utf8_lossy(&e).contains("resolves to 127.0.0.1"));
+        assert_eq!(asked.get(), 2);
+        // an address or a local name: refused before anything is resolved
+        assert!(fetch_file(b"http://127.0.0.1:8080/x", &out, &loopback).is_err());
+        assert!(clone_mirror(b"https://localhost./x.git", &out, &loopback).is_err());
+        assert_eq!(asked.get(), 2);
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 0);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
