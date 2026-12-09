@@ -46,6 +46,9 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   forms) is refused. Each host is resolved and checked first, and curl and git are pinned to the
   addresses checked, with no proxy; a redirect is checked again at each hop (https only), and a git
   source that redirects is refused.
+- **A desk box makes only one of a shell's state folders** (#574): a fresh Dux Shell user's box got
+  both 2.x's `~/.local/state/dms` and 1.x's `DankMaterialShell`, which made 2.x run its migration;
+  now only the first, as a plain box does.
 - `tree` no longer tells a program with no accessibility support at all (a shell that draws its
   own UI, as Noctalia v5) that it is an old AccessKit app: it says it may publish none, then the
   AccessKit case.

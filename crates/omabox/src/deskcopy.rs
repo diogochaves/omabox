@@ -1656,7 +1656,7 @@ pub fn copy(ctx: &Ctx, plan: &SeedPlan, h: &[u8]) -> Res<Vec<u8>> {
         let is_link =
             |x: &[u8]| std::fs::symlink_metadata(p(x)).is_ok_and(|m| m.file_type().is_symlink());
         let srcs: Vec<Vec<u8>> = folders.iter().map(|(r, _)| host_of(&home, r)).collect();
-        for (i, (rel, state)) in folders.iter().enumerate() {
+        for (i, (rel, _)) in folders.iter().enumerate() {
             let src = &srcs[i];
             let to = is_link(src).then(|| readlink_e(src)).flatten();
             let twin = to.as_ref().and_then(|t| {
@@ -1673,16 +1673,22 @@ pub fn copy(ctx: &Ctx, plan: &SeedPlan, h: &[u8]) -> Res<Vec<u8>> {
                 );
                 continue;
             }
-            let (rel, state) = (rel.clone(), *state);
-            if let Err(why) = w.root(src, &rel)? {
+            if let Err(why) = w.root(src, rel)? {
                 w.skip(&cat!(rel, "/"), &why);
             }
-            // (its state folder there before it starts, empty when yours has none (#554): a shell
-            // that watches it, as Caelestia does its scheme.json, watches nothing when it is made
-            // later, and a box is always its first run)
-            if state {
-                make_folder(h, &rel);
-            }
+        }
+        // (its first state folder there before it starts, empty, when the copy brought none of them
+        // (#554): a shell that watches it, as Caelestia does its scheme.json, watches nothing when
+        // it is made later, and a box is always its first run. Only the first, as plain_shell does
+        // (#574): dms lists 2.x's and 1.x's, and an empty 1.x folder beside 2.x's makes 2.x run its
+        // migration, finding 891)
+        let states: Vec<&Vec<u8>> = folders.iter().filter(|(_, s)| *s).map(|(r, _)| r).collect();
+        if let Some(first) = states.first()
+            && !states
+                .iter()
+                .any(|r| std::fs::symlink_metadata(p(&cat!(h, "/", r))).is_ok())
+        {
+            make_folder(h, first);
         }
     }
     // Each found shell's own idle timeouts off in its copy (its profile's `idle` lines), and its own
@@ -3570,6 +3576,26 @@ mod tests {
             !e.there(".config/dms") && !e.there(".config/DankMaterialShell"),
             "{r}"
         );
+        // (#574: and no state folder of its: the first made, empty, never 1.x's beside it)
+        assert!(
+            std::fs::read_dir(e.in_box(".local/state/dms"))
+                .unwrap()
+                .next()
+                .is_none(),
+            "{r}"
+        );
+        assert!(!e.there(".local/state/DankMaterialShell"), "{r}");
+        // (a 1.x state folder of yours copied: nothing made beside it)
+        let o = Fx::new("dux1s");
+        o.put(".config/hypr/hyprland.lua", LUA);
+        o.put(".local/state/DankMaterialShell/session.json", b"{}\n");
+        let (r, _) = o.run("dms run");
+        let r = r.unwrap();
+        assert!(
+            o.there(".local/state/DankMaterialShell/session.json"),
+            "{r}"
+        );
+        assert!(!o.there(".local/state/dms"), "{r}");
     }
 
     /// A found shell's state folder is in the box before it starts, empty when the HOME has none

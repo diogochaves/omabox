@@ -17637,6 +17637,15 @@ from them.
     127.0.0.1: nothing run, nothing written), `sources_planned`'s new bad URLs; t_aur_build (pfetch's
     GitHub archive through its codeload redirect).
 
+908. **A desk box makes only a profile's first state folder, as a plain box does** (2026-12-09, #574;
+    follows 886, 891, 898). The desk copy made every `state` folder of a found shell's profile when
+    the HOME had none: a fresh Dux Shell user's box got 2.x's `~/.local/state/dms` and 1.x's
+    `~/.local/state/DankMaterialShell`, both empty, and 2.x then saw a 1.x folder and ran its
+    migration (891). Now, after a found shell's folders are copied, its first state folder is made
+    when the box has none of them, as `plain_shell` does since 898; one of yours copied (a 1.x user's
+    DankMaterialShell): nothing made beside it. Test: deskcopy's `dux_shell_2` (no folder: `dms`
+    only, empty; a 1.x state folder: copied, no `dms` made).
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.
