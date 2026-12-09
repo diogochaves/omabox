@@ -15,6 +15,14 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   `/opt` too), so programs find their libraries, QML modules and fonts where they always look.
   Install scriptlets never run. `up` says them in one line, `ls --json` lists them (`pkgs`). Other
   distributions get a plain refusal. Nothing changes without `--pkg`.
+- **`--pkg`'s packages get the caches pacman's hooks would build** (#575): when they bring an icon,
+  a GSettings schema, a GIO, GTK or gdk-pixbuf module, a desktop file or a MIME type, omabox builds
+  those caches for the box (as you, in a throwaway sandbox over the box's `/usr`, never the host's)
+  into a tree of your cache, keyed by the packages and the host's own caches, and lays it on top: a
+  package's own icon now shows in a launcher, its schemas are found. A tool the host lacks is skipped
+  and said. `look` and `check run` take `--pkg` as `up` does. A name pacman resolves through
+  `provides` is said as asked (`pfetch: pfetch-rs 3.1.1-1 (provides it)`), not as a package the host
+  lacks.
 - **`omabox aur build NAME`: an AUR package built in a box, never on your host** (#558, Arch only),
   then laid in with `up --pkg aur/NAME`. The recipe is cloned into your cache and shown first (its
   commit, its PKGBUILD's path, its sources, what it needs); nothing is built until you give the go for

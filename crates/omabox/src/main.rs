@@ -58,6 +58,7 @@ mod omshell;
 mod paths;
 mod pidfd;
 mod pkg;
+mod pkgcache;
 mod plugins;
 mod probe;
 mod procfs;

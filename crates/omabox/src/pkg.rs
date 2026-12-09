@@ -34,6 +34,9 @@ pub struct Target {
     pub repo: Vec<u8>,
     pub url: Vec<u8>,
     pub asked: bool,
+    /// The name asked for, when pacman chose this package for it through `provides` (`--pkg
+    /// pfetch` gives pfetch-rs), else empty.
+    pub provides_for: Vec<u8>,
 }
 
 impl Target {
@@ -174,6 +177,7 @@ pub fn parse_targets(out: &[u8], asked: &[Vec<u8>]) -> Result<Vec<Target>, Vec<u
             repo: repo.to_vec(),
             url: url.to_vec(),
             asked: asked.iter().any(|a| bare(a) == *name),
+            ..Target::default()
         };
         let f = t.file();
         if !scheme_ok || !f.contains_str(b".pkg.tar") || f.starts_with(b".") {
@@ -276,7 +280,40 @@ pub fn resolve(names: &[Vec<u8>], asked: &[Vec<u8>]) -> Result<Vec<Target>, Vec<
     if rc != 0 {
         return Err(pacman_refusal(&err));
     }
-    parse_targets(&out, asked).map_err(|e| cat!("up: --pkg: ", e))
+    let mut v = parse_targets(&out, asked).map_err(|e| cat!("up: --pkg: ", e))?;
+    // A name asked for that no package listed has: pacman chose one that provides it (finding 906).
+    for a in asked {
+        if v.iter().any(|t| t.name == bare(a)) {
+            continue;
+        }
+        if let Some(chosen) = chosen_for(a) {
+            mark_provided(&mut v, bare(a), &chosen);
+        }
+    }
+    Ok(v)
+}
+
+/// The package pacman takes for NAME on its own (`-Sddp`: no dependency listed), or None.
+fn chosen_for(name: &[u8]) -> Option<Vec<u8>> {
+    let mut c = crate::sig::command("pacman");
+    c.args(["-Sddp", "--noconfirm", "--print-format", "%n", "--"])
+        .arg(shell::path(name))
+        .env("LC_ALL", "C")
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let (rc, out) = crate::sig::run_output(c).ok()?;
+    let line = out.split(|&c| c == b'\n').find(|l| !l.is_empty())?;
+    (rc == 0).then(|| line.to_vec())
+}
+
+/// TARGETS' package CHOSEN marked as asked for, as NAME (which it provides).
+pub fn mark_provided(targets: &mut [Target], name: &[u8], chosen: &[u8]) {
+    if let Some(t) = targets.iter_mut().find(|t| t.name == chosen) {
+        t.asked = true;
+        if t.provides_for.is_empty() {
+            t.provides_for = name.to_vec();
+        }
+    }
 }
 
 /// gpg's `--status-fd` lines for one `--verify`, and its status, as pacman would judge them: every
@@ -813,6 +850,7 @@ fn aur_builds(aur_names: &[Vec<u8>], repo_names: &[Vec<u8>]) -> Result<Vec<AurBu
             repo: b"aur".to_vec(),
             url: cat!("file://", file),
             asked: true,
+            ..Target::default()
         };
         v.push((t, file, b));
     }
@@ -858,6 +896,16 @@ pub fn overlay_too_long(layers: &[Vec<u8>]) -> bool {
 /// lacks: ...; signatures good (pacman's keyring)`; an AUR build (#558) said as omabox's, unsigned.
 pub fn up_line(laid: &[Laid]) -> Vec<u8> {
     let word = |l: &Laid| {
+        if !l.t.provides_for.is_empty() {
+            return cat!(
+                l.t.provides_for,
+                ": ",
+                l.t.name,
+                " ",
+                l.t.version,
+                " (provides it)"
+            );
+        }
         cat!(
             if l.t.is_aur() { "aur/" } else { "" },
             l.t.name,
@@ -952,6 +1000,9 @@ pub fn json(laid: &[Laid]) -> Value {
                 m.insert("version".into(), s(&l.t.version));
                 m.insert("repo".into(), s(&l.t.repo));
                 m.insert("asked".into(), Value::Bool(l.t.asked));
+                if !l.t.provides_for.is_empty() {
+                    m.insert("provides_for".into(), s(&l.t.provides_for));
+                }
                 m.insert("signer".into(), s(&l.signer));
                 m.insert("scriptlet".into(), Value::Bool(l.scriptlet));
                 m.insert("signed".into(), Value::Bool(!l.t.is_aur()));
@@ -978,6 +1029,7 @@ mod tests {
             repo: b"test".to_vec(),
             url: cat!("file://", FIX, "/", T_FILE),
             asked: true,
+            provides_for: Vec::new(),
         }
     }
 
@@ -1264,6 +1316,29 @@ local 1-1 mine file:///srv/repo/local-1-1-any.pkg.tar.xz\n";
         assert_eq!(j[0]["signed"], true);
     }
 
+    /// A name pacman resolved through provides (finding 906): said as what was asked for, not as a
+    /// package the host lacks.
+    #[test]
+    fn provided_said_as_asked() {
+        let out = b"pfetch-rs 2.11.1-1 extra https://m/extra/os/x86_64/pfetch-rs-2.11.1-1-x86_64.pkg.tar.zst\n";
+        let mut v = parse_targets(out, &[b"pfetch".to_vec()]).unwrap();
+        assert!(!v[0].asked, "pacman's line alone names another package");
+        mark_provided(&mut v, b"pfetch", b"pfetch-rs");
+        mark_provided(&mut v, b"nope", b"not-listed");
+        assert!(v[0].asked);
+        assert_eq!(v[0].provides_for, b"pfetch");
+        let laid = vec![Laid {
+            t: v[0].clone(),
+            ..Laid::default()
+        }];
+        assert_eq!(
+            String::from_utf8_lossy(&up_line(&laid)),
+            "packages over the box's /usr: pfetch: pfetch-rs 2.11.1-1 (provides it); every signature good in pacman's keyring, nothing installed"
+        );
+        assert_eq!(json(&laid)[0]["provides_for"], "pfetch");
+        assert_eq!(json(&laid)[0]["asked"], true);
+    }
+
     /// An AUR build (#558): said as omabox's, unsigned, with its commit; its tree under aur~; only
     /// an aur/NAME word names one.
     #[test]
@@ -1276,6 +1351,7 @@ local 1-1 mine file:///srv/repo/local-1-1-any.pkg.tar.xz\n";
                 repo: b"aur".to_vec(),
                 url: b"file:///c/aur/built/pfetch/pfetch-1.11.0-1-any.pkg.tar.zst".to_vec(),
                 asked: true,
+                provides_for: Vec::new(),
             },
             aur_commit: c.to_vec(),
             ..Laid::default()
@@ -1293,6 +1369,7 @@ local 1-1 mine file:///srv/repo/local-1-1-any.pkg.tar.xz\n";
                 repo: b"extra".to_vec(),
                 url: b"https://m/figlet-2.2.5-6-x86_64.pkg.tar.zst".to_vec(),
                 asked: true,
+                provides_for: Vec::new(),
             },
             ..Laid::default()
         };

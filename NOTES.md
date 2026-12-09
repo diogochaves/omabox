@@ -17605,6 +17605,63 @@ from them.
     may publish none at all, then the older AccessKit case. Telling the two apart from outside was
     not tried: an egui app links its D-Bus client statically, so its maps name no accessibility
     library either. Test: t_tree's no-ScreenReaderEnabled check, on the new words.
+904. **`--pkg`'s caches: what pacman's hooks build, built for the box over its own `/usr`** (2026-12-09,
+    #575; closes 894's gap). `--pkg` runs no hook, so the caches an install rebuilds stayed the host's,
+    and a package missed what it brought: Noctalia 5.6.0's launcher showed a generic icon for its own
+    entry, the host's `/usr/share/icons/hicolor/icon-theme.cache` not listing the overlaid owl (the
+    same svg under the box HOME's icons, which has no cache, showed it). Now `pkgcache.rs` reads each
+    laid tree's `usr` as the hooks' triggers read a transaction: a file under `share/icons/THEME/`
+    (when THEME has an `index.theme` in the box's /usr: Arch's script makes no cache without one),
+    `share/glib-2.0/schemas/*.xml|*.override`, `lib/gio/modules/*.so`,
+    `lib/gdk-pixbuf-2.0/2.10.0/loaders/*.so`, `lib/gtk-3.0/3.0.0/immodules/*.so`,
+    `lib/gtk-4.0/4.0.0/DIR/`, `share/applications/*.desktop`, `share/mime/packages/*.xml`; each calls
+    for its tool as the hook runs it (`gtk-update-icon-cache -q -f`, falling back to
+    `gtk4-update-icon-cache`; `glib-compile-schemas`; `gio-querymodules`; `gdk-pixbuf-query-loaders
+    --update-cache`; `gtk-query-immodules-3.0 --update-cache`; `update-desktop-database --quiet`;
+    `update-mime-database` with `PKGSYSTEM_ENABLE_FSYNC=0`), from the box's /usr (a package's own
+    tool over the host's). Each runs as the user in a throwaway bwrap: `--unshare-all` (no network),
+    `--clearenv`, `--overlay-src /usr --overlay-src PKG/usr... --overlay UP WORK /usr` (bwrap 0.11's
+    writable overlay, unprivileged: the host's /usr and the packages read-only below, a folder of the
+    cache as the upper, so what the tool writes lands there and nowhere else), `/etc` read-only (for
+    ld.so.cache), `--dev`, `--proc`, a tmpfs `/tmp`; nothing of the runtime dir, seat, HOME or system
+    bus. One upper per tool, so a failed one leaves nothing; only the regular files of each upper are
+    copied into the cache's tree (overlayfs's `user.overlay.*` attributes, a whiteout or a link never
+    get into a layer). The tree, `$HOMES/.pkg/root/cache~HASH` (`~` as aur's: no package's name), is
+    the box's topmost /usr layer and passes `pkg_layers_ok` as any package tree does. Checked: Noctalia
+    5.6.0 `--pkg noctalia --shell noctalia`: up says "hicolor's icon cache, the desktop files' MIME
+    cache", the box's icon cache lists noctalia (the host's still does not), and the launcher's own
+    Noctalia entry draws the owl. Rejected: copying the host's cache and patching it (each format its
+    own); running the tools on the host into a prefix (they write where they were built to, /usr);
+    `--tmp-overlay` (its upper is lost with the sandbox).
+905. **The caches' key, reuse, and what is not built** (2026-12-09, #575). The tree is keyed by the
+    sha256 of a text: the format, each package tree with its file's sha256 (from its stamp), each job
+    with its words, the tool's path, time and size, and the host's output and input folder for it
+    (`PATH MTIME_NS SIZE` or `none`). A host update that touches them (its hook rewrites the host's
+    cache, a package adds to a folder, the tool changes) gives another key, so the next up builds
+    again; the same set on the same host takes the tree from the cache (said: "from omabox's cache").
+    The stamp keeps the key and what was built, skipped (no tool on the host or in the packages) or
+    failed (the tool's last line), and up says each as a note; nothing of it refuses an up. Two ups
+    building the same key at once: each in a temporary folder, the second rename fails and takes the
+    first's tree when its key matches. Not built: fontconfig's cache (`fc-cache -s` writes
+    `/var/cache/fontconfig`, not /usr); not needed: a font package's folders differ in time from the
+    host's cache, so fontconfig in the box reads them itself (checked with ttf-anonymous-pro: `fc-list`
+    has its 8 faces, `fc-match "Anonymous Pro"` finds it); up notes it. Also not: dconf's database
+    (`etc/dconf`), `ldconfig` for a library only `ld.so.conf.d` names (894's gap stays), GTK 2's
+    modules. Tests: pkgcache.rs's `triggers`, `keyed`, `sandboxed` (no seat, runtime or HOME path, one
+    read-only bind, the overlay's order), `said`, `built_for_real` (a stand-in schema compiled into a
+    tree, the host's file unchanged, the second build reused); t_pkg_caches (dconf-editor: its schema
+    found by `gsettings`, its icon in the box's cache, the host's caches unchanged, only regular files,
+    the second up reused; figlet: no cache line).
+906. **A name pacman resolves through `provides` is the one asked for; `look` and `check run` take
+    `--pkg`** (2026-12-09, #575; 902's gap). `--pkg pfetch` gives `pacman -Sp` the line of pfetch-rs
+    (it provides pfetch), so `asked` matched no name and up said it as "with 1 the host lacks
+    (pfetch-rs ...)". Now an asked name no listed package has is given to `pacman -Sddp --print-format
+    %n` (no dependency listed: only the package pacman takes for it), and that one is marked asked with
+    `provides_for`: up says `pfetch: pfetch-rs 3.1.1-1 (provides it)`, box.json's pkgs has
+    `provides_for`. Test: pkg.rs's `provided_said_as_asked`. `look` and `check run` pass `--pkg` to
+    their up (the option tables they share with up and run); t_look_pkg (`look app --pkg figlet`: the
+    program finds /usr/bin/figlet, the box gone) and t_check_pkg (an approve of two runs and a check,
+    each run's clean box with figlet in its /usr, the host without it) prove it.
 
 907. **An AUR source's host is resolved, checked and pinned before it is fetched** (2026-12-09, #576,
     SECURITY.md S12; amends 901). 901 refused a source URL naming an address or a local name, but a

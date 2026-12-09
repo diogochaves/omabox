@@ -376,7 +376,13 @@ checks it, before anything is unpacked (refused otherwise, nothing unpacked, no 
 version, never its install scriptlet (said when it has one). In the box, /usr is a read-only overlay of
 the host's and the packages' (programs find their libraries, QML modules and fonts with no PATH or
 LD_LIBRARY_PATH); their /etc is a layer under the box's /etc, each /opt/NAME is mounted read-only, the
-rest (/var) is left out (said). up says them in one line; box.json and `ls --json` have `pkgs`. A name
+rest (/var) is left out (said). The caches pacman's hooks would build after an install (an icon theme's,
+GLib's schemas, GIO's and GTK's modules, gdk-pixbuf's loaders, the desktop files' and MIME's) are built
+for the box when the packages bring their inputs (#575): as you, in a throwaway bwrap over the box's
+/usr, never the host's, into a tree of your cache keyed by the packages and the host's caches, laid on
+top (said; a tool the host lacks is skipped, said; fonts need none: fontconfig reads them). up says them
+in one line (a name pacman chose through provides as `pfetch: pfetch-rs 3.1.1-1 (provides it)`);
+box.json and `ls --json` have `pkgs`. look and check run take it too, as up's. A name
 in no repository (an AUR package) is refused, never looked for elsewhere: `--pkg aur/NAME` takes
 omabox's own build of it (`omabox aur build`, #558) and only under that name, said as unsigned (box.json:
 repo aur, signed false, aur_commit). Comma-separated, repeatable; not for an agent inside ai-jail (it

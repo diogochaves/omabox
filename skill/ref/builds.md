@@ -123,7 +123,11 @@ user about a bar, a theme or Omarchy's menus in a plain box: it has none.
   where an installed one finds them, and `run -- command -v X` answers `/usr/bin/X`. Each signature is
   checked against pacman's keyring before anything is unpacked (a bad one is refused, no box); the
   packages are cached in `~/.cache/omabox/.pkg`, never installed, scriptlets never run (said). `up`
-  says them in one line, `ls --json`'s `pkgs` lists them. `pacman -Sp` reads your sync databases as
+  says them in one line, `ls --json`'s `pkgs` lists them. What pacman's hooks would build after an
+  install (the icon theme's cache, GLib's schemas, GIO/GTK/gdk-pixbuf module caches, the desktop and
+  MIME caches) is built for the box from its `/usr` and laid on top (said; the host's untouched), so
+  a package's own icon and schemas are found. `look` and `check run` take `--pkg` as `up` does.
+  `pacman -Sp` reads your sync databases as
   they are: when the mirror moved on, `up` says so; refreshing them (`sudo pacman -Syu`) is the
   user's. Not on other distros.
 - **An AUR package: `omabox aur build NAME`, then `--pkg aur/NAME`.** Never build an AUR package on

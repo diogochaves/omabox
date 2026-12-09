@@ -90,6 +90,8 @@ pub fn make(ctx: &mut Ctx, mut u: Up) -> Res<()> {
     // the box is made, so a refusal leaves nothing.
     if !u.pkg_names.is_empty() {
         u.pkgs = crate::pkg::lay(&u.pkg_names).map_err(|e| ctx.die(e))?;
+        // (what pacman's hooks would build for them, built for the box: #575)
+        u.pkg_caches = crate::pkgcache::build(&u.pkgs, &crate::pkg::roots());
     }
     // A HOME under this name that is another box's (one up in another runtime dir, which this up
     // cannot see): never removed, nor shared (finding 584).
@@ -664,6 +666,9 @@ fn up_said(ctx: &mut Ctx, u: &mut Up, end: UpEnd) -> Res<()> {
     if !u.pkgs.is_empty() {
         say(crate::pkg::up_line(&u.pkgs));
         for n in crate::pkg::notes(&u.pkgs) {
+            say(n);
+        }
+        for n in u.pkg_caches.iter().flat_map(crate::pkgcache::lines) {
             say(n);
         }
     }
@@ -1578,7 +1583,10 @@ fn bwrap_args(
             .map(|l| cat!(l.root, "/", part))
             .collect()
     };
-    b.usr(&roots, &layers("usr")).map_err(refused)?;
+    // (and on top, the caches pacman's hooks would have built for them, #575)
+    let mut usr_layers = layers("usr");
+    usr_layers.extend(u.pkg_caches.as_ref().and_then(crate::pkgcache::layer));
+    b.usr(&roots, &usr_layers).map_err(refused)?;
     // --desktop plain (#247): the box sees no Omarchy tree, as on a machine without Omarchy, so
     // nothing of it loads by accident (a require, a stand-in, a file seeded pointing there). An empty
     // tmpfs, never a bind: nothing of the host's goes in.

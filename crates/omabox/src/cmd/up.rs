@@ -166,6 +166,8 @@ pub struct Up {
     /// `--pkg NAME...` (#557): the names, each once, as given; and what make laid in for them.
     pub pkg_names: Vec<Vec<u8>>,
     pub pkgs: Vec<crate::pkg::Laid>,
+    /// The caches pacman's hooks would build for them (#575), built for the box, or None.
+    pub pkg_caches: Option<crate::pkgcache::Caches>,
     /// `--shell CMD` (#247): a plain box's shell is CMD, run by share/shell.sh's slot.
     pub shell_cmd: Vec<u8>,
     pub nopointer: bool,
