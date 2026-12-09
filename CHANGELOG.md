@@ -3,7 +3,14 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
-## Unreleased
+## 1.14.0 — 2026-12-09
+
+Try a shell without installing it: `up --pkg NAME` lays Arch's packages, signatures checked
+against pacman's trust, over the box's `/usr` (with the caches pacman's hooks would build), and
+`omabox aur build NAME` builds an AUR package inside a box after you have read its PKGBUILD, for
+`--pkg aur/NAME`. Nothing is installed on the host and no recipe runs there. A known shell in a
+plain box gets its profile (its own lock and idle off, its first-run folder), and a shell started
+by its systemd unit runs as the unit says.
 
 ### Added
 - **`up --pkg NAME,...`: repository packages over the box's /usr, never installed** (#557, Arch
