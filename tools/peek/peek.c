@@ -18,14 +18,30 @@
 // output of the same name comes (`output back`), which it then shows (#200).
 // --marks FILE: what omabox click/pointer/keys did, drawn over the view (see "marks" below). Every
 // peek window of a box reads the same file; each draws only what happened on its own output.
+//
+// --take LOCKFILE [--timeout SECS] (#591, NOTES finding 925): the box lent to the user. The window's
+// own pointer and key events (what the host sends this window, only while it has the pointer or the
+// keyboard focus) go into the box through a virtual keyboard and a virtual pointer of its own on the
+// box's seat: the same two protocols tools/keyboard and tools/pointer drive inside the box. Input goes
+// host to box only: nothing the box sends is read on those objects (they have no events), the box's
+// frames are checked as before, and nothing of the host's (its clipboard, its focus, its cursor) is
+// asked for or handed in, but for the keymap: a copy of the bytes the host gave this window, in a
+// memfd of peek's own (never the host's fd, which the host may share with other clients). The lend
+// is LOCKFILE flock'ed (LOCK_EX) for as long as peek runs: omabox reads a lock it cannot take as
+// "lent", one it can as "given back", so a peek that crashes or is killed gives the box back too.
+// Ctrl+Shift+Escape (never forwarded), closing the window, --timeout or the box going ends it; held
+// keys and buttons are released in the box first, and on the window losing focus or the pointer.
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/input-event-codes.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/inotify.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -35,7 +51,9 @@
 
 #include "../common/roundtrip.h"
 #include "font8x8.h"
+#include "virtual-keyboard-unstable-v1-client-protocol.h"
 #include "wlr-screencopy-unstable-v1-client-protocol.h"
+#include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
 #include "xdg-output-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
@@ -75,6 +93,38 @@ static void shmbuf_destroy(struct shmbuf *b) {
     if (b->data && b->data != MAP_FAILED) munmap(b->data, b->size);
     memset(b, 0, sizeof(*b));
 }
+
+// ---- --take: the lend's state (its code is after the window's) -------------------------------------
+
+#define KEYMAP_MAX (1 << 20)   // bytes: a host keymap is ~60 KB
+static struct {
+    int on, lock_fd;
+    int64_t until;                       // --timeout's deadline (now_ms), 0: none
+    int64_t banner_until;                // the caption on the view, its first seconds
+    volatile sig_atomic_t stop;          // a signal, or the user's key: give the box back
+    int by_key;
+    // the box's side
+    struct wl_seat *box_seat;
+    struct zwp_virtual_keyboard_manager_v1 *kbm;
+    struct zwlr_virtual_pointer_manager_v1 *ptrm;
+    uint32_t ptrm_version;
+    struct zwp_virtual_keyboard_v1 *kbd;
+    struct zwlr_virtual_pointer_v1 *ptr;
+    int have_keymap;
+    unsigned char sent[KEY_MAX / 8 + 1];  // keys pressed in the box (and not yet released there)
+    uint32_t buttons;                     // BTN_LEFT + i pressed in the box
+    // the host's side
+    struct wl_seat *host_seat;
+    struct wl_keyboard *host_kbd;
+    struct wl_pointer *host_ptr;
+    unsigned char down[KEY_MAX / 8 + 1];  // keys down on the host, as this window saw them
+    int discrete[2], has_discrete[2];
+    uint32_t source;
+    int has_source;
+} take = {.lock_fd = -1};
+static void take_pointer_new(void);
+static void take_pointer_drop(void);
+static const struct wl_seat_listener seat_listener;
 
 // ---- the box side: capture ------------------------------------------------------------------------
 
@@ -116,6 +166,7 @@ static void adopt(struct wl_output *o) {
     box.output = o;
     if (!box.gone) return;
     box.gone = 0;
+    take_pointer_new();   // (--take: a pointer bound to the output come back)
     watch_place();
     set_title();
     fprintf(stderr, "omabox-peek: %s is back\n", box.want_output ? box.want_output : "the output");
@@ -162,6 +213,7 @@ static void watch_place(void) {
 // The shown output went: no capture of it any more (a frame asked for is dropped, unanswered), its
 // proxies freed; the window says so (draw_gone) until one of its name comes.
 static void let_go(void) {
+    take_pointer_drop();   // (--take: its buttons let go first, then the pointer bound to it)
     if (box.frame) { zwlr_screencopy_frame_v1_destroy(box.frame); box.frame = NULL; }
     if (box.xdg_output) { zxdg_output_v1_destroy(box.xdg_output); box.xdg_output = NULL; }
     box.output = NULL;
@@ -177,6 +229,13 @@ static void box_global(void *data, struct wl_registry *reg, uint32_t name, const
         box.xdg_manager = wl_registry_bind(reg, name, &zxdg_output_manager_v1_interface, version < 2 ? version : 2);
     } else if (!strcmp(iface, wl_shm_interface.name)) {
         box.shm = wl_registry_bind(reg, name, &wl_shm_interface, 1);
+    } else if (take.on && !strcmp(iface, wl_seat_interface.name) && !take.box_seat) {
+        take.box_seat = wl_registry_bind(reg, name, &wl_seat_interface, 1);   // (no listener: its events unread)
+    } else if (take.on && !strcmp(iface, zwp_virtual_keyboard_manager_v1_interface.name)) {
+        take.kbm = wl_registry_bind(reg, name, &zwp_virtual_keyboard_manager_v1_interface, 1);
+    } else if (take.on && !strcmp(iface, zwlr_virtual_pointer_manager_v1_interface.name)) {
+        take.ptrm_version = version < 2 ? version : 2;
+        take.ptrm = wl_registry_bind(reg, name, &zwlr_virtual_pointer_manager_v1_interface, take.ptrm_version);
     } else if (!strcmp(iface, zwlr_screencopy_manager_v1_interface.name)) {
         box.manager_version = version < 3 ? version : 3;
         box.manager = wl_registry_bind(reg, name, &zwlr_screencopy_manager_v1_interface, box.manager_version);
@@ -284,11 +343,11 @@ static struct {
 } host;
 
 // The title asked for, and " (gone)" after it while the output is (what a test, or the user's bar, reads).
+// (--take: " (lent)" after it too, for as long as the box is.)
 static void set_title(void) {
     if (!host.toplevel) return;
-    if (!box.gone) { xdg_toplevel_set_title(host.toplevel, title); return; }
     char t[512];
-    snprintf(t, sizeof(t), "%s (gone)", title);
+    snprintf(t, sizeof(t), "%s%s%s", title, box.gone ? " (gone)" : "", take.on ? " (lent)" : "");
     xdg_toplevel_set_title(host.toplevel, t);
 }
 
@@ -306,6 +365,10 @@ static void host_global(void *data, struct wl_registry *reg, uint32_t name, cons
     else if (!strcmp(iface, xdg_wm_base_interface.name)) {
         host.wm = wl_registry_bind(reg, name, &xdg_wm_base_interface, 1);
         xdg_wm_base_add_listener(host.wm, &wm_listener, NULL);
+    } else if (take.on && !strcmp(iface, wl_seat_interface.name) && !take.host_seat) {
+        // v5: axis_source, axis_stop and axis_discrete, as the virtual pointer takes them
+        take.host_seat = wl_registry_bind(reg, name, &wl_seat_interface, version < 5 ? version : 5);
+        wl_seat_add_listener(take.host_seat, &seat_listener, NULL);   // (now: its capabilities come next)
     }
 }
 static const struct wl_registry_listener host_registry = {host_global, global_remove};
@@ -350,6 +413,7 @@ static void fit(int W, int H, int sw, int sh, int *dw, int *dh, int *ox, int *oy
 }
 
 static void draw_gone(struct shmbuf *b);
+static void draw_lent(struct shmbuf *b);
 
 // Scale the captured frame into the window, letterboxed, bilinear. Box pixels are XRGB/ARGB8888 or
 // XBGR/ABGR8888 (swapped to XRGB).
@@ -418,6 +482,7 @@ static int draw(void) {
     }
     if (box.gone) draw_gone(b);
     else scale_frame(b);
+    if (take.on) draw_lent(b);
     wl_surface_attach(host.surface, b->buffer, 0, 0);
     wl_surface_damage_buffer(host.surface, 0, 0, b->width, b->height);
     wl_callback_add_listener(wl_surface_frame(host.surface), &frame_done_listener, NULL);
@@ -745,6 +810,250 @@ static void draw_gone(struct shmbuf *b) {
     }
 }
 
+// ---- --take: the user's input into the box (#591) ---------------------------------------------------
+
+// The view while lent: an accent edge round the window, and for its first seconds two captions at
+// the top saying whose input goes where and how to give the box back.
+static void draw_lent(struct shmbuf *b) {
+    const int e = 3;
+    struct areas none = {0};
+    drawing = &none;   // (plate notes what it drew: nothing to note here)
+    rect(b, 0, 0, b->width, e, ACCENT, 255);
+    rect(b, 0, b->height - e, b->width, e, ACCENT, 255);
+    rect(b, 0, 0, e, b->height, ACCENT, 255);
+    rect(b, b->width - e, 0, e, b->height, ACCENT, 255);
+    if (now_ms() >= take.banner_until) return;
+    const int scale = b->width >= 640 ? 2 : 1, ph = 14 * scale, gap = 4 * scale;
+    int room = (b->width - 16) / (8 * scale) - 2;
+    const char *lines[2] = {"lent: your keys and mouse go to this box", "ctrl+shift+esc or closing gives it back"};
+    for (int k = 0; k < 2; k++) {
+        int n = (int)strlen(lines[k]);
+        if (n > room) n = room;
+        if (n <= 0) continue;
+        const int w = n * 8 * scale + 10 * scale;
+        plate(b, (b->width - w) / 2, 12 * scale + k * (ph + gap), lines[k], n, scale, 255);
+    }
+}
+
+static int bit(const unsigned char *m, uint32_t k) { return k <= KEY_MAX && (m[k / 8] >> (k % 8) & 1); }
+static void set_bit(unsigned char *m, uint32_t k, int on) {
+    if (k > KEY_MAX) return;
+    if (on) m[k / 8] |= (unsigned char)(1u << (k % 8));
+    else m[k / 8] &= (unsigned char)~(1u << (k % 8));
+}
+
+// Everything this window holds down in the box let go: its keys, its modifiers (locks too), its
+// buttons. On a focus or pointer leave (the host sends no release once it has gone), and at the end.
+static void release_keys(void) {
+    if (!take.kbd || !take.have_keymap) return;
+    for (uint32_t k = 0; k <= KEY_MAX; k++)
+        if (bit(take.sent, k)) zwp_virtual_keyboard_v1_key(take.kbd, (uint32_t)now_ms(), k, WL_KEYBOARD_KEY_STATE_RELEASED);
+    memset(take.sent, 0, sizeof(take.sent));
+    zwp_virtual_keyboard_v1_modifiers(take.kbd, 0, 0, 0, 0);
+}
+static void release_buttons(void) {
+    if (!take.ptr) { take.buttons = 0; return; }
+    for (uint32_t i = 0; i < 32; i++)
+        if (take.buttons >> i & 1) zwlr_virtual_pointer_v1_button(take.ptr, (uint32_t)now_ms(), BTN_LEFT + i, WL_POINTER_BUTTON_STATE_RELEASED);
+    if (take.buttons) zwlr_virtual_pointer_v1_frame(take.ptr);
+    take.buttons = 0;
+}
+// Every way out (atexit too): the box's held keys and buttons let go, its devices gone.
+static void give_back(void) {
+    static int done;
+    if (!take.on || done) return;
+    done = 1;
+    release_keys();
+    release_buttons();
+    if (take.ptr) { zwlr_virtual_pointer_v1_destroy(take.ptr); take.ptr = NULL; }
+    if (take.kbd) { zwp_virtual_keyboard_v1_destroy(take.kbd); take.kbd = NULL; }
+    if (box.display) wl_display_flush(box.display);
+}
+
+// A pointer bound to the output shown (its absolute motion is in that output's own extent).
+static void take_pointer_new(void) {
+    if (!take.on || !take.ptrm || !box.output || take.ptr) return;
+    take.ptr = zwlr_virtual_pointer_manager_v1_create_virtual_pointer_with_output(take.ptrm, take.box_seat, box.output);
+}
+static void take_pointer_drop(void) {
+    release_buttons();
+    if (take.ptr) { zwlr_virtual_pointer_v1_destroy(take.ptr); take.ptr = NULL; }
+}
+
+// The host's keyboard, this window's only. Its keymap goes to the box as a copy (see the top).
+static void kb_keymap(void *d, struct wl_keyboard *k, uint32_t format, int32_t fd, uint32_t size) {
+    (void)d; (void)k;
+    if (format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 || !size || size > KEYMAP_MAX || !take.kbd) { close(fd); return; }
+    char *src = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (src == MAP_FAILED) return;
+    int copy = memfd_create("omabox-peek-keymap", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    char *dst = copy < 0 || ftruncate(copy, size) < 0 ? MAP_FAILED : mmap(NULL, size, PROT_WRITE, MAP_SHARED, copy, 0);
+    if (dst != MAP_FAILED) {
+        memcpy(dst, src, size);
+        munmap(dst, size);
+        // (sealed: what the box maps cannot change under it, nor can it change the copy)
+        fcntl(copy, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE | F_SEAL_SEAL);
+        release_keys();   // (keys pressed under the old keymap let go under it)
+        zwp_virtual_keyboard_v1_keymap(take.kbd, format, copy, size);
+        take.have_keymap = 1;
+    }
+    munmap(src, size);
+    if (copy >= 0) close(copy);
+}
+static void kb_enter(void *d, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s, struct wl_array *keys) {
+    (void)d; (void)k; (void)serial; (void)s;
+    // Down already (the keys that focused this window): known for the user's own key, never sent.
+    memset(take.down, 0, sizeof(take.down));
+    uint32_t *key;
+    wl_array_for_each(key, keys) set_bit(take.down, *key, 1);
+}
+static void kb_leave(void *d, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s) {
+    (void)d; (void)k; (void)serial; (void)s;
+    release_keys();
+    memset(take.down, 0, sizeof(take.down));
+}
+static void kb_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32_t time, uint32_t key, uint32_t state) {
+    (void)d; (void)k; (void)serial;
+    const int pressed = state == WL_KEYBOARD_KEY_STATE_PRESSED;
+    set_bit(take.down, key, pressed);
+    if (key > KEY_MAX) return;
+    // The user's own key: Ctrl+Shift+Escape gives the box back. Its Escape never reaches the box.
+    if (pressed && key == KEY_ESC && (bit(take.down, KEY_LEFTCTRL) || bit(take.down, KEY_RIGHTCTRL)) &&
+        (bit(take.down, KEY_LEFTSHIFT) || bit(take.down, KEY_RIGHTSHIFT))) {
+        take.stop = take.by_key = 1;
+        return;
+    }
+    if (!take.kbd || !take.have_keymap) return;
+    if (!pressed && !bit(take.sent, key)) return;   // a release of a key the box never had down
+    set_bit(take.sent, key, pressed);
+    zwp_virtual_keyboard_v1_key(take.kbd, time, key, pressed ? WL_KEYBOARD_KEY_STATE_PRESSED : WL_KEYBOARD_KEY_STATE_RELEASED);
+}
+static void kb_modifiers(void *d, struct wl_keyboard *k, uint32_t serial, uint32_t dep, uint32_t lat, uint32_t lock, uint32_t group) {
+    (void)d; (void)k; (void)serial;
+    if (take.kbd && take.have_keymap) zwp_virtual_keyboard_v1_modifiers(take.kbd, dep, lat, lock, group);
+}
+static void kb_repeat(void *d, struct wl_keyboard *k, int32_t rate, int32_t delay) { (void)d; (void)k; (void)rate; (void)delay; }
+static const struct wl_keyboard_listener kb_listener = {
+    .keymap = kb_keymap, .enter = kb_enter, .leave = kb_leave, .key = kb_key, .modifiers = kb_modifiers, .repeat_info = kb_repeat};
+
+// The host's pointer, over this window: a point in the view is that point of the box's output (the
+// letterbox's bars are its nearest edge).
+static void ptr_to_box(wl_fixed_t sx, wl_fixed_t sy, uint32_t time) {
+    if (!take.ptr || box.gone || box.buf.width <= 0 || host.width <= 0) return;
+    int dw, dh, ox, oy;
+    fit(host.width, host.height, box.buf.width, box.buf.height, &dw, &dh, &ox, &oy);
+    if (dw <= 0 || dh <= 0) return;
+    int x = wl_fixed_to_int(sx) - ox, y = wl_fixed_to_int(sy) - oy;
+    x = x < 0 ? 0 : x >= dw ? dw - 1 : x;
+    y = y < 0 ? 0 : y >= dh ? dh - 1 : y;
+    zwlr_virtual_pointer_v1_motion_absolute(take.ptr, time, (uint32_t)x, (uint32_t)y, (uint32_t)dw, (uint32_t)dh);
+}
+static void p_enter(void *d, struct wl_pointer *p, uint32_t serial, struct wl_surface *s, wl_fixed_t x, wl_fixed_t y) {
+    (void)d; (void)p; (void)serial; (void)s;
+    ptr_to_box(x, y, (uint32_t)now_ms());
+    if (take.ptr) zwlr_virtual_pointer_v1_frame(take.ptr);
+}
+static void p_leave(void *d, struct wl_pointer *p, uint32_t serial, struct wl_surface *s) {
+    (void)d; (void)p; (void)serial; (void)s;
+    release_buttons();
+}
+static void p_motion(void *d, struct wl_pointer *p, uint32_t time, wl_fixed_t x, wl_fixed_t y) {
+    (void)d; (void)p;
+    ptr_to_box(x, y, time);
+}
+static void p_button(void *d, struct wl_pointer *p, uint32_t serial, uint32_t time, uint32_t button, uint32_t state) {
+    (void)d; (void)p; (void)serial;
+    if (!take.ptr || button < BTN_LEFT || button >= BTN_LEFT + 32) return;   // (BTN_MOUSE's block only)
+    const uint32_t m = 1u << (button - BTN_LEFT);
+    const int pressed = state == WL_POINTER_BUTTON_STATE_PRESSED;
+    if (!pressed && !(take.buttons & m)) return;
+    take.buttons = pressed ? take.buttons | m : take.buttons & ~m;
+    zwlr_virtual_pointer_v1_button(take.ptr, time, button, state);
+}
+static void p_axis(void *d, struct wl_pointer *p, uint32_t time, uint32_t axis, wl_fixed_t value) {
+    (void)d; (void)p;
+    if (!take.ptr || axis > 1) return;
+    if (take.has_discrete[axis]) zwlr_virtual_pointer_v1_axis_discrete(take.ptr, time, axis, value, take.discrete[axis]);
+    else zwlr_virtual_pointer_v1_axis(take.ptr, time, axis, value);
+    take.has_discrete[axis] = 0;
+    if (take.has_source) zwlr_virtual_pointer_v1_axis_source(take.ptr, take.source);   // after it: tools/pointer's #214
+}
+static void p_frame(void *d, struct wl_pointer *p) {
+    (void)d; (void)p;
+    if (take.ptr) zwlr_virtual_pointer_v1_frame(take.ptr);
+    take.has_source = take.has_discrete[0] = take.has_discrete[1] = 0;
+}
+static void p_axis_source(void *d, struct wl_pointer *p, uint32_t source) {
+    (void)d; (void)p;
+    if (source > WL_POINTER_AXIS_SOURCE_WHEEL_TILT) return;
+    take.source = source;
+    take.has_source = 1;
+}
+static void p_axis_stop(void *d, struct wl_pointer *p, uint32_t time, uint32_t axis) {
+    (void)d; (void)p;
+    if (take.ptr && axis <= 1) zwlr_virtual_pointer_v1_axis_stop(take.ptr, time, axis);
+}
+static void p_axis_discrete(void *d, struct wl_pointer *p, uint32_t axis, int32_t discrete) {
+    (void)d; (void)p;
+    if (axis > 1) return;
+    take.discrete[axis] = discrete;
+    take.has_discrete[axis] = 1;
+}
+static const struct wl_pointer_listener p_listener = {
+    .enter = p_enter, .leave = p_leave, .motion = p_motion, .button = p_button, .axis = p_axis, .frame = p_frame,
+    .axis_source = p_axis_source, .axis_stop = p_axis_stop, .axis_discrete = p_axis_discrete};
+
+static void seat_caps(void *d, struct wl_seat *seat, uint32_t caps) {
+    (void)d;
+    if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !take.host_kbd) {
+        take.host_kbd = wl_seat_get_keyboard(seat);
+        wl_keyboard_add_listener(take.host_kbd, &kb_listener, NULL);
+    } else if (!(caps & WL_SEAT_CAPABILITY_KEYBOARD) && take.host_kbd) {
+        release_keys();
+        wl_keyboard_destroy(take.host_kbd);
+        take.host_kbd = NULL;
+    }
+    if ((caps & WL_SEAT_CAPABILITY_POINTER) && !take.host_ptr) {
+        take.host_ptr = wl_seat_get_pointer(seat);
+        wl_pointer_add_listener(take.host_ptr, &p_listener, NULL);
+    } else if (!(caps & WL_SEAT_CAPABILITY_POINTER) && take.host_ptr) {
+        release_buttons();
+        wl_pointer_destroy(take.host_ptr);
+        take.host_ptr = NULL;
+    }
+}
+static void seat_name(void *d, struct wl_seat *s, const char *n) { (void)d; (void)s; (void)n; }
+static const struct wl_seat_listener seat_listener = {seat_caps, seat_name};
+
+static void on_stop(int sig) { (void)sig; take.stop = 1; }
+
+// The lend's lock, held for as long as peek runs (see the top); a moment's retry for a reader of
+// omabox's holding it shared just then. 0, said, if another lend holds it or it is no file of ours.
+static int take_lock(const char *path) {
+    take.lock_fd = open(path, O_RDWR | O_NOFOLLOW | O_CLOEXEC);
+    struct stat st;
+    if (take.lock_fd < 0 || fstat(take.lock_fd, &st) < 0 || !S_ISREG(st.st_mode) || st.st_uid != getuid()) {
+        fprintf(stderr, "omabox-peek: --take: %s is not a lock file of yours\n", path);
+        return 0;
+    }
+    for (int i = 0; i < 40; i++) {
+        if (flock(take.lock_fd, LOCK_EX | LOCK_NB) == 0) return 1;
+        if (errno != EWOULDBLOCK) break;
+        struct timespec ts = {0, 50 * 1000000L};
+        nanosleep(&ts, NULL);
+    }
+    fprintf(stderr, "omabox-peek: --take: the box is lent already (another peek holds %s)\n", path);
+    return 0;
+}
+// The lock file says the lend began (the window is up): what omabox's peek --take waits for.
+static void take_began(void) {
+    char line[64];
+    int n = snprintf(line, sizeof(line), "taken %ld\n", (long)getpid());
+    if (ftruncate(take.lock_fd, 0) < 0 || pwrite(take.lock_fd, line, (size_t)n, 0) != n)
+        fprintf(stderr, "omabox-peek: --take: could not write the lock file\n");
+}
+
 static int fade(int64_t age) {
     return age < MARK_FADE ? 255 : age < MARK_GONE ? (int)(255 * (MARK_GONE - age) / (MARK_GONE - MARK_FADE)) : 0;
 }
@@ -897,7 +1206,8 @@ static int pump(int timeout) {
 }
 
 int main(int argc, char **argv) {
-    const char *box_socket = NULL, *marks_path = NULL;
+    const char *box_socket = NULL, *marks_path = NULL, *take_path = NULL;
+    long take_secs = 0;
     title = "omabox peek";
     int fps = 10;
     for (int i = 1; i < argc; i++) {
@@ -911,9 +1221,27 @@ int main(int argc, char **argv) {
         }
         else if (!strcmp(argv[i], "--title") && i + 1 < argc) title = argv[++i];
         else if (!strcmp(argv[i], "--marks") && i + 1 < argc) marks_path = argv[++i];
-        else { fprintf(stderr, "usage: omabox-peek --box SOCKET [--output NAME] [--fps N] [--title TEXT] [--marks FILE]\n"); return 2; }
+        else if (!strcmp(argv[i], "--take") && i + 1 < argc) take_path = argv[++i];
+        else if (!strcmp(argv[i], "--timeout") && i + 1 < argc) {
+            char *end;
+            take_secs = strtol(argv[++i], &end, 10);
+            if (!*argv[i] || *end || take_secs < 1 || take_secs > 86400) { fprintf(stderr, "omabox-peek: --timeout is 1 to 86400 seconds\n"); return 2; }
+        }
+        else { fprintf(stderr, "usage: omabox-peek --box SOCKET [--output NAME] [--fps N] [--title TEXT] [--marks FILE] [--take LOCKFILE [--timeout SECS]]\n"); return 2; }
     }
     if (!box_socket) { fprintf(stderr, "omabox-peek: --box is required\n"); return 2; }
+    if (take_secs && !take_path) { fprintf(stderr, "omabox-peek: --timeout goes with --take\n"); return 2; }
+    if (take_path) {
+        take.on = 1;
+        if (!take_lock(take_path)) return 1;
+        // A signal ends the lend as the user's key does: everything let go in the box first.
+        struct sigaction sa = {0};
+        sa.sa_handler = on_stop;   // (no SA_RESTART: poll returns)
+        sigaction(SIGTERM, &sa, NULL);
+        sigaction(SIGINT, &sa, NULL);
+        sigaction(SIGHUP, &sa, NULL);
+        atexit(give_back);
+    }
     if (marks_path) open_marks(marks_path);
     // libwayland prefers an inherited WAYLAND_SOCKET over both the box's socket and WAYLAND_DISPLAY.
     unsetenv("WAYLAND_SOCKET");
@@ -934,6 +1262,14 @@ int main(int argc, char **argv) {
                 box.want_output ? " named " : "", box.want_output ? box.want_output : "");
         return 1;
     }
+    if (take.on) {
+        if (!take.box_seat || !take.kbm || !take.ptrm || take.ptrm_version < 2) {
+            fprintf(stderr, "omabox-peek: --take: the box offers no seat, virtual keyboard or virtual pointer (v2)\n");
+            return 1;
+        }
+        take.kbd = zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(take.kbm, take.box_seat);
+        take_pointer_new();
+    }
     if (box.xdg_manager) {   // the output's place in the layout, for the marks
         watch_place();
         if (omabox_roundtrip(box.display, 10000) < 0) { fprintf(stderr, "omabox-peek: the box did not answer\n"); return 1; }
@@ -944,6 +1280,7 @@ int main(int argc, char **argv) {
     wl_registry_add_listener(wl_display_get_registry(host.display), &host_registry, NULL);
     if (wl_display_roundtrip(host.display) < 0) { fprintf(stderr, "omabox-peek: lost the host display\n"); return 1; }
     if (!host.compositor || !host.shm || !host.wm) { fprintf(stderr, "omabox-peek: host lacks compositor, shm or xdg_wm_base\n"); return 1; }
+    if (take.on && !take.host_seat) { fprintf(stderr, "omabox-peek: --take: the host has no seat\n"); return 1; }
 
     // First frame before the window, so the window can open at a sensible size.
     // Within 10 s (#109): a box that never renders left a peek with no window, which omabox then took
@@ -982,10 +1319,16 @@ int main(int argc, char **argv) {
     xdg_toplevel_set_app_id(host.toplevel, "omabox-peek");
     marks_surface();
     wl_surface_commit(host.surface);
+    if (take.on) {
+        take_began();
+        take.banner_until = now_ms() + 8000;
+        if (take_secs) take.until = now_ms() + take_secs * 1000;
+    }
 
     const int64_t interval = 1000 / fps;
     int64_t next = 0;
-    while (!host.closed) {
+    const char *why = "the window was closed";
+    while (!host.closed && !take.stop) {
         if (host.configured && (box.have_frame || box.redraw)) {
             if (draw()) box.redraw = 0;   // (a frame with no free buffer is skipped; the gone view is not)
             box.have_frame = 0;
@@ -999,7 +1342,19 @@ int main(int argc, char **argv) {
             marks.dirty = 0;
             if (!draw_marks(t)) { marks.dirty = 1; if (timeout > 10) timeout = 10; }   // both buffers still shown
         }
-        if (!pump(timeout)) break;
+        if (take.until) {
+            if (t >= take.until) { why = "--timeout came"; break; }
+            if (timeout > take.until - t) timeout = (int)(take.until - t);
+        }
+        if (take.on && t < take.banner_until && timeout > 1000) timeout = 1000;   // (the caption goes in time)
+        if (!pump(timeout)) { why = "a connection went (the box down?)"; break; }
+    }
+    if (take.on) {
+        if (take.by_key) why = "ctrl+shift+esc";
+        else if (take.stop) why = "a signal";
+        give_back();
+        omabox_roundtrip(box.display, 2000);   // (what it let go reached the box before the lock goes)
+        fprintf(stderr, "omabox-peek: the box was given back (%s)\n", why);
     }
     return 0;
 }
