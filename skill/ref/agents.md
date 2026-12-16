@@ -260,8 +260,9 @@ and data cannot be verified in a box: do not report it as tested. (`systemctl --
   yet). While it is lent your `keys`, `click`, `scroll`, `drag`, `pointer` and `window` exit 75
   (nothing sent) and a running `--wait` gives way; `shot`, `tree` and `windows` still work. They
   give it back with ctrl+shift+esc in that window or by closing it; your next call says so once,
-  and the box's clipboard is cleared: take a new shot before acting. With `save` the login survives
-  the box.
+  and the box's clipboard is cleared: take a new shot before acting. Only the live selection is: a
+  box with the shell keeps their copies in its clipboard history; never read it (nor their secret
+  anywhere else in the box). With `save` the login survives the box.
 - **A guided demo** (a tour of a shell, a walkthrough of an app): to *show* it, a headless box and
   `peek`; it is view-only, so nothing the user does lands between your steps, and they see your
   pointer's ring and key captions. To let them *try* it: `up --interactive`, and keep your hands off

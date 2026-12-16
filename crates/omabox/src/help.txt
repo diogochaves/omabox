@@ -1205,7 +1205,11 @@ back: ctrl+shift+esc in the window (never sent to the box), closing the window, 
 (at most 24h), or the box going down. The window has a pink edge and "(lent)" in its title while it
 is. Keys go in with your own keymap, so they type what your keyboard types. Given back, everything
 it held down in the box is let go, the box's clipboard (and primary selection) is cleared, and the
-agent's next call on the box says once that you had it: look again. An agent asks and waits in one
+agent's next call on the box says once that you had it: look again. Only the live selection is
+cleared: a box with Omarchy's shell keeps what you copied in its clipboard history
+(~/.local/state/omarchy/clipboard-history.json in the box HOME, and its panel) until the box goes,
+and a `save` keeps it; copy nothing secret there, or clear the history in the box's clipboard panel
+before you give it back. Lending needs wl-copy (wl-clipboard) on the host, which the box uses. An agent asks and waits in one
 call: `omabox wait released` (exit 0 when given back, 124 not in time; --timeout 2m by default). A
 box whose HOME is kept with `save` keeps the login.
 @ up peek config
