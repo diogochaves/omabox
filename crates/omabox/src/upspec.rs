@@ -640,7 +640,8 @@ pub const OWN_IN_HOME: [&str; 6] = [
 /// may: the system dirs, the runtime dir, /home/sbx, and omabox's own mounts or anything above them.
 /// Inside the box's /tmp (its own tmpfs) is fine, so a repo in /tmp mounts at its own path; /tmp
 /// itself and Xwayland's socket dirs are not. HOME is the box's HOME inside it (#321): never it nor
-/// above it; inside /home/sbx nothing; inside a desk box's (the user's HOME path) anything but
+/// above it; inside /home/sbx nothing; under /run only a drive udisks mounted for us (#587,
+/// repo::on_user_drive: /run/media/NAME/DRIVE and what is in it); inside a desk box's (the user's HOME path) anything but
 /// omabox's own files there (OWN_IN_HOME) and what holds them.
 pub fn refuse_dest(p: &[u8], home: &[u8]) -> Option<Vec<u8>> {
     let d = cat!(p.strip_suffix(b"/").unwrap_or(p), "/");
@@ -663,7 +664,9 @@ pub fn refuse_dest(p: &[u8], home: &[u8]) -> Option<Vec<u8>> {
             "/home/sbx/",
         ]
         .iter()
-        .any(|x| d.starts_with(x.as_bytes()));
+        // (under /run, a drive udisks mounted for us, #587: the box keeps nothing of its own in
+        // /run/media)
+        .any(|x| d.starts_with(x.as_bytes()) && !(*x == "/run/" && crate::repo::on_user_drive(&d)));
     if own {
         return Some(b"that is the box's own system, runtime dir, /tmp or HOME".to_vec());
     }
@@ -1434,7 +1437,38 @@ mod tests {
             let mut p = top.to_string();
             for r in &rest { p.push('/'); p.push_str(r); }
             if slash { p.push('/'); }
+            // (the one place under /run that may be, dest_user_drive's)
+            prop_assume!(!crate::repo::on_user_drive(p.as_bytes()));
             prop_assert!(refuse_dest(p.as_bytes(), home.as_bytes()).is_some(), "{}", p);
+        }
+
+        // #587: under /run, only a drive udisks mounted for us: /run/media/NAME/DRIVE and in it,
+        // NAME getpwuid's; never /run/media or /run/media/NAME, another name's, or a path that
+        // climbs out by `..`, `.` or an empty part (DEST is read as written).
+        #[test]
+        fn dest_user_drive(parts in proptest::collection::vec(
+                prop_oneof![4 => "[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,7}", 1 => Just(".".to_string()),
+                    1 => Just("..".to_string()), 1 => Just(String::new())], 0..5),
+            slash in any::<bool>(), other in "[a-z]{1,8}",
+            home in prop_oneof![Just(SBX), Just(DESK), Just(DESK_TMP)]) {
+            let me = crate::procfs::user_name(crate::procfs::uid()).unwrap();
+            let mut p = format!("/run/media/{me}");
+            for r in &parts { p.push('/'); p.push_str(r); }
+            if slash { p.push('/'); }
+            // (an empty last part with no slash after it is a trailing slash)
+            let mut ps = parts.clone();
+            if !slash && ps.last().is_some_and(String::is_empty) { ps.pop(); }
+            let plain = !ps.is_empty() && ps.iter().all(|x| !matches!(x.as_str(), "" | "." | ".."));
+            prop_assert_eq!(refuse_dest(p.as_bytes(), home.as_bytes()).is_none(), plain, "{}", p);
+            if other != me {
+                let q = format!("/run/media/{other}/{}", parts.join("/"));
+                prop_assert!(refuse_dest(q.as_bytes(), home.as_bytes()).is_some(), "{}", q);
+            }
+            for x in ["/run", "/run/", "/run/media", "/run/media/"] {
+                prop_assert!(refuse_dest(x.as_bytes(), home.as_bytes()).is_some(), "{}", x);
+            }
+            let up = format!("/run/media/{me}/d/../../../user/1000");
+            prop_assert!(refuse_dest(up.as_bytes(), home.as_bytes()).is_some(), "{}", up);
         }
 
         #[test]

@@ -17819,6 +17819,7 @@ from them.
     (finding 702's list): a box has a seat of its own and nothing of the user's to keep from its own
     clients. `t_desk_permissions`: a stand-in HOME whose hyprland.lua turns it on, the option off in
     the box and `shot` a PNG (without the line: the option on and grim's 10 s, checked).
+
 918. **The guard stands in for `omarchy` and for uinput injectors** (2026-12-16, #590; follows 750,
     #540). Omarchy's `omarchy` dispatcher runs each command by its path, past the stand-ins, so
     `omarchy theme set X`, `font set`, `theme bg next` (the words Omarchy's own agent skill teaches)
@@ -17860,6 +17861,37 @@ from them.
     and `--wait --tree` still sees each key change the field (with a bare `(hidden)` a second key
     into a filled field would be no change). `t_tree_password`; SECURITY.md S2.
 
+920. **`--in` a window shot tells a window that took its address from the one shot** (2026-12-16,
+    #584; follows 81, and #523's scenes). `--in` found a window shot's window by its address and
+    checked only its size; Hyprland gives a closed window's address to the next window at once, so
+    one opened in the same tiled slot (same address, same size) took the click with no error, as
+    the box test showed (R closed, S opened and moved to R's workspace: S at R's address, R's
+    size). A window shot's record in `shots.tsv` now ends in a field "id STABLEID PID" (after a grid
+    shot's "grid N M"; the fields after the sizes are told apart by their first word), written by
+    shot, `--changed` and `--burst`; `--in` refuses when the window at that address has another
+    stableId or pid: "the window of that shot (ADDR) is gone; another window has its address now
+    (...): take a new one". A record of an older omabox (no id field) is read as before, by its
+    address alone; `shot --since` and `check point --ignore` read past the new field. An older
+    omabox reading a new record of a grid window shot would not see the grid (its sixth field takes
+    the rest); records are per box, so only a downgrade with a box up meets that.
+
+921. **A repo on a drive udisks mounted goes into a box** (2026-12-16, #587). A checkout under
+    `/run/media/NAME/DRIVE/` could not: `up` from it, `--ro-bind` and `--overlay` were refused
+    (`refuse_path` refuses all of `/run`), and allowing the source alone would have failed one step
+    later, at `refuse_dest` (anything under `/run/` is the box's own); `run` said "not overlaying".
+    `/mnt` and `/media` worked. Now `repo.rs`'s `on_user_drive` is the one exception to `/run` in
+    both: `/run/media/NAME/DRIVE` and what is in it, NAME the passwd entry's for our uid (getpwuid,
+    never `$USER`, which anyone can set), each part after it a plain name (no `.`, `..` or empty
+    part: `refuse_dest` reads a destination as written, so `/run/media/u/d/../../../user/1000` is not
+    on a drive and stays refused; sources are resolved first, so a link on the drive into `/run/user`
+    is refused where it leads). `/run/media`, `/run/media/NAME`, another user's drives and the rest
+    of `/run` stay refused; a drive named like the seat's paths (`user`, `dbus`) is only a folder on
+    the drive, and the box keeps nothing of its own in `/run/media`. S3's row says so. The box test
+    cannot use a real drive (`/run/media` is root's): it mounts a tmpfs over `/run/media` in a mount
+    namespace of its own, as root of a user namespace, then goes back to our uid in one below it (as
+    `--installed` does), and runs `up` and a throwaway `run` from a repo there. Checked so; never on a
+    drive udisks really mounted. Tests: t_user_drive, `user_drive_alone_under_run`, `dest_user_drive`.
+
 923. **A web page's places on a scaled box** (2026-12-16, #585). On a monitor at scale 1.6 (a
     1600x1000 box asked for 1.5), Chromium 159 gave a page's `document web` and everything in it in
     the window's coordinates times the scale, while its own views around it (tab strip, toolbar, the
@@ -17878,20 +17910,6 @@ from them.
     document inside a corrected one is not divided again. `t_tree_scaled_web` (scale 1.5: `--find`,
     a button past the window's physical bottom, two `click --find`s the page proves; Electron where
     installed).
-
-920. **`--in` a window shot tells a window that took its address from the one shot** (2026-12-16,
-    #584; follows 81, and #523's scenes). `--in` found a window shot's window by its address and
-    checked only its size; Hyprland gives a closed window's address to the next window at once, so
-    one opened in the same tiled slot (same address, same size) took the click with no error, as
-    the box test showed (R closed, S opened and moved to R's workspace: S at R's address, R's
-    size). A window shot's record in `shots.tsv` now ends in a field "id STABLEID PID" (after a grid
-    shot's "grid N M"; the fields after the sizes are told apart by their first word), written by
-    shot, `--changed` and `--burst`; `--in` refuses when the window at that address has another
-    stableId or pid: "the window of that shot (ADDR) is gone; another window has its address now
-    (...): take a new one". A record of an older omabox (no id field) is read as before, by its
-    address alone; `shot --since` and `check point --ignore` read past the new field. An older
-    omabox reading a new record of a grid window shot would not see the grid (its sixth field takes
-    the rest); records are per box, so only a downgrade with a box up meets that.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

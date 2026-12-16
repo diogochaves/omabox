@@ -304,6 +304,32 @@ fn glob_prefix(dir: &str, prefix: &str) -> Vec<Vec<u8>> {
     }
 }
 
+/// Whether P is on a drive udisks mounted for us (#587): the drive's folder or anything in it,
+/// `/run/media/NAME/DRIVE[/...]`, NAME the passwd entry's for our uid (getpwuid, never $USER). Each
+/// part after NAME a plain name (no `.`, `..` or empty part: P is read as written, so a
+/// `/run/media/u/d/../../../user/1000` is not on one). /run/media and /run/media/NAME are not.
+pub fn on_user_drive(p: &[u8]) -> bool {
+    crate::procfs::user_name(crate::procfs::uid()).is_some_and(|n| on_drive_of(p, n.as_bytes()))
+}
+
+/// on_user_drive for the user named NAME.
+pub fn on_drive_of(p: &[u8], name: &[u8]) -> bool {
+    let plain = |x: &[u8]| !x.is_empty() && x != b"." && x != b".." && !x.contains(&b'/');
+    if !plain(name) {
+        return false;
+    }
+    let Some(rest) = p
+        .strip_prefix(b"/run/media/".as_slice())
+        .and_then(|r| r.strip_prefix(name))
+        .and_then(|r| r.strip_prefix(b"/".as_slice()))
+    else {
+        return false;
+    };
+    // (one trailing slash, as refuse_path and refuse_dest add)
+    let rest = rest.strip_suffix(b"/").unwrap_or(rest);
+    !rest.is_empty() && rest.split(|&c| c == b'/').all(plain)
+}
+
 /// refuse_path ABSPATH [look]: why a box may not mount ABSPATH (taken as it is), or None.
 pub fn refuse_path(p: &[u8], look: bool) -> Option<Vec<u8>> {
     let slash = |x: &[u8]| cat!(x.strip_suffix(b"/").unwrap_or(x), "/");
@@ -461,12 +487,18 @@ pub fn refuse_path(p: &[u8], look: bool) -> Option<Vec<u8>> {
     for pre in ["tmux-", "ssh-", "gpg-"] {
         list.extend(glob_prefix("/tmp", pre));
     }
+    // A drive udisks mounted for us is the one place under /run a box may mount (#587); the rest of
+    // the list (a runtime dir set there) still holds.
+    let drive = on_user_drive(&s);
     for x in list {
         // (a glob that matched nothing; an agent's config dir variable that is not set)
         if x.contains(&b'*') || x.is_empty() {
             continue;
         }
         let x = slash(&x);
+        if drive && x == b"/run/" {
+            continue;
+        }
         if s.starts_with(&x) {
             // (#538: one asked for RAM is shown where RAM can be had)
             let shm = s.starts_with(b"/dev/shm/") || s == b"/dev/shm/";
@@ -1321,6 +1353,85 @@ mod tests {
         }
         let r = refuse_path(b"/dev/dri", false).unwrap();
         assert!(!String::from_utf8_lossy(&r).contains("/tmp"));
+    }
+
+    /// #587: a drive udisks mounted for us (/run/media/NAME/DRIVE, NAME getpwuid's) may go into a
+    /// box; /run/media, /run/media/NAME, another user's drives and the rest of /run may not, nor a
+    /// path that climbs out of the drive by `..`, `.` or an empty part.
+    #[test]
+    fn user_drive_alone_under_run() {
+        let me = crate::procfs::user_name(crate::procfs::uid()).expect("a passwd entry");
+        let m = |x: &str| cat!("/run/media/", me.as_str(), x);
+        for ok in [
+            "/d",
+            "/d/",
+            "/d/repo",
+            "/d/a/b/",
+            "/user",
+            "/user/1000",
+            "/seatd.sock",
+        ] {
+            let p = m(ok);
+            assert!(on_user_drive(&p), "{}", String::from_utf8_lossy(&p));
+            assert_eq!(
+                refuse_path(&p, false),
+                None,
+                "{}",
+                String::from_utf8_lossy(&p)
+            );
+        }
+        let mut no: Vec<Vec<u8>> = [
+            "/run",
+            "/run/",
+            "/run/media",
+            "/run/media/",
+            "/run/user/1000",
+            "/run/dbus",
+            "/run/seatd.sock",
+            "/run/media/someone-else-x/d/repo",
+            "/run/mediax/u/d",
+        ]
+        .iter()
+        .map(|x| x.as_bytes().to_vec())
+        .collect();
+        no.extend(
+            [
+                "",
+                "/",
+                "//d",
+                "/./d",
+                "/../d",
+                "/d/../../../user/1000",
+                "/d/..",
+                "/d/./x",
+                "/d//x",
+                "x/d",
+            ]
+            .iter()
+            .map(|x| m(x)),
+        );
+        for p in no {
+            assert!(!on_user_drive(&p), "{}", String::from_utf8_lossy(&p));
+            assert!(
+                refuse_path(&p, false).is_some(),
+                "{}",
+                String::from_utf8_lossy(&p)
+            );
+        }
+        // A name that is not a plain one is no one's.
+        for name in [&b""[..], b".", b"..", b"a/b"] {
+            assert!(!on_drive_of(b"/run/media/a/b/c", name));
+        }
+        assert!(on_drive_of(b"/run/media/u/d", b"u"));
+        assert!(!on_drive_of(b"/run/media/u/d", b"v"));
+        // Through a link or `..` on the host: refuse_src resolves first.
+        let base = std::env::temp_dir().join(format!("omabox-587-{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        let l = base.join("l");
+        let _ = std::fs::remove_file(&l);
+        std::os::unix::fs::symlink(format!("/run/user/{}", crate::procfs::uid()), &l).unwrap();
+        assert!(refuse_src(shell::bytes(&l)).is_some());
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]
