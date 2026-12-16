@@ -5,6 +5,14 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
 ## Unreleased
 
+### Added
+- **Lend a headless box to the user** (#591): `omabox peek --take` opens a peek window whose keys
+  and pointer go into the box, for a login an agent must not be told in chat (a password, a 2FA
+  code, a captcha). While it is lent, the agent's `keys`, `click`, `scroll`, `drag`, `pointer` and
+  `window` exit 75 and a waiting `--wait` gives way; shots and reads go on. Ctrl+Shift+Escape in the
+  window, closing it or `--timeout` gives it back: what was held is let go, the box's clipboard is
+  cleared, and the agent's next call says the user had it. `omabox wait released` waits for that.
+
 ### Changed
 - **Each security rule's tests are proven to fail without their check** (#592): `test/mutants.sh`
   takes a check out (a patch in `test/mutants/`, at least one per rule of SECURITY.md) in a

@@ -253,6 +253,15 @@ and data cannot be verified in a box: do not report it as tested. (`systemctl --
   the new one is drawn only while shown: `click` and `keys` still reach it, but `shot` gets no frame,
   and the new window can open on an empty workspace, where they reach no app. When the user has to
   act in it (a login), tell them which workspace it is on and let them go there.
+- **A login in a headless box** (a password, a 2FA code, a captcha, an OAuth sign-in): never ask for
+  the secret in chat, nor look for it in their files. Lend them the box: ask them to run `omabox peek
+  -b NAME --take --focus` (or run it yourself once they agree: its window opens on their workspace 9),
+  then wait in one call with `omabox wait -b NAME released --timeout 10m` (0 given back, 124 not
+  yet). While it is lent your `keys`, `click`, `scroll`, `drag`, `pointer` and `window` exit 75
+  (nothing sent) and a running `--wait` gives way; `shot`, `tree` and `windows` still work. They
+  give it back with ctrl+shift+esc in that window or by closing it; your next call says so once,
+  and the box's clipboard is cleared: take a new shot before acting. With `save` the login survives
+  the box.
 - **A guided demo** (a tour of a shell, a walkthrough of an app): to *show* it, a headless box and
   `peek`; it is view-only, so nothing the user does lands between your steps, and they see your
   pointer's ring and key captions. To let them *try* it: `up --interactive`, and keep your hands off

@@ -18006,6 +18006,65 @@ from them.
     `OMABOX_TEST_STRICT=1` set, s6-reused-pid and s2-tree-password-child: baseline passed, both
     caught in real boxes (nothing skipped on this machine, so the strict case itself was not seen).
 
+925. **A headless box lent to the user: `peek --take`** (2026-12-16, #591, first slice). A login in
+    a headless box (a password, a 2FA code, a captcha, an OAuth sign-in) had two ways out: an
+    interactive box, chosen at `up`, or the secret asked for in chat. Now the user takes the running
+    box for a moment through its peek window. tools/peek `--take LOCKFILE [--timeout SECS]` binds the
+    box's `wl_seat`, a virtual keyboard and a virtual pointer (v2, bound to the output shown: its
+    absolute motion is in that output's extent, so the view's letterbox maps without the layout) on
+    its box connection (the protocols `keys` and `click` drive from inside the box, here from a host
+    process: Hyprland 0.57.2 offers them to any client of the socket), and forwards its own window's
+    `wl_keyboard` and `wl_pointer` events (seat v5: axis source, stop and discrete too). Only host
+    to box: the box-side objects have no events and the seat's are never read; the box's frames are
+    checked as before (S8's view of them is unchanged); nothing of the host's is asked for (no data
+    device, no focus, no cursor), and the host's keymap goes in as a copy in a sealed memfd of peek's
+    own, never the host's fd (which the host may share with other clients). The host's keymap rather
+    than the box's layout: clients decode a virtual keyboard's uploaded keymap (finding 55), so the
+    user's keys type what their keyboard types, while the box's binds read the box's layout (finding
+    13). The keys down when the window gets focus are not sent; a key or button released in the box
+    only if it was pressed there; on a keyboard leave, a pointer leave, a keymap change and at the end
+    everything held is released (the host sends no release once focus has gone). Ctrl+Shift+Escape
+    gives the box back and is never forwarded (the end key: rare in apps, reachable on every
+    keyboard, unbound by Omarchy); closing the window, `--timeout` (at most 24h), a signal or the
+    box going do too. The window gets a 3 px accent edge, a caption for its first 8 s and " (lent)"
+    in its title, and draws at 30 fps by default (the user points through it).
+    **The lend's state** is box.json's `lent` ({since, output, timeout}, written by `peek --take`
+    before peek runs) and the lock file `<box dir>/lend`, which peek holds (flock LOCK_EX) for its
+    whole life and writes "taken PID" into once its window is up. A reader (lend.rs) that cannot
+    take it shared reads "lent"; one that can, after "taken", reads "given back", so a peek that
+    crashes or is SIGKILLed gives the box back too (no pid to outlive, no file to forget); a record
+    with no lock taken counts as lent for 15 s (peek waits up to 10 s for a first frame), then as
+    given back. `peek --take` waits 15 s for "taken", else drops the record and says so. The box
+    cannot reach its dir (it can neither forge nor end a lend); the agent could, which is the point
+    of nothing more: a guard against the agent and the user typing at once, not a fence.
+    **While lent**, `keys`, `click`, `scroll`, `drag`, `pointer` and `window` are refused at
+    need_box with exit 75 (EX_TEMPFAIL, "try again later"; free in `help exit-codes`, and none of
+    these passes a child's status through), code `lent`, "(nothing sent)", and the way to wait;
+    `pointer_tool` and `kb_tool` refuse too, so `look`, `scene` and `check` cannot drive a lent box
+    either. A `--wait` already waiting when the lend starts gives way at its next 1 s tick: 75, its
+    input said as sent, "the user took over". Reads (`shot`, `tree`, `windows`, `run`, `hyprctl`)
+    go on. `omabox wait released` (2m unless `--timeout`; 124 not in time) lets an agent ask and
+    wait in one call; the skill says never to ask for a secret in chat but to lend the box.
+    **Given back**, the first call on the box of any kind (not only input: the box changed under the
+    agent whatever it calls next, and its clipboard must be cleared before `run wl-paste` or a shot
+    of a paste could read it) clears the box's clipboard and primary selection (`wl-copy [--primary]
+    --clear` in the box, 5 s at most). Fail closed: not cleared, the record stays and the call ends
+    with 75 saying so, so input stays refused until it works (or `down`). Then it drops the record
+    under the box's lock and says once, as a note, "the user took over box 'NAME' (lent N ago) and
+    gave it back: what you saw before may have changed, and its clipboard was cleared; look again".
+    The call that dropped the record says it; another at the same moment says nothing. A SIGKILLed
+    peek cannot release what it held itself: Hyprland lets go of a virtual pointer's buttons when
+    the pointer goes (seen in the stand-in: the pointer tool's `down` was released as the tool
+    exited, which is why the suite holds its press with a `sleep`); a destroyed virtual keyboard's
+    held keys were not measured. `t_peek_take` (a box standing in for
+    the host, the lent box and a fixture in it: the refusals and their JSON, a waiting `click --wait`
+    giving way, a click and keys through the window at the place it shows, the stand-in's clipboard,
+    windows and focus unchanged while the lent box copies and opens a window, a held button released
+    on Ctrl+Shift+Escape, `wait released`, the clipboard cleared, the note once, `--timeout`, a
+    SIGKILLed peek); lend.rs's `states` and `refusals_and_note`. Later (#591): a lend epoch for
+    `click --in`, the host clipboard into the box on an explicit paste, the same refusal for an
+    interactive box the user is at, and the bar widget's button.
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.
