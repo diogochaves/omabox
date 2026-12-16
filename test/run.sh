@@ -8202,6 +8202,9 @@ print(*r)' 2>&1)"
   ! grep -qE '^(SSH_AUTH_SOCK|GNUPGHOME|GH_TOKEN|GITHUB_TOKEN|ANTHROPIC_API_KEY|OPENAI_API_KEY)=' <<<"$cenv" || hits+="a secret's variable; "
   grep -q "leak-$P" <<<"$cenv" && hits+="up's token; "
   check_eq "S2: a box command's environment has nothing of the caller's it was not given (#355)" "" "$hits"
+  # #579: an AppImage has no FUSE to mount itself with in a box: its runtime is told to unpack and run.
+  check_eq "a box command has APPIMAGE_EXTRACT_AND_RUN=1 (#579)" 1 "$(ob run -b "$B" -- printenv APPIMAGE_EXTRACT_AND_RUN)"
+  check_eq "...--env of that name wins" 0 "$(ob run -b "$B" --env APPIMAGE_EXTRACT_AND_RUN=0 -- printenv APPIMAGE_EXTRACT_AND_RUN)"
   # The box writes the theme.name ls --json reads (finding 159): a FIFO there does not hang it, a link
   # to a host file does not show that file's first line.
   local tn=/home/sbx/.local/state/omarchy/current/theme.name th
@@ -11649,6 +11652,11 @@ HTML
     out=$(ob tree -b "$B" --window 'Tree list web' 2>&1)
     check_match "a list of 60: the text view reads 50, then says how many more (#542)" '\[\+10 more: tree --find TEXT, or --all, reads them\]' "$out"
     check_fails "...row 51 not among them" grep -q '"row 51"' <<<"$out"
+    # #567: the marker is a line of stdout, which a `| grep` drops: said on stderr too
+    check_match "...and says so on stderr, where a pipe leaves it (#567)" \
+      '^omabox: tree: 1 list cut at 50 rows \(\+10 not read\): --find TEXT, or --all, reads them$' \
+      "$(ob tree -b "$B" --window 'Tree list web' 2>&1 >/dev/null)"
+    check_eq "...--all reads them, and says nothing" "" "$(ob tree -b "$B" --window 'Tree list web' --all 2>&1 >/dev/null)"
     check "an unnamed div with a click handler: kept, said clickable (#544)" grep -Eq '^ *section \[clickable\] @[0-9]+,[0-9]+ 90x30$' <<<"$out"
     check_match "...--find reads past it" 'row 55' "$(ob tree -b "$B" --window 'Tree list web' --find 'row 55' 2>&1)"
     ob run -b "$B" -- pkill -f tree-chromium-list >/dev/null 2>&1 || true
@@ -26472,6 +26480,15 @@ look_exit_checks() {
   check_eq "...which runs it" "  hi" "$(grep -x '  hi' <<<"$out")"
   # (it ended before the look read its pid: its end, not a wait for a window to the timeout)
   check_match "...its end said, not a window's timeout" "it exited with status 0 before opening a window" "$out"
+  # #578: a program at a host path the box does not have: run's note (#301) is the look's too, its
+  # fix --ro-bind on the look, which then runs it.
+  mkdir -p "$proj-out"; printf '#!/bin/sh\necho out-hi\n' > "$proj-out/app.sh"; chmod +x "$proj-out/app.sh"
+  out=$(cd "$proj-nogit" && env -u OMABOX "$CLI" look app -- "$proj-out/app.sh" 2>&1)
+  check_match "a program at a host path the box lacks: said, --ro-bind on the look (#578)" \
+    "note: $proj-out/app\.sh is not in box 'look-[0-9]+' \(a box sees [^)]*\): --ro-bind $proj-out on the look mounts it" "$out"
+  out=$(cd "$proj-nogit" && env -u OMABOX "$CLI" look app --ro-bind "$proj-out" -- "$proj-out/app.sh" 2>&1)
+  check_eq "...which runs it" "  out-hi" "$(grep -x '  out-hi' <<<"$out")"
+  check_fails "...and says no such note" grep -q "is not in box" <<<"$out"
 }
 
 # #461 (finding 719): look plugin, a plugin in one call: up --plugin in a throwaway box, its state, the

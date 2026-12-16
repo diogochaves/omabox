@@ -980,6 +980,9 @@ pub fn box_exec(ctx: &mut Ctx, args: &[Vec<u8>], o: ExecOpts) -> Res<i32> {
         pfd = Some(r);
     }
     let mut nsline: Vec<Vec<u8>> = vec![b"/usr/bin/env".to_vec(), b"-i".to_vec()];
+    // An AppImage mounts itself with FUSE, which a box has none of (#579): its runtime unpacks and
+    // runs instead when told so. First, so the box's own environment or an --env of that name wins.
+    nsline.push(b"APPIMAGE_EXTRACT_AND_RUN=1".to_vec());
     nsline.extend(env);
     nsline.extend([
         b"OMABOX=1".to_vec(),

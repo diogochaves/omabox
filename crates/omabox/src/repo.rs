@@ -1046,6 +1046,16 @@ pub fn host_path_text(
     // (#480: a folder no box may mount gets no fix, not even a copy: copying the system bus or a
     // secret into the box HOME is what the refusal is there to stop)
     let in_home = home != SBX_HOME.as_bytes() && rest(&home).is_some();
+    // (#582: the one device a box has only sometimes, #580; "no box may have it" is not so)
+    if p == b"/dev/nvidia-modeset" {
+        return Some(cat!(
+            "note: ",
+            pp,
+            " is not in box '",
+            n,
+            "': a box on an NVIDIA GPU gets it only when it starts with no screen connected to any NVIDIA card"
+        ));
+    }
     if let Some(why) = refuse_src(&dir) {
         let bus = if p == b"/run/dbus" || p.starts_with(b"/run/dbus/") {
             "; a box has a session bus of its own (up --polkit gives it a polkit agent)"
@@ -1707,6 +1717,13 @@ mod tests {
                 t(how, "/dev/dri/card0", false, true).as_deref(),
                 Some(
                     "note: /dev/dri/card0 is not in box 'B', and no box may have it: it is inside /dev/ (secrets or live sockets)"
+                )
+            );
+            // #582: nvidia-modeset is a box's when no NVIDIA card has a screen (#580)
+            assert_eq!(
+                t(how, "/dev/nvidia-modeset", false, true).as_deref(),
+                Some(
+                    "note: /dev/nvidia-modeset is not in box 'B': a box on an NVIDIA GPU gets it only when it starts with no screen connected to any NVIDIA card"
                 )
             );
             assert_eq!(

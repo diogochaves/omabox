@@ -41,6 +41,11 @@ Sections:
 
 ## Testing an app as a desktop app
 
+- **An AppImage** (#579): a box has no FUSE, so a command in a box has
+  `APPIMAGE_EXTRACT_AND_RUN=1` and the AppImage unpacks itself into the box's `/tmp` and runs from
+  there: `omabox look app --ro-bind DIR -- DIR/App.AppImage` (its folder mounted: a download in a
+  scratch folder is not in the box). An old type-1 AppImage ignores the variable: unpack it on the
+  host (`App.AppImage --appimage-extract`) and run `squashfs-root/AppRun`.
 - **From the launcher** (desktop entry, icon, app id): put `myapp.desktop` in
   `.local/share/applications/` under `omabox path --home`, its icon in
   `.local/share/icons/hicolor/SIZE/apps/`, and, when `Exec` names a command, a wrapper of

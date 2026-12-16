@@ -17730,6 +17730,48 @@ from them.
     connector, all disconnected, another GPU's screen, connected, unknown, a second NVIDIA card's
     screen), t_main's NVIDIA branch (its own sysfs read decides: the node present and Vulkan without
     ERROR_UNKNOWN when screens are off, both failing on the code before; absent otherwise).
+910. **A connector's sysfs status is only as fresh as its last probe** (2026-12-16, #582; follows
+    909). Measured on an RTX 5070 Ti (nvidia-open 620.85.02, `nvidia-drm` with `fbdev=0`), the
+    desktop on another GPU, nothing holding the card's outputs, one monitor on its DP: with the cable
+    in, `card0-DP-4/status` read `connected` and a box got no node (t_main 124/0); the cable pulled,
+    it still read `connected` until a probe (`modetest -M nvidia-drm -c`, read-only), then
+    `disconnected`, and a box got the node: t_main 125/0 with both of 909's checks, `vkcube --wsi
+    wayland` drawn, a C+G process in `nvidia-smi` (909's positive branch on a current card and
+    driver). The cable back in, it still read `disconnected` and a new box got the node with a
+    monitor on the card, until a probe. So `nvidia_screens_off` can be wrong both ways while no DRM
+    client drives the card: a stale `connected` keeps the node out (harmless), a stale
+    `disconnected` gives it with a screen attached, which nothing drives at that moment. Open (#582):
+    a fresher source that opens no card node, the decision in box.json, `doctor` saying so. Fixed
+    here: run's note for `/dev/nvidia-modeset` said "no box may have it"; it now says a box on an
+    NVIDIA GPU gets it only when it starts with no screen on any NVIDIA card. Test: repo.rs's
+    host_path_text case.
+911. **`look app` says a program's host path the box does not have** (2026-12-16, #578). The look
+    starts its program with `run -d`, which has said such a path since 301, but the look showed only
+    the job's log: `setsid: failed to execute PATH: No such file or directory`, for a file the host
+    has. `launch` now takes run's notes of that kind from its stderr (`run_host_said`: "is not in
+    box", "is in your HOME, which box", "has at") into the report's notes when the program ended
+    before a window. In a look's own throwaway box nothing can be copied in and there is no `down,
+    then up`: the fix is rewritten to `--ro-bind DIR on the look mounts it`; in the caller's box it
+    is run's own. Tests: app.rs's `run_cwd_said` test (both forms, none without a note), t_look
+    (a script in a folder beside the project: the note, then the look with `--ro-bind` runs it and
+    says no such note).
+912. **A command in a box has `APPIMAGE_EXTRACT_AND_RUN=1`** (2026-12-16, #579). An AppImage's
+    runtime mounts itself with FUSE; a box has no `/dev/fuse` and no fusermount (and should not), so
+    it ended with "Cannot mount AppImage, please check your FUSE setup". Type-2 runtimes unpack into
+    `/tmp` and run from there when that variable is set. It is the first word after `env -i` in
+    exec's command line, so the box's own environment, `--env`, `--pass` and `--env-file` of that
+    name win. Checked in a throwaway box: a 97 MB Tauri AppImage (GTK 3, WebKit) opened its window,
+    `problems: none`, where it exited 127 before. Only commands omabox starts (`run`, `look app`); a
+    program the box's own shell or launcher starts does not have it. A type-1 AppImage ignores it.
+    Tests: t_main (the variable is 1; `--env` of that name wins).
+913. **`tree` says a cut list on stderr too** (2026-12-16, #567; follows 542's cap). The marker
+    `[+N more: …]` is a line of stdout, so `tree | grep ROW` dropped it and reported a row past the
+    50th as absent, exit 0, nothing said. The tool now counts the lists it cut and the rows left out
+    and says `N list(s) cut at 50 rows (+M not read): --find TEXT, or --all, reads them` on stderr,
+    which `tree` relays as its own line; always, a terminal too (one line). `--find`, `--json`,
+    `--all` and `--click` cut nothing and say nothing; `wait tree` and `click --find` never read the
+    capped view. Tests: t_tree (the 60-row list: the line on stderr with stdout dropped; nothing with
+    `--all`).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

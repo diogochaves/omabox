@@ -90,6 +90,7 @@
 static int opt_all, opt_json, win_w = -1, win_h = -1, opt_layer, layer_ox, layer_oy, active_hint = -1, twins;
 static const char *find, *click, *layer_ns;
 static int nodes, lines, matched, truncated, click_index;
+static int cut_lists, cut_rows;  // lists the text view capped at LIST_CAP, and the rows left out (#567)
 // --deadline-ms (#542): the walk stops between nodes once it is past (late), and keeps what it read;
 // a call the app did not answer in time stops it too (stalled, #532: an app's bridge blocked for
 // seconds would otherwise cost the call's timeout on every node after it).
@@ -715,6 +716,7 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name) {
     if (cap < MIN(n, MAX_CHILDREN) && !stalled && !late && nodes < BUDGET) {
         for (int i = 0; i < path_n; i++) g_string_append(out, "  ");
         g_string_append_printf(out, "[+%d more: tree --find TEXT, or --all, reads them]\n", n - cap);
+        cut_lists++, cut_rows += n - cap;
     }
     if (dlg_here) in_dlg--;
     if (pushed) {
@@ -1466,6 +1468,11 @@ static int tree_main(int argc, char **argv) {
         fprintf(stderr, "omabox-tree: a Chromium or Electron window shows its page in the tree only when "
                         "started with --force-renderer-accessibility\n");
     if (truncated) fprintf(stderr, "omabox-tree: stopped at %d nodes (or %d children of one)\n", BUDGET, MAX_CHILDREN);
+    // #567: the marker in the tree is one more line of stdout, which a `| grep` drops: said here too,
+    // where a pipe leaves it.
+    if (cut_lists)
+        fprintf(stderr, "omabox-tree: %d list%s cut at %d rows (+%d not read): --find TEXT, or --all, reads them\n",
+                cut_lists, cut_lists == 1 ? "" : "s", LIST_CAP, cut_rows);
     walk_cut_note();
     return found_or_not();
 }

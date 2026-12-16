@@ -83,6 +83,44 @@ pub(super) fn look_exit_notes(
     v
 }
 
+/// run's notes that the command names a host path the box does not have, or has elsewhere (ERR, its
+/// stderr; #301), as a look's notes (#578): the program's "No such file or directory" is for a file
+/// the host has. In a look's own box (OWN false: a throwaway, which nothing can be copied into) the
+/// fix is `--ro-bind DIR` on the look.
+pub(super) fn run_host_said(err: &[u8], own: bool) -> Vec<Vec<u8>> {
+    err.split(|&c| c == b'\n')
+        .filter_map(|l| {
+            let l = &l[pos(l, b"note: /")? + 6..];
+            [
+                &b" is not in box '"[..],
+                b" is in your HOME, which box '",
+                b"' has at ",
+            ]
+            .iter()
+            .any(|m| crate::exit::contains(l, m))
+            .then_some(l)
+        })
+        .map(|l| {
+            const UP: &[u8] = b"down, then up --ro-bind ";
+            let (Some(i), false) = (pos(l, UP), own) else {
+                return l.to_vec();
+            };
+            // (the fix begins after the last "): " before it: "copy it ..., or down, then up ...")
+            let at = l[..i]
+                .windows(3)
+                .rposition(|w| w == b"): ")
+                .map_or(i, |s| s + 3);
+            let rest = &l[i + UP.len()..];
+            let rest = match pos(rest, b" mounts it") {
+                Some(m) => cat!(&rest[..m], " on the look mounts it", &rest[m + 10..]),
+                None => rest.to_vec(),
+            };
+            cat!(&l[..at], "--ro-bind ", rest)
+        })
+        .take(3)
+        .collect()
+}
+
 /// Where NEEDLE first is in HAY.
 pub(super) fn pos(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
@@ -538,6 +576,7 @@ pub(super) fn launch(
                 &a.cmd,
                 &output,
             ));
+            l.notes.extend(run_host_said(&r.err, a.own));
             l.head("screenshot", b"none");
             l.output = Some(output);
             return Ok(None);
@@ -581,6 +620,7 @@ pub(super) fn launch(
             let tail = job_log(&log);
             l.notes
                 .extend(look_exit_notes(e, cwd.as_ref(), a.own, name, &a.cmd, &tail));
+            l.notes.extend(run_host_said(&r.err, a.own));
         }
     }
     Ok(Some(Job { log, pid, win }))
@@ -902,6 +942,17 @@ mod tests {
         let head = b"hello.py is relative to /p/x, which box 'look-1' does not have: the command runs in the box HOME (/home/sbx)";
         assert_eq!(cwd, Some((head.to_vec(), b"/p/x".to_vec())));
         assert!(run_cwd_said(b"omabox: run: x\n").is_none());
+        // #578: a host path the box lacks, as run said it; a throwaway's fix is on the look
+        let err = b"omabox: note: /s/app/x.sh is not in box 'look-1' (a box sees the repo and what --ro-bind mounts, not /tmp or the rest of HOME): copy it into the box HOME (omabox path --home; /home/sbx in the box), or down, then up --ro-bind /s/app mounts it\nomabox: the command exited with status 127 at once in box 'look-1'\n";
+        assert_eq!(
+            run_host_said(err, false),
+            [b"/s/app/x.sh is not in box 'look-1' (a box sees the repo and what --ro-bind mounts, not /tmp or the rest of HOME): --ro-bind /s/app on the look mounts it".to_vec()]
+        );
+        assert_eq!(
+            run_host_said(err, true),
+            [b"/s/app/x.sh is not in box 'look-1' (a box sees the repo and what --ro-bind mounts, not /tmp or the rest of HOME): copy it into the box HOME (omabox path --home; /home/sbx in the box), or down, then up --ro-bind /s/app mounts it".to_vec()]
+        );
+        assert!(run_host_said(b"omabox: run: x\n", false).is_empty());
         let tail = b"setsid: failed to execute hello.py: No such file or directory\n";
         let cmd = w(&["hello.py"]);
         let v = look_exit_notes(
