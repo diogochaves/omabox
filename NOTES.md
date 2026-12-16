@@ -17879,6 +17879,20 @@ from them.
     a button past the window's physical bottom, two `click --find`s the page proves; Electron where
     installed).
 
+920. **`--in` a window shot tells a window that took its address from the one shot** (2026-12-16,
+    #584; follows 81, and #523's scenes). `--in` found a window shot's window by its address and
+    checked only its size; Hyprland gives a closed window's address to the next window at once, so
+    one opened in the same tiled slot (same address, same size) took the click with no error, as
+    the box test showed (R closed, S opened and moved to R's workspace: S at R's address, R's
+    size). A window shot's record in `shots.tsv` now ends in a field "id STABLEID PID" (after a grid
+    shot's "grid N M"; the fields after the sizes are told apart by their first word), written by
+    shot, `--changed` and `--burst`; `--in` refuses when the window at that address has another
+    stableId or pid: "the window of that shot (ADDR) is gone; another window has its address now
+    (...): take a new one". A record of an older omabox (no id field) is read as before, by its
+    address alone; `shot --since` and `check point --ignore` read past the new field. An older
+    omabox reading a new record of a grid window shot would not see the grid (its sixth field takes
+    the rest); records are per box, so only a downgrade with a box up meets that.
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.

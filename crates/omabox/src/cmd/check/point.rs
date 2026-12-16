@@ -301,7 +301,8 @@ pub(super) fn check_point(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
                 last
             })
             .unwrap_or_default();
-        let fr = shell::read_ifs(&rec, 5, b"\t");
+        // (fields after the sizes, a window shot's id (#584), are not read here)
+        let fr = shell::read_ifs(&rec, 7, b"\t");
         let (kind, geo) = (fr[3].clone(), fr[4].clone());
         let gs = shell::read_ifs(&geo, 4, b"x ");
         let (lw, lh, iw, ih) = (&gs[0], &gs[1], &gs[2], &gs[3]);

@@ -280,12 +280,13 @@ pub(super) fn since_ref(
             owner.as_ref(),
         )));
     }
-    let r = shell::read_ifs(&rec, 6, b"\t");
+    let r = shell::read_ifs(&rec, 7, b"\t");
+    let (grid, _) = crate::shotcmp::rec_extras(&r[5..]);
     let (stp, smode, skind, sgeo) = (r[1].clone(), r[2].clone(), r[3].clone(), r[4].clone());
     if stamp(&sf) != stp {
         return Err(ctx.die(cat!("shot --since: ", since, " changed since the shot")));
     }
-    if crate::grid::rec_parse(&r[5]).is_some() {
+    if crate::grid::rec_parse(&grid).is_some() {
         return Err(ctx.die(cat!(
             "shot --since: ",
             since,

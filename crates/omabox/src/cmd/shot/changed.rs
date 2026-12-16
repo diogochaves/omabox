@@ -184,7 +184,8 @@ pub(super) fn changed(ctx: &mut Ctx, s: &mut Shot, lw: i64, lh: i64) -> Res<()> 
     };
     if !why.is_empty() {
         put_image(ctx, s, &s.file)?;
-        shot_record(ctx, &s.out, &mode, &s.where_, &geo, &rec)?;
+        let rgeo = cat!(geo, crate::shotcmp::ident_field(&s.win));
+        shot_record(ctx, &s.out, &mode, &s.where_, &rgeo, &rec)?;
         let o = s.out.clone();
         s.layout_save(ctx, &o, &rec);
         shot_ref_save(ctx, &s.file, &key, [&s.out, &mode, &geo, &ptr])?;
@@ -316,7 +317,16 @@ pub(super) fn changed(ctx: &mut Ctx, s: &mut Shot, lw: i64, lh: i64) -> Res<()> 
         &s.out,
         &mode,
         &rwhere,
-        &cat!(n(cw), "x", n(ch), " ", n(ciw), "x", n(cih)),
+        &cat!(
+            n(cw),
+            "x",
+            n(ch),
+            " ",
+            n(ciw),
+            "x",
+            n(cih),
+            crate::shotcmp::ident_field(&s.win)
+        ),
         &rec,
     )?;
     let o = s.out.clone();

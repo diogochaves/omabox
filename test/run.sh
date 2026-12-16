@@ -23851,6 +23851,33 @@ t_window() {
   check_match "...said clipped" "-g clipped to 390,10 10x10 of window" "$err"
   check_match "shot --zoom past 2000 px refused, on the region inside" "of 300x10 is 2400x80: at most 2000 px" \
     "$(ob shot -b "$B" -w 'title:^C$' -g "0,0 300x10" --zoom 8 2>&1)"
+  # #584: Hyprland gives a closed window's address to the next window at once: R shot alone on
+  # workspace 8, closed, S opened in its slot (its address, its size): --in R's shot is refused.
+  local ra sa rs rc out ws
+  term R 'sleep 600'
+  ra=$(addr R)
+  disp "hl.dsp.window.move({ workspace = '8', follow = false, window = 'address:$ra' })"
+  until_ok 5 bash -c "'$CLI' windows -b '$B' --json | jq -e '.[] | select(.title == \"R\") | .workspace == \"8\"'"
+  sleep 1   # the move's animation: its size settled
+  rs=$(size R)
+  ob shot -b "$B" -w 'title:^R$' -o "$o/r.png" >/dev/null 2>&1
+  check_match "a window shot's record keeps its stableId and pid" "	id [0-9a-fA-F]+ $(win R | jq -r .pid)\$" "$(grep -F "/r.png	" "$(ob path "$B")/shots.tsv" | tail -1)"
+  ob stop -b "$B" "$(win R | jq -r .pid)" >/dev/null 2>&1
+  until_ok 5 bash -c "! '$CLI' windows -b '$B' --json | jq -e '.[] | select(.title == \"R\")'"
+  term S 'sleep 600'
+  sa=$(addr S)
+  disp "hl.dsp.window.move({ workspace = '8', follow = false, window = 'address:$sa' })"
+  until_ok 5 bash -c "[ \"\$('$CLI' windows -b '$B' --json | jq -r '.[] | select(.title == \"S\") | \"\(.size[0]) x \(.size[1])\"')\" = '$rs' ]"
+  ws=$(ob hyprctl -b "$B" -j activeworkspace | jq .id)
+  out=$(ob click -b "$B" --in "$o/r.png" 5 5 2>&1); rc=$?
+  if [ "$sa" = "$ra" ]; then
+    check_match "click --in a shot of a closed window whose address another took ($sa, $(size S) as $rs): refused, exit 1" \
+      "^1 .*--in: the window of that shot \($ra\) is gone; another window has its address now \(.*\"S\".*\): take a new one" "$rc $out"
+  else
+    check_match "click --in a shot of a closed window (another took $sa, not $ra): refused, exit 1" \
+      "^1 .*--in: the window of that shot \($ra\) is gone" "$rc $out"
+  fi
+  check_eq "...and switched nothing" "$ws" "$(ob hyprctl -b "$B" -j activeworkspace | jq .id)"
   # pointer --window (#25): moves in the window's coordinates; --hold is omabox's own.
   ob pointer -b "$B" --window 'title:^C$' -- move 3 4 >/dev/null 2>&1
   check_eq "pointer --window: window coordinates" "703, 304" "$(pos)"

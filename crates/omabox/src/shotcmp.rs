@@ -27,6 +27,9 @@ pub struct ShotRef {
     pub geo: Vec<u8>,
     /// A grid shot's sixth field, "grid N M" (#268: N cells a side, an M px margin), else empty.
     pub grid: Vec<u8>,
+    /// A window shot's "STABLEID PID" (#584: what tells it from a window that later got its
+    /// address), empty in an older omabox's record or a screen shot's.
+    pub ident: Vec<u8>,
 }
 
 impl ShotRef {
@@ -82,8 +85,9 @@ pub fn load(ctx: &Ctx, file: &[u8], label: &str) -> Res<ShotRef> {
         let owner = shot_owner(ctx, &key);
         return Err(ctx.die(not_shot_text(label, file, &ctx.name, owner.as_ref())));
     }
-    // (a grid shot's record has a sixth field, "grid N M": kept apart, never part of the sizes)
-    let r = shell::read_ifs(&rec, 6, b"\t");
+    // (after the sizes, a grid shot's "grid N M" and a window shot's "id STABLEID PID": kept apart)
+    let r = shell::read_ifs(&rec, 7, b"\t");
+    let (grid, ident) = rec_extras(&r[5..]);
     if stamp(&f) != r[1] {
         return Err(ctx.die(cat!(
             label,
@@ -113,8 +117,63 @@ pub fn load(ctx: &Ctx, file: &[u8], label: &str) -> Res<ShotRef> {
         stamp: r[1].clone(),
         kind: r[3].clone(),
         geo: r[4].clone(),
-        grid: r[5].clone(),
+        grid,
+        ident,
     })
+}
+
+/// A shot record's fields after its sizes, each by its first word (#584): a grid shot's "grid N M"
+/// and a window shot's "STABLEID PID" (its "id ..." field), each empty when it has none. A record
+/// of an older omabox has no id field; one from before grids, neither.
+pub fn rec_extras(fields: &[Vec<u8>]) -> (Vec<u8>, Vec<u8>) {
+    let (mut grid, mut ident) = (Vec::new(), Vec::new());
+    for f in fields {
+        if f.starts_with(b"grid ") {
+            grid = f.clone();
+        } else if let Some(i) = f.strip_prefix(b"id ".as_slice()) {
+            ident = i.to_vec();
+        }
+    }
+    (grid, ident)
+}
+
+/// A client's field as text: a string as it is, a number in decimal; empty when it has none.
+fn field_text(c: &serde_json::Value, k: &str) -> String {
+    match c.get(k) {
+        Some(serde_json::Value::String(v)) => v.clone(),
+        Some(v @ serde_json::Value::Number(_)) => v.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// A window shot's id field for shots.tsv (#584): "\tid STABLEID PID" of the client WIN shot (its
+/// JSON); empty for a screen shot's (WIN empty) or a client without a stableId.
+pub fn ident_field(win: &[u8]) -> Vec<u8> {
+    let Ok(c) = serde_json::from_slice::<serde_json::Value>(win) else {
+        return Vec::new();
+    };
+    let (id, pid) = (field_text(&c, "stableId"), field_text(&c, "pid"));
+    let word = |v: &str| !v.is_empty() && !v.contains(char::is_whitespace);
+    if !word(&id) {
+        return Vec::new();
+    }
+    let pid = if word(&pid) { pid.as_str() } else { "-" };
+    format!("\tid {id} {pid}").into_bytes()
+}
+
+/// Whether the client W (its JSON) at a window shot's address is another window than the one shot,
+/// by the record's IDENT ("STABLEID PID", #584): Hyprland gives a closed window's address to the
+/// next one at once. An older record's (no IDENT) is never told apart: by its address alone.
+pub fn ident_differs(ident: &[u8], w: &[u8]) -> bool {
+    let f = shell::read_fields(ident, 2);
+    if f[0].is_empty() {
+        return false;
+    }
+    let Ok(c) = serde_json::from_slice::<serde_json::Value>(w) else {
+        return false;
+    };
+    let now = |k| field_text(&c, k).into_bytes();
+    now("stableId") != f[0] || (f[1] != b"-" && !f[1].is_empty() && now("pid") != f[1])
 }
 
 /// The box a shot's default name says it is of: `omabox-NAME-HHMMSS-mmm.png`, as shot names one
@@ -558,6 +617,67 @@ pub fn outside(r: [i64; 4], w: i64, h: i64) -> Vec<[i64; 4]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #584: a window shot's record keeps its stableId and pid; the window that got its address
+    /// after it closed (Hyprland reuses one at once) is told apart, an older record's is not.
+    #[test]
+    fn a_window_at_a_shots_reused_address_is_told_apart() {
+        let c = |id: &str, pid: u32| {
+            format!(r#"{{"address":"0x5a","class":"foot","pid":{pid},"stableId":"{id}"}}"#)
+                .into_bytes()
+        };
+        let shot = c("1a", 400);
+        assert_eq!(ident_field(&shot), b"\tid 1a 400");
+        assert_eq!(ident_field(b""), b"", "a screen shot's: none");
+        assert_eq!(ident_field(br#"{"address":"0x5a","pid":1}"#), b"");
+        assert_eq!(
+            ident_field(br#"{"address":"0x5a","stableId":"7"}"#),
+            b"\tid 7 -"
+        );
+        let ident = b"1a 400";
+        assert!(!ident_differs(ident, &shot), "the window shot");
+        assert!(
+            ident_differs(ident, &c("1b", 400)),
+            "another at its address"
+        );
+        assert!(
+            ident_differs(ident, &c("1a", 401)),
+            "the same count, another pid"
+        );
+        assert!(!ident_differs(b"1a -", &c("1a", 401)), "no pid kept");
+        assert!(!ident_differs(b"", &c("1b", 401)), "an older record");
+
+        // The record's fields after the sizes, either order, either alone, or none.
+        let rec = |l: &str| {
+            let r = shell::read_ifs(l.as_bytes(), 7, b"\t");
+            let (g, i) = rec_extras(&r[5..]);
+            (
+                String::from_utf8(r[4].clone()).unwrap(),
+                String::from_utf8(g).unwrap(),
+                String::from_utf8(i).unwrap(),
+            )
+        };
+        let geo = "100x50 100x50";
+        let t = |a: &str, b: &str| (geo.to_string(), a.to_string(), b.to_string());
+        let head = "/s.png\t1 2\tgrim\twindow 0x5a\t";
+        assert_eq!(rec(&format!("{head}{geo}")), t("", ""), "an older record");
+        assert_eq!(
+            rec(&format!("{head}{geo}\tgrid 4 24")),
+            t("grid 4 24", ""),
+            "an older grid shot's"
+        );
+        assert_eq!(rec(&format!("{head}{geo}\tid 1a 400")), t("", "1a 400"));
+        assert_eq!(
+            rec(&format!("{head}{geo}\tgrid 4 24\tid 1a 400")),
+            t("grid 4 24", "1a 400")
+        );
+        let geo_id = format!("{geo}{}", String::from_utf8(ident_field(&shot)).unwrap());
+        assert_eq!(
+            rec(&format!("{head}{geo_id}")),
+            t("", "1a 400"),
+            "as written"
+        );
+    }
 
     /// #478: a shot of another box (a look's, gone with it) names that box.
     #[test]

@@ -606,6 +606,17 @@ fn shot_point_ref(
         if w.is_empty() {
             return Err(ctx.die(cat!("--in: the window of that shot (", addr, ") is gone")));
         }
+        // Hyprland gives a closed window's address to the next window at once (#584): the one there
+        // now must be the one shot, by the stableId (and pid) its record has.
+        if crate::shotcmp::ident_differs(&r.ident, &w) {
+            return Err(ctx.die(cat!(
+                "--in: the window of that shot (",
+                addr,
+                ") is gone; another window has its address now (",
+                win_desc(&w),
+                "): take a new one"
+            )));
+        }
         let size = jq_r(crate::jqprog::WIN_SIZE_JQ, &w);
         if size != wsz {
             return Err(ctx.die(cat!(

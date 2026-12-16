@@ -341,8 +341,9 @@ pub(super) fn burst_run(
         return Err(ctx.die("shot --burst: frame 1 is not a PNG"));
     };
     let geo = cat!(s.lw, "x", s.lh, " ", n(iw), "x", n(ih));
+    let rgeo = cat!(geo, crate::shotcmp::ident_field(&s.win));
     for f in &files {
-        shot_record(ctx, f, &mode, &s.where_, &geo, b"")?;
+        shot_record(ctx, f, &mode, &s.where_, &rgeo, b"")?;
     }
     // --diff's box in the coordinates a click takes for this capture (#167): the screen's, or with
     // --window the window's own; the image's pixels scaled back outwards, from where it starts.

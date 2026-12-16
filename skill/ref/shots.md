@@ -90,7 +90,8 @@ Sections:
 - An action `--in` a screen shot is refused (exit 1, nothing sent) when what is at its point changed
   since the shot: "the screen changed at X,Y since SHOT: then on ..., now on layer omarchy-menu ...;
   take a new shot". Shoot again and read the new image; a change away from the point (a toast, the
-  clock) is not refused. A window's shot follows its window.
+  clock) is not refused. A window's shot follows its window; closed, it is refused, even when
+  another window has taken its address and slot ("another window has its address now").
 - How a model reads points off a shot depends on the model. An image bigger than the model sees is
   scaled down before it looks (Claude: 1568 px a side and about 1.2 MP, so 1920x1080 is seen at
   ~1456x819; other providers have their own limits). Some models map what they read back to the

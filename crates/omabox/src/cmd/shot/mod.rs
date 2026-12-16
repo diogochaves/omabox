@@ -1115,11 +1115,13 @@ fn capture(ctx: &mut Ctx, s: &mut Shot, _long: i64, lw: i64, lh: i64, scaled: bo
     let screen = box_screen(ctx)?;
     let mode = split_at(&screen, b' ').1;
     let geo = cat!(s.lw, "x", s.lh, " ", n(iw), "x", n(ih));
-    // (a grid shot's record has a sixth field, "grid N M", that --in reads)
+    // (a grid shot's record has a sixth field, "grid N M", that --in reads; a window shot's, then
+    // "id STABLEID PID", #584)
     let rgeo = match s.grid {
         Some(gn) => cat!(geo, "\t", crate::grid::rec_field(gn)),
         None => geo.clone(),
     };
+    let rgeo = cat!(rgeo, crate::shotcmp::ident_field(&s.win));
     shot_record(ctx, &s.out, &mode, &s.where_, &rgeo, &s.file)?;
     let (o, f) = (s.out.clone(), s.file.clone());
     s.layout_save(ctx, &o, &f);
