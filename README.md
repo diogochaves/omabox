@@ -5,9 +5,9 @@
   </picture>
 </p>
 
-> Your agents get desktops of their own. Yours stays untouched. omabox gives every coding agent a
-> whole Hyprland desktop, with the Omarchy shell on Omarchy, to launch, click, type and screenshot
-> its work in: invisible, one per agent, gone when the agent is.
+> omabox is a command-line tool for Linux with Hyprland. It gives each coding agent a whole desktop of
+> its own, called a **box**, where the agent runs, clicks and screenshots what it is building. The
+> agent checks its own work, and nothing appears on your screen unless you ask.
 
 **Website: [omabox.app](https://omabox.app)**
 
@@ -18,16 +18,80 @@
 
 https://github.com/user-attachments/assets/8dca4735-140e-472a-9bb8-b05412a4649a
 
-## What omabox is (and isn't)
+## What omabox is
 
-A box is the real thing, not a mock, on a private screen and a private session bus. On Omarchy it
-is Omarchy's own Hyprland config, the Omarchy shell (bar, menu, tray, notifications) and your theme,
-bar layout and terminal settings. On another distribution with Hyprland 0.56 or later it is a
-**plain box**: Hyprland on a small config of omabox's (Hyprland's defaults, your keyboard layout, a
-terminal on SUPER+RETURN), with no bar unless you give it your own shell (`--shell 'dms run'`). An
-agent drives it the way you drive your desktop: it starts apps, clicks, types, takes screenshots,
-reads what is on screen, records video. Nothing of it reaches your screen, your cursor, your focus
-or your notifications.
+A **box** is a real Hyprland desktop running on your machine, on a private screen with its own
+pointer, keyboard and session bus. An agent drives it the way you drive yours: it starts apps,
+clicks, types, takes screenshots, reads what is on screen, records video. Nothing of it reaches
+your screen, your cursor, your focus or your notifications. When you want to see one, `omabox peek`
+shows any box live, and `omabox up --interactive` gives you a box as a window you drive yourself.
+
+A box is one of three desktops:
+
+- **Omarchy's own**, on Omarchy: its Hyprland config and shell (bar, menu, tray, notifications),
+  with your theme, bar layout and terminal settings.
+- **A plain one**, on any distribution with Hyprland 0.56 or later: Hyprland on a small config of
+  omabox's (its defaults, your keyboard layout, a terminal on SUPER+RETURN), with no bar unless
+  you give it your own shell (`--shell 'dms run'`).
+- **A copy of yours** (`--desktop desk`): your Hyprland config, your shell and your wallpaper,
+  copied into a box.
+
+Each agent session gets a box of its own, named after its repo (or worktree) and session, the way
+you give each agent a worktree. It is up in 3-6 s, uses about 500-600 MB (a plain one: 1-3 s, under
+250 MB), and goes down when its agent exits. Four agents test four apps at once while you keep
+working.
+
+<p><img src="docs/media/boxes.webp" alt="Your desktop: your notes in an editor, the agent's terminal listing four boxes with omabox ls, and the bar widget's panel listing the same four boxes with peek, screenshot and down buttons" width="800"></p>
+
+## What you can use it for
+
+Anything your agent builds that has a screen. An agent that can see what it built gets the
+interface right; one that can't says "done" when the code compiled.
+
+- **A desktop app** (GTK, Qt, Tauri, Electron, a TUI). The agent launches the build, clicks through
+  the change and shows you the result. *"Add a dark-mode toggle and show me it works."*
+- **A web app or a game.** It opens the page in a real Chromium in the box, with real frames, and
+  reads the page's errors. *"The canvas flickers when I resize. Find out why."*
+- **A shell, a plugin, a theme.** A Quickshell or Waybar config, an Omarchy bar plugin, a theme:
+  loaded in a bar that isn't yours, in every theme if you like. *"Check my theme. Is every label
+  readable?"*
+- **Your own desktop.** The agent tries a keybind, a layout or a rice change on a copy of your
+  setup and shows you, while you keep working in yours. *"Try the new bar layout on my setup first."*
+- **Tests that touch the desktop.** `omabox run -- ctest` starts a throwaway box, mounts your repo
+  as a discarded overlay, runs the tests (tray, notifications, D-Bus, keyring) and tears the box
+  down.
+- **Demos, screenshots and docs.** Agents film demos (with sound nobody hears), take 4K
+  screenshots, and test on monitors you don't have.
+- **Hyprland and Omarchy themselves.** A box runs a Hyprland build or an Omarchy checkout of
+  yours, never installed.
+
+<p><img src="docs/media/monitors.webp" alt="One box with three monitors: the Omarchy menu on a 1920x1080, an app on a 2560x1440 at scale 1.6 below it, and hyprctl monitors on a portrait 1080x1920 beside them" width="800"></p>
+
+Each use, with what to ask and the commands the agent runs: [omabox.app/uses](https://omabox.app/uses).
+
+## How it works
+
+1. **Install it once.** One command, about three minutes ([Install](#install)). It builds omabox
+   and gives a skill to Claude Code, Codex, OpenCode, pi and Hermes. Your projects don't change.
+2. **Ask as you always do.** When a task needs a screen, the agent starts a box by itself. When a
+   project's own instructions say "run the app", "screenshot with grim" or "run ctest", the agent
+   does exactly that, in a box. An opt-in [guard](#the-agent-guard) makes a slip fail instead of
+   landing on your screen.
+3. **It checks its work, then shows you.** It runs what it built in the box, looks, fixes and looks
+   again. The box is gone when the agent exits.
+
+Looking is cheap. `omabox look app -- ./build/app` opens the app in a box and returns its
+screenshot and the errors it logged, in one call. `omabox tree` reads an app's controls as text,
+about 60 tokens where a screenshot costs about 1.2k (a 1920x1080 screen at `--fit 1280`). And an
+agent scripts a visual pass once; every later build runs it in a clean box and gets "same", or the
+regions that changed and the button that moved, by how many pixels.
+
+<p><img src="docs/media/check-report.webp" alt="A check report: 1 of 1 changed, tree: moved +0,+6 button Save, the baseline beside this run with the Save button 6 pixels lower" width="480"></p>
+
+Scripts can rely on it too: exit codes and `--json` fields stay, or only grow, within 1.x. See
+[Stability](#stability).
+
+## What it isn't
 
 omabox is **not** a sandbox. It keeps an agent's windows off your desktop; it does not fence the
 agent in. A box shares your kernel, your GPU and, by default, your network, and commands the agent
@@ -35,51 +99,6 @@ runs on your host are not boxed. To limit what the agent itself can read, write 
 omabox with [ai-jail](#with-ai-jail): a jailed agent then tests in boxes of its own. For code you
 do not trust at all, use a VM. Trying someone else's shell or rice in a box: what a box does and
 does not block for that is in [docs/trying-a-shell.md](docs/trying-a-shell.md).
-
-## Why omabox
-
-- **Nothing lands on your desktop.** An agent testing a desktop app without omabox tests it on
-  yours: windows pop up while you type, the cursor jumps, focus and workspaces switch, password and
-  keyring prompts appear, notifications and tray icons pile up. In a box all of that happens on a
-  screen nobody sees.
-
-- **Every agent gets its own.** Each agent session gets a box named after its repo (or worktree)
-  and session, the way you give each agent a worktree. It is up in 3-5 s, uses 400-700 MB
-  depending on the GPU, and goes down when its agent exits. Four agents test four apps at once
-  while you keep working.
-
-  <p><img src="docs/media/boxes.webp" alt="Your desktop: your notes in an editor, the agent's terminal listing four boxes with omabox ls, and the bar widget's panel listing the same four boxes with peek, screenshot and down buttons" width="800"></p>
-
-- **Your projects don't change.** A skill your agent already loads (Claude Code, Codex, OpenCode,
-  pi, Hermes) tells it when a task needs a desktop. When a project's own instructions say "run the
-  app", "screenshot with grim" or "run ctest", the agent does exactly that, in a box. An opt-in
-  [guard](#the-agent-guard) makes a slip fail instead of landing on your screen.
-
-- **Agents check their own work.** An agent scripts a visual pass once; every later build runs it
-  in a clean box and gets "same", or the regions that changed and the button that moved, by how
-  many pixels. `omabox tree` reads an app's controls as text, about 60 tokens where a screenshot
-  costs about 1.2k (a 1920x1080 screen at `--fit 1280`).
-
-  <p><img src="docs/media/check-report.webp" alt="A check report: 1 of 1 changed, tree: moved +0,+6 button Save, the baseline beside this run with the Save button 6 pixels lower" width="480"></p>
-
-- **Tests that touch the desktop run boxed.** `omabox run -- ctest` starts a throwaway box,
-  mounts your repo as a discarded overlay, runs the tests (tray, notifications, D-Bus, keyring)
-  and tears the box down.
-
-- **A desktop to spare, for more than tests.** Agents film demos (with sound nobody hears), test
-  on monitors you don't have, take 4K screenshots, check a plugin in every theme, try a Hyprland
-  build or an Omarchy checkout, all without touching yours.
-
-  <p><img src="docs/media/monitors.webp" alt="One box with three monitors: the Omarchy menu on a 1920x1080, an app on a 2560x1440 at scale 1.6 below it, and hyprctl monitors on a portrait 1080x1920 beside them" width="800"></p>
-
-- **You can look in, or take over.** `omabox peek` opens a live, view-only window of any box; the
-  agent never notices. `omabox up --interactive` gives you a box as a window you drive yourself,
-  while the agent keeps working in it.
-
-  <p><img src="docs/media/interactive.webp" alt="An interactive box as a window on your desktop, the app running in it, next to the agent's terminal rebuilding and replacing the app" width="800"></p>
-
-- **It is a contract.** Exit codes and `--json` fields stay, or only grow, within 1.x; anything
-  else changes only after a warning. See [Stability](#stability).
 
 ## Install
 
@@ -160,6 +179,8 @@ monitors: [docs/usage.md](docs/usage.md). `omabox help` lists every command, `om
   SUPER+ALT+ESCAPE sends SUPER keys to the box instead of your desktop.
 - **The bar widget** (in Omarchy's bar) lists every box, with Peek, Screenshot and Down, and starts
   a new interactive box.
+
+<p><img src="docs/media/interactive.webp" alt="An interactive box as a window on your desktop, the app running in it, next to the agent's terminal rebuilding and replacing the app" width="800"></p>
 
 <p><img src="docs/media/peeks.webp" alt="Four peek windows in a grid, each a live view of an agent's box: the same app in three themes, one with its Add torrent dialog open" width="800"></p>
 
