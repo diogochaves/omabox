@@ -3,6 +3,20 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
+## Unreleased
+
+### Changed
+- **A wait wakes when the box's log changes** (#545): `wait window`, `wait layer`, `wait log`,
+  `wait notification`, a job's `wait log` and `log -f` used to ask the box on a fixed interval.
+  They now wake as soon as the log that would change first is written to (inotify), and ask at
+  the latest every 250 ms. A window is seen about 70 ms sooner, and a long wait uses half the
+  CPU. With nothing to watch they poll as before.
+- **`run -d --wait` says a handoff to an open window** (#546): a command that ended with 0, opened
+  no window and focused (or retitled) one already open, as a single-instance app's launcher does,
+  is said as having handed off to that window; `--json` has `handed_off_to`.
+- **Fedora 45 is checked in a VM for every release** (#564), beside plain Arch: `install.sh`,
+  `doctor` and real boxes, on Hyprland 0.57.2 from the pm4rcin/Hyprland COPR.
+
 ## 1.14.1 — 2026-12-16
 
 Apps that would not start in a box: Vulkan and wgpu apps on an NVIDIA card with no screen, and
