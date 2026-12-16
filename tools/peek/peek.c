@@ -1046,6 +1046,17 @@ static int take_lock(const char *path) {
     fprintf(stderr, "omabox-peek: --take: the box is lent already (another peek holds %s)\n", path);
     return 0;
 }
+// Whether the lend is still the one this peek was started for, just before its window opens: no stop
+// asked (omabox ending a start that took too long sends TERM), and the lock path still naming the file
+// it holds (omabox unlinks it when it gives up on the start, or takes back a start it saw as dead). A
+// peek whose lend was dropped while it started would otherwise open its window and drive the box while
+// omabox says it is not lent.
+static int take_still_ours(const char *path) {
+    struct stat held, now;
+    if (take.stop) return 0;
+    if (fstat(take.lock_fd, &held) < 0 || lstat(path, &now) < 0) return 0;
+    return held.st_dev == now.st_dev && held.st_ino == now.st_ino;
+}
 // The lock file says the lend began (the window is up): what omabox's peek --take waits for.
 static void take_began(void) {
     char line[64];
@@ -1310,6 +1321,10 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    if (take.on && !take_still_ours(take_path)) {
+        fprintf(stderr, "omabox-peek: --take: the lend was dropped while this window started (omabox gave up waiting for it); not opening\n");
+        return 1;
+    }
     host.surface = wl_compositor_create_surface(host.compositor);
     host.xdg_surface = xdg_wm_base_get_xdg_surface(host.wm, host.surface);
     xdg_surface_add_listener(host.xdg_surface, &xdg_surface_listener, NULL);

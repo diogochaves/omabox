@@ -17403,7 +17403,7 @@ t_peek_take() {
   wait "$holder" 2>/dev/null
   check_match "ctrl+shift+esc gives it back: wait released, 0" "^satisfied: given back after .*\|0$" "$(cat "$TMP/$P-ptk-r.out")|$rc"
   check_match "...and says it once: the user took over, look again" \
-    "^omabox: note: the user took over box '$C' \(lent .* ago\) and gave it back: .*clipboard was cleared; look again" "$(cat "$TMP/$P-ptk-r.err")"
+    "^omabox: note: the user took over box '$C' \(lent .* ago\) and gave it back: .*clipboard and primary selection were cleared; look again" "$(cat "$TMP/$P-ptk-r.err")"
   check "...the peek window gone" until_ok 5 peeks 0
   check_eq "...the box's clipboard cleared" "" "$("${in[@]}" run -b "$C" -- wl-paste -n 2>/dev/null)"
   check_eq "...the record gone, the lock file too" "null no" \
@@ -17419,6 +17419,26 @@ t_peek_take() {
   ob run -b "$S" -- pkill -KILL -f "^$ROOT/tools/peek/omabox-peek --box $d/" >/dev/null 2>&1
   out=$("${in[@]}" keys -b "$C" a 2>&1); rc=$?
   check_match "...given back: the next call types, saying the user had it" "^omabox: note: the user took over box '$C'.*\|0$" "$out|$rc"
+  # A start that outlived its lend (#591's review): peek holds the lock from its start; when omabox
+  # gives up on it (the lock unlinked) while peek still waits on the box, peek must not open its
+  # window. The lent box's Hyprland stopped holds peek in its first roundtrip; peek started
+  # directly in the stand-in, as t_peek does.
+  local late=$d/lend-late wd
+  wd=$("${in[@]}" run -b "$C" -- sh -c 'echo $WAYLAND_DISPLAY')
+  ob run -b "$S" -- sh -c ": > '$late'"
+  "${in[@]}" run -b "$C" -- pkill -STOP -x Hyprland
+  ob hyprctl -b "$S" eval "hl.exec_cmd(\"sh -c '$ROOT/tools/peek/omabox-peek --box $d/run/$wd --title late --take $late 2>$late.err'\", { workspace = '9 silent', no_initial_focus = true })" >/dev/null
+  # shellcheck disable=SC2329 # (called through until_ok)
+  late_held() { ! ob run -b "$S" -- flock -n -s "$late" true; }
+  check "a peek --take started on a stopped box holds its lock" until_ok 5 late_held
+  ob run -b "$S" -- rm -f -- "$late"
+  "${in[@]}" run -b "$C" -- pkill -CONT -x Hyprland
+  # shellcheck disable=SC2329 # (called through until_ok)
+  late_gone() { ! ob run -b "$S" -- pgrep -f -- "--title late --take" >/dev/null; }
+  check "...the lock unlinked, it ends once the box answers" until_ok 20 late_gone
+  check_match "...without opening its window: the lend was dropped" "lend was dropped while this window started" \
+    "$(ob run -b "$S" -- cat "$late.err" 2>&1)"
+  check_eq "...no peek window in the stand-in" "0" "$(ob hyprctl -b "$S" -j clients | jq '[.[] | select(.class == "omabox-peek")] | length')"
   "${in[@]}" down "$C" >/dev/null 2>&1
   rm -f -- "$TMP/$P-ptk-w.out" "$TMP/$P-ptk-r.out" "$TMP/$P-ptk-r.err"
   ob down "$S" >/dev/null

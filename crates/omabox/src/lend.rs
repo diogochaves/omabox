@@ -23,9 +23,11 @@ pub const LENT_RC: u8 = 75;
 /// The lock file in the box dir that peek --take holds.
 pub const LOCK: &str = "lend";
 
-/// How long a lend recorded with no peek holding its lock yet counts as lent: peek starting (it
-/// waits up to 10 s for the box's first frame before it opens its window and takes the lock).
-const STARTING_S: i64 = 15;
+/// How long a lend recorded and not yet taken counts as lent: peek starting. Its worst case is about
+/// 42 s (2 s of lock retries, three box roundtrips of up to 10 s each, 10 s for the box's first frame);
+/// peek --take waits as long before it gives up, and a peek still starting then is ended (abandon)
+/// and does not open its window (it checks the lock is still its own first).
+pub const STARTING_S: i64 = 45;
 
 /// The commands that are input: refused while lent, at need_box (nothing sent yet).
 const INPUT_CMDS: [&[u8]; 6] = [b"keys", b"click", b"scroll", b"drag", b"pointer", b"window"];
@@ -147,6 +149,7 @@ fn take_back(ctx: &Ctx) -> Res<()> {
     };
     for primary in [false, true] {
         if let Err(why) = clear_clipboard(ctx, primary) {
+            // (every call, not only input: a read such as run could read what the user copied)
             crate::exit::code("lent");
             return Err(crate::exit::refuse_rc(
                 LENT_RC,
@@ -161,7 +164,7 @@ fn take_back(ctx: &Ctx) -> Res<()> {
                     },
                     " could not be cleared (",
                     why,
-                    "): its input stays refused until it is (try again; omabox down ",
+                    "): every call on it is refused until it is, reads too (try again; omabox down ",
                     ctx.name,
                     " ends the box)"
                 ),
@@ -203,7 +206,7 @@ fn given_back_note(name: &[u8], ago: &[u8]) -> Vec<u8> {
         name,
         "' (lent ",
         ago,
-        " ago) and gave it back: what you saw before may have changed, and its clipboard was cleared; look again (omabox shot) before sending input"
+        " ago) and gave it back: what you saw before may have changed, and its clipboard and primary selection were cleared; look again (omabox shot) before sending input"
     )
 }
 
@@ -275,15 +278,51 @@ pub fn begin(ctx: &Ctx, output: &[u8], timeout_s: Option<i64>) -> bool {
     false
 }
 
-/// A lend that never began (peek did not come up): its record and lock file gone, nothing said.
+/// A lend that never began (peek did not come up in time): its lock file unlinked first (a peek
+/// still starting sees its lock is no longer the box's and does not open its window), its record
+/// dropped, and that peek ended (TERM: it lets go of anything held in the box and exits), nothing said.
 pub fn abandon(ctx: &Ctx) {
-    crate::boxes::set_box_json(ctx, vec![("lent", serde_json::Value::Null)]);
     let _ = std::fs::remove_file(crate::boxes::at(&ctx.d, LOCK));
+    crate::boxes::set_box_json(ctx, vec![("lent", serde_json::Value::Null)]);
+    for pid in take_pids(ctx) {
+        // SAFETY: kill on a pid read from /proc just now, a peek of this box's with --take.
+        unsafe { libc::kill(pid, libc::SIGTERM) };
+    }
+}
+
+/// The pids of this box's peek windows started with --take.
+fn take_pids(ctx: &Ctx) -> Vec<libc::pid_t> {
+    crate::marks::peek_pids(ctx)
+        .into_iter()
+        .filter_map(|p| {
+            let pid: libc::pid_t = std::str::from_utf8(&p).ok()?.parse().ok()?;
+            let cl = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+            cl.windows(8).any(|w| w == b"\0--take\0").then_some(pid)
+        })
+        .collect()
+}
+
+/// Whether some process holds the lock (peek, from its start to its end).
+pub fn held(d: &[u8]) -> bool {
+    let Ok(f) = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(crate::boxes::at(d, LOCK))
+    else {
+        return false;
+    };
+    // SAFETY: flock on a descriptor this function owns.
+    unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) != 0 }
 }
 
 /// Whether peek has taken the lend (its lock held, the file saying so).
 pub fn taken(d: &[u8]) -> bool {
-    std::fs::read(crate::boxes::at(d, LOCK)).is_ok_and(|t| t.starts_with(b"taken ")) && is_lent(d)
+    taken_file(d) && is_lent(d)
+}
+
+/// Whether the lock file says peek took the lend (held or not now).
+pub fn taken_file(d: &[u8]) -> bool {
+    std::fs::read(crate::boxes::at(d, LOCK)).is_ok_and(|t| t.starts_with(b"taken "))
 }
 
 #[cfg(test)]
@@ -337,7 +376,12 @@ mod tests {
             Lend::Lent(1000),
             "the lock held (peek running): lent, however long"
         );
+        assert!(super::held(&d) && taken_file(&d), "held, and says taken");
         drop(held);
+        assert!(
+            !super::held(&d),
+            "let go of: not held (a start that failed, or a return)"
+        );
         assert_eq!(
             state_of(&d, 1000, 1001),
             Lend::Returned(1000),
@@ -411,7 +455,7 @@ mod tests {
         assert!(said.contains("is lent to the user"), "{said}");
         assert_eq!(
             String::from_utf8(given_back_note(b"b1", b"12.00s")).unwrap(),
-            "note: the user took over box 'b1' (lent 12.00s ago) and gave it back: what you saw before may have changed, and its clipboard was cleared; look again (omabox shot) before sending input"
+            "note: the user took over box 'b1' (lent 12.00s ago) and gave it back: what you saw before may have changed, and its clipboard and primary selection were cleared; look again (omabox shot) before sending input"
         );
         assert_eq!(LENT_RC, 75, "EX_TEMPFAIL, in help exit-codes");
         let _ = std::fs::remove_dir_all(crate::shell::path(&d));

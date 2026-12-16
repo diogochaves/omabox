@@ -128,6 +128,13 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             "' is lent already (its peek window takes your input; ctrl+shift+esc there gives it back)"
         )));
     }
+    // The return clears the box's clipboard, fail closed (#591): without wl-copy in the box (the
+    // host's /usr) every call on it would be refused once the lend ends, so no lend at all.
+    if take && !crate::exec::executable(b"/usr/bin/wl-copy") {
+        return Err(ctx.die(
+            "peek --take: /usr/bin/wl-copy is missing (install wl-clipboard): giving the box back clears its clipboard with it, so it cannot be lent without",
+        ));
+    }
     // (--focus: the user asked for a change on their desktop, S8's exception: HostAsked)
     let asked = if focus {
         Some(HostAsked::user_asked(ctx)?)
@@ -358,8 +365,8 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
 
 /// peek --take's end: the lend taken by its window (peek writes "taken" in the lock it holds), said
 /// with where the window is and how to give the box back; its window focused with --focus. A peek
-/// that never took it (its window did not come up in 15 s: the box's first frame alone may take 10)
-/// leaves no lend behind.
+/// that never took it leaves no lend behind: one that held the lock and let go of it without taking
+/// it (it failed), or one not up in lend::STARTING_S (its worst-case start), ended by abandon.
 fn lent(
     ctx: &Ctx,
     ws: &[u8],
@@ -367,15 +374,34 @@ fn lent(
     asked: Option<&HostAsked>,
     output: &[u8],
 ) -> Res<()> {
+    let mut seen_held = false;
     let up = crate::settle::poll(
         std::time::Duration::from_millis(100),
-        std::time::Duration::from_secs(15),
-        || crate::lend::taken(&ctx.d).then_some(()),
+        std::time::Duration::from_secs(crate::lend::STARTING_S.unsigned_abs()),
+        || {
+            if crate::lend::taken(&ctx.d) {
+                return Some(true);
+            }
+            if crate::lend::held(&ctx.d) {
+                seen_held = true;
+                return None;
+            }
+            // (held, then let go of without "taken": peek ended before its window; the file read
+            // once more, for a peek that took it and ended between the two looks)
+            (seen_held && !crate::lend::taken_file(&ctx.d)).then_some(false)
+        },
     );
-    if up.is_none() {
+    if up != Some(true) {
         crate::lend::abandon(ctx);
+        let why: &[u8] = if up.is_some() {
+            b"its window ended before it came up"
+        } else {
+            b"its window did not come up on your desktop in time"
+        };
         return Err(ctx.die(cat!(
-            "peek --take: its window did not come up on your desktop in 15 s, so box '",
+            "peek --take: ",
+            why,
+            ", so box '",
             ctx.name,
             "' is not lent (omabox ls: is the box up? omabox peek -b ",
             ctx.name,

@@ -18033,8 +18033,17 @@ from them.
     whole life and writes "taken PID" into once its window is up. A reader (lend.rs) that cannot
     take it shared reads "lent"; one that can, after "taken", reads "given back", so a peek that
     crashes or is SIGKILLed gives the box back too (no pid to outlive, no file to forget); a record
-    with no lock taken counts as lent for 15 s (peek waits up to 10 s for a first frame), then as
-    given back. `peek --take` waits 15 s for "taken", else drops the record and says so. The box
+    with no lock taken counts as lent for 45 s, then as given back: peek's worst-case start (2 s of
+    lock retries, three box roundtrips of up to 10 s, 10 s for a first frame) is about 42 s. `peek
+    --take` waits as long for "taken" (less when peek held the lock and let go of it without taking:
+    it failed), else gives up: it unlinks the lock first, drops the record, and sends the `--take`
+    peek of that box TERM. A review found the first version (15 s, the record dropped, peek left
+    running) left a slow peek to open its window and forward input into a box that read as not lent,
+    the very state the lend prevents; so peek, just before its window, also checks that no stop was
+    asked and that the lock's path still names the file it holds (st_dev/st_ino), and exits if not.
+    The rest of a race (the check passed, the TERM lands before its first event) ends at the loop's
+    first test of the stop, before any input is read. `peek --take` refuses up front without
+    `/usr/bin/wl-copy` (the box runs the host's /usr), since the return needs it. The box
     cannot reach its dir (it can neither forge nor end a lend); the agent could, which is the point
     of nothing more: a guard against the agent and the user typing at once, not a fence.
     **While lent**, `keys`, `click`, `scroll`, `drag`, `pointer` and `window` are refused at
@@ -18049,9 +18058,18 @@ from them.
     agent whatever it calls next, and its clipboard must be cleared before `run wl-paste` or a shot
     of a paste could read it) clears the box's clipboard and primary selection (`wl-copy [--primary]
     --clear` in the box, 5 s at most). Fail closed: not cleared, the record stays and the call ends
-    with 75 saying so, so input stays refused until it works (or `down`). Then it drops the record
+    with 75 saying so, so every call on the box (reads too: `run` could read the clipboard) is
+    refused until it works (or `down`), and the refusal says so. Only the live selection is
+    cleared: a box with Omarchy's shell keeps a clipboard history (`wl-paste --watch` into
+    `~/.local/state/omarchy/clipboard-history.json` in its HOME, finding 119's note) and the shell
+    holds it in memory too, as the file's only writer; no IPC clears it and a rewritten file is
+    written over at the next copy, so trimming it would need the box's shell restarted under the
+    agent. Not done; help and the skill say it (copy nothing secret there or clear it in the box's
+    panel; the agent never reads it). A wl-copy --clear does not bring the last item back: the
+    shell's restore runs when a source goes (`nil`), not on a clear. Then it drops the record
     under the box's lock and says once, as a note, "the user took over box 'NAME' (lent N ago) and
-    gave it back: what you saw before may have changed, and its clipboard was cleared; look again".
+    gave it back: what you saw before may have changed, and its clipboard and primary selection
+    were cleared; look again".
     The call that dropped the record says it; another at the same moment says nothing. A SIGKILLed
     peek cannot release what it held itself: Hyprland lets go of a virtual pointer's buttons when
     the pointer goes (seen in the stand-in: the pointer tool's `down` was released as the tool
