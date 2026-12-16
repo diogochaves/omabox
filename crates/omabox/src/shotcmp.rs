@@ -176,6 +176,38 @@ pub fn ident_differs(ident: &[u8], w: &[u8]) -> bool {
     now("stableId") != f[0] || (f[1] != b"-" && !f[1].is_empty() && now("pid") != f[1])
 }
 
+/// The client (its JSON) at a window shot's address ADDR now, when it is the window shot: none
+/// there is refused as gone, said as LABEL ("--in", "wait --since"); one whose stableId or pid is
+/// not the record's IDENT is too (#584, #593: Hyprland gives a closed window's address to the next
+/// one at once). An older record's (no IDENT): whatever window has the address.
+pub fn shot_window(ctx: &Ctx, label: &str, addr: &[u8], ident: &[u8]) -> Res<Vec<u8>> {
+    let wins = box_windows(ctx, None)?;
+    let w = jq::Args::new(&["-c"])
+        .kv("--arg", "a", addr)
+        .arg(crate::jqprog::BY_ADDRESS_JQ)
+        .run(Some(&wins), jq::Err::Inherit)
+        .text();
+    if w.is_empty() {
+        return Err(ctx.die(cat!(
+            label,
+            ": the window of that shot (",
+            addr,
+            ") is gone"
+        )));
+    }
+    if ident_differs(ident, &w) {
+        return Err(ctx.die(cat!(
+            label,
+            ": the window of that shot (",
+            addr,
+            ") is gone; another window has its address now (",
+            win_desc(&w),
+            "): take a new one"
+        )));
+    }
+    Ok(w)
+}
+
 /// The box a shot's default name says it is of: `omabox-NAME-HHMMSS-mmm.png`, as shot names one
 /// with no -o (in $TMPDIR, or /tmp). None for any other name.
 pub fn shot_name_box(path: &[u8]) -> Option<Vec<u8>> {
@@ -421,20 +453,7 @@ pub fn grab(ctx: &Ctx, label: &str, r: &ShotRef) -> Res<Result<Vec<u8>, Vec<u8>>
                 " is a crop of a window (-g): it takes a whole shot of a window, or any shot of the screen"
             )));
         }
-        let wins = box_windows(ctx, None)?;
-        let w = jq::Args::new(&["-c"])
-            .kv("--arg", "a", &addr)
-            .arg(crate::jqprog::BY_ADDRESS_JQ)
-            .run(Some(&wins), jq::Err::Inherit)
-            .text();
-        if w.is_empty() {
-            return Err(ctx.die(cat!(
-                label,
-                ": the window of that shot (",
-                addr,
-                ") is gone"
-            )));
-        }
+        let w = shot_window(ctx, label, &addr, &r.ident)?;
         let size = jq_r(crate::jqprog::WIN_SIZE_JQ, &w);
         if size != format!("{lw}x{lh}").into_bytes() {
             return Ok(Err(cat!(

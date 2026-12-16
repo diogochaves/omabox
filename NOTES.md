@@ -17875,6 +17875,16 @@ from them.
     omabox reading a new record of a grid window shot would not see the grid (its sixth field takes
     the rest); records are per box, so only a downgrade with a box up meets that.
 
+    The other readers of a window shot did the same (#593): `wait change --since` and `wait still
+    --like` (shotcmp's `grab`) and `shot --changed --since` (`since_ref`) found its window by address
+    alone, so the window in R's slot was compared as R. All three now go through one helper,
+    `shotcmp::shot_window` (the window at the address, refused as gone when none is there or when
+    its stableId or pid is not the record's), which `--in` uses too. `wait` asks it once when it
+    reads the shot (`Base::new`, before the place is watched: the window there may be on a hidden
+    workspace, which `wait` would refuse in other words) and on every frame through `grab`;
+    `shot --since` asks it whichever window is named. A record with no id field is read as before
+    in both (Base::new and since_ref skip the check). Box test: t_window, after `--in`'s.
+
 921. **A repo on a drive udisks mounted goes into a box** (2026-12-16, #587). A checkout under
     `/run/media/NAME/DRIVE/` could not: `up` from it, `--ro-bind` and `--overlay` were refused
     (`refuse_path` refuses all of `/run`), and allowing the source alone would have failed one step

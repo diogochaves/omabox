@@ -11,7 +11,7 @@ use crate::jq::{self, Args};
 use crate::jqprog::JQ_MON;
 use crate::num::awk_num;
 use crate::shell::{self, dec, strip_nl};
-use crate::win::{box_windows, jq_r, win_desc};
+use crate::win::{jq_r, win_desc};
 use std::os::unix::fs::MetadataExt;
 
 /// extent: the layout's size, "WxH", or the command ends saying it cannot be read.
@@ -597,26 +597,7 @@ fn shot_point_ref(
             org = b"0,0".to_vec();
             wsz = cat!(lw, "x", lh);
         }
-        let wins = box_windows(ctx, None)?;
-        let w = Args::new(&["-c"])
-            .kv("--arg", "a", &addr)
-            .arg(crate::jqprog::BY_ADDRESS_JQ)
-            .run(Some(&wins), jq::Err::Inherit)
-            .text();
-        if w.is_empty() {
-            return Err(ctx.die(cat!("--in: the window of that shot (", addr, ") is gone")));
-        }
-        // Hyprland gives a closed window's address to the next window at once (#584): the one there
-        // now must be the one shot, by the stableId (and pid) its record has.
-        if crate::shotcmp::ident_differs(&r.ident, &w) {
-            return Err(ctx.die(cat!(
-                "--in: the window of that shot (",
-                addr,
-                ") is gone; another window has its address now (",
-                win_desc(&w),
-                "): take a new one"
-            )));
-        }
+        let w = crate::shotcmp::shot_window(ctx, "--in", &addr, &r.ident)?;
         let size = jq_r(crate::jqprog::WIN_SIZE_JQ, &w);
         if size != wsz {
             return Err(ctx.die(cat!(

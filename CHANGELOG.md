@@ -54,6 +54,9 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 - **`click --in SHOT` refuses a window that took a closed one's address** (#584): Hyprland gives
   the address to the next window, so a window opened in the same slot took the click. Window
   shots now record the window's id.
+- **`wait --since`, `wait --like` and `shot --changed --since` refuse it too** (#593): a window shot
+  was compared with whatever window had its address now, so another window in the same slot was
+  read as the shot's window.
 - **A repo on a drive udisks mounted goes into a box** (#587): `/run/media/USER/DRIVE/…` was
   refused with the rest of `/run`. Only your own user's drives are allowed; the rest of `/run`
   stays refused.

@@ -24114,6 +24114,24 @@ t_window() {
       "^1 .*--in: the window of that shot \($ra\) is gone" "$rc $out"
   fi
   check_eq "...and switched nothing" "$ws" "$(ob hyprctl -b "$B" -j activeworkspace | jq .id)"
+  # #593: wait --since/--like and shot --changed --since read a window shot the same way.
+  local gone cmd
+  for cmd in "wait --since:change --since" "wait --like:still --like" "shot --since:shot --changed --since"; do
+    if [ "${cmd%%:*}" = "shot --since" ]; then
+      out=$(ob shot -b "$B" --changed --since "$o/r.png" -o "$o/r2.png" 2>&1); rc=$?
+    else
+      # shellcheck disable=SC2086 # (the condition and its option, as words)
+      out=$(ob wait -b "$B" --timeout 2s ${cmd#*:} "$o/r.png" 2>&1); rc=$?
+    fi
+    gone="^1 .*${cmd%%:*}: the window of that shot \($ra\) is gone"
+    if [ "$sa" = "$ra" ]; then
+      check_match "${cmd#*:} a shot of a closed window whose address another took: refused, exit 1" \
+        "$gone; another window has its address now \(.*\"S\".*\): take a new one" "$rc $out"
+    else
+      check_match "${cmd#*:} a shot of a closed window (another took $sa, not $ra): refused, exit 1" "$gone" "$rc $out"
+    fi
+  done
+  check_eq "...and switched nothing" "$ws" "$(ob hyprctl -b "$B" -j activeworkspace | jq .id)"
   # pointer --window (#25): moves in the window's coordinates; --hold is omabox's own.
   ob pointer -b "$B" --window 'title:^C$' -- move 3 4 >/dev/null 2>&1
   check_eq "pointer --window: window coordinates" "703, 304" "$(pos)"

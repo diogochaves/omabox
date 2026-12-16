@@ -281,7 +281,7 @@ pub(super) fn since_ref(
         )));
     }
     let r = shell::read_ifs(&rec, 7, b"\t");
-    let (grid, _) = crate::shotcmp::rec_extras(&r[5..]);
+    let (grid, ident) = crate::shotcmp::rec_extras(&r[5..]);
     let (stp, smode, skind, sgeo) = (r[1].clone(), r[2].clone(), r[3].clone(), r[4].clone());
     if stamp(&sf) != stp {
         return Err(ctx.die(cat!("shot --since: ", since, " changed since the shot")));
@@ -311,6 +311,11 @@ pub(super) fn since_ref(
             " is a crop (-g or --monitor); --since takes a whole shot"
         )));
     } else if let Some(a) = skind.strip_prefix(b"window ".as_slice()) {
+        // The window at its address now must be the one shot (#593), whichever window is named.
+        // (An older record's, with no id: by its address alone, as before.)
+        if !ident.is_empty() {
+            crate::shotcmp::shot_window(ctx, "shot --since", a, &ident)?;
+        }
         win = Some(a.to_vec());
     }
     // (awk's last $2 of those lines: the field after the first tab, up to the next)

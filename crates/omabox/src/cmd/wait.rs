@@ -1583,6 +1583,14 @@ impl Base {
                     " is a crop of a window (-g): it takes a whole shot of a window, or any shot of the screen"
                 )));
             }
+            // The window at its address now must be the one shot (#593), before its place is
+            // watched: grab() asks again on every frame. (An older record's: by its address alone,
+            // as before.)
+            if let Some((a, _)) = r.window()
+                && !r.ident.is_empty()
+            {
+                crate::shotcmp::shot_window(ctx, &label, &a, &r.ident)?;
+            }
             if !geom.is_empty() {
                 return Err(ctx.die(cat!(
                     label,
