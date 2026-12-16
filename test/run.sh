@@ -26860,6 +26860,18 @@ t_replace() {
   out=$(ob run -b "$B" -d -q --wait -- pkill -f "^foot -T K " 2>/dev/null); rc=$?
   check_match "...a one-shot that closes it and exits 0: satisfied" "^0 [0-9]+"$'\n'"satisfied: " "$rc $out"
   ob windows -b "$B" >/dev/null 2>&1
+  # #546: a one-shot that hands off to a window already open (a single-instance app's launcher,
+  # here a focus) and exits 0: said as a handoff, the window in --json; a new window is none.
+  ob run -b "$B" -d -q -- foot -a rp-h1 sh -c 'sleep 600'
+  ob wait -b "$B" window rp-h1 >/dev/null
+  ob run -b "$B" -d -q -- foot -a rp-h2 sh -c 'sleep 600'
+  ob wait -b "$B" window rp-h2 >/dev/null
+  out=$(ob run -b "$B" -d -q --wait --json -- hyprctl dispatch 'hl.dsp.focus({window = "class:rp-h1"})' 2>/dev/null); rc=$?
+  check_eq "run -d --wait of a handoff to an open window: satisfied, the window named" "0|satisfied|rp-h1" \
+    "$rc|$(jq -r '"\(.result)|\(.handed_off_to.class)"' <<<"$out")"
+  check_match "...said" "the command ended \(status 0\) and handed off to an open window: rp-h1 \(0x[0-9a-f]+\)" "$(jq -r .message <<<"$out")"
+  out=$(ob run -b "$B" -d -q --wait --json -- foot -a rp-h3 sh -c 'sleep 600' 2>/dev/null)
+  check_eq "...a window of its own: no handoff" "satisfied|null" "$(jq -r '"\(.result)|\(.handed_off_to)"' <<<"$out")"
   # A missing command still says so in its log
   out=$(ob run -b "$B" -d -q --print-log -- omabox-no-such-command)
   check "a missing command: said in its log" until_ok 5 grep -q 'setsid: failed to execute omabox-no-such-command' "$out"

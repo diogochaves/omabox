@@ -508,31 +508,37 @@ pub fn job_procs(procs: &[[Vec<u8>; 4]], pid: &[u8], start: &[u8]) -> Vec<(Vec<u
 /// than 0 (its waiter's status file, read here in $D/run), nothing of its session left. A 0 is no
 /// death: a one-shot changes the screen and ends with 0.
 pub fn job_failed(ctx: &Ctx, pid: &[u8]) -> bool {
+    job_over(ctx, pid).is_some_and(|st| st != b"0")
+}
+
+/// A `run -d` job PID's exit status once it has ended and left nothing running; None while it (or
+/// a process it started) still runs, or when that is not known.
+pub fn job_over(ctx: &Ctx, pid: &[u8]) -> Option<Vec<u8>> {
     if !shell::is_num(pid) {
-        return false;
+        return None;
     }
     let f = ctx.at("jobs").join(shell::path(pid));
     if !f.is_file() {
-        return false;
+        return None;
     }
     let (log, ok) = crate::json::field(&f, "log");
     if !ok {
-        return false;
+        return None;
     }
     let base = log.rsplit(|&c| c == b'/').next().unwrap_or(&log).to_vec();
-    let Some(ns) = shell::re_group(r"^run-([0-9]{1,19})\.log$", &base, 1) else {
-        return false;
-    };
+    let ns = shell::re_group(r"^run-([0-9]{1,19})\.log$", &base, 1)?;
     let st = run_read(
         &ctx.d,
         &format!("omabox.run-{}.exit", String::from_utf8_lossy(&ns)),
     )
     .map(|v| shell::subst(&v[..v.len().min(64)]))
     .unwrap_or_default();
-    if !shell::is_num(&st) || st == b"0" {
-        return false;
+    if !shell::is_num(&st) {
+        return None;
     }
-    job_live(ctx, std::slice::from_ref(&f)).is_empty()
+    job_live(ctx, std::slice::from_ref(&f))
+        .is_empty()
+        .then_some(st)
 }
 
 /// The processes of the jobs recorded in FILES. A record whose job has ended is removed once its end

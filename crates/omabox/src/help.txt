@@ -1319,7 +1319,10 @@ that stops it, and the new job starts beside it. A `run -d` whose command ends i
 its exit status and its log's last lines, and exits with that status. A `run -d --wait` whose
 command ended before the screen settled, leaving nothing running, says so too, and exits with that
 status (124 when it was 0: the screen is still the question); one killed or failed by the time the
-screen settled on something else (a window closing) is unsatisfied, said the same way. A job that ends later, within its
+screen settled on something else (a window closing) is unsatisfied, said the same way. One that
+ended with 0 while no window opened and an open window was focused or retitled (a single-instance
+app's launcher handing the request to its window) is said as handed off to that window, its
+address named (--json: `handed_off_to`, the window; null otherwise). A job that ends later, within its
 first 30 s, with a status other than 0 (a server that dies a second in) is said once by the box's
 next command, whatever it is: "warning: run -d job CMD (pid N) exited with status 1 after 2.1s,
 since the last command (omabox log -b NAME run)". Not one --replace stopped, one killed (SIGTERM,

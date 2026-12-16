@@ -1127,6 +1127,8 @@ impl Settle {
         // 124, where the input went first. Not on unknown (the box may be hung).
         let (mut changes, mut target, mut evs) =
             (b"null".to_vec(), b"null".to_vec(), b"null".to_vec());
+        // (run -d --wait, #546: the open window a command that ended at once handed off to)
+        let mut handoff = b"null".to_vec();
         self.looked = false;
         if !self.facts.is_empty() {
             self.snap_take();
@@ -1175,6 +1177,32 @@ impl Settle {
                     lw = jq::jq(&["-r", ".line"], Some(&fx), jq::Err::Inherit).text();
                 }
                 let _ = &tg;
+                // A command that ended with 0, no window of its own opened, and an open window
+                // focused or retitled meanwhile (#546): a single-instance app's launcher, which
+                // handed the request to the window it already had. Said as that.
+                if self.facts == "run"
+                    && res == b"satisfied"
+                    && !fx.is_empty()
+                    && crate::jobs::job_over(ctx, &self.fpid).as_deref() == Some(b"0")
+                {
+                    let w = jq::jq(&["-c", crate::jqprog::HANDOFF_JQ], Some(&fx), jq::Err::Null);
+                    let w = if w.ok() { w.text() } else { Vec::new() };
+                    if !w.is_empty() && w != b"null" {
+                        let n = jq::jq(
+                            &["-r", r#""\(.class // "a window") (\(.address))""#],
+                            Some(&w),
+                            jq::Err::Null,
+                        )
+                        .text();
+                        lw = cat!(
+                            if lw.is_empty() { &b""[..] } else { &lw[..] },
+                            if lw.is_empty() { &b""[..] } else { &b"; "[..] },
+                            "the command ended (status 0) and handed off to an open window: ",
+                            n
+                        );
+                        handoff = w;
+                    }
+                }
                 if res == b"unsatisfied" {
                     if !tt.is_empty() {
                         msg = cat!(msg, "; ", tt);
@@ -1239,6 +1267,7 @@ impl Settle {
                 .kv("--arg", "exp", &exp)
                 .kv("--arg", "treed", &tree_js)
                 .kv("--argjson", "nr", &nr_js)
+                .kv("--argjson", "handoff", &handoff)
                 // (run -d --wait --json: its job's pid, which run -d prints alone otherwise, #429)
                 .kv(
                     "--arg",

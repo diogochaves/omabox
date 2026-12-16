@@ -325,6 +325,12 @@ pub const POLL_JSON_JQ: &str = r#"{result: $res, condition: ($cond | sub("_probe
 /// cursor_now: "X Y".
 pub const CURSOR_JQ: &str = r#"select((.x | type) == "number" and (.y | type) == "number") | "\(.x | floor) \(.y | floor)""#;
 /// settle_end --json.
+/// run -d --wait's handoff (#546): from desk_facts' object, the window a command handed off to,
+/// when no window opened: the one focused, else the first retitled; null when none.
+pub const HANDOFF_JQ: &str = r#"[.changes[]?] as $c
+  | if any($c[]; .kind == "window_opened") then null
+    else first(($c[] | select(.kind == "focus" and .to != null) | .to),
+               ($c[] | select(.kind == "title") | .window)) // null end"#;
 pub const SETTLE_JSON_JQ: &str = r#"
       def secs: if . == "" or . == "-" then null else tonumber / 1000 end;
       def box: if . == "-" then null else split(",") | map(tonumber) | {x: .[0], y: .[1], w: .[2], h: .[3]} end;
@@ -336,7 +342,7 @@ pub const SETTLE_JSON_JQ: &str = r#"
       + if $facts == "" then {} else {changes: $changes, target: $target, events_since: $evs} end
       + if $exp == "" then {} else {expect: ($exp | fromjson)} end
       + if $treed == "" then {} else {tree: ($treed | fromjson)} end
-      + if $job == "" then {} else {job: ($job | tonumber)} end
+      + if $job == "" then {} else {job: ($job | tonumber), handed_off_to: $handoff} end
       + if $nr == null then {} else {not_responding: $nr} end
       + if ($facts | IN("keys", "click", "scroll", "drag")) | not then {}
         else {delivered: (if $res == "satisfied" then "verified" else "sent" end), retry: "unsafe"} end"#;

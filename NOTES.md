@@ -17787,6 +17787,17 @@ from them.
     window that never comes used 0.36 s of CPU instead of 0.78 (three each). `events --until`
     already follows the log with `tail -F`. Tests: the bell's unit tests (a write rings it, a log
     begun anew by rename keeps ringing, no file sleeps the plain interval).
+915. **`run -d --wait` says a handoff to an open window** (2026-12-16, #546). Since #274 and #297 an
+    action's `--wait` names the window `run -d` opened (its own, or one a server process opened for
+    it: `footclient` was named the same), and a job that ended before the screen settled is said
+    with its status and log. One case was left: a launcher that hands the request to a window
+    already open (a single-instance app) and exits 0 settled as "focus: APP", which reads as a side
+    effect. Now a satisfied `run -d --wait` whose job ended with 0 and left nothing running, with
+    no window opened and an open window focused (else retitled), adds "the command ended (status 0)
+    and handed off to an open window: CLASS (ADDRESS)", and `--json` has `handed_off_to` (that
+    window; null otherwise, `job`'s companion). A job still running that moved the focus is not a
+    handoff. Checked in an Omarchy box with a one-shot `hyprctl dispatch` focusing an open foot.
+    The issue's optional half, `run` taking a desktop entry's name, is not built. Tests: t_replace.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
