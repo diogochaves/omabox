@@ -42,6 +42,7 @@ fn button(w: &[u8]) -> bool {
 /// `on_box "$BOX_POINTER" --extent EXT SEQ...`: the pointer tool's status (a refusal ends the
 /// command).
 pub fn pointer_tool(ctx: &Ctx, ext: &[u8], seq: &[Vec<u8>]) -> Res<i32> {
+    crate::lend::refuse_input(ctx)?;
     let mut a = vec![
         BOX_POINTER.as_bytes().to_vec(),
         b"--extent".to_vec(),

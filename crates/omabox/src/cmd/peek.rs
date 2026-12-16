@@ -4,6 +4,10 @@
 //! nothing sent in. --focus (the bar widget's click: the user asked) then brings it forward, and for
 //! an interactive box its own window; nothing is focused unasked. The host's Lua gets checked,
 //! tame values only (finding 63).
+//!
+//! `--take [--timeout DURATION]` (#591, finding 925): the box lent to the user. The window's own
+//! keys and pointer go into the box (tools/peek --take), and the agent's input is refused until the
+//! user gives it back (lend.rs): Ctrl+Shift+Escape in the window, closing it, or --timeout.
 
 use crate::args::{optarg, unknown_opt};
 use crate::boxes::{BoxPid, box_env, box_pid, need_box};
@@ -25,7 +29,8 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     // (an INT, TERM or HUP stops it once its foreground step is over: trap.rs)
     crate::trap::stop_on_signals();
     let (mut name, mut fps, mut focus, mut ws, mut monitor) =
-        (Vec::new(), b"10".to_vec(), false, Vec::new(), Vec::new());
+        (Vec::new(), Vec::new(), false, Vec::new(), Vec::new());
+    let (mut take, mut timeout) = (false, None::<Vec<u8>>);
     let mut i = 0;
     while i < args.len() {
         let a = &args[i];
@@ -53,6 +58,12 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
                 i += 1;
             }
             b"--focus" => focus = true,
+            b"--take" => take = true,
+            b"--timeout" => {
+                optarg(ctx, a, v)?;
+                timeout = Some(args[i + 1].clone());
+                i += 1;
+            }
             b"--monitor" => {
                 optarg(ctx, a, v)?;
                 let m = &args[i + 1];
@@ -75,11 +86,48 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         }
         i += 1;
     }
+    if fps.is_empty() {
+        // (lent, the user points through it: smoother than a view's 10)
+        fps = if take { b"30".to_vec() } else { b"10".to_vec() };
+    }
     if !shell::re_match("^[1-9][0-9]?$", &fps) {
         return Err(ctx.die(cat!("peek: --fps is 1 to 99, got ", fps)));
     }
+    let take_s = match &timeout {
+        None => None,
+        Some(_) if !take => {
+            return Err(
+                ctx.die("peek: --timeout goes with --take (how long the box is lent at most)")
+            );
+        }
+        Some(t) => match crate::num::ms_duration(t) {
+            Some(ms) if (1..=86_400_000).contains(&ms) => Some((ms + 999) / 1000),
+            _ => {
+                return Err(ctx.die(cat!(
+                    "peek: --timeout takes a duration up to 24h: 90s, 10m, 1h (got ",
+                    t,
+                    ")"
+                )));
+            }
+        },
+    };
     select_box(ctx, &name)?;
     need_box(ctx)?;
+    if take && BoxMeta::load(&ctx.d).interactive() {
+        return Err(ctx.die(cat!(
+            "peek: box '",
+            ctx.name,
+            "' is interactive: it is a window of its own on your desktop already, nothing to lend (use it there)"
+        )));
+    }
+    if take && let crate::lend::Lend::Lent(_) = crate::lend::state(&ctx.d) {
+        crate::exit::code("lent");
+        return Err(ctx.die(cat!(
+            "peek: box '",
+            ctx.name,
+            "' is lent already (its peek window takes your input; ctrl+shift+esc there gives it back)"
+        )));
+    }
     // (--focus: the user asked for a change on their desktop, S8's exception: HostAsked)
     let asked = if focus {
         Some(HostAsked::user_asked(ctx)?)
@@ -155,6 +203,13 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         )));
     }
     if let Some(pid) = peek_pid(ctx, Some(&output)) {
+        if take {
+            return Err(ctx.die(cat!(
+                "peek: box '",
+                ctx.name,
+                "' has a peek window already, view only (close it with SUPER+W, then omabox peek --take)"
+            )));
+        }
         if let Some(asked) = &asked {
             return focus_pid(ctx, asked, &pid);
         }
@@ -213,6 +268,11 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             )));
         }
     }
+    // --take: the lend recorded before peek runs (its lock file empty until peek holds it).
+    let lock = ctx.at(crate::lend::LOCK);
+    if take && !crate::lend::begin(ctx, &output, take_s) {
+        return Err(ctx.refused());
+    }
     let marker = peek_marker(ctx);
     let env = if marker.is_empty() {
         Vec::new()
@@ -241,7 +301,23 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         "\" --marks ",
         lua_str(ctx, shell::bytes(&marks))
     );
-    HostSilent::new(ctx).exec_peek(&cmd, &ws)?;
+    let cmd = if take {
+        let t = take_s
+            .map(|s| cat!(" --timeout ", s.to_string()))
+            .unwrap_or_default();
+        cat!(cmd, " --take ", lua_str(ctx, shell::bytes(&lock)), t)
+    } else {
+        cmd
+    };
+    if let Err(e) = HostSilent::new(ctx).exec_peek(&cmd, &ws) {
+        if take {
+            crate::lend::abandon(ctx);
+        }
+        return Err(e);
+    }
+    if take {
+        return lent(ctx, &ws, take_s, asked.as_ref(), &output);
+    }
     say(cat!(
         "peek at box '",
         ctx.name,
@@ -278,6 +354,58 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         crate::trap::sleep(b"0.05");
     };
     focus_pid(ctx, &asked, &pid)
+}
+
+/// peek --take's end: the lend taken by its window (peek writes "taken" in the lock it holds), said
+/// with where the window is and how to give the box back; its window focused with --focus. A peek
+/// that never took it (its window did not come up in 15 s: the box's first frame alone may take 10)
+/// leaves no lend behind.
+fn lent(
+    ctx: &Ctx,
+    ws: &[u8],
+    take_s: Option<i64>,
+    asked: Option<&HostAsked>,
+    output: &[u8],
+) -> Res<()> {
+    let up = crate::settle::poll(
+        std::time::Duration::from_millis(100),
+        std::time::Duration::from_secs(15),
+        || crate::lend::taken(&ctx.d).then_some(()),
+    );
+    if up.is_none() {
+        crate::lend::abandon(ctx);
+        return Err(ctx.die(cat!(
+            "peek --take: its window did not come up on your desktop in 15 s, so box '",
+            ctx.name,
+            "' is not lent (omabox ls: is the box up? omabox peek -b ",
+            ctx.name,
+            " opens a view of it)"
+        )));
+    }
+    let until = take_s
+        .map(|s| {
+            cat!(
+                ", or ",
+                crate::num::ms_s((s * 1000).to_string()),
+                " from now"
+            )
+        })
+        .unwrap_or_default();
+    say(cat!(
+        "box '",
+        ctx.name,
+        "' is lent to you on ",
+        ws_text(ws),
+        ": its peek window's keys and pointer go into the box, and the agent's input is refused; ctrl+shift+esc in it, or closing it, gives the box back",
+        until
+    ));
+    let Some(asked) = asked else {
+        return Ok(());
+    };
+    match peek_pid(ctx, Some(output)) {
+        Some(pid) => focus_pid(ctx, asked, &pid),
+        None => focus_pid(ctx, asked, b""),
+    }
 }
 
 /// ws_note WS: one line when WS is the scratchpad on an Omarchy whose scratchpad is its Quake

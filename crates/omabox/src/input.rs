@@ -358,6 +358,7 @@ const KB_STR: &str = r#".str // "" | if . == "[[EMPTY]]" then "" else . end"#;
 /// what they mean to its binds (kb_options like altwin:swap_lalt_lwin move Super). A Hyprland that
 /// does not answer is said in words (hypr_json).
 pub fn kb_tool(ctx: &Ctx) -> Res<Vec<Vec<u8>>> {
+    crate::lend::refuse_input(ctx)?;
     let j = strip_nl(&hypr_json(ctx, &["getoption", "input:kb_layout"])?);
     let layout = first_field(&j, KB_STR);
     let j = strip_nl(&hypr_json(ctx, &["getoption", "input:kb_variant"])?);

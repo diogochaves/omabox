@@ -104,6 +104,13 @@ fn nothing_sent() -> &'static str {
     }
 }
 
+/// A refusal with an exit code of its own (lend's LENT_RC, #591): said as die says it, "(nothing
+/// sent)" too for an input command that sent nothing yet.
+pub fn refuse_rc(rc: u8, m: impl AsRef<[u8]>) -> Exit {
+    say(cat!(m, nothing_sent()));
+    Exit(rc)
+}
+
 /// The hint in a line: its last parenthesised part, when that names something to run (`omabox
 /// ...`, `--option`) or a way out (`start`, `clear`, `try`).
 fn hint_of(line: &str) -> Option<String> {

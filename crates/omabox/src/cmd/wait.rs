@@ -45,6 +45,8 @@ enum Probe<'a> {
     Tree(&'a crate::treewait::TreeProbe),
     /// An image on the screen or in a window, or with GONE not (#267); the frame prepare took first.
     Image(&'a Finder, bool, &'a std::cell::RefCell<Option<Frame>>),
+    /// The box given back by the user it was lent to (#591).
+    Released,
 }
 
 impl Probe<'_> {
@@ -57,6 +59,7 @@ impl Probe<'_> {
             Probe::Job(..) => "job_probe",
             Probe::Log(..) => "log_probe",
             Probe::Tree(..) => "tree_probe",
+            Probe::Released => "lend_probe",
             Probe::Image(..) => "image_probe",
         }
     }
@@ -250,6 +253,11 @@ impl Probe<'_> {
                 }
             }
             Probe::Tree(p) => crate::treewait::answer(ctx, p, t0, tmo),
+            Probe::Released => match crate::lend::state(&ctx.d) {
+                crate::lend::Lend::Lent(_) => (0, b"no still lent".to_vec()),
+                crate::lend::Lend::Returned(_) => (0, b"yes".to_vec()),
+                crate::lend::Lend::None => (0, b"yes it was not lent".to_vec()),
+            },
         }
     }
 }
@@ -396,6 +404,47 @@ pub const BELL_CEILING: Duration = Duration::from_millis(250);
 /// The plain interval: unarmed, and between the yeses of a window or layer, whose second answer
 /// still comes 100 ms after the first (a burst of events would otherwise confirm it mid-map).
 pub const POLL_STEP: Duration = Duration::from_millis(100);
+
+/// wait's conditions, for the nearest to a word that is none (#591: released).
+const CONDS: [&str; 12] = [
+    "still",
+    "change",
+    "window",
+    "layer",
+    "image",
+    "job",
+    "log",
+    "notification",
+    "tree",
+    "until",
+    "released",
+    "for",
+];
+
+/// wait released's options (#591): none but --timeout and --json (ALONE); its timeout 2m unless
+/// --timeout said (SET): the user needs longer than a screen does.
+fn released_opts(ctx: &Ctx, alone: bool, set: bool, tmo: i64) -> Res<i64> {
+    if !alone {
+        return Err(ctx.die("wait released: only --timeout (and --json)"));
+    }
+    Ok(if set { tmo } else { 120_000 })
+}
+
+/// wait released (#591): until the box lent to the user is given back; then taken back (its
+/// clipboard cleared, said once: lend.rs).
+fn released(ctx: &mut Ctx, tmo: i64, json: bool) -> Res<()> {
+    let r = poll_until(
+        ctx,
+        b"given back",
+        b"still lent to the user",
+        1,
+        tmo,
+        json,
+        Probe::Released,
+    );
+    crate::lend::on_call(ctx)?;
+    r
+}
 
 /// poll_until YES NO NEED TIMEOUT_MS JSON PROBE: PROBE every 100 ms until it says yes NEED times in a
 /// row (2 for a window or layer: one caught mid-map or mid-close is not an answer), or the deadline.
@@ -940,6 +989,14 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
                 return Err(ctx.die("wait until: --ignore goes with still and change"));
             }
         }
+        b"released" => {
+            tmo = released_opts(
+                ctx,
+                plain && want.is_empty() && base.is_empty(),
+                tmo_set,
+                tmo,
+            )?
+        }
         b"for" => {
             if dur.is_empty() {
                 return Err(ctx.die("wait for: how long? a duration: 500ms, 2s, 1m"));
@@ -953,7 +1010,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         }
         b"" => {
             return Err(ctx.die(
-                "wait: for what? still, change, window SEL, layer NAMESPACE, image FILE, job [JOB], log [JOB | LOG] RE, notification RE, tree TEXT, until -- CMD or for DURATION (omabox help)",
+                "wait: for what? still, change, window SEL, layer NAMESPACE, image FILE, job [JOB], log [JOB | LOG] RE, notification RE, tree TEXT, until -- CMD, released or for DURATION (omabox help)",
             ));
         }
         _ => {
@@ -962,20 +1019,8 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
                 "wait",
                 "condition",
                 &cond,
-                "(still, change, window SEL, layer NAMESPACE, image FILE, job [JOB], log [JOB | LOG] RE, notification RE, tree TEXT, until -- CMD or for DURATION)",
-                &[
-                    "still",
-                    "change",
-                    "window",
-                    "layer",
-                    "image",
-                    "job",
-                    "log",
-                    "notification",
-                    "tree",
-                    "until",
-                    "for",
-                ],
+                "(still, change, window SEL, layer NAMESPACE, image FILE, job [JOB], log [JOB | LOG] RE, notification RE, tree TEXT, until -- CMD, released or for DURATION)",
+                &CONDS,
             ));
         }
     }
@@ -1186,6 +1231,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             };
             poll_until(ctx, &yes, &no, need, tmo, json, Probe::Tree(&p))
         }
+        b"released" => released(ctx, tmo, json),
         b"until" => {
             if let Some(n) = host_path_note(ctx, &cmd) {
                 say(n);

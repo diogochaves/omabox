@@ -100,7 +100,7 @@ pub fn cmd_opts(cmd: &[u8]) -> Option<&'static str> {
         ),
         b"ports" => Some("-b= --box= --json"),
         b"clip" => Some("-b= --box= --from-box"),
-        b"peek" => Some("-b= --box= --fps= --workspace= --focus --monitor="),
+        b"peek" => Some("-b= --box= --fps= --workspace= --focus --monitor= --take --timeout="),
         b"gdb" => Some("-b= --box= --shell --pid= --watch"),
         b"record" => Some(concat!(
             "-b= --box= -o= --output= --monitor= --no-pointer --audio --glide= --show-input --captions --cut-idle? --fps= ",

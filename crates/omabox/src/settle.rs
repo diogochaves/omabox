@@ -808,6 +808,8 @@ impl Settle {
         let scr = line.strip_prefix(b"ready ").unwrap_or(&line).to_vec();
         let answer = shell::Re::new(r"^(satisfied|unsatisfied|unknown)\ ");
         let is_answer = |l: &[u8]| answer.as_ref().is_some_and(|r| r.is_match(l));
+        // (#591: the box lent to the user while an input's --wait waits: it gives way)
+        let mut lent = false;
         if line.starts_with(b"ready") {
             line.clear();
             let mut part = Vec::new();
@@ -829,6 +831,11 @@ impl Settle {
                         Got::Timeout(p) => {
                             part.extend(p);
                             line.clear();
+                            // (an input's wait only: `wait` and `run -d --wait` are reads)
+                            if !sent.is_empty() && crate::lend::is_lent(&ctx.d) {
+                                lent = true;
+                                break;
+                            }
                         }
                         // EOF: the tool is gone without an answer.
                         Got::Eof(_) => {
@@ -847,6 +854,18 @@ impl Settle {
         // Every wait in the tool has a deadline (finding 181), but this one does not depend on that
         // (#124): one still running 2 s after it answered is killed, with what runs it.
         self.finish_tool();
+        if lent {
+            crate::exit::code("lent");
+            return Err(crate::exit::refuse_rc(
+                crate::lend::LENT_RC,
+                cat!(
+                    sent,
+                    "; then the user took over box '",
+                    ctx.name,
+                    "' before the screen settled, so this wait gave way (omabox wait released waits for them to give it back; look again after)"
+                ),
+            ));
+        }
         let w = shell::read_fields(&line, 3);
         let (mut res, mut reason) = (w[0].clone(), w[1].clone());
         let mut f: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();

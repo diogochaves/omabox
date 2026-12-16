@@ -48,6 +48,7 @@ mod jqprog;
 mod json;
 mod latemount;
 mod layer;
+mod lend;
 mod logs;
 mod marks;
 mod missing;

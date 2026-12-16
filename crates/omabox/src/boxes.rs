@@ -674,6 +674,8 @@ pub fn need_box(ctx: &Ctx) -> Res<()> {
         covers_held(ctx)?;
         crate::whose::mark_used(ctx);
         if take_over(ctx, false)? {
+            // (lent to the user: input refused; given back: taken back, said once; #591)
+            crate::lend::on_call(ctx)?;
             jobs::job_note(ctx);
             return Ok(());
         }

@@ -101,10 +101,12 @@ omabox: a contained, invisible Hyprland desktop for agents, Omarchy's or plain.
                | tree TEXT [--window SEL | --layer SEL] [--gone] [--shot FILE]
                | log LOG (RE | --grep RE) [-i] [--since OFFSET]   a new line in a box log: shell, hyprland, ...
                | notification RE [-i] [--since OFFSET]   a notice whose summary or body RE matches
+               | released   a box lent to the user (peek --take) given back (--timeout: 2m by default)
   omabox wait [-b NAME] [--json] for DURATION            a fixed time, said as one (no box needed)
   omabox hyprctl [-b NAME] ARGS...
   omabox lua [-b NAME] [--json] (EXPR | -)               Lua in the box's Hyprland, printing what it returns
   omabox peek [-b NAME] [--monitor NAME] [--fps N] [--focus] [--workspace WS]  live view-only window of a box (workspace 9)
+  omabox peek [-b NAME] --take [--timeout DURATION] [--focus] ...   lend the box to the user: their keys and pointer go in
   omabox keys-to-box [-b NAME] [on|off]                  interactive: SUPER keys to the box while focused, pointer on it
   omabox restart-shell [-b NAME]                         reload the Omarchy shell (after plugin edits)
   omabox plugin [-b NAME] (add PATH|ID | remove ID)      a shell plugin into a box that is up (as up --plugin), or out
@@ -1194,6 +1196,18 @@ its start, never cleared. --mark MARK takes "from here" (a byte offset: safe whi
 --since MARK (a mark, an offset, or 30s/2m/1h ago) reads from there. --grep and --until match the
 EVENT>>DATA part (grep -E). --until: the first matching event from --since (or from now), printed:
 exit 0, 124 none by --timeout, 1 the box went down; -f (or --follow) follows until the box goes down.
+@ peek
+`peek --take` lends a headless box to the user, for what an agent must not be told in chat (a
+password, a 2FA code, a captcha, an OAuth sign-in): its peek window's own keys and pointer go into
+the box, while that window has your keyboard or pointer (nothing of your desktop's: not its
+clipboard, nor input anywhere else), and the agent's input is refused (exit 75) until you give it
+back: ctrl+shift+esc in the window (never sent to the box), closing the window, --timeout DURATION
+(at most 24h), or the box going down. The window has a pink edge and "(lent)" in its title while it
+is. Keys go in with your own keymap, so they type what your keyboard types. Given back, everything
+it held down in the box is let go, the box's clipboard (and primary selection) is cleared, and the
+agent's next call on the box says once that you had it: look again. An agent asks and waits in one
+call: `omabox wait released` (exit 0 when given back, 124 not in time; --timeout 2m by default). A
+box whose HOME is kept with `save` keeps the login.
 @ up peek config
 Interactive boxes and peek windows open on workspace 9, without focus: `omabox config workspace WS`
 (1-99; special:omabox, a special workspace of omabox's own: the bar widget's Show opens it, a
@@ -1520,6 +1534,9 @@ Exit codes, the same in every command:
             not of its form, a word too many or too few; said with omabox help COMMAND. Also: --window
             SEL matching no window or several (listed), which PID for a process gone, check's errors
   3, 4      check run: the scenario itself failed / no baseline to compare with
+  75        the box is lent to the user (peek --take): keys, click, scroll, drag, pointer, window
+            and any input refused, nothing sent (a --wait already waiting gives way, its input sent);
+            omabox wait released waits for it to be given back
   124       not in time: wait, --wait (keys, click, scroll, drag, run -d), events --until
   125       run: omabox's own failure (no box, a bad option, a throwaway that did not start, the box
             going down while the command ran), never the command's
