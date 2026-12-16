@@ -285,8 +285,10 @@ static int clickable(AtspiAccessible *a) {
 // A password field's text is never read (#586), only its length (the Text interface's character
 // count), said `(hidden: N characters)`: a shot shows as many bullets, an agent that typed with
 // `keys --pass` sees all of it went in, and `--wait --tree` still sees each key change the field. Nor
-// is anything of a node whose role could not be read (role_of's "?": it may be one). No toolkit's
-// mask is relied on.
+// is anything of a node whose role could not be read (role_of's "?": it may be one). Nor anything
+// under either (walk's `secret`): a toolkit that shows the field's content as a child text or label
+// would otherwise have it read there; such a child is said by its role and states alone. No
+// toolkit's mask is relied on.
 static int secret_role(const char *role) {
     return !strcmp(role, "password text") || !strcmp(role, "?");
 }
@@ -542,6 +544,9 @@ static int chromium;
 // parent's is the same factor both ways, and not 1, is scaled so: it and its subtree are divided by
 // it (snapped to a 120th, Wayland's step for a scale). 0 outside such a subtree.
 static double doc_scale;
+// Inside a password field (or a node whose role could not be read): no name, text, value, label or
+// hint of a node under it is read (#586, secret_role).
+static int secret;
 static double scale_of(const int b[4], const int *parent) {
     if (!parent || parent[2] < 16 || parent[3] < 16) return 0;
     double fx = (double)b[2] / parent[2], fy = (double)b[3] / parent[3];
@@ -576,7 +581,8 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
     if (read_before(a)) return 0;
     nodes++;
     int gone = 0;
-    char *role = role_of(a), *name = name_of(a, FULL);
+    int in_secret = secret;
+    char *role = role_of(a), *name = in_secret ? g_strdup("") : name_of(a, FULL);
     AtspiStateSet *ss = atspi_accessible_get_state_set(a);
 #define HAS(st) (ss && atspi_state_set_contains(ss, (st)))
     // A popup's offset (extents) holds for what is under it, and no further; so do --click's hidden
@@ -584,6 +590,7 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
     int ox = off_x, oy = off_y, was_hidden = hidden, had_clip = have_clip, was_clip[4];
     int had_doc = have_doc, was_doc[4];
     double was_scale = doc_scale;
+    int was_secret = secret;
     memcpy(was_clip, clip, sizeof clip);
     memcpy(was_doc, doc_clip, sizeof doc_clip);
     int b[4], hasb = extents(a, depth, role, b) && b[2] > 0 && b[3] > 0;
@@ -621,14 +628,14 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
         have_doc = 1;
     }
 
-    if (!*name && !in(role, CONTAINERS) && strcmp(role, "label")) {
+    if (!in_secret && !*name && !in(role, CONTAINERS) && strcmp(role, "label")) {
         char *l = label_of(a);
         if (l) g_free(name), name = l;
     }
-    val = secret_role(role) ? NULL : value_of(a); // (a password field's value is its text: #586)
-    if (!val && strcmp(role, "combo box") == 0) val = combo_choice(a);
+    val = in_secret || secret_role(role) ? NULL : value_of(a); // (a password field's value is its text: #586)
+    if (!val && !in_secret && strcmp(role, "combo box") == 0) val = combo_choice(a);
     if (val && strcmp(val, name) == 0) g_clear_pointer(&val, g_free);
-    text = text_of(a, role, HAS(ATSPI_STATE_EDITABLE));
+    text = in_secret ? g_strdup("") : text_of(a, role, HAS(ATSPI_STATE_EDITABLE));
     if (strcmp(text, name) == 0) *text = 0;
     for (size_t i = 0; i < G_N_ELEMENTS(SHOWN); i++)
         if (HAS(SHOWN[i].st)) g_ptr_array_add(states, (gpointer)SHOWN[i].word);
@@ -637,7 +644,7 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
     if (ss && !HAS(ATSPI_STATE_SENSITIVE) && !HAS(ATSPI_STATE_ENABLED)) g_ptr_array_add(states, "disabled");
     // An empty field's hint (#544): GTK's and Gecko's placeholder-text attribute, its name when it
     // has none, said as such (Chromium names the field after it already).
-    if (!*name && !*text && HAS(ATSPI_STATE_EDITABLE)) {
+    if (!in_secret && !*name && !*text && HAS(ATSPI_STATE_EDITABLE)) {
         char *ph = attribute_of(a, "placeholder-text");
         if (ph && *ph) {
             g_free(name);
@@ -678,7 +685,7 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
     }
     if (!strcmp(role, "document web")) saw_document = 1;
 
-    if (!opt_all && !*name && !*text && n == 1 &&
+    if (!opt_all && !in_secret && !*name && !*text && n == 1 &&
         (!strcmp(role, "list item") || !strcmp(role, "table cell") || !strcmp(role, "menu item"))) {
         // An unnamed row whose one child is its label: named after it.
         AtspiAccessible *ch = child_at(a, 0);
@@ -731,6 +738,7 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
             pushed = 1;
         }
     }
+    if (secret_role(role)) secret = 1; // (for what is under it; the field itself is said above)
     int dlg_here = 0;
     if (click && depth > 0 && hasb && ss && HAS(ATSPI_STATE_SHOWING) &&
         (!strcmp(role, "alert") || !strcmp(role, "dialog")) && ndlg < DLG_MAX) {
@@ -768,6 +776,7 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
 done:
 #undef HAS
     off_x = ox, off_y = oy, hidden = was_hidden, have_clip = had_clip, have_doc = had_doc, doc_scale = was_scale;
+    secret = was_secret;
     memcpy(clip, was_clip, sizeof clip);
     memcpy(doc_clip, was_doc, sizeof doc_clip);
     g_ptr_array_free(states, TRUE);

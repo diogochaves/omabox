@@ -22587,7 +22587,10 @@ import QtQuick
 import QtQuick.Controls
 ApplicationWindow {
     width: 480; height: 200; visible: true; title: "Pw Qt"
-    TextField { x: 12; y: 12; width: 300; echoMode: TextInput.Password; placeholderText: "Your password"; focus: true }
+    TextField { id: f; x: 12; y: 12; width: 300; echoMode: TextInput.Password; placeholderText: "Your password"; focus: true
+        // A child that shows the field's own content (a toolkit could): never read under the field.
+        Text { text: "Shown" + f.text; Accessible.role: Accessible.StaticText; Accessible.name: text }
+    }
 }
 QML
     ob run -b "$B" -d -- qml6 /home/sbx/pw.qml >/dev/null 2>&1
@@ -22597,6 +22600,9 @@ QML
     out=$(ob tree -b "$B" --window 'Pw Qt' 2>&1)$'\n'$(ob tree -b "$B" --window 'Pw Qt' --json --all 2>&1)
     check_match "Qt Quick: a password TextField typed into says its length only" "password text '\\(hidden: 11 characters\\)' \\[focused editable\\] @" "$out"
     check_fails "...the value and its bullets in none of it" grep -qE "$secret|●|•" <<<"$out"
+    check_match "...a child showing the field's content: its role and states alone" \
+      "password text '\\(hidden: 11 characters\\)' [^|]*\\|    label \\[readonly\\] @" "$(paste -sd'|' <<<"$out")"
+    check_eq "...--find on it: nothing" 1 "$(ob tree -b "$B" --window 'Pw Qt' --find Shown >/dev/null 2>&1; echo $?)"
   else
     skip "tree: a Qt password field's text hidden" "no qml6 (qt6-declarative)"
   fi

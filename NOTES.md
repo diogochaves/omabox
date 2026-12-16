@@ -17851,7 +17851,11 @@ from them.
     typed by `keys --pass`), so nothing leaked, but `--pass`'s promise rested on every toolkit
     masking. Now a `password text` node's Text is asked its character count only, said
     `'(hidden: N characters)'` in the text view, `--json` and `--find`'s matching alike; its Value is
-    not read, and a node whose role could not be read (`?`) has no Text read either. The length,
+    not read, and a node whose role could not be read (`?`) has no Text read either. Nor is
+    anything under either: no name, text, value, label or hint of a node inside one is read, so a
+    toolkit that shows the field's content as a child (a Qt Quick `Text` with an accessible name in
+    a password `TextField` was read as `label "<the value>"` before) has that child said by its role
+    and states alone (walk's `secret`, saved and restored as `doc_scale`). The length,
     not a bare `(hidden)`: a shot shows as many bullets, an agent sees all of its `--pass` went in,
     and `--wait --tree` still sees each key change the field (with a bare `(hidden)` a second key
     into a filled field would be no change). `t_tree_password`; SECURITY.md S2.
