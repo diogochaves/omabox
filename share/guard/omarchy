@@ -4,7 +4,8 @@
 # the stand-ins beside this one, so from a guarded shell it switched the user's real theme, font or
 # wallpaper; Omarchy's own agent skill teaches those words. This finds the command as the dispatcher's
 # fast path does (the longest run of the first words that, joined by `-`, names an omarchy-* command:
-# `theme bg next` is omarchy-theme-bg-next, `theme set Tokyo Night` omarchy-theme-set), and when that
+# `theme bg next` is omarchy-theme-bg-next, `theme set Tokyo Night` omarchy-theme-set; a word with spaces
+# is those words, as in its route table: `"theme set" X` is omarchy-theme-set X), and when that
 # command has a stand-in here (omarchy-theme-set, -theme-bg-set, -theme-bg-next, -font-set, -shell,
 # -notification-send) runs the stand-in with the words left, so each decides as it does by name (the
 # theme ones whatever the display and handed on under Omarchy's update, omarchy-shell by the display).
@@ -30,6 +31,9 @@ hit="" cnt=0 i=0 name=omarchy
 for a in "$@"; do
   i=$((i + 1))
   case $a in */* | "" | -*) break ;; esac   # (no command's name has a slash or starts with -)
+  # (a word with a space in it is that many words: the dispatcher's route table joins them by spaces,
+  # so `omarchy "theme set" X` runs omarchy-theme-set X)
+  case $a in *[[:space:]]*) a=$(printf %s "$a" | tr '[:space:]' '-') ;; esac
   name=$name-$a
   if [ "$name" = omarchy-restart-shell ] || [ -f "$g/$name" ]; then hit=$name cnt=$i
   elif { [ -n "$real" ] && [ -x "$od/$name" ]; } || { [ -n "$sd" ] && [ -x "$sd/$name" ]; }; then hit="" cnt=$i

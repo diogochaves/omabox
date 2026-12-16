@@ -17826,7 +17826,9 @@ from them.
     `omarchy restart shell` waited a minute on a shell its refused `quickshell kill` and `hyprctl`
     could neither stop nor start. `share/guard/omarchy` finds the command as the dispatcher's fast
     path does (the longest run of the first words that, joined by `-`, names an `omarchy-*` command in
-    the real dispatcher's folder or `OMARCHY_SYSTEM_BIN_DIR`, so a longer real command still wins) and,
+    the real dispatcher's folder or `OMARCHY_SYSTEM_BIN_DIR`, so a longer real command still wins; a
+    word with spaces in it counts as those words, since the dispatcher's route table joins words by
+    spaces and runs `omarchy "theme set" X` as `omarchy-theme-set X`) and,
     when the guard has a stand-in of that name (theme-set, theme-bg-set, theme-bg-next, font-set,
     omarchy-shell, notification-send), runs that stand-in with the words left: each decides as by name
     (the theme ones whatever the display and handed on under Omarchy's update, omarchy-shell by the
@@ -17838,7 +17840,8 @@ from them.
     and `click`, and the other five run it under their own name. Still not caught (docs/guard.md): an
     injector or `omarchy` named by its path, python-evdev, Omarchy's aliases. The guard's folder is on
     PATH as a whole (exec.rs, the hooks), so nothing else needed wiring. `t_unit_guard_dispatcher`
-    (against stubs: each refusal, the hand-offs, the update and socket-display cases),
+    (against stubs: each refusal, words joined by a space, the hand-offs, the update and
+    socket-display cases),
     `t_unit_guard_exec_host` (`host` runs none of them).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)

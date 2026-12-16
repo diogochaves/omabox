@@ -21708,6 +21708,11 @@ t_unit_guard_dispatcher() {
     "^omabox guard: not running omarchy restart shell here: it stops the user's desktop shell .*omabox restart-shell\. Only when .*omabox host -- omarchy restart shell$" \
     "$("${gx[@]}" omarchy restart shell 2>&1)"
   check_eq "...exit 4" 4 "$("${gx[@]}" omarchy restart shell >/dev/null 2>&1; echo $?)"
+  # Words joined by a space in one argument: the dispatcher's route table reads them as those words.
+  check_eq "omarchy \"theme set\" X: refused, exit 4" 4 "$("${gx[@]}" omarchy "theme set" X >/dev/null 2>&1; echo $?)"
+  check_match "...as omarchy-theme-set, X its word" "omabox host -- omarchy-theme-set X$" "$("${gx[@]}" omarchy "theme set" X 2>&1)"
+  check_eq "omarchy \"theme bg\" next: refused, exit 4" 4 "$("${gx[@]}" omarchy "theme bg" next >/dev/null 2>&1; echo $?)"
+  check_eq "omarchy \"restart shell\": refused, exit 4" 4 "$("${gx[@]}" omarchy "restart shell" >/dev/null 2>&1; echo $?)"
   check_eq "...nothing got past them" "" "$(cat "$d/stub.log")"
   # The rest goes on to the real omarchy, words whole: no stand-in, a help request, a longer command.
   check_eq "omarchy theme list: the real omarchy, words whole" "real omarchy reached: [theme] [list] [a b]" \
