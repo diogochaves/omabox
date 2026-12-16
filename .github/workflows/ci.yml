@@ -12,7 +12,7 @@ jobs:
   shellcheck:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # The version the scripts are kept clean with; Ubuntu's package is older.
       - name: Install shellcheck 0.12.0
         run: |
@@ -26,7 +26,7 @@ jobs:
   rust:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # omabox's binary (#324): formatted, lint-clean, the release build install.sh and a package
       # make, then its own tests. The build comes before the tests, so a failing test still shows
       # whether the release builds.
