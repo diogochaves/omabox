@@ -18464,7 +18464,7 @@ t_cli_box() {
   cx_prep=cx_w3_prep cx_also=cx_w3_also
   cx_want=(rc=0 'out~^P$' 'out~^satisfied: settled after Ts \(last change Ts at G.*\); window opened, focused: rp-w3 "w3"$' "err~^omabox: started in box '$B' " 'state~"exe":"foot","argv":\["foot","-a","rp-w3","-T","w3","sleep","600"\]')
   cx_case "run -d --wait: its window opened, the screen settled" run -b "$B" -d --wait -- foot -a rp-w3 -T w3 sleep 600
-  cx_want=(rc=0 'out~^\{"result":"satisfied","condition":"settle","message":"settled after Ts \(last change Ts at G.*\); window opened, focused: rp-w3 \\"w3\\"",.*"job":P,"not_responding":\[\]\}$' 'out!~^P$' "err~^omabox: started in box '$B' " 'state~"exe":"foot"')
+  cx_want=(rc=0 'out~^\{"result":"satisfied","condition":"settle","message":"settled after Ts \(last change Ts at G.*\); window opened, focused: rp-w3 \\"w3\\"",.*"job":P,"handed_off_to":null,"not_responding":\[\]\}$' 'out!~^P$' "err~^omabox: started in box '$B' " 'state~"exe":"foot"')
   cx_case "run -d --wait --json: what changed, its target" run -b "$B" -d --wait --json -- foot -a rp-w3 -T w3 sleep 600
   cx_want=(rc=3 $'out=P\nunsatisfied: nothing changed in Ts; no window from pid P yet; no window, layer or focus changed' 'err~^omabox: the command exited with status 3 before the screen settled, and left nothing running' 'state~^omabox\.run-N\.exit$')
   cx_case "run -d --wait: a command that exits 3, its end said (124)" run -b "$B" -d --wait --timeout 1s -- sh -c 'exit 3'
