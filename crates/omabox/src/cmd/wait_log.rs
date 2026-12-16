@@ -347,6 +347,12 @@ pub fn log_wait(ctx: &mut Ctx, w: &LogWait, tmo: i64, json: bool) -> Res<()> {
     // (a line begun before the wait, ended after it, is not a new one)
     let mut skip_partial = w.since.is_none() && !have.is_empty() && !have.ends_with(b"\n");
     let mut anew_said = false;
+    // (#545: read again when the log changes, else after the bell's ceiling)
+    let mut bell = crate::bell::Bell::on(&[if kind == Kind::Host {
+        path.clone()
+    } else {
+        crate::logs::log_host_path(ctx, &path)
+    }]);
     loop {
         let got = match fetch(ctx, kind, &path, off) {
             Ok(g) => g,
@@ -427,7 +433,12 @@ pub fn log_wait(ctx: &mut Ctx, w: &LogWait, tmo: i64, json: bool) -> Res<()> {
             }
             alive_at = Instant::now();
         }
-        crate::sig::sleep(Duration::from_millis(100));
+        if bell.armed() {
+            let left = Duration::from_millis(u64::try_from(tmo - now).unwrap_or(0));
+            bell.wait(super::wait::BELL_CEILING.min(left.max(super::wait::POLL_STEP)));
+        } else {
+            crate::sig::sleep(super::wait::POLL_STEP);
+        }
     }
 }
 

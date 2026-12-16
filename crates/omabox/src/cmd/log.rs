@@ -982,6 +982,11 @@ fn commands(
     at = at.min(u64::try_from(data.len()).unwrap_or(u64::MAX));
     let mut part: Vec<u8> = Vec::new();
     let mut gone: Option<std::time::Instant> = None;
+    // (#545: read when the log changes, at the latest every 250 ms as before)
+    let mut bell = {
+        use std::os::unix::ffi::OsStrExt;
+        crate::bell::Bell::on(&[p.as_os_str().as_bytes().to_vec()])
+    };
     loop {
         if let Some((i, len)) = size(&p) {
             if i != ino {
@@ -1012,7 +1017,7 @@ fn commands(
             Some(t) if t.elapsed() >= std::time::Duration::from_secs(2) => break,
             _ => {}
         }
-        crate::sig::sleep(std::time::Duration::from_millis(250));
+        bell.wait(std::time::Duration::from_millis(250));
     }
     say(cat!("box '", ctx.name, "' went down"));
     Ok(())

@@ -6,6 +6,7 @@
 mod anr;
 mod args;
 mod aur;
+mod bell;
 mod boxes;
 mod boxmeta;
 mod broker_side;

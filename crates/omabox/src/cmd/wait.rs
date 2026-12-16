@@ -374,8 +374,33 @@ pub fn win_answer(want: &str, wins: &[u8], sels: &[Vec<u8>]) -> (i32, Vec<u8>) {
     (r.rc, r.text())
 }
 
+/// The bell a probe's wait listens to (#545): the events log for a window or layer, a job's own log
+/// for a line in it; none for the others, which poll as before.
+fn probe_bell(ctx: &Ctx, probe: &Probe) -> crate::bell::Bell {
+    let p = match probe {
+        Probe::Win(..) | Probe::Layer(..) => crate::desk::events_log(&ctx.d),
+        Probe::Log(job, ..) => job.box_log(&ctx.d).unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    let host = if p.is_empty() {
+        p
+    } else {
+        crate::logs::log_host_path(ctx, &p)
+    };
+    crate::bell::Bell::on(&[host])
+}
+
+/// How long a wait with an armed bell goes without asking again (#545): an answer that changes with
+/// no line in its log (an app answering pings again, a job that ended) is seen within this.
+pub const BELL_CEILING: Duration = Duration::from_millis(250);
+/// The plain interval: unarmed, and between the yeses of a window or layer, whose second answer
+/// still comes 100 ms after the first (a burst of events would otherwise confirm it mid-map).
+pub const POLL_STEP: Duration = Duration::from_millis(100);
+
 /// poll_until YES NO NEED TIMEOUT_MS JSON PROBE: PROBE every 100 ms until it says yes NEED times in a
 /// row (2 for a window or layer: one caught mid-map or mid-close is not an answer), or the deadline.
+/// With a bell (probe_bell, #545), a "no" is asked again when its log changes, else after
+/// BELL_CEILING; a first yes is confirmed POLL_STEP later, as before.
 #[allow(clippy::too_many_arguments)]
 fn poll_until(
     ctx: &mut Ctx,
@@ -390,6 +415,7 @@ fn poll_until(
     let t0 = mono_ms();
     let mut used = std::time::Instant::now();
     let (mut yes, mut detail) = (0u32, Vec::new());
+    let mut bell = probe_bell(ctx, &probe);
     let mut now: i64;
     let (res, msg): (&str, Vec<u8>);
     loop {
@@ -475,7 +501,13 @@ fn poll_until(
             touch(&ctx.at("used"));
             used = std::time::Instant::now();
         }
-        crate::sig::sleep(Duration::from_millis(100));
+        // (the last ask at most POLL_STEP past the deadline, as before)
+        let left = Duration::from_millis(u64::try_from(tmo - now).unwrap_or(0));
+        if yes > 0 || !bell.armed() {
+            crate::sig::sleep(POLL_STEP);
+        } else {
+            bell.wait(BELL_CEILING.min(left.max(POLL_STEP)));
+        }
     }
     // A window or layer that never came: a run -d job that ended meanwhile is said now, as the next
     // command would (job_note), not after it (#335: its app may have died of a protocol error).

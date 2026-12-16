@@ -17772,6 +17772,21 @@ from them.
     `--all` and `--click` cut nothing and say nothing; `wait tree` and `click --find` never read the
     capped view. Tests: t_tree (the 60-row list: the line on stderr with stdout dropped; nothing with
     `--all`).
+914. **A wait wakes on the box's logs** (2026-12-16, #545). `wait window` and `wait layer` asked
+    Hyprland every 100 ms and wanted two yeses in a row; `wait log`, `wait notification` and a job's
+    `wait log` read the file through the box every 100 ms; `log -f` every 250 ms. A new bell
+    (`bell.rs`) watches the host's path of the log that would change first (the events log
+    tools/events writes a line to per Hyprland event, the log itself, a job's log) with inotify,
+    and a "no" is asked again as soon as it changes, else after 250 ms. Only the first yes comes
+    sooner: the second still comes 100 ms after it (a burst of events, openwindow then activewindow,
+    would otherwise confirm a window mid-map). Without a file to watch (an old box, no events log)
+    it polls every 100 ms as before; the ring only wakes it, the answer is always a fresh probe.
+    What changes with no line in a log (an app that answers pings again, a job that ended without
+    writing) is seen within 250 ms instead of 100. Measured in an Omarchy box, `foot` mapped 0.7 s
+    after a `run -d`: `wait window` answered in 0.57 s instead of 0.64 (six each); a 5 s wait for a
+    window that never comes used 0.36 s of CPU instead of 0.78 (three each). `events --until`
+    already follows the log with `tail -F`. Tests: the bell's unit tests (a write rings it, a log
+    begun anew by rename keeps ringing, no file sleeps the plain interval).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
