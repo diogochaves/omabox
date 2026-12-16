@@ -105,7 +105,7 @@ does not block for that is in [docs/trying-a-shell.md](docs/trying-a-shell.md).
 You need **Hyprland 0.56 or later** with its Lua config (0.57.2 is tested) and a GPU
 render node: AMD and Intel iGPUs and NVIDIA RTX cards are tested. Where it runs:
 
-- **Omarchy 4.5 or later** (4.6's release candidate is tested): boxes are Omarchy's desktop. Omarchy
+- **Omarchy 4.5 or later** (4.6 is tested): boxes are Omarchy's desktop. Omarchy
   4.0 runs no Omarchy box since 1.8.0, a month after 4.5 reached Omarchy's stable channel
   ([#312](https://github.com/diogochaves/omabox/issues/312)): `up` says so, and `omarchy update`
   brings 4.5; plain boxes (`--desktop plain`) still run there.
