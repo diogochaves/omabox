@@ -17856,6 +17856,25 @@ from them.
     and `--wait --tree` still sees each key change the field (with a bare `(hidden)` a second key
     into a filled field would be no change). `t_tree_password`; SECURITY.md S2.
 
+923. **A web page's places on a scaled box** (2026-12-16, #585). On a monitor at scale 1.6 (a
+    1600x1000 box asked for 1.5), Chromium 159 gave a page's `document web` and everything in it in
+    the window's coordinates times the scale, while its own views around it (tab strip, toolbar, the
+    view holding the page) and every other toolkit are logical: a button the page drew at CSS
+    500,300 120x40 read `@800,480 192x64`, `click --find` landed 1.6 times too far, and one whose
+    physical place lay past the window was not found. Measured in an `--app` window and a normal
+    one (toolbar at 87 logical, the document at `@0,139 770x823` in a `0,87 481x514` view): the
+    origin is scaled too, so the whole rectangle is, from the window's corner. The factor is the
+    document's size over its parent's (the view holding it; both axes 1.6006, 1.6012), so `tree`
+    now divides a document's extents and its subtree's by it when both axes agree within a pixel's
+    rounding and it is not 1 (1.05 to 4), snapped to a 120th (Wayland's step for a scale). The
+    caller's monitor scale was not used: the document's own ratio needs nothing passed in, and
+    stays right if Chromium ever reports logical (ratio 1: nothing done). Electron 43 is the same
+    (`@0,0 1562x962` under a `976x601` view) and is corrected alike; Qt WebEngine (qt6-webengine 6.140) gives its
+    document logically (`@0,0 976x601`, under a filler with no bounds) and is left alone. An iframe's
+    document inside a corrected one is not divided again. `t_tree_scaled_web` (scale 1.5: `--find`,
+    a button past the window's physical bottom, two `click --find`s the page proves; Electron where
+    installed).
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.

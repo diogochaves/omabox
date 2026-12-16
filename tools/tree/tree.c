@@ -18,7 +18,9 @@
 // A line is `role "name" 'text' =value [states] @x,y wxh`, indented two spaces a level; the bounds are
 // in window coordinates, what `omabox click --window` takes. Anonymous containers, hidden nodes, a
 // control's own label and wrappers repeating their parent's name are left out (--all keeps them).
-// A password field's text is never read, only its length: `'(hidden: N characters)'` (#586).
+// A password field's text is never read, only its length: `'(hidden: N characters)'` (#586). A web
+// document Chromium or Electron gives in physical pixels on a scaled monitor is said in logical ones,
+// as the rest (#585, doc_scale).
 // --find TEXT prints only the lines holding TEXT (any case; not in the bounds), each after its
 // printed ancestors: `list "Options" > check box "Dark mode" [checked] @12,40 140x24`. A TEXT ending
 // in `[STATE ...]` also matches a line whose states include each of those, in any order, the rest
@@ -66,6 +68,7 @@
 #define _GNU_SOURCE
 #include <atspi/atspi.h>
 #include <gio/gio.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -533,6 +536,26 @@ static int read_before(AtspiAccessible *a) {
 // A Chromium or Electron app's page (#544): its frame's attributes asked first (tree_main), and a
 // placeholder document waited for (walk).
 static int chromium;
+// A web document in physical pixels (#585): on a monitor scaled by S, Chromium (and Electron) give a
+// page's document and everything in it in the window's coordinates times S, where the views around
+// it (its parent among them) are logical, as every other toolkit's. A document whose size over its
+// parent's is the same factor both ways, and not 1, is scaled so: it and its subtree are divided by
+// it (snapped to a 120th, Wayland's step for a scale). 0 outside such a subtree.
+static double doc_scale;
+static double scale_of(const int b[4], const int *parent) {
+    if (!parent || parent[2] < 16 || parent[3] < 16) return 0;
+    double fx = (double)b[2] / parent[2], fy = (double)b[3] / parent[3];
+    // (a rounding of each size: 1 px in either, as parent's sizes are whole logical pixels)
+    double tol = 1.5 / MIN(parent[2], parent[3]) + 0.002;
+    if (fabs(fx - fy) > 2 * tol || fx < 1.05 || fx > 4) return 0;
+    double f = round((fx + fy) / 2 * 120) / 120;
+    return fabs(fx - f) <= tol && fabs(fy - f) <= tol ? f : 0;
+}
+static void unscale(int b[4], double f) {
+    int x0 = (int)lround(b[0] / f), y0 = (int)lround(b[1] / f);
+    int x1 = (int)lround((b[0] + b[2]) / f), y1 = (int)lround((b[1] + b[3]) / f);
+    b[0] = x0, b[1] = y0, b[2] = x1 - x0, b[3] = y1 - y0;
+}
 static double placeholder_wait; // seconds spent waiting for placeholder documents, in all
 static int saw_document;        // a page's document was read
 #define PLACEHOLDER_WAIT 1.0
@@ -546,7 +569,7 @@ static int defunct(AtspiAccessible *a) {
 
 // Walks A; 1 when A was a placeholder document that Chromium replaced while it waited (nothing said
 // for it: its parent reads that child again).
-static int walk(AtspiAccessible *a, int depth, const char *parent_name) {
+static int walk(AtspiAccessible *a, int depth, const char *parent_name, const int *parent_b) {
     if (nodes >= BUDGET) { truncated = 1; return 0; }
     if (stalled) return 0;
     if (deadline_at && now() > deadline_at) { late = 1; return 0; }
@@ -560,9 +583,12 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name) {
     // and clip.
     int ox = off_x, oy = off_y, was_hidden = hidden, had_clip = have_clip, was_clip[4];
     int had_doc = have_doc, was_doc[4];
+    double was_scale = doc_scale;
     memcpy(was_clip, clip, sizeof clip);
     memcpy(was_doc, doc_clip, sizeof doc_clip);
     int b[4], hasb = extents(a, depth, role, b) && b[2] > 0 && b[3] > 0;
+    if (hasb && !doc_scale && depth > 0 && !strcmp(role, "document web")) doc_scale = scale_of(b, parent_b);
+    if (hasb && doc_scale) unscale(b, doc_scale);
     int vis[4], hasvis = 0;
     if (hasb) {
         if (have_clip) hasvis = meet(b, clip, vis);
@@ -721,7 +747,7 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name) {
         g_clear_error(&e);
         if (!ch) continue;
         // (a placeholder replaced: its parent's child I again, the page's document now)
-        for (int again = 0; walk(ch, depth + 1, printed ? (*name ? name : text) : parent_name) && again < 3; again++) {
+        for (int again = 0; walk(ch, depth + 1, printed ? (*name ? name : text) : parent_name, hasb ? b : NULL) && again < 3; again++) {
             g_object_unref(ch);
             if (!(ch = child_at(a, i))) break;
         }
@@ -741,7 +767,7 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name) {
     }
 done:
 #undef HAS
-    off_x = ox, off_y = oy, hidden = was_hidden, have_clip = had_clip, have_doc = had_doc;
+    off_x = ox, off_y = oy, hidden = was_hidden, have_clip = had_clip, have_doc = had_doc, doc_scale = was_scale;
     memcpy(clip, was_clip, sizeof clip);
     memcpy(doc_clip, was_doc, sizeof doc_clip);
     g_ptr_array_free(states, TRUE);
@@ -1466,13 +1492,13 @@ static int tree_main(int argc, char **argv) {
     }
     if (click) {
         if (win_w > 0) clip[0] = clip[1] = 0, clip[2] = win_w, clip[3] = win_h, have_clip = 1;
-        walk(win, 0, "");
+        walk(win, 0, "", NULL);
         if (!opt_layer) walk_popups(apps, win);
         if (qt == QT_OK) qtext_emit();
         walk_cut_note();
         return pick();
     }
-    walk(win, 0, "");
+    walk(win, 0, "", NULL);
     if (!opt_layer) walk_popups(apps, win);
     if (qt == QT_OK) qtext_emit();
     if (opt_json) g_string_append(out, out->len ? "]\n" : "[]\n");
@@ -1520,7 +1546,7 @@ static void walk_popups(GPtrArray *apps, AtspiAccessible *win) {
             AtspiStateSet *ss = atspi_accessible_get_state_set(c);
             int showing = ss && atspi_state_set_contains(ss, ATSPI_STATE_SHOWING);
             if (ss) g_object_unref(ss);
-            if (c != win && !strcmp(r, "window") && !*nm && showing && has_menu(c)) walk(c, 1, "");
+            if (c != win && !strcmp(r, "window") && !*nm && showing && has_menu(c)) walk(c, 1, "", NULL);
             g_free(r);
             g_free(nm);
             g_object_unref(c);
