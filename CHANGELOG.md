@@ -19,6 +19,29 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 - **Desk boxes are proven on plain Arch** (#560, #321): Dux 2.1.2, Caelestia 2.6.0, Noctalia 5.8.0
   and Waybar 0.16.0, each installed in an Arch VM without Omarchy and its desktop copied into a box
   with `up --desktop desk`: the shell guessed from the Hyprland config, its layers as on the guest.
+- **The guard stands in for `omarchy` and for uinput injectors** (#590): `omarchy theme set`,
+  `font set`, `theme bg next|set` and `restart shell` from a guarded shell are refused like the
+  commands they run, instead of changing the real desktop; `ydotool`, `ydotoold`, `dotool`,
+  `dotoolc`, `evemu-event` and `evemu-play` are refused and point at `omabox keys` and `click`.
+- **A box on a special workspace says why it gets no frame** (#589): while the user shows another
+  special workspace (a scratchpad), Hyprland draws no other hidden one; `shot` and the waits now
+  name it and say it resumes when it is closed.
+
+### Fixed
+- **A desk whose config turns on `ecosystem.enforce_permissions` can be looked at** (#588): every
+  capture waited on a permission prompt nothing granted. Every box now turns it off over the
+  desk's config.
+- **`tree` never shows a password field's text** (#586), in the text view, `--json` and `--find`
+  alike, nor anything under the field: it says `(hidden: N characters)`.
+- **`tree` and `click --find` place a web page right on a scaled box** (#585): Chromium and
+  Electron report a page in physical pixels, so on a box at scale 1.5 `click --find` missed and
+  some nodes were not found.
+- **`click --in SHOT` refuses a window that took a closed one's address** (#584): Hyprland gives
+  the address to the next window, so a window opened in the same slot took the click. Window
+  shots now record the window's id.
+- **A repo on a drive udisks mounted goes into a box** (#587): `/run/media/USER/DRIVE/…` was
+  refused with the rest of `/run`. Only your own user's drives are allowed; the rest of `/run`
+  stays refused.
 
 ## 1.14.1 — 2026-12-16
 
