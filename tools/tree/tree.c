@@ -18,6 +18,7 @@
 // A line is `role "name" 'text' =value [states] @x,y wxh`, indented two spaces a level; the bounds are
 // in window coordinates, what `omabox click --window` takes. Anonymous containers, hidden nodes, a
 // control's own label and wrappers repeating their parent's name are left out (--all keeps them).
+// A password field's text is never read, only its length: `'(hidden: N characters)'` (#586).
 // --find TEXT prints only the lines holding TEXT (any case; not in the bounds), each after its
 // printed ancestors: `list "Options" > check box "Dark mode" [checked] @12,40 140x24`. A TEXT ending
 // in `[STATE ...]` also matches a line whose states include each of those, in any order, the rest
@@ -277,11 +278,25 @@ static int clickable(AtspiAccessible *a) {
 // The text a shot would be read for, when the name does not carry it. An editable combo box (an
 // input with suggestions: Chromium, Qt WebEngine) holds its typed text itself; a closed one's Text
 // is a placeholder for its menu, and its choice is combo_choice's.
+//
+// A password field's text is never read (#586), only its length (the Text interface's character
+// count), said `(hidden: N characters)`: a shot shows as many bullets, an agent that typed with
+// `keys --pass` sees all of it went in, and `--wait --tree` still sees each key change the field. Nor
+// is anything of a node whose role could not be read (role_of's "?": it may be one). No toolkit's
+// mask is relied on.
+static int secret_role(const char *role) {
+    return !strcmp(role, "password text") || !strcmp(role, "?");
+}
 static char *text_of(AtspiAccessible *a, const char *role, int editable) {
+    if (!strcmp(role, "?")) return g_strdup("");
     if (!in(role, TEXT_ROLES) && !(editable && strcmp(role, "combo box") == 0)) return g_strdup("");
     AtspiText *t = atspi_accessible_get_text_iface(a);
     if (!t) return g_strdup("");
     gint n = atspi_text_get_character_count(t, NULL);
+    if (secret_role(role)) {
+        g_object_unref(t);
+        return n > 0 ? g_strdup_printf("(hidden: %d character%s)", n, n == 1 ? "" : "s") : g_strdup("");
+    }
     char *raw = n > 0 ? atspi_text_get_text(t, 0, MIN(n, FULL), NULL) : NULL, *s = clean(raw, FULL);
     g_free(raw);
     g_object_unref(t);
@@ -584,7 +599,7 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name) {
         char *l = label_of(a);
         if (l) g_free(name), name = l;
     }
-    val = value_of(a);
+    val = secret_role(role) ? NULL : value_of(a); // (a password field's value is its text: #586)
     if (!val && strcmp(role, "combo box") == 0) val = combo_choice(a);
     if (val && strcmp(val, name) == 0) g_clear_pointer(&val, g_free);
     text = text_of(a, role, HAS(ATSPI_STATE_EDITABLE));

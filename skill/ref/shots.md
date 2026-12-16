@@ -15,7 +15,8 @@ Sections:
   TEXT [--window SEL]` prints the lines of the window's accessibility tree that hold TEXT (any case),
   each after its ancestors: `check box "Dark mode" [checked] @12,148 1872x26` (~17 tokens a line,
   ~60 a match with its ancestors, against ~1.2k for a whole screen's shot at `--fit 1280`: 1280x720
-  pixels, a token per 750). A line is role, "name", 'text', =value (slider, spin button, combo choice), [states]
+  pixels, a token per 750). A line is role, "name", 'text' (a password field's only as its length:
+  `'(hidden: 11 characters)'`), =value (slider, spin button, combo choice), [states]
   (checked/unchecked, focused, selected, editable, disabled...) and @X,Y WxH in the window's own
   coordinates: `click --window SEL` at the middle of those bounds lands on it. `click --window SEL
   --find TEXT` does both: reads the tree again, clicks the one node named TEXT at the middle of what

@@ -17844,6 +17844,18 @@ from them.
     socket-display cases),
     `t_unit_guard_exec_host` (`host` runs none of them).
 
+919. **`tree` never reads a password field's text** (2026-12-16, #586). `--wait --tree` never showed
+    one (`treediff.rs`), but `tree`, `--json`, `--find` and `--click` printed whatever the toolkit's
+    Text interface gave. GTK 4's `PasswordEntry`, a Qt Quick `TextField` in password mode and
+    Chromium's `<input type=password>` give a bullet a character (checked in a box with a value
+    typed by `keys --pass`), so nothing leaked, but `--pass`'s promise rested on every toolkit
+    masking. Now a `password text` node's Text is asked its character count only, said
+    `'(hidden: N characters)'` in the text view, `--json` and `--find`'s matching alike; its Value is
+    not read, and a node whose role could not be read (`?`) has no Text read either. The length,
+    not a bare `(hidden)`: a shot shows as many bullets, an agent sees all of its `--pass` went in,
+    and `--wait --tree` still sees each key change the field (with a bare `(hidden)` a second key
+    into a filled field would be no change). `t_tree_password`; SECURITY.md S2.
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.
