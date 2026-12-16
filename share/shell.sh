@@ -11,6 +11,11 @@
 # What Omarchy's autostart does: give the session bus (and the user manager's) the compositor's env.
 "$(dirname "${BASH_SOURCE[0]}")/session-env.sh"
 pidfile=$XDG_RUNTIME_DIR/omabox-shell.pid
+# `shell.sh --stop TOKEN` (#591, a lend's return): the shell stopped as below and none started; TOKEN
+# written to omabox-shell.stop once it is, which omabox waits for. The token is not a start's.
+stop=""
+if [ "${1:-}" = --stop ]; then stop=${2:-stopped}; set -- ""; fi
+stopped() { rm -f "$pidfile" "${slotfile:-}"; echo "$stop" > "$XDG_RUNTIME_DIR/omabox-shell.stop"; exit 0; }
 # `up --desktop plain --shell CMD` (#247): a shell of the user's, not Omarchy's. CMD runs in this
 # process, so its pid is the one recorded, with the mark and token files `up` and `restart-shell` read
 # as for Omarchy's, and under a slot of its own (#438): OMABOX_SHELL_SLOT in its environment, which
@@ -27,8 +32,8 @@ cmd=${OMABOX_SHELL_CMD:-}
 # Nothing in the file (the config started none): nothing to start. `up --shell CMD` overrides it.
 # On Omarchy's base (finding 702) a desk box's shell is Omarchy's, as below.
 if [ "${OMABOX_DESKTOP:-}" = desk ] && [ "${OMABOX_DESK_BASE:-}" != omarchy ] && [ -z "$cmd" ]; then
-  [ -z "${1:-}" ] || cmd=$(cat "$XDG_RUNTIME_DIR/omabox-shell.cmd" 2>/dev/null) || cmd=""
-  [ -n "$cmd" ] || exit 0
+  [ -z "${1:-}$stop" ] || cmd=$(cat "$XDG_RUNTIME_DIR/omabox-shell.cmd" 2>/dev/null) || cmd=""
+  [ -n "$cmd" ] || { [ -z "$stop" ] || stopped; exit 0; }
 fi
 if [ -n "$cmd" ]; then
   slotfile=$XDG_RUNTIME_DIR/omabox-shell.slot
@@ -53,6 +58,7 @@ if [ -n "$cmd" ]; then
   done
   # shellcheck disable=SC2086 # pid lists
   [ -z "$alive" ] || kill -KILL $alive 2>/dev/null
+  [ -z "$stop" ] || stopped
   rm -f "$pidfile" "$slotfile"
   : > "$HOME/shell.log"
   sh -c 'echo $$' > "$XDG_RUNTIME_DIR/omabox-shell.mark"
@@ -122,6 +128,7 @@ while [ $SECONDS -lt $deadline ]; do
 done
 # shellcheck disable=SC2046 # pid lists
 kill -KILL $(launchers) $(shells) 2>/dev/null
+[ -z "$stop" ] || stopped
 # A fresh log each start, before the new pid is there (`restart-shell` reads this log for a crash once
 # it is), written in append mode: a line the box's Hyprland adds (the crash dialog it closes, finding
 # 183) is not overwritten by the shell's next one.

@@ -46,9 +46,6 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         )?;
     }
     let n = ctx.name.clone();
-    let old = run_read(&ctx.d, "omabox-shell.pid")
-        .map(|v| shell::strip_nl(&v))
-        .unwrap_or_default();
     // A hung shell (#209) is killed here, as a dead one would be gone: shell.sh asks it to quit first
     // and would wait 5 s on it, then 5 s more. (Its process that runs: a plain box's launcher may
     // have left, its shell running on, #438.)
@@ -84,6 +81,47 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             ") did not answer (hung): killed"
         ));
     }
+    start(ctx)?;
+    say(cat!("shell restarted in box '", n, "'"));
+    crate::plugins::plugin_check(ctx, &crate::install::git_rev)?;
+    // An Omarchy tree's commit as it is now, as plugin_check does for each plugin's: it was edited
+    // (or committed) since `up`, and `ls --json` says what the box tested.
+    let tree = BoxMeta::load(&ctx.d).omarchy;
+    if !tree.is_empty() {
+        let v = crate::install::git_rev(&tree);
+        let v = if v.is_empty() {
+            b"dev".to_vec()
+        } else {
+            cat!("dev ", v)
+        };
+        // Only a record now (the shell restarted): a busy lock or a box gone is said, exit 0; a write
+        // that failed (said) is still exit 1.
+        let args = crate::jq::Args::new(&[])
+            .kv("--arg", "v", &v)
+            .arg(".omarchy_version = $v");
+        let e = crate::boxes::edit_box_json_wait(ctx, crate::boxes::RECORD_WAIT, |bj| {
+            let r = args.arg(shell::bytes(bj)).run_file(crate::jq::Err::Inherit);
+            r.ok().then_some(r.out)
+        });
+        if let Some(m) =
+            crate::boxes::record_note(&ctx.label(), &ctx.name, "the Omarchy tree's commit", e)
+        {
+            say(m);
+        } else if e != crate::boxes::Edited::Written {
+            return Err(Exit(1));
+        }
+    }
+    Ok(())
+}
+
+/// The box's shell started again, as `restart-shell` does once it has dealt with a hung one: its
+/// shell.sh run by the box's Hyprland with a token (which stops the shell running, if any), waited
+/// for (15 s), then ready (its bar); a shell that crashed just after is said, exit 1. A lend's
+/// return (#591) starts it here too, after its stop.
+pub fn start(ctx: &mut Ctx) -> Res<()> {
+    let old = run_read(&ctx.d, "omabox-shell.pid")
+        .map(|v| shell::strip_nl(&v))
+        .unwrap_or_default();
     let before = shell_crash_dirs(ctx);
     // (A box whose shell.sh writes no token, one `up` by an omabox from before: a new pid, as then.)
     let has_token = on_box(
@@ -136,7 +174,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             return Err(ctx.die(cat!(
                 ctx.label(),
                 "the shell did not restart in 15 s: why is in its log (omabox log -b ",
-                n,
+                ctx.name,
                 " shell)"
             )));
         }
@@ -158,36 +196,60 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         say(c);
         return Err(Exit(1));
     }
-    say(cat!("shell restarted in box '", n, "'"));
-    crate::plugins::plugin_check(ctx, &crate::install::git_rev)?;
-    // An Omarchy tree's commit as it is now, as plugin_check does for each plugin's: it was edited
-    // (or committed) since `up`, and `ls --json` says what the box tested.
-    let tree = BoxMeta::load(&ctx.d).omarchy;
-    if !tree.is_empty() {
-        let v = crate::install::git_rev(&tree);
-        let v = if v.is_empty() {
-            b"dev".to_vec()
-        } else {
-            cat!("dev ", v)
-        };
-        // Only a record now (the shell restarted): a busy lock or a box gone is said, exit 0; a write
-        // that failed (said) is still exit 1.
-        let args = crate::jq::Args::new(&[])
-            .kv("--arg", "v", &v)
-            .arg(".omarchy_version = $v");
-        let e = crate::boxes::edit_box_json_wait(ctx, crate::boxes::RECORD_WAIT, |bj| {
-            let r = args.arg(shell::bytes(bj)).run_file(crate::jq::Err::Inherit);
-            r.ok().then_some(r.out)
-        });
-        if let Some(m) =
-            crate::boxes::record_note(&ctx.label(), &ctx.name, "the Omarchy tree's commit", e)
-        {
-            say(m);
-        } else if e != crate::boxes::Edited::Written {
-            return Err(Exit(1));
-        }
-    }
     Ok(())
+}
+
+/// The box's shell stopped and none started (a lend's return, #591): `shell.sh --stop TOKEN` run by
+/// the box's Hyprland, waited for (15 s; it gives a shell 5 s to quit, then kills it). Err, why,
+/// when it could not be, or the box's shell.sh has no --stop (an older checkout's).
+pub fn stop(ctx: &Ctx) -> Result<(), Vec<u8>> {
+    let has_stop = on_box(
+        ctx,
+        &words(&[
+            b"grep",
+            b"-q",
+            b"omabox-shell.stop",
+            b"/opt/omabox/share/shell.sh",
+        ]),
+        false,
+        Out::Inherit,
+        ErrTo::Null,
+    )
+    .or_exit()
+    .is_ok_and(|r| r.rc == 0);
+    if !has_stop {
+        return Err(b"its shell.sh cannot stop the shell alone".to_vec());
+    }
+    let tok = cat!("stop.", token());
+    let r = on_box(
+        ctx,
+        &words(&[
+            b"hyprctl",
+            b"dispatch",
+            &cat!(
+                "hl.dsp.exec_cmd('/opt/omabox/share/shell.sh --stop ",
+                tok,
+                "')"
+            ),
+        ]),
+        false,
+        Out::Null,
+        ErrTo::Null,
+    )
+    .or_exit();
+    if !r.is_ok_and(|r| r.rc == 0) {
+        return Err(b"its Hyprland did not run shell.sh --stop".to_vec());
+    }
+    let deadline = crate::settle::mono_ms().saturating_add(15_000);
+    loop {
+        if run_read(&ctx.d, "omabox-shell.stop").is_some_and(|t| shell::strip_nl(&t) == tok) {
+            return Ok(());
+        }
+        if crate::settle::mono_ms() >= deadline {
+            return Err(b"the shell did not stop in 15 s".to_vec());
+        }
+        crate::sig::sleep(std::time::Duration::from_millis(100));
+    }
 }
 
 fn words(w: &[&[u8]]) -> Vec<Vec<u8>> {

@@ -49,6 +49,7 @@ mod json;
 mod latemount;
 mod layer;
 mod lend;
+mod lendhist;
 mod logs;
 mod marks;
 mod missing;

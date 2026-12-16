@@ -457,6 +457,19 @@ pub fn box_home_file(d: &[u8], file: &str) -> Option<File> {
     open_beneath(&at(d, "home"), file)
 }
 
+/// Folder REL of the box's HOME, opened as box_home_file opens a file (no link on the way or at
+/// it, a RAM HOME under its holder's root), for the host to work in by its fd: its error kept
+/// (NotFound: not there). A RAM HOME's caller asks homeram::held() after its last use of the fd.
+pub fn box_home_dir(d: &[u8], rel: &str) -> std::io::Result<File> {
+    let name = shell::basename(d);
+    if crate::homeram::ram_box(&name, d) {
+        let r = crate::homeram::home_root(&name, d)
+            .ok_or_else(|| std::io::Error::other("its RAM HOME's holder is gone"))?;
+        return open_beneath_as(&shell::path(&r), rel, true);
+    }
+    open_beneath_as(&at(d, "home"), rel, true)
+}
+
 /// box_home_file's content, its first CAP bytes.
 pub fn box_home_read(d: &[u8], file: &str, cap: u64) -> Option<Vec<u8>> {
     let mut v = Vec::new();
@@ -471,7 +484,16 @@ pub const READ_CAP: u64 = 8 << 20;
 /// absolute path, an empty one, a `.` or `..` part, a link anywhere on the way, a FIFO, a folder or
 /// anything else but a regular file.
 pub fn open_beneath(dir: &Path, rel: &str) -> Option<File> {
+    let f = open_beneath_as(dir, rel, false).ok()?;
+    f.metadata().ok()?.is_file().then_some(f)
+}
+
+/// open_beneath's walk, its error kept (NotFound: a part is missing; a link is ELOOP; a part that is
+/// no folder ENOTDIR), the last part opened as a folder when DIR_WANTED (O_DIRECTORY), else as
+/// whatever it is (the caller checks).
+pub fn open_beneath_as(dir: &Path, rel: &str, dir_wanted: bool) -> std::io::Result<File> {
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    let bad = || std::io::Error::from_raw_os_error(libc::EINVAL);
     let parts: Vec<&str> = rel.split('/').collect();
     if rel.is_empty()
         || rel.contains('\0')
@@ -479,18 +501,21 @@ pub fn open_beneath(dir: &Path, rel: &str) -> Option<File> {
             .iter()
             .any(|p| p.is_empty() || *p == "." || *p == "..")
     {
-        return None;
+        return Err(bad());
     }
     // (DIR itself is the host's: the box dir's `home` is a link of up's to the HOME folder, and no
     // box writes the box dir)
     let base = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC)
-        .open(dir)
-        .ok()?;
-    let flags =
-        libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_CLOEXEC;
-    let c = std::ffi::CString::new(rel).ok()?;
+        .open(dir)?;
+    let flags = libc::O_RDONLY
+        | libc::O_NOFOLLOW
+        | libc::O_NONBLOCK
+        | libc::O_NOCTTY
+        | libc::O_CLOEXEC
+        | if dir_wanted { libc::O_DIRECTORY } else { 0 };
+    let c = std::ffi::CString::new(rel).map_err(|_| bad())?;
     // SAFETY: open_how is plain data; zeroed, then the fields set.
     let mut how: libc::open_how = unsafe { std::mem::zeroed() };
     how.flags = flags as u64;
@@ -505,32 +530,36 @@ pub fn open_beneath(dir: &Path, rel: &str) -> Option<File> {
             std::mem::size_of::<libc::open_how>(),
         )
     };
-    let f = if fd >= 0 {
+    if fd >= 0 {
         // SAFETY: just opened, ours alone.
-        File::from(unsafe { OwnedFd::from_raw_fd(fd as i32) })
-    } else {
-        let e = std::io::Error::last_os_error().raw_os_error();
-        // (a kernel or a seccomp filter without openat2: a folder at a time)
-        if !matches!(e, Some(libc::ENOSYS | libc::EPERM)) {
-            return None;
-        }
-        walk_beneath(base, &parts, flags)?
-    };
-    f.metadata().ok()?.is_file().then_some(f)
+        return Ok(File::from(unsafe { OwnedFd::from_raw_fd(fd as i32) }));
+    }
+    let e = std::io::Error::last_os_error();
+    // (a kernel or a seccomp filter without openat2: a folder at a time)
+    if !matches!(e.raw_os_error(), Some(libc::ENOSYS | libc::EPERM)) {
+        return Err(e);
+    }
+    walk_beneath(base, &parts, flags)
 }
 
 /// open_beneath's way without openat2: each folder opened from its parent's fd, O_NOFOLLOW (a link
 /// is ELOOP, never followed), checked a folder by its fstat, then the file with FLAGS.
-fn walk_beneath(base: File, parts: &[&str], flags: libc::c_int) -> Option<File> {
+fn walk_beneath(base: File, parts: &[&str], flags: libc::c_int) -> std::io::Result<File> {
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     let mut cur = base;
-    let (last, dirs) = parts.split_last()?;
-    let open = |at: &File, name: &str, fl: libc::c_int| -> Option<File> {
-        let c = std::ffi::CString::new(name).ok()?;
+    let (last, dirs) = parts
+        .split_last()
+        .ok_or_else(|| std::io::Error::from_raw_os_error(libc::EINVAL))?;
+    let open = |at: &File, name: &str, fl: libc::c_int| -> std::io::Result<File> {
+        let c = std::ffi::CString::new(name)
+            .map_err(|_| std::io::Error::from_raw_os_error(libc::EINVAL))?;
         // SAFETY: openat on an fd of ours and a NUL-terminated name; a new fd of ours, or -1.
         let fd = unsafe { libc::openat(at.as_raw_fd(), c.as_ptr(), fl) };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
         // SAFETY: just opened, ours alone.
-        (fd >= 0).then(|| File::from(unsafe { OwnedFd::from_raw_fd(fd) }))
+        Ok(File::from(unsafe { OwnedFd::from_raw_fd(fd) }))
     };
     for p in dirs {
         let next = open(
@@ -542,8 +571,8 @@ fn walk_beneath(base: File, parts: &[&str], flags: libc::c_int) -> Option<File> 
                 | libc::O_NONBLOCK
                 | libc::O_CLOEXEC,
         )?;
-        if !next.metadata().ok()?.is_dir() {
-            return None;
+        if !next.metadata()?.is_dir() {
+            return Err(std::io::Error::from_raw_os_error(libc::ENOTDIR));
         }
         cur = next;
     }
@@ -1542,6 +1571,7 @@ mod tests {
                         &parts,
                         libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK,
                     )
+                    .ok()
                     .filter(|f| f.metadata().is_ok_and(|m| m.is_file()))
                 };
                 r.push((n, read(w)));

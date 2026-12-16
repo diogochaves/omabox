@@ -140,23 +140,31 @@ pub fn on_call(ctx: &Ctx) -> Res<()> {
     }
 }
 
-/// The box given back, taken back: its clipboard and primary selection cleared (fail closed: not
-/// cleared, the record stays, and the call ends with LENT_RC saying so), then the record dropped and
-/// the agent told once (the call that dropped it says so; another at the same time says nothing).
+/// The box given back, taken back: its clipboard and primary selection cleared, then what was copied
+/// during the lend dropped from its shell's clipboard history (lendhist: the shell restarted only
+/// when that history gained an entry), fail closed (not done, the record stays, and the call ends
+/// with LENT_RC saying why), then the record dropped and the agent told once (the call that dropped
+/// it says so; another at the same time waits for it, then says nothing).
 fn take_back(ctx: &Ctx) -> Res<()> {
+    if since(&ctx.d).is_none() {
+        return Ok(());
+    }
+    // One return at a time (a shell restart takes seconds): another call waits for it, then finds it
+    // done; one that cannot have it in 60 s is refused as a failed return is.
+    let Some(_guard) = return_lock(&ctx.d) else {
+        return Err(return_refusal(
+            ctx,
+            b"another call is still taking it back".to_vec(),
+        ));
+    };
     let Some(since) = since(&ctx.d) else {
         return Ok(());
     };
-    for primary in [false, true] {
-        if let Err(why) = clear_clipboard(ctx, primary) {
-            // (every call, not only input: a read such as run could read what the user copied)
-            crate::exit::code("lent");
-            return Err(crate::exit::refuse_rc(
-                LENT_RC,
+    let clear_both = || -> Result<(), Vec<u8>> {
+        for primary in [false, true] {
+            clear_clipboard(ctx, primary).map_err(|why| {
                 cat!(
-                    "box '",
-                    ctx.name,
-                    "' was given back by the user, but its ",
+                    "its ",
                     if primary {
                         "primary selection"
                     } else {
@@ -164,13 +172,29 @@ fn take_back(ctx: &Ctx) -> Res<()> {
                     },
                     " could not be cleared (",
                     why,
-                    "): every call on it is refused until it is, reads too (try again; omabox down ",
-                    ctx.name,
-                    " ends the box)"
+                    ")"
+                )
+            })?;
+        }
+        Ok(())
+    };
+    if let Err(why) = clear_both() {
+        return Err(return_refusal(ctx, why));
+    }
+    // What was copied during the lend, dropped from the shell's clipboard history (lendhist).
+    let restarted = match crate::lendhist::on_return(ctx, &history_rec(&ctx.d), &clear_both) {
+        Ok(r) => r,
+        Err(why) => {
+            return Err(return_refusal(
+                ctx,
+                cat!(
+                    "what was copied during the lend could not be dropped from its clipboard history (",
+                    why,
+                    ")"
                 ),
             ));
         }
-    }
+    };
     let written = crate::boxes::edit_box_json(ctx, |bj| {
         let text = std::fs::read(bj).ok()?;
         let (vals, ok) = crate::json::values(&text);
@@ -194,19 +218,85 @@ fn take_back(ctx: &Ctx) -> Res<()> {
     });
     if written {
         let _ = std::fs::remove_file(crate::boxes::at(&ctx.d, LOCK));
-        say(given_back_note(&ctx.name, &ago(since)));
+        crate::lendhist::forget(&ctx.d);
+        say(given_back_note(&ctx.name, &ago(since), restarted));
     }
     Ok(())
 }
 
-/// The once-said line of a box taken back.
-fn given_back_note(name: &[u8], ago: &[u8]) -> Vec<u8> {
+/// A return that failed (WHY): the record stays, and every call on the box is refused with LENT_RC
+/// until one works (every call, not only input: a read such as run could read what the user copied).
+fn return_refusal(ctx: &Ctx, why: Vec<u8>) -> Exit {
+    crate::exit::code("lent");
+    crate::exit::refuse_rc(
+        LENT_RC,
+        cat!(
+            "box '",
+            ctx.name,
+            "' was given back by the user, but ",
+            why,
+            ": every call on it is refused until that is done, reads too (try again; omabox down ",
+            ctx.name,
+            " ends the box)"
+        ),
+    )
+}
+
+/// The return's own lock (`<box dir>/lend-return`, flock LOCK_EX), had within 60 s, or None.
+fn return_lock(d: &[u8]) -> Option<std::fs::File> {
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(crate::boxes::at(d, "lend-return"))
+        .ok()?;
+    let deadline = crate::settle::mono_ms().saturating_add(60_000);
+    // SAFETY: flock on a descriptor this function owns.
+    while unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        if crate::settle::mono_ms() >= deadline {
+            return None;
+        }
+        crate::sig::sleep(std::time::Duration::from_millis(100));
+    }
+    Some(f)
+}
+
+/// box.json's `lent.history`: what the lend's start found of the box's clipboard history ("none",
+/// "kept" in the box dir, "unread"); a record without it (an older omabox's) is "unread".
+fn history_rec(d: &[u8]) -> String {
+    std::fs::read(crate::boxes::at(d, "box.json"))
+        .ok()
+        .and_then(|t| {
+            let (vals, _) = crate::json::values(&t);
+            Some(
+                vals.first()?
+                    .get("lent")?
+                    .get("history")?
+                    .as_str()?
+                    .to_string(),
+            )
+        })
+        .unwrap_or_else(|| "unread".to_string())
+}
+
+/// The once-said line of a box taken back (RESTARTED: its shell restarted to drop what was copied
+/// during the lend from its clipboard history).
+fn given_back_note(name: &[u8], ago: &[u8], restarted: bool) -> Vec<u8> {
     cat!(
         "note: the user took over box '",
         name,
         "' (lent ",
         ago,
-        " ago) and gave it back: what you saw before may have changed, and its clipboard and primary selection were cleared; look again (omabox shot) before sending input"
+        " ago) and gave it back: what you saw before may have changed, and its clipboard and primary selection were cleared",
+        if restarted {
+            "; its shell was restarted, to drop what was copied while it was lent from its clipboard history"
+        } else {
+            ""
+        },
+        "; look again (omabox shot) before sending input"
     )
 }
 
@@ -261,10 +351,13 @@ pub fn begin(ctx: &Ctx, output: &[u8], timeout_s: Option<i64>) -> bool {
         ));
         return false;
     }
+    // (the box's clipboard history as it is now, for the return to drop what the lend adds)
+    let history = crate::lendhist::snapshot(&ctx.d);
     let rec = serde_json::json!({
         "since": now_s(),
         "output": String::from_utf8_lossy(output),
         "timeout": timeout_s,
+        "history": history,
     });
     if crate::boxes::set_box_json(ctx, vec![("lent", rec)]) {
         return true;
@@ -275,6 +368,7 @@ pub fn begin(ctx: &Ctx, output: &[u8], timeout_s: Option<i64>) -> bool {
         "''s box.json"
     ));
     let _ = std::fs::remove_file(&lock);
+    crate::lendhist::forget(&ctx.d);
     false
 }
 
@@ -284,6 +378,7 @@ pub fn begin(ctx: &Ctx, output: &[u8], timeout_s: Option<i64>) -> bool {
 pub fn abandon(ctx: &Ctx) {
     let _ = std::fs::remove_file(crate::boxes::at(&ctx.d, LOCK));
     crate::boxes::set_box_json(ctx, vec![("lent", serde_json::Value::Null)]);
+    crate::lendhist::forget(&ctx.d);
     for pid in take_pids(ctx) {
         // SAFETY: kill on a pid read from /proc just now, a peek of this box's with --take.
         unsafe { libc::kill(pid, libc::SIGTERM) };
@@ -454,7 +549,7 @@ mod tests {
         );
         assert!(said.contains("is lent to the user"), "{said}");
         assert_eq!(
-            String::from_utf8(given_back_note(b"b1", b"12.00s")).unwrap(),
+            String::from_utf8(given_back_note(b"b1", b"12.00s", false)).unwrap(),
             "note: the user took over box 'b1' (lent 12.00s ago) and gave it back: what you saw before may have changed, and its clipboard and primary selection were cleared; look again (omabox shot) before sending input"
         );
         assert_eq!(LENT_RC, 75, "EX_TEMPFAIL, in help exit-codes");

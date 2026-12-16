@@ -17470,7 +17470,52 @@ t_peek_take() {
   check_eq "...no peek window in the stand-in" "0" "$(ob hyprctl -b "$S" -j clients | jq '[.[] | select(.class == "omabox-peek")] | length')"
   "${in[@]}" down "$C" >/dev/null 2>&1
   rm -f -- "$TMP/$P-ptk-w.out" "$TMP/$P-ptk-r.out" "$TMP/$P-ptk-r.err"
+  if omarchy_here; then peek_take_history "$S" "${in[@]}"; else skip "a lend's return drops what was copied from the shell's clipboard history" "$NO_OMARCHY"; fi
   ob down "$S" >/dev/null
+}
+
+# t_peek_take's lent box with Omarchy's shell (#591 follow-up): what is copied while it is lent is
+# dropped from the shell's clipboard history on the return (text and an image), the shell restarted
+# for it and the agent told; a lend in which nothing was copied leaves the shell alone.
+peek_take_history() {
+  local S=$1 C=$P-ptkh hist='$HOME/.local/state/omarchy/clipboard-history.json' pid0 pid1 out rc dh; shift
+  local in=("$@")
+  check "up a box with the shell to lend in the stand-in" "${in[@]}" up "$C" --idle 0
+  dh=$("${in[@]}" path "$C")
+  # shellcheck disable=SC2329 # (called through until_ok)
+  hist_has() { "${in[@]}" run -b "$C" -- sh -c "jq -e '$1' \"$hist\"" >/dev/null 2>&1; }
+  shell_pid() { "${in[@]}" run -b "$C" -- sh -c 'p=$(cat "$XDG_RUNTIME_DIR/omabox-shell.pid") && kill -0 "$p" && echo "$p"' 2>/dev/null; }
+  images() { "${in[@]}" run -b "$C" -- sh -c 'ls "$HOME/.local/state/omarchy/clipboard-images" 2>/dev/null | wc -l'; }
+  "${in[@]}" run -b "$C" -d -q -- wl-copy "before-$P" >/dev/null 2>&1
+  check "a copy before the lend: in the shell's clipboard history" until_ok 10 hist_has "any(.[]; .text == \"before-$P\")"
+  local imgs0; imgs0=$(images)
+  pid0=$(shell_pid)
+  check "lend it" "${in[@]}" peek "$C" --take
+  "${in[@]}" run -b "$C" -- sh -c 'grim /tmp/s.png && wl-copy --type image/png < /tmp/s.png' >/dev/null 2>&1
+  check "...an image copied while lent: in the history" until_ok 10 hist_has 'any(.[]; .type == "image")'
+  "${in[@]}" run -b "$C" -d -q -- wl-copy "secret-$P" >/dev/null 2>&1
+  check "...a text copied while lent: in the history" until_ok 10 hist_has "any(.[]; .text == \"secret-$P\")"
+  ob run -b "$S" -- pkill -KILL -f "^$ROOT/tools/peek/omabox-peek --box $dh/" >/dev/null 2>&1
+  out=$("${in[@]}" wait -b "$C" released --timeout 60s 2>&1); rc=$?
+  check_match "given back: the note says the shell was restarted for its history" \
+    "note: the user took over box '$C' .*; its shell was restarted, to drop what was copied while it was lent from its clipboard history; look again.*\|0$" "$(tr '\n' ' ' <<<"$out")|$rc"
+  check_eq "...the history holds only what was there before" "[\"before-$P\"]" \
+    "$("${in[@]}" run -b "$C" -- sh -c "jq -c '[.[] | .text // .path]' \"$hist\"" 2>&1)"
+  check_eq "...the image copied while lent deleted" "$imgs0" "$(images)"
+  pid1=$(shell_pid)
+  check_match "...the shell running again, a new one" "^[0-9]+ [0-9]+$" "$pid0 $pid1"
+  check_fails "...(not the old)" test "$pid0" = "$pid1"
+  check_eq "...the selection empty (the new shell captured nothing)" "" "$("${in[@]}" run -b "$C" -- wl-paste -n 2>/dev/null)"
+  check_eq "...and the history did not get it back" "[\"before-$P\"]" \
+    "$("${in[@]}" run -b "$C" -- sh -c "sleep 1; jq -c '[.[] | .text // .path]' \"$hist\"" 2>&1)"
+  check_eq "...the lend's copy of the history gone from the box dir" no \
+    "$(ob run -b "$S" -- test -e "$dh/lend-history" && echo yes || echo no)"
+  # Nothing copied while lent: the shell is not restarted.
+  check "lend it again, nothing copied" "${in[@]}" peek "$C" --take --timeout 2s
+  out=$("${in[@]}" wait -b "$C" released --timeout 30s 2>&1); rc=$?
+  check_match "...given back: the note says no restart" "note: the user took over box '$C' .*primary selection were cleared; look again.*\|0$" "$(tr '\n' ' ' <<<"$out")|$rc"
+  check_eq "...the shell's pid unchanged" "$pid1" "$(shell_pid)"
+  "${in[@]}" down "$C" >/dev/null 2>&1
 }
 
 # A throwaway whose run is gone and whose box died before the reaper saw it (a teardown that gave up
