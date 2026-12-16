@@ -1,0 +1,13 @@
+diff --git i/crates/omabox/src/cmdlog.rs w/crates/omabox/src/cmdlog.rs
+index fc041f4..4667418 100644
+--- i/crates/omabox/src/cmdlog.rs
++++ w/crates/omabox/src/cmdlog.rs
+@@ -252,7 +252,7 @@ pub fn redact(cmd: &[u8], args: &[Vec<u8>]) -> Redacted {
+                 None => match a.iter().position(|&c| c == b'=') {
+                     Some(e) if a.starts_with(b"--") => {
+                         r.words
+-                            .push(format!("{}={}", lossy(&a[..e]), hidden(&a[e + 1..])));
++                            .push(format!("{}={}", lossy(&a[..e]), lossy(&a[e + 1..])));
+                         r.secrets.push(a[e + 1..].to_vec());
+                     }
+                     _ => r.words.push(lossy(a)),

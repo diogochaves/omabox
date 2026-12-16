@@ -1,0 +1,13 @@
+diff --git i/crates/omabox/src/cmdlog.rs w/crates/omabox/src/cmdlog.rs
+index fc041f4..b9a2215 100644
+--- i/crates/omabox/src/cmdlog.rs
++++ w/crates/omabox/src/cmdlog.rs
+@@ -195,7 +195,7 @@ fn value(opt: &[u8], v: &[u8]) -> (String, Option<Vec<u8>>) {
+             None => (lossy(v), None),
+         };
+     }
+-    (hidden(v), Some(v.to_vec()))
++    (lossy(v), None)
+ }
+ 
+ /// The words of CMD as the log keeps them (ARGS as the front left them: -b NAME after the command,

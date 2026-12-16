@@ -1,0 +1,13 @@
+diff --git i/crates/omabox/src/repo.rs w/crates/omabox/src/repo.rs
+index 37ea352..744dc54 100644
+--- i/crates/omabox/src/repo.rs
++++ w/crates/omabox/src/repo.rs
+@@ -321,7 +321,7 @@ pub fn on_drive_of(p: &[u8], name: &[u8]) -> bool {
+     let Some(rest) = p
+         .strip_prefix(b"/run/media/".as_slice())
+         .and_then(|r| r.strip_prefix(name))
+-        .and_then(|r| r.strip_prefix(b"/".as_slice()))
++        .map(|r| r.strip_prefix(b"/".as_slice()).unwrap_or(r))
+     else {
+         return false;
+     };

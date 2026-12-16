@@ -1,0 +1,15 @@
+diff --git i/crates/omabox/src/aur.rs w/crates/omabox/src/aur.rs
+index 2d7460c..bee7e78 100644
+--- i/crates/omabox/src/aur.rs
++++ w/crates/omabox/src/aur.rs
+@@ -307,9 +307,8 @@ pub fn addr_global(ip: std::net::IpAddr) -> bool {
+ }
+ 
+ fn v4_global(n: u32) -> bool {
+-    const NOT: [(u32, u32); 15] = [
++    const NOT: [(u32, u32); 14] = [
+         (0x0000_0000, 8),  // 0/8, this network
+-        (0x0a00_0000, 8),  // 10/8
+         (0x6440_0000, 10), // 100.64/10, shared (CGNAT)
+         (0x7f00_0000, 8),  // 127/8, loopback
+         (0xa9fe_0000, 16), // 169.254/16, link-local

@@ -1,0 +1,13 @@
+diff --git i/crates/omabox/src/net.rs w/crates/omabox/src/net.rs
+index 2878e60..d5f5ce6 100644
+--- i/crates/omabox/src/net.rs
++++ w/crates/omabox/src/net.rs
+@@ -81,7 +81,7 @@ pub fn pasta_args(net: &Net, pid_file: &[u8], eph: Option<&[u8]>) -> Vec<Vec<u8>
+             // service has let go of would take the host's 127.0.0.1:PORT, and its clients)
+             for o in [b"-t", b"-u"] {
+                 for sp in &specs {
+-                    add(&[o, &cat!("127.0.0.1/", sp)]);
++                    add(&[o, sp]);
+                 }
+             }
+             for o in [b"-T", b"-U"] {

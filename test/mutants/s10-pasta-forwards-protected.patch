@@ -1,0 +1,12 @@
+diff --git i/crates/omabox/src/net.rs w/crates/omabox/src/net.rs
+index 2878e60..9e74d21 100644
+--- i/crates/omabox/src/net.rs
++++ w/crates/omabox/src/net.rs
+@@ -64,6 +64,7 @@ pub fn pasta_args(net: &Net, pid_file: &[u8], eph: Option<&[u8]>) -> Vec<Vec<u8>
+                 .flat_map(|p| format!("~{p},").into_bytes())
+                 .collect();
+             // (one weak `auto` rule; and, where `auto` skips the ephemeral range, a second one for it)
++            let ex: Vec<u8> = ex.into_iter().take(0).collect();
+             let mut specs = vec![cat!(ex, "auto")];
+             if let Some(eph) = eph {
+                 specs.push(cat!(ex, eph, ",auto"));

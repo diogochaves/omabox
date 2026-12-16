@@ -1,0 +1,13 @@
+diff --git i/crates/omabox/src/bwrap.rs w/crates/omabox/src/bwrap.rs
+index 749dada..74c30b6 100644
+--- i/crates/omabox/src/bwrap.rs
++++ w/crates/omabox/src/bwrap.rs
+@@ -533,7 +533,7 @@ impl Bwrap {
+                 homes.push(lexical(crate::shell::bytes(&c)));
+             }
+         }
+-        if srcs.iter().any(|s| homes.iter().any(|h| at_or_above(s, h))) {
++        if srcs.iter().any(|s| homes.iter().any(|h| at_or_above(s, h))) && false {
+             return Err(Refused(cat!(
+                 "refusing to mount ",
+                 src,

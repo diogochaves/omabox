@@ -1,0 +1,13 @@
+diff --git i/crates/omabox/src/pkg.rs w/crates/omabox/src/pkg.rs
+index 5ba1f06..97ae67e 100644
+--- i/crates/omabox/src/pkg.rs
++++ w/crates/omabox/src/pkg.rs
+@@ -352,7 +352,7 @@ pub fn status_verdict(status: &[u8], rc: i32) -> Result<Vec<u8>, Vec<u8>> {
+                 s.key = a1;
+             }
+             b"VALIDSIG" => s.valid = true,
+-            b"TRUST_FULLY" | b"TRUST_ULTIMATE" => s.trusted = true,
++            b"TRUST_FULLY" | b"TRUST_ULTIMATE" | b"TRUST_MARGINAL" | b"TRUST_UNDEFINED" => s.trusted = true,
+             b"BADSIG" => s.bad = bad("a bad signature: the file is not what was signed"),
+             b"EXPSIG" => s.bad = bad("an expired signature"),
+             b"EXPKEYSIG" => s.bad = bad("signed by an expired key"),

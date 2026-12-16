@@ -1,0 +1,13 @@
+diff --git i/share/guard/omarchy w/share/guard/omarchy
+index f61b3ee..1eecf63 100755
+--- i/share/guard/omarchy
++++ w/share/guard/omarchy
+@@ -45,7 +45,7 @@ for a in "$@"; do
+   [ "$i" -gt "$cnt" ] || continue
+   case $a in --) break ;; -h | --help) hit="" ;; esac
+ done
+-if [ -n "$hit" ]; then
++if false; then
+   shift "$cnt"
+   if [ "$hit" = omarchy-restart-shell ]; then
+     echo "omabox guard: not running omarchy restart shell here: it stops the user's desktop shell (their bar, menus and panels) and starts it through their Hyprland, which this shell cannot reach, so it would be left stopped. For a box's shell: omabox restart-shell. Only when the user asked for their real desktop: omabox host -- omarchy restart shell" >&2

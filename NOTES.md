@@ -17930,6 +17930,56 @@ from them.
     document inside a corrected one is not divided again. `t_tree_scaled_web` (scale 1.5: `--find`,
     a button past the window's physical bottom, two `click --find`s the page proves; Electron where
     installed).
+924. **Each rule's tests proven to fail without their check** (2026-12-16, #592). SECURITY.md maps
+    each rule to its tests; nothing proved the other way on a release day, that a test still fails
+    once its check is gone, and a test of an absence (no leak, no secret, nothing on a protected
+    port) passes as well when it stopped looking. `test/mutants.tsv` is the registry: one line per
+    mutant (name, rule, the tests that must all fail, what it takes out), its patch
+    `test/mutants/NAME.patch`. A TSV, not TOML: the runner is bash and reads it with `read`, no
+    parser; a patch file, not a sed line, because `git apply` says exactly when it stops applying.
+    `test/mutants.sh [NAME...]` makes `.worktrees/omabox/mutant-NAME` beside the main checkout
+    (`OMABOX_MUTANTS_DIR`) from HEAD (`--rev`), applies the patch, builds omabox and tools/* as a
+    worktree is built, runs `cargo test -- FILTER --include-ignored` for each `cargo:FILTER` and
+    `test/run.sh -j 1` for the `t_` tests, and removes the worktree after, on a failure and on
+    INT/TERM/HUP too: its children run in the background, each in a process group of its own
+    (setsid), so the trap runs at once; the child gets a TERM first (the suite takes its boxes
+    down), then what is left of its group (a TERM to cargo left its rustc running on in the removed
+    worktree, the first time this was tried). A TERM mid-build: exit 143, the worktree gone, no
+    process left. Verdicts: caught (every test named has a FAIL line of its
+    own, or a FAILED cargo test), MISSED (one passed), SKIPPED (one skipped here and failed
+    nothing), BROKEN (the patch no longer applies, the build failed, a test is gone or did not
+    run); exit 0 only when all are caught. `--check` applies each patch with `git apply --check` to
+    the checkout as it is and looks for each test, with no build (seconds); `--list`. 27 entries,
+    at least one per rule: S1 a bind's source unchecked and up's look at the box's own mounts gone;
+    S2 desk_files' and the look's secret scans, both tree password masks (#586), the command log's
+    two hidings, the suite's own HOME scan; S3 `~/.ssh` out of the stores and three widenings of
+    `on_user_drive` (#587: `..` let through, NAME as a prefix, any user's); S4 own_rw taking your
+    HOME; S5 a connected box's forwards on every address; S6 box_pid without its namespace check;
+    S7 open_box_file following links, and the namespace fd rule (t_unit_ns_fds); S8 crash-dialog's
+    in-a-box check, the leak scan's virtual keyboard, the guard's omarchy and ydotool (#590); S9
+    find_jail's namespace check; S10 UDP to a protected port, protected ports in pasta's forwards;
+    S11 a marginal or unknown key's signature taken; S12 10/8 taken as global. None of a kind whose
+    test, run with the check gone, would act on the real desktop (tools/common/box.h's refusal:
+    t_unit_pointer would move your pointer); the guard's two only make a stand-in exit 0 or reach
+    the suite's stub. Run here, every entry, -j 1 (20-30 s for a cargo entry, a few minutes for a
+    box one; about 19 minutes for all 27): 27 caught, the box ones in real boxes (t_seat_check,
+    t_stale_pid, t_cmdlog_secrets, t_tree_password with GTK 4 and Qt Quick, t_extensions_secret,
+    t_protect_ports, t_protect_ports_ns, t_leak_control). One came out MISSED first: s2-cmdlog-values named
+    `unlisted_values_are_hidden`, which tests the other path (an option the command does not know),
+    not the one the patch took out; the test was right and the entry wrong, so it was split into
+    `s2-cmdlog-values` and `s2-cmdlog-unknown-option`, each caught. A no-op patch (a comment) came
+    out MISSED and a test name that is no test BROKEN, as they should; s1-bind-source's first patch
+    did not build (`None` with no type) and came out BROKEN until it was fixed. No test needed a
+    fix. Runs before a release (CONTRIBUTING.md, step 0), not in test/run.sh: a build per entry.
+    cargo-mutants on repo.rs and upspec.rs (open in #592, not installed): looks worth one run by
+    hand, scoped (`cargo mutants -f crates/omabox/src/repo.rs -f crates/omabox/src/upspec.rs`).
+    Its mutations (a function's body replaced by `None`, `true`, `false` or a default, `&&` for
+    `||`, a `!` dropped) fit those files' shape, refusal functions returning an Option and pure
+    path logic under proptests, and would find what no registry entry thought of; but each mutant
+    rebuilds the crate and runs its whole `cargo test`, the two files would give some hundreds,
+    and their MISSED list needs reading by hand (equivalent mutants, messages only a box test
+    sees). It covers none of the C tools, the bash, or a box test, which is where this registry's
+    weight is, so it would be a complement to read once, not a release gate.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

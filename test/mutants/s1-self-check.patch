@@ -1,0 +1,13 @@
+diff --git i/crates/omabox/src/cmd/up_box.rs w/crates/omabox/src/cmd/up_box.rs
+index 3a8a393..b058482 100644
+--- i/crates/omabox/src/cmd/up_box.rs
++++ w/crates/omabox/src/cmd/up_box.rs
+@@ -2278,7 +2278,7 @@ pub fn seat_visible(pid: &[u8], runtime: &[u8], own: &[u8]) -> Option<Vec<u8>> {
+     } else {
+         real(runtime)
+     };
+-    if let Some(why) = seat_mounts(&info, &host, &rt, &real(own)) {
++    if let Some(why) = seat_mounts(&info, &host, &rt, &real(own)).filter(|_| false) {
+         return Some(why);
+     }
+     // (`there`: Some(true) when the path exists in the box, Some(false) when it does not, None when

@@ -1,0 +1,13 @@
+diff --git i/test/run.sh w/test/run.sh
+index 09bcb59..2df90d5 100755
+--- i/test/run.sh
++++ w/test/run.sh
+@@ -775,7 +775,7 @@ leak_scan() {
+         kb=${line#*>>}; kb=${kb%%,*}
+         if [ "$kb" = hl-virtual-keyboard-fcitx5 ] ||
+            { [ -n "${OMABOX_TEST_HOST_KEYBOARDS:-}" ] && [[ $kb =~ $OMABOX_TEST_HOST_KEYBOARDS ]]; }; then notes+=("keyboard $kb")
+-        else echo "leak: keys from a virtual keyboard ($kb)"; fi ;;
++        else notes+=("keyboard $kb"); fi ;;
+       workspacev2\>\>*|activespecial\>\>*)
+         # workspacev2>>ID,NAME; activespecial>>NAME,MONITOR (NAME empty: the special one closed).
+         data=${line#*>>}

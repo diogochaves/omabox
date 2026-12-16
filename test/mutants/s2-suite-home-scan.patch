@@ -1,0 +1,13 @@
+diff --git i/test/run.sh w/test/run.sh
+index 09bcb59..4904cbc 100755
+--- i/test/run.sh
++++ w/test/run.sh
+@@ -28065,7 +28065,7 @@ home_copies() {
+ }
+ # ...and those that hold a private key, a token's shape, or TOKEN. home_shapes DIR TOKEN
+ home_shapes() {
+-  (cd "$1/" && command grep -rlIE -- "$2|-----BEGIN ([A-Z]+ )?PRIVATE KEY-----|ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,}|sk-ant-[A-Za-z0-9_-]{20,}|xox[abprs]-[0-9A-Za-z-]{10,}|AKIA[0-9A-Z]{16}" . 2>/dev/null | head -n 5)
++  (cd "$1/" && command grep -rlIE -- "$2|-----BEGIN ([A-Z]+ )?PRIVATE KEY-----|github_pat_[A-Za-z0-9_]{22,}|sk-ant-[A-Za-z0-9_-]{20,}|xox[abprs]-[0-9A-Za-z-]{10,}|AKIA[0-9A-Z]{16}" . 2>/dev/null | head -n 5)
+ }
+ # S6 (#355, #370): the processes of this run's boxes still running, one a line. A box of the run is
+ # one named PREFIX*, so named in a process's command line (a box dir, a reaper) or its environment

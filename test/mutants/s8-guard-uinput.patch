@@ -1,0 +1,10 @@
+diff --git i/share/guard/ydotool w/share/guard/ydotool
+index 5268c3c..bbf199d 100755
+--- i/share/guard/ydotool
++++ w/share/guard/ydotool
+@@ -8,4 +8,4 @@
+ # path, python-evdev or any program that opens /dev/uinput itself (docs/guard.md).
+ n=${OMABOX_GUARD_AS:-${0##*/}}
+ echo "omabox guard: not running $n here: it types and clicks through /dev/uinput, which drives the user's real seat (their cursor, keyboard and windows) whatever the display, a box's too. In a box: omabox keys -b BOX COMBO (or -t TEXT), omabox click -b BOX X Y (or --find TEXT), omabox pointer -b BOX. Only when the user asked for their real desktop: omabox host -- $n ..." >&2
+-exit 4
++exit 0

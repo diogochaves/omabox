@@ -1,0 +1,19 @@
+diff --git i/crates/omabox/src/boxes.rs w/crates/omabox/src/boxes.rs
+index 045796b..3cc6548 100644
+--- i/crates/omabox/src/boxes.rs
++++ w/crates/omabox/src/boxes.rs
+@@ -115,13 +115,7 @@ pub fn box_pid(d: &[u8]) -> BoxPid {
+             BoxPid::None
+         };
+     };
+-    if Some(&ns) == procfs::pidns(b"self").as_ref() {
+-        return BoxPid::None;
+-    }
+-    let want = BoxMeta::load(d).pidns;
+-    if !want.is_empty() && ns != want {
+-        return BoxPid::None;
+-    }
++    let _ = ns;
+     BoxPid::Pid(pid)
+ }
+ 

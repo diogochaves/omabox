@@ -1,0 +1,13 @@
+diff --git i/crates/omabox/src/net.rs w/crates/omabox/src/net.rs
+index 2878e60..37cda20 100644
+--- i/crates/omabox/src/net.rs
++++ w/crates/omabox/src/net.rs
+@@ -615,7 +615,7 @@ pub fn protect_rules(protect: &Ports, addrs: &HostAddrs) -> Option<String> {
+         ("ip6", "nets6"),
+     ] {
+         r.push_str(&format!(
+-            "; add rule inet omabox out oifname != \"lo\" {fam} daddr @{set} meta l4proto {{ tcp, udp }} th dport {{ {ports} }} reject"
++            "; add rule inet omabox out oifname != \"lo\" {fam} daddr @{set} meta l4proto {{ tcp }} th dport {{ {ports} }} reject"
+         ));
+     }
+     Some(r)

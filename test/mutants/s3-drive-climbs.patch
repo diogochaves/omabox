@@ -1,0 +1,13 @@
+diff --git i/crates/omabox/src/repo.rs w/crates/omabox/src/repo.rs
+index 37ea352..088d0d7 100644
+--- i/crates/omabox/src/repo.rs
++++ w/crates/omabox/src/repo.rs
+@@ -327,7 +327,7 @@ pub fn on_drive_of(p: &[u8], name: &[u8]) -> bool {
+     };
+     // (one trailing slash, as refuse_path and refuse_dest add)
+     let rest = rest.strip_suffix(b"/").unwrap_or(rest);
+-    !rest.is_empty() && rest.split(|&c| c == b'/').all(plain)
++    !rest.is_empty() && rest.split(|&c| c == b'/').all(|x| !x.is_empty())
+ }
+ 
+ /// refuse_path ABSPATH [look]: why a box may not mount ABSPATH (taken as it is), or None.
