@@ -3,7 +3,11 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
-## Unreleased
+## 1.14.1 — 2026-12-16
+
+Apps that would not start in a box: Vulkan and wgpu apps on an NVIDIA card with no screen, and
+AppImages. `look app` says when the program's file is not in the box, and `tree` says a cut list
+where a pipe cannot drop it.
 
 ### Fixed
 - **Vulkan apps start in a box on an NVIDIA GPU that drives no screen** (#580): wgpu apps (GPUI,
@@ -12,6 +16,20 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   `/dev/nvidia-modeset`, which a box never had. A box now gets it when every connector of every
   NVIDIA card reads `disconnected` (a headless or dev machine); with a screen on one, nothing
   changes.
+  Thanks to @iam4x for the report, the measurement and the patch (#581). Known limit (#582): the
+  kernel's connector status is only as fresh as its last probe, so on a card nothing drives, a
+  cable plugged or pulled since may not show yet.
+- **An AppImage starts in a box** (#579): a box has no FUSE for it to mount itself with, and it
+  ended with "Cannot mount AppImage". A command in a box now has `APPIMAGE_EXTRACT_AND_RUN=1`, so
+  the AppImage unpacks itself in the box and runs; `--env` of that name wins.
+- **`look app` says a program's file the box does not have** (#578): a program named by a host
+  path outside the box's mounts failed with `setsid: ... No such file or directory` and nothing
+  else. The look now gives `run`'s note, with the fix for where it runs: `--ro-bind DIR` on the
+  look for its own box.
+- **`tree` says a cut list on stderr** (#567): the text view reads 50 rows of a list and marks the
+  rest with a line in the tree, which `tree | grep` dropped, so a script read a row past the 50th
+  as absent. The cut is now said on stderr too. Scripts: read with `--find TEXT` or `--all`.
+- **`run`'s note on `/dev/nvidia-modeset`** (#582) no longer says no box may have it.
 
 ## 1.14.0 — 2026-12-09
 
