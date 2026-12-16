@@ -43,6 +43,9 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   name it and say it resumes when it is closed.
 
 ### Fixed
+- **`pixel`, `find` and `record` say why a box on a special workspace gets no frame** (#594), as
+  `shot` and the waits do: another special workspace is open on the desktop, and it resumes when
+  that one is closed.
 - **A desk whose config turns on `ecosystem.enforce_permissions` can be looked at** (#588): every
   capture waited on a permission prompt nothing granted. Every box now turns it off over the
   desk's config.

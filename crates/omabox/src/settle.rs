@@ -205,6 +205,26 @@ pub fn special_shown_text(ctx: &Ctx, ws: &[u8]) -> Option<Vec<u8>> {
     })
 }
 
+/// The no-frame words of `pixel`, `find` and `record` for an interactive box hidden on a special
+/// workspace while the desktop shows another (#594, finding 922), as shot says them: ` (WS): WHY:
+/// try again later or ask the user; never switch ...`. None for a headless box, a box on a
+/// numbered workspace, or when special_shown_text has nothing.
+pub fn special_no_frame_text(ctx: &Ctx) -> Option<Vec<u8>> {
+    let m = BoxMeta::load(&ctx.d);
+    if !m.interactive() {
+        return None;
+    }
+    special_shown_text(ctx, &m.workspace).map(|why| {
+        cat!(
+            " (",
+            ws_text(&m.workspace),
+            "): ",
+            why,
+            ": try again later or ask the user; never switch the user's workspace or focus to get one"
+        )
+    })
+}
+
 /// The first special workspace MONS (`hyprctl -j monitors`) shows that is not OWN, its name
 /// without `special:`.
 fn other_special(mons: &[u8], own: &[u8]) -> Option<Vec<u8>> {

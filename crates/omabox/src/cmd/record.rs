@@ -1422,6 +1422,14 @@ fn record_mark(ctx: &mut Ctx, rec: &mut Rec, text: &[u8], call_us: i64) -> Res<(
     }
 }
 
+/// After a recording's "no frame": why, when its interactive box is hidden on a special workspace
+/// while the desktop shows another (#594, finding 922); else nothing.
+pub(crate) fn special_why(ctx: &Ctx) -> Vec<u8> {
+    crate::settle::special_no_frame_text(ctx)
+        .map(|t| cat!(": the box's window is hidden", t))
+        .unwrap_or_default()
+}
+
 /// record_hold DURATION_MS FROM_US [QUIET]: returns once the video has DURATION_MS from FROM_US on,
 /// in its own clock (#280, finding 306): each wf-recorder's latest frame at or past that time.
 fn record_hold(ctx: &mut Ctx, rec: &mut Rec, dur: i64, from: i64, quiet: bool) -> Res<bool> {
@@ -1453,7 +1461,8 @@ fn record_hold(ctx: &mut Ctx, rec: &mut Rec, dur: i64, from: i64, quiet: bool) -
             say(cat!(
                 "record hold: no frame came from box '",
                 ctx.name,
-                "''s recording in 5 s"
+                "''s recording in 5 s",
+                special_why(ctx)
             ));
             return Ok(false);
         }
@@ -1475,7 +1484,8 @@ fn record_hold(ctx: &mut Ctx, rec: &mut Rec, dur: i64, from: i64, quiet: bool) -
         say(cat!(
             "record hold: no frame came from box '",
             ctx.name,
-            "''s recording"
+            "''s recording",
+            special_why(ctx)
         ));
         return Ok(false);
     }
@@ -1516,7 +1526,8 @@ fn record_hold(ctx: &mut Ctx, rec: &mut Rec, dur: i64, from: i64, quiet: bool) -
             say(cat!(
                 "record hold: box '",
                 ctx.name,
-                "''s recording gave no frame past the hold's end 5 s after it (the recording goes on)"
+                "''s recording gave no frame past the hold's end 5 s after it (the recording goes on)",
+                special_why(ctx)
             ));
         }
         return Ok(false);

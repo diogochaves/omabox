@@ -1692,7 +1692,8 @@ fn record_compose(
         say(cat!(
             "record: no frame came from ",
             left,
-            ": black in the video"
+            ": black in the video",
+            crate::cmd::record::special_why(ctx)
         ));
     }
     // No length known (a wf-recorder killed): until the first to end.

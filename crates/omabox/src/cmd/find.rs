@@ -285,9 +285,8 @@ pub fn prepare(ctx: &Ctx, label: &str, spec: &Spec) -> Res<(Finder, Frame)> {
     }
     let frame = match f.grab(ctx)? {
         Ok(fr) => fr,
-        Err(NoFrame::Gone(why) | NoFrame::Failed(why)) => {
-            return Err(f.no_frame(ctx, label, &why));
-        }
+        Err(NoFrame::Gone(why)) => return Err(f.no_frame(ctx, label, &why, false)),
+        Err(NoFrame::Failed(why)) => return Err(f.no_frame(ctx, label, &why, true)),
     };
     let lw = frame.at[2].max(1) as f64;
     // (a region's: its monitor's scale when grim's size says so, a small one's sizes a pixel off it)
@@ -482,8 +481,10 @@ impl Finder {
         }
     }
 
-    /// The command ended on a frame it could not take: the box gone or hung said, else why.
-    pub fn no_frame(&self, ctx: &Ctx, label: &str, why: &[u8]) -> Exit {
+    /// The command ended on a frame it could not take: the box gone or hung said, else why; a
+    /// capture that FAILED of an interactive box hidden on a special workspace while the desktop
+    /// shows another says that (#594, finding 922).
+    pub fn no_frame(&self, ctx: &Ctx, label: &str, why: &[u8], failed: bool) -> Exit {
         match box_alive(ctx) {
             Ok(true) => {}
             Ok(false) => return ctx.die(cat!(label, ": box '", ctx.name, "' went down")),
@@ -503,6 +504,17 @@ impl Finder {
             Area::Screen(_) => b"the screen".to_vec(),
             Area::Window { desc, .. } => cat!("window ", desc),
         };
+        if failed && let Some(t) = crate::settle::special_no_frame_text(ctx) {
+            return ctx.die(cat!(
+                label,
+                ": no frame of ",
+                what,
+                " from interactive box '",
+                ctx.name,
+                "'",
+                t
+            ));
+        }
         ctx.die(cat!(label, ": no frame of ", what, " (", why, ")"))
     }
 

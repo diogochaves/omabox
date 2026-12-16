@@ -17922,6 +17922,16 @@ from them.
     the stand-in's scratchpad shown, shot and `wait still` say the above; hidden again, drawn.
     Tests: t_special_ws, the unit other_special_shown.
 
+    `pixel`, `find` and `record` said only "no frame" there (#594); their no-frame failures now go
+    through the same check (`settle::special_no_frame_text`: an interactive box, on a special
+    workspace, another shown on the desktop) and end as `shot` does: `pixel: no frame from
+    interactive box 'B' (WS): WHY: try again later or ask the user; never switch ...`; `find`,
+    `click --image` and `wait image`'s first look `no frame of the screen from interactive box 'B'
+    (WS): WHY ...` for a capture that failed (not for a window gone); `record hold`'s "no frame came
+    from box 'B''s recording" and `record stop`'s "black in the video" followed by `: the box's
+    window is hidden (WS): WHY ...`. t_special_ws checks pixel, find and record hold with the
+    stand-in's scratchpad shown.
+
 923. **A web page's places on a scaled box** (2026-12-16, #585). On a monitor at scale 1.6 (a
     1600x1000 box asked for 1.5), Chromium 159 gave a page's `document web` and everything in it in
     the window's coordinates times the scale, while its own views around it (tab strip, toolbar, the

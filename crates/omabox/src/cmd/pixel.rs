@@ -297,6 +297,15 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             let t = hung_text(ctx, "")?;
             return Err(ctx.die(cat!("pixel: ", t)));
         }
+        // A hidden box on a special workspace while the desktop shows another (#594, finding 922).
+        if let Some(t) = crate::settle::special_no_frame_text(ctx) {
+            return Err(ctx.die(cat!(
+                "pixel: no frame from interactive box '",
+                ctx.name,
+                "'",
+                t
+            )));
+        }
         let w = if why.is_empty() {
             Vec::new()
         } else {

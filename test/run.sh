@@ -22201,6 +22201,16 @@ t_special_ws() {
       out=$("${in[@]}" "$CLI" wait -b sw still --timeout 15s 2>&1) || true
       check_match "...wait says the same" \
         "box 'sw' sent no frame \(special workspace omabox, [^)]*\): special workspace scratchpad is open on the desktop, and Hyprland draws no other hidden special workspace meanwhile; it resumes when scratchpad is closed \(try again later" "$out"
+      # pixel, find and record say the same (#594).
+      local why="special workspace scratchpad is open on the desktop, and Hyprland draws no other hidden special workspace meanwhile; it resumes when scratchpad is closed: try again later or ask the user; never switch"
+      out=$("${in[@]}" "$CLI" pixel -b sw 10 10 2>&1) || true
+      check_match "...pixel says the same (#594)" "pixel: no frame from interactive box 'sw' \(special workspace omabox, [^)]*\): $why" "$out"
+      out=$("${in[@]}" "$CLI" find -b sw --image /tmp/sw-a.png 2>&1) || true
+      check_match "...find says the same (#594)" "find: no frame of the screen from interactive box 'sw' \(special workspace omabox, [^)]*\): $why" "$out"
+      "${in[@]}" "$CLI" record -b sw start -o /tmp/sw.mp4 >/dev/null 2>&1 || true
+      out=$("${in[@]}" "$CLI" record -b sw hold 1s 2>&1) || true
+      check_match "...record hold says the same (#594)" "record hold: no frame came from box 'sw''s recording in 5 s: the box's window is hidden \(special workspace omabox, [^)]*\): $why" "$out"
+      "${in[@]}" "$CLI" record -b sw stop >/dev/null 2>&1 || true
     fi
     check_eq "...the stand-in still on 1, the scratchpad still shown" "1 special:scratchpad" "$(ob hyprctl -b "$B" -j monitors | jq -r '.[0] | "\(.activeWorkspace.name) \(.specialWorkspace.name)"')"
     ob hyprctl -b "$B" dispatch "hl.dsp.workspace.toggle_special('scratchpad')" >/dev/null
