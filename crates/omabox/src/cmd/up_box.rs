@@ -1685,6 +1685,14 @@ fn bwrap_args(
         if is_char(b"/dev/nvidia-uvm") {
             b.dev(&dev(NvidiaDev::uvm().as_bytes())?).map_err(refused)?;
         }
+        // NVIDIA's Vulkan answers a Wayland surface's queries through /dev/nvidia-modeset (#580):
+        // without it a box's Vulkan apps (wgpu's: GPUI, eframe, iced) find no adapter. It is the
+        // mode-setting interface, so only when no NVIDIA card drives a screen as the box starts; there
+        // when the driver made it (nvidia-modprobe -m), else nothing, as for nvidia-uvm.
+        if is_char(b"/dev/nvidia-modeset") && render::nvidia_screens_off() {
+            b.dev(&dev(NvidiaDev::modeset().as_bytes())?)
+                .map_err(refused)?;
+        }
     }
     for (n, _) in &devs.nvidia {
         b.dev(&dev(n.as_bytes())?).map_err(refused)?;
