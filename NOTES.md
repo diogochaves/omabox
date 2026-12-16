@@ -13825,7 +13825,8 @@ from them.
     desk.lua's overrides (stand-ins first on PATH, ahead of Omarchy's bin on its base; plain.lua's
     every-box settings), then hyprland.lua's tail wins over the config (monitors: a catch-all 4K@2
     rule left the box's screen at 1920x1080@1; `suppress_errors`, `use_cpu_buffer`, autoreload,
-    Xwayland, the pointer); gaps and `follow_mouse` stay the user's. **Omarchy's base** (finding 708):
+    `enforce_permissions` off (finding 917), Xwayland, the pointer); gaps and `follow_mouse` stay the
+    user's. **Omarchy's base** (finding 708):
     the user's own hyprland.lua loads bootstrap.lua, which empties `package.loaded` of `default.hypr.*`
     and `hypr.*`, so desk.lua marks `default.hypr.autostart` (the session skip, as an Omarchy box) and
     `hypr.monitors` (#246) both in `package.preload` and again after a `dofile` of bootstrap.lua;
@@ -17808,6 +17809,16 @@ from them.
     unchanged; the profiles now say so. Hyprland 0.57's Lua has no `hl.exec_once`: autostart is
     `hl.on("hyprland.start", function() hl.exec_cmd(CMD) end)`, as its generated config shows (a
     config with the former loads with an error and starts nothing, in the guest as in a box).
+917. **A box turns Hyprland's permission prompts off over a desk config** (2026-12-16, #588). A desk
+    config with `ecosystem = { enforce_permissions = true }` gave a box that started and could not be
+    looked at: grim's screencopy waited on a grant nothing in a box gives, so `shot` said "grim
+    failed: it gave nothing in 10 s", `pixel` "no frame from box", `wait still` and `run -d --wait`
+    that the screen could not be watched, and nothing named the cause. The option is not start-only
+    (a second `hl.config` cures it at once), so `share/hyprland.lua`'s tail, which runs after the
+    user's config on every load, sets it off with the rest of what every box sets over a desk's
+    (finding 702's list): a box has a seat of its own and nothing of the user's to keep from its own
+    clients. `t_desk_permissions`: a stand-in HOME whose hyprland.lua turns it on, the option off in
+    the box and `shot` a PNG (without the line: the option on and grim's 10 s, checked).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

@@ -304,6 +304,11 @@ hl.config({
   -- so Print killed every NVIDIA box. The same as auto on any other GPU. Here, after the user
   -- modules, so a looknfeel.lua cursor block does not undo it.
   cursor = { use_cpu_buffer = 0 },
+  -- No permission prompts (#588): a desk config with enforce_permissions on had every screen capture
+  -- (grim's screencopy: shot, pixel, wait still, run --wait) wait on a grant nothing in a box gives,
+  -- and no message named why. A box has its own seat and nothing of the user's to keep from its own
+  -- clients. Here, after the user's config, which a reload runs again.
+  ecosystem = { enforce_permissions = false },
   misc = { disable_watchdog_warning = true, disable_autoreload = os.getenv("OMABOX_AUTORELOAD") ~= "1" },
   xwayland = { enabled = os.getenv("OMABOX_XWAYLAND") == "1" },
 })
