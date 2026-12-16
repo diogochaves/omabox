@@ -90,12 +90,26 @@ if [ $mode = list ]; then
   exit 0
 fi
 
-# missing_tests DIR TESTS: the t_ tests of TESTS that DIR's test/run.sh does not define.
+# missing_tests DIR TESTS: the tests of TESTS that DIR does not have: a t_ test test/run.sh does not
+# define, a cargo:FILTER whose last part is in no fn name of the crate (of its module's file, when the
+# filter names one: net::tests::rules looks in net.rs or net/). A read of the source, not cargo's list:
+# --check builds nothing; the run's baseline still says "names no test" for what this lets by.
 missing_tests() {
-  local x out=""
+  local x out="" f seg mod src
   for x in $2; do
-    [[ $x == t_* ]] || continue
-    grep -q "^$x() {" "$1/test/run.sh" || out+="$x "
+    case $x in
+      t_*) grep -q "^$x() {" "$1/test/run.sh" || out+="$x " ;;
+      cargo:*)
+        f=${x#cargo:} seg=${f##*::} src=$1/crates/omabox/src
+        if [[ $f == *::* ]]; then
+          mod=${f%%::*} src=""
+          [ -e "$1/crates/omabox/src/$mod.rs" ] && src+="$1/crates/omabox/src/$mod.rs "
+          [ -d "$1/crates/omabox/src/$mod" ] && src+="$1/crates/omabox/src/$mod "
+        fi
+        # shellcheck disable=SC2086 # src is one or two paths, none with spaces (the crate's own)
+        { [ -n "$src" ] && command grep -rqE "fn [A-Za-z0-9_]*${seg}[A-Za-z0-9_]*[[:space:]]*[(<]" $src; } || out+="$x "
+        ;;
+    esac
   done
   printf '%s' "${out% }"
 }
@@ -105,7 +119,7 @@ if [ $mode = check ]; then
   for i in "${sel[@]}"; do
     n=${E_NAME[i]} why=""
     out=$(git -C "$ROOT" apply --check "$ROOT/test/mutants/$n.patch" 2>&1) || why="its patch no longer applies: ${out%%$'\n'*}"
-    [ -n "$why" ] || { m=$(missing_tests "$ROOT" "${E_TESTS[i]}"); [ -z "$m" ] || why="no such test in test/run.sh: $m"; }
+    [ -n "$why" ] || { m=$(missing_tests "$ROOT" "${E_TESTS[i]}"); [ -z "$m" ] || why="no such test: $m"; }
     if [ -n "$why" ]; then printf 'BROKEN  %s: %s\n' "$n" "$why"; bad=1
     else printf 'ok      %s\n' "$n"; fi
   done
