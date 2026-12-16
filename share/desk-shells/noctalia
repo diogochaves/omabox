@@ -2,7 +2,8 @@
 # program (`noctalia`, C++, TOML config), not v4's Quickshell config (that is noctalia-v4). Started
 # by the Hyprland config (`noctalia`, `noctalia --daemon`) or by its user unit, which its docs link
 # under uwsm's wayland-session@hyprland.desktop.target.
-checked 5.6.0
+# 5.8.0: in a desk box on plain Arch (no Omarchy), from a fresh install's HOME (#560).
+checked 5.6.0, 5.8.0
 start noctalia
 unit noctalia.service
 config .config/noctalia

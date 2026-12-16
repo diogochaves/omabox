@@ -4,6 +4,7 @@
 # 1.x's DankMaterialShell folders there at its start, leaving the old names links (finding 891): both
 # are listed, so a 1.x HOME is copied as it is (and moved by a 2.x box's own start), and an old name
 # that is a link to the new one is copied once, at the new name.
+# 2.1.2 on plain Arch (no Omarchy) too, from a fresh install's HOME (#560).
 checked 2.1.2 (dux-shell; dms-shell 1.6.3 before it)
 start dms run
 # Quickshell under it: the shell slot preloads omabox's text reader (finding 892)

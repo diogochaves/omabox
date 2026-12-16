@@ -2,7 +2,7 @@
 # Checked in desk boxes from a Waybar user's HOME (#556): Arch's waybar 0.16.0 run from a prefix,
 # started by the Hyprland config, and as its user service (Arch's waybar.service, which
 # `systemctl --user enable waybar` links under graphical-session.target.wants). Waybar has no
-# --systemd flag; uwsm app, app2unit and systemd-run starts are read as `waybar`. Not yet on plain Arch.
+# --systemd flag; uwsm app, app2unit and systemd-run starts are read as `waybar`. On plain Arch (no Omarchy) too: 0.16.0 from a fresh install's HOME (#560).
 checked 0.16.0
 start waybar
 unit waybar.service

@@ -17798,6 +17798,16 @@ from them.
     window; null otherwise, `job`'s companion). A job still running that moved the focus is not a
     handoff. Checked in an Omarchy box with a one-shot `hyprctl dispatch` focusing an open foot.
     The issue's optional half, `run` taking a desktop entry's name, is not built. Tests: t_replace.
+916. **Desk boxes on plain Arch: Dux, Caelestia, Noctalia, Waybar** (2026-12-16, #560, #321). In one
+    Arch VM without Omarchy (Hyprland 0.57.2), each shell installed as its users have it (Dux 2.1.2,
+    Noctalia 5.8.0 and Waybar 0.16.0 from Arch, Caelestia 2.6.0 with CLI 1.1.4 from the AUR on
+    quickshell-git), started by the guest's own Hyprland config and run once there so it wrote its
+    defaults; then `up --desktop desk` from that HOME. Every profile was guessed from the config, the
+    shell slot ran it, and the box's layers were the guest's, namespace for namespace (shots of
+    both). Caelestia and Noctalia ran on versions newer than their profiles had been checked on,
+    unchanged; the profiles now say so. Hyprland 0.57's Lua has no `hl.exec_once`: autostart is
+    `hl.on("hyprland.start", function() hl.exec_cmd(CMD) end)`, as its generated config shows (a
+    config with the former loads with an error and starts nothing, in the guest as in a box).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

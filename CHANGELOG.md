@@ -16,6 +16,9 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   is said as having handed off to that window; `--json` has `handed_off_to`.
 - **Fedora 45 is checked in a VM for every release** (#564), beside plain Arch: `install.sh`,
   `doctor` and real boxes, on Hyprland 0.57.2 from the pm4rcin/Hyprland COPR.
+- **Desk boxes are proven on plain Arch** (#560, #321): Dux 2.1.2, Caelestia 2.6.0, Noctalia 5.8.0
+  and Waybar 0.16.0, each installed in an Arch VM without Omarchy and its desktop copied into a box
+  with `up --desktop desk`: the shell guessed from the Hyprland config, its layers as on the guest.
 
 ## 1.14.1 — 2026-12-16
 

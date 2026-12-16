@@ -787,7 +787,7 @@ mod tests {
         let n5 = &all[2];
         assert_eq!(n5.start, b"noctalia");
         assert_eq!(n5.unit, b"noctalia.service");
-        assert_eq!(n5.checked, b"5.6.0");
+        assert_eq!(n5.checked, b"5.6.0, 5.8.0");
         assert_eq!(
             n5.lock,
             w(&[".local/state/noctalia/settings.toml lockscreen.enabled false"])
