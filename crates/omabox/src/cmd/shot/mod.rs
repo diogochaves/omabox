@@ -774,12 +774,18 @@ fn no_frame_words(ctx: &Ctx, grc: i32) -> Option<Vec<u8>> {
             "': the user closed its window and kept the box running (confirm-close), and the new window is not drawn while hidden. It needs a restart, which ends the user's session in it: ask the user. Never switch the user's workspace or focus to get a frame"
         ));
     }
+    let why = match crate::settle::special_shown_text(ctx, &m.workspace) {
+        Some(w) => cat!(w, ": try again later or ask the user"),
+        None => b"ask the user".to_vec(),
+    };
     Some(cat!(
         "shot: no frame from interactive box '",
         n_,
         "' (",
         crate::settle::ws_text(&m.workspace),
-        ") in 10 s: ask the user; never switch the user's workspace or focus to get one"
+        ") in 10 s: ",
+        why,
+        "; never switch the user's workspace or focus to get one"
     ))
 }
 

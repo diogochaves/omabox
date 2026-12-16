@@ -181,6 +181,42 @@ pub fn ws_text(ws: &[u8]) -> Vec<u8> {
     cat!("workspace ", ws)
 }
 
+/// Why a window on special workspace WS gets no frame, when it is this (finding 922): the user's
+/// desktop shows another special workspace, and Hyprland 0.57.2 then counts every window on a
+/// special workspace as drawn, so its render_unfocused frames skip them, while it draws only the
+/// one shown. Read-only on the host (hyprctl -j monitors); nothing when WS is not special, the host
+/// cannot be read (a jailed caller) or shows no other.
+pub fn special_shown_text(ctx: &Ctx, ws: &[u8]) -> Option<Vec<u8>> {
+    if !ws.starts_with(b"special:") {
+        return None;
+    }
+    let (rc, mons) = crate::host::host_query(ctx, crate::host::Query::Monitors, true);
+    if rc != 0 {
+        return None;
+    }
+    other_special(&mons, ws).map(|x| {
+        cat!(
+            "special workspace ",
+            x,
+            " is open on the desktop, and Hyprland draws no other hidden special workspace meanwhile; it resumes when ",
+            x,
+            " is closed"
+        )
+    })
+}
+
+/// The first special workspace MONS (`hyprctl -j monitors`) shows that is not OWN, its name
+/// without `special:`.
+fn other_special(mons: &[u8], own: &[u8]) -> Option<Vec<u8>> {
+    let Ok(serde_json::Value::Array(a)) = serde_json::from_slice(mons) else {
+        return None;
+    };
+    a.iter()
+        .filter_map(|m| m.get("specialWorkspace")?.get("name")?.as_str())
+        .find(|s| !s.is_empty() && s.as_bytes() != own)
+        .map(|s| s.strip_prefix("special:").unwrap_or(s).as_bytes().to_vec())
+}
+
 /// kill_tree PID: PID, a child of this process, and everything under it, the children first. Each
 /// pinned by a pidfd while it is its parent's child (#377): a pid reaped and reused since it was
 /// stored is no child of ours, and is left.
@@ -871,6 +907,16 @@ impl Settle {
                             "box '",
                             n,
                             "' not rendered: its window was replaced (confirm-close) and is not drawn while hidden (ask the user; never switch their workspace or focus)"
+                        )
+                    } else if let Some(why) = special_shown_text(ctx, &m.workspace) {
+                        cat!(
+                            "box '",
+                            n,
+                            "' sent no frame (",
+                            ws_text(&m.workspace),
+                            "): ",
+                            why,
+                            " (try again later or ask the user; never switch their workspace or focus)"
                         )
                     } else {
                         cat!(
@@ -1595,6 +1641,30 @@ mod tests {
             t.join("|"),
             "special workspace omabox, which the bar widget's Show opens and a workspace switch hides|the scratchpad (SUPER+S shows it)|workspace 9"
         );
+    }
+
+    // finding 922: the special workspace the desktop shows that is not the box's, by name.
+    #[test]
+    fn other_special_shown() {
+        let m = |a: &str, b: &str| {
+            format!(
+                r#"[{{"name": "DP-1", "specialWorkspace": {{"id": 0, "name": "{a}"}}}}, {{"name": "DP-2", "specialWorkspace": {{"id": -98, "name": "{b}"}}}}]"#
+            )
+            .into_bytes()
+        };
+        let own = b"special:omabox";
+        assert_eq!(other_special(&m("", ""), own), None, "none shown");
+        assert_eq!(
+            other_special(&m("special:omabox", ""), own),
+            None,
+            "the box's own"
+        );
+        assert_eq!(
+            other_special(&m("", "special:scratchpad"), own).as_deref(),
+            Some(&b"scratchpad"[..]),
+            "another, on any monitor"
+        );
+        assert_eq!(other_special(b"not json", own), None, "unreadable: nothing");
     }
 
     #[test]

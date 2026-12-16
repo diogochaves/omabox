@@ -21971,6 +21971,32 @@ t_special_ws() {
   ob shot -b "$B" -g "0,0 960x1080" -o "$TMP/sw-2.png" >/dev/null 2>&1
   check "...and up to date there: two shots of the stand-in a second apart differ" bash -c "! cmp -s '$TMP/sw-1.png' '$TMP/sw-2.png'"
   ob hyprctl -b "$B" dispatch "hl.dsp.focus({ workspace = '1' })" >/dev/null
+  # Another special workspace shown on the stand-in (#589, finding 922): Hyprland 0.57.2 counts every
+  # special workspace's windows as drawn then, so the hidden box gets no frame; shot and wait say why
+  # (a Hyprland that draws it is noted, and checked drawn).
+  until_ok 5 shown "" >/dev/null
+  ob hyprctl -b "$B" dispatch "hl.dsp.workspace.toggle_special('scratchpad')" >/dev/null
+  if ! until_ok 5 shown special:scratchpad; then
+    no "the stand-in shows its scratchpad" "$(ob hyprctl -b "$B" -j monitors | jq -c '.[0].specialWorkspace')"
+  else
+    # (a frame already asked for comes still: the next shot is the first to wait)
+    sleep 1
+    local rc=0; out=$("${in[@]}" "$CLI" shot -b sw -o /tmp/sw-c.png 2>&1) || rc=$?
+    if [ "$rc" = 0 ]; then
+      note "this Hyprland draws a hidden special workspace while another is shown (#589): the no-frame case is gone"
+      check "...drawn with the scratchpad shown" drawn
+    else
+      check_match "shot with the scratchpad shown: no frame, and why (#589)" \
+        "shot: no frame from interactive box 'sw' \(special workspace omabox, [^)]*\) in 10 s: special workspace scratchpad is open on the desktop, and Hyprland draws no other hidden special workspace meanwhile; it resumes when scratchpad is closed: try again later or ask the user; never switch" "$out"
+      out=$("${in[@]}" "$CLI" wait -b sw still --timeout 15s 2>&1) || true
+      check_match "...wait says the same" \
+        "box 'sw' sent no frame \(special workspace omabox, [^)]*\): special workspace scratchpad is open on the desktop, and Hyprland draws no other hidden special workspace meanwhile; it resumes when scratchpad is closed \(try again later" "$out"
+    fi
+    check_eq "...the stand-in still on 1, the scratchpad still shown" "1 special:scratchpad" "$(ob hyprctl -b "$B" -j monitors | jq -r '.[0] | "\(.activeWorkspace.name) \(.specialWorkspace.name)"')"
+    ob hyprctl -b "$B" dispatch "hl.dsp.workspace.toggle_special('scratchpad')" >/dev/null
+    check "the scratchpad hidden again" until_ok 5 shown ""
+    check "...the box drawn again" drawn
+  fi
   "${in[@]}" "$CLI" down sw >/dev/null 2>&1
   # A peek window there too: full size, hidden until shown.
   "${in[@]}" "$CLI" up swp --no-shell --idle 0 >/dev/null 2>&1

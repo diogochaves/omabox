@@ -47,6 +47,10 @@ them, and `omabox config KEY default` puts one back.
     `~/.config/hypr/bindings.lua` (SUPER+ALT+B is only an example, free in Omarchy 4.5's defaults):
     `o.bind("SUPER + ALT + B", "Box windows", hl.dsp.workspace.toggle_special("omabox"))`.
   - `special:NAME`: another special workspace (bind a key to it yourself).
+
+    On either, a box gets no frames while you show another special workspace (a scratchpad, a
+    drawer): Hyprland 0.57.2 draws no hidden special workspace meanwhile, and `shot` says so. It
+    draws again once you close that one.
   - `special`: Omarchy's scratchpad (SUPER+S shows and hides it), its Quake console: a
     half-height panel that starts the default agent when it opens empty, so a lone box
     window there is boxed into it; `omabox` says so when it is set.

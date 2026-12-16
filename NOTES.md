@@ -17892,6 +17892,26 @@ from them.
     `--installed` does), and runs `up` and a throwaway `run` from a repo there. Checked so; never on a
     drive udisks really mounted. Tests: t_user_drive, `user_drive_alone_under_run`, `dest_user_drive`.
 
+922. **No frames on a hidden special workspace while another is shown** (2026-12-16, #589). An
+    interactive box (or a peek window) on `special:NAME` keeps drawing while hidden (finding 90)
+    except while the user shows another special workspace (a scratchpad, a drawer): then every look
+    at the box failed after 10 s with "ask the user", not saying why. Hyprland 0.57.2's
+    `shouldRenderWindow(window)` counts every window on any special workspace as drawn while any
+    monitor shows one (`m_activeSpecialWorkspace && onSpecialWorkspace()`), so the render_unfocused
+    timer skips the box's window, and the renderer draws only the special workspace shown. No
+    window rule reaches it (only a pinned window, a gesture's forced workspace or a visible one
+    count), so omabox cannot avoid it from the host; Hyprland's main fixed it after 0.57.2
+    (781973328a, "output: publish window presentation with transaction geometry": the check is now
+    `m_activeSpecialWorkspace == workspace`), unreleased on 2026-12-16. An aquamarine of omabox's
+    that drew without the host's frame callbacks was not tried. Now `shot` and a settle's "sent no
+    frame" read the host's monitors (a read-only `hyprctl -j monitors`; a jailed caller cannot and
+    says what it said before) and, when one shows a special workspace other than the box's, say
+    "special workspace X is open on the desktop, and Hyprland draws no other hidden special
+    workspace meanwhile; it resumes when X is closed", then try again later or ask the user. A
+    workspace number is untouched by it. Checked in a box standing in for the host: hidden, drawn;
+    the stand-in's scratchpad shown, shot and `wait still` say the above; hidden again, drawn.
+    Tests: t_special_ws, the unit other_special_shown.
+
 923. **A web page's places on a scaled box** (2026-12-16, #585). On a monitor at scale 1.6 (a
     1600x1000 box asked for 1.5), Chromium 159 gave a page's `document web` and everything in it in
     the window's coordinates times the scale, while its own views around it (tab strip, toolbar, the
