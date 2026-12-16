@@ -80,10 +80,12 @@ pub struct Frame {
     ptr: imgfind::Ignore,
 }
 
-/// Why there is no frame: the window gone (or not to be captured), or the capture failed.
+/// Why there is no frame: the window gone (or not to be captured), or the capture failed; its flag
+/// says it timed out or came back empty, the only failure a hidden special workspace explains, as
+/// shot judges it (#594).
 pub enum NoFrame {
     Gone(Vec<u8>),
-    Failed(Vec<u8>),
+    Failed(Vec<u8>, bool),
 }
 
 /// A match on the box: its box in the layout's coordinates, in the window's own when in one, its
@@ -286,7 +288,7 @@ pub fn prepare(ctx: &Ctx, label: &str, spec: &Spec) -> Res<(Finder, Frame)> {
     let frame = match f.grab(ctx)? {
         Ok(fr) => fr,
         Err(NoFrame::Gone(why)) => return Err(f.no_frame(ctx, label, &why, false)),
-        Err(NoFrame::Failed(why)) => return Err(f.no_frame(ctx, label, &why, true)),
+        Err(NoFrame::Failed(why, blank)) => return Err(f.no_frame(ctx, label, &why, blank)),
     };
     let lw = frame.at[2].max(1) as f64;
     // (a region's: its monitor's scale when grim's size says so, a small one's sizes a pixel off it)
@@ -422,6 +424,7 @@ impl Finder {
                 let Ok(wins) = wins else {
                     return Ok(Err(NoFrame::Failed(
                         b"the box did not list its windows".to_vec(),
+                        false,
                     )));
                 };
                 let w = Args::new(&["-c"])
@@ -475,16 +478,19 @@ impl Finder {
                     ptr,
                 }))
             }
+            // (a timeout or nothing at all is what a hidden special workspace gives; grim refusing at
+            // once, as for a window closed since the listing, says its own exit)
             _ => Ok(Err(NoFrame::Failed(
                 format!("grim: exit {}", r.rc).into_bytes(),
+                r.rc == 124 || (r.rc == 0 && r.out.is_empty()),
             ))),
         }
     }
 
     /// The command ended on a frame it could not take: the box gone or hung said, else why; a
-    /// capture that FAILED of an interactive box hidden on a special workspace while the desktop
-    /// shows another says that (#594, finding 922).
-    pub fn no_frame(&self, ctx: &Ctx, label: &str, why: &[u8], failed: bool) -> Exit {
+    /// capture that timed out or came back EMPTY (BLANK) of an interactive box hidden on a special
+    /// workspace while the desktop shows another says that (#594, finding 922).
+    pub fn no_frame(&self, ctx: &Ctx, label: &str, why: &[u8], blank: bool) -> Exit {
         match box_alive(ctx) {
             Ok(true) => {}
             Ok(false) => return ctx.die(cat!(label, ": box '", ctx.name, "' went down")),
@@ -504,7 +510,7 @@ impl Finder {
             Area::Screen(_) => b"the screen".to_vec(),
             Area::Window { desc, .. } => cat!("window ", desc),
         };
-        if failed && let Some(t) = crate::settle::special_no_frame_text(ctx) {
+        if blank && let Some(t) = crate::settle::special_no_frame_text(ctx) {
             return ctx.die(cat!(
                 label,
                 ": no frame of ",

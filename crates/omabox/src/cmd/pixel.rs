@@ -297,8 +297,12 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             let t = hung_text(ctx, "")?;
             return Err(ctx.die(cat!("pixel: ", t)));
         }
-        // A hidden box on a special workspace while the desktop shows another (#594, finding 922).
-        if let Some(t) = crate::settle::special_no_frame_text(ctx) {
+        // A hidden box on a special workspace while the desktop shows another (#594, finding 922):
+        // only a capture that timed out or came back empty, as shot judges it; grim refusing at once
+        // (a window closed since the listing) keeps its own why.
+        if (r.rc == 124 || (r.rc == 0 && img.is_empty()))
+            && let Some(t) = crate::settle::special_no_frame_text(ctx)
+        {
             return Err(ctx.die(cat!(
                 "pixel: no frame from interactive box '",
                 ctx.name,

@@ -77,7 +77,7 @@ impl Probe<'_> {
                         Ok(Err(NoFrame::Gone(why))) => {
                             return (0, cat!(if *gone { "yes " } else { "no " }, why));
                         }
-                        Ok(Err(NoFrame::Failed(_))) => return (1, Vec::new()),
+                        Ok(Err(NoFrame::Failed(..))) => return (1, Vec::new()),
                         Err(Exit(rc)) => return (i32::from(rc), Vec::new()),
                     },
                 };

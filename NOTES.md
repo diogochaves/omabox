@@ -17927,7 +17927,9 @@ from them.
     workspace, another shown on the desktop) and end as `shot` does: `pixel: no frame from
     interactive box 'B' (WS): WHY: try again later or ask the user; never switch ...`; `find`,
     `click --image` and `wait image`'s first look `no frame of the screen from interactive box 'B'
-    (WS): WHY ...` for a capture that failed (not for a window gone); `record hold`'s "no frame came
+    (WS): WHY ...` for a capture that timed out or came back empty (not for a window gone);
+    pixel and find give it only then, as shot does (`grc` 124 or an empty image): grim refusing at
+    once, as `-T` does for a window closed since the listing, keeps its own why; `record hold`'s "no frame came
     from box 'B''s recording" and `record stop`'s "black in the video" followed by `: the box's
     window is hidden (WS): WHY ...`. t_special_ws checks pixel, find and record hold with the
     stand-in's scratchpad shown.
