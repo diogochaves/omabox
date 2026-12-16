@@ -17937,7 +17937,7 @@ from them.
     mutant (name, rule, the tests that must all fail, what it takes out), its patch
     `test/mutants/NAME.patch`. A TSV, not TOML: the runner is bash and reads it with `read`, no
     parser; a patch file, not a sed line, because `git apply` says exactly when it stops applying.
-    `test/mutants.sh [NAME...]` makes `.worktrees/omabox/mutant-NAME` beside the main checkout
+    `test/mutants.sh [NAME...]` makes `.worktrees/omabox/mutant-NAME.PID` beside the main checkout
     (`OMABOX_MUTANTS_DIR`) from HEAD (`--rev`), applies the patch, builds omabox and tools/* as a
     worktree is built, runs `cargo test -- FILTER --include-ignored` for each `cargo:FILTER` and
     `test/run.sh -j 1` for the `t_` tests, and removes the worktree after, on a failure and on
@@ -17980,6 +17980,31 @@ from them.
     and their MISSED list needs reading by hand (equivalent mutants, messages only a box test
     sees). It covers none of the C tools, the bash, or a box test, which is where this registry's
     weight is, so it would be a complement to read once, not a release gate.
+    A review of the runner (same day) found four ways it could say caught, or remove what was not
+    its own, wrongly, all fixed. (1) Two runs on the same entry: both saw no
+    `.worktrees/omabox/mutant-NAME`, the second's `git worktree add` failed, and its cleanup removed
+    the first's live worktree; each run's worktree now carries its PID, and one there already is a
+    leftover, reported and never removed. (2) Caught meant any FAIL line of the test: a machine's
+    own failure, a flake or a box that would not start counted for the mutant. A baseline now runs
+    first: every test the selected entries name, once, on the same commit without a patch (a
+    worktree `mutant.PID`, log `_baseline.log`); an entry whose test fails there, or is not there,
+    is BROKEN before its build. A flake on the mutant's run alone still reads as caught; the
+    baseline makes that the only way. (3) SKIPPED was any test that skipped something and failed
+    nothing, so a test that stopped testing its check but skipped an unrelated one (no dash, no
+    chromium) read SKIPPED, which the release let through with a note. An entry now names, in an
+    optional fifth column, the skips that may excuse it (an ERE each skip line must match: the two
+    tree password mutants GTK 4's and qml6's, the UDP one the test's own network namespace); any
+    other skip with no FAIL reads MISSED, and CONTRIBUTING makes a SKIPPED entry block the release
+    until it has run where the tool is. (4) The children inherited the caller's environment:
+    `OMABOX_TEST_STRICT=1` turns a skip into a FAIL, read as caught, and a `CARGO_TARGET_DIR` sent
+    the builds elsewhere (the install from the worktree's `target/release` then failed). The runner
+    unsets both (and `CARGO_BUILD_TARGET_DIR`) and builds with `CARGO_TARGET_DIR` set to each
+    worktree's `target/`. Run here: two runs of s12-lan-address-global at once (two worktrees,
+    `mutant.PID` each, both caught), one with `CARGO_TARGET_DIR` and `OMABOX_TEST_STRICT=1` set
+    (caught, nothing built in that folder); `--rev 7d10aa2~1 s3-drive-name-prefix`, a commit
+    before its test, BROKEN on the baseline with no mutant build; a box run under
+    `OMABOX_TEST_STRICT=1` set, s6-reused-pid and s2-tree-password-child: baseline passed, both
+    caught in real boxes (nothing skipped on this machine, so the strict case itself was not seen).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

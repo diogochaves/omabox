@@ -67,11 +67,13 @@ Then:
 For the maintainer. After the last pull request of the release is merged and the full suite has passed
 on `main`:
 
-0. `test/mutants.sh` from the main checkout, from a Hyprland session (a build and a run of its tests
-   for each entry; about 20 minutes on 16 CPUs): every entry `caught`. A `MISSED` one is a test that no longer
-   tests its check: fix the test. A `BROKEN` one has a patch that no longer applies: make it again
-   against the code as it is now (never delete the entry). A `SKIPPED` one needs a tool this
-   machine lacks: say so in the release notes, or run it where it is.
+0. `test/mutants.sh` from the main checkout, from a Hyprland session (the tests the entries name run
+   once on `main` as it is, the baseline, then a build and a run of its tests for each entry; about
+   25 minutes on 16 CPUs): every entry `caught`. A `MISSED` one is a test that no longer tests its
+   check: fix the test. A `BROKEN` one has a patch that no longer applies (make it again against the
+   code as it is now; never delete the entry), or a test that fails on the baseline too (fix that
+   first). A `SKIPPED` one blocks the release like the others until its log is read: it skipped
+   only what its entry excuses, a tool this machine lacks, so run it on a machine that has it.
 
 1. One commit, `omabox X.Y.Z`: `VERSION`, `plugin/manifest.json`'s `version` and
    `plugin/Panel.qml`'s `pluginVersion` all to X.Y.Z; in `CHANGELOG.md`, `## Unreleased` becomes

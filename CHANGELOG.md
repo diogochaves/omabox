@@ -9,7 +9,8 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 - **Each security rule's tests are proven to fail without their check** (#592): `test/mutants.sh`
   takes a check out (a patch in `test/mutants/`, at least one per rule of SECURITY.md) in a
   throwaway worktree, builds it and runs the tests `test/mutants.tsv` names for it, which must then
-  fail; it runs before every release (CONTRIBUTING.md). `--check` says, without a build, which
+  fail and must pass without the patch (a baseline run first); it runs before every release
+  (CONTRIBUTING.md). `--check` says, without a build, which
   patches no longer apply.
 - **A wait wakes when the box's log changes** (#545): `wait window`, `wait layer`, `wait log`,
   `wait notification`, a job's `wait log` and `log -f` used to ask the box on a fixed interval.

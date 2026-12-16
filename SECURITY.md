@@ -32,9 +32,10 @@ A change that weakens a rule updates its row; what no test checks yet is in the 
 
 The tests are proven the other way too (#592): `test/mutants.tsv` names, for every rule, checks
 whose patch in `test/mutants/` takes them out, and the tests that must then fail; `test/mutants.sh`
-applies each in a throwaway worktree, builds it and runs them before every release. A test that
-passes with its check gone (MISSED) is fixed before the release, and so is an entry whose patch no
-longer applies. A check added to a row gets an entry there.
+applies each in a throwaway worktree, builds it and runs them before every release, after the same
+tests have passed without a patch (the baseline). A test that passes with its check gone (MISSED),
+or skips a check its entry does not excuse, is fixed before the release, and so is an entry whose
+patch no longer applies. A check added to a row gets an entry there.
 
 | Rule | Enforced in | Proven by |
 |---|---|---|

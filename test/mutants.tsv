@@ -5,7 +5,10 @@
 # never deleted: test/mutants.sh --check says which, without a build.
 #
 # Columns, one tab between: NAME, the rule (S1-S12, as SECURITY.md numbers them), the tests (space
-# between; each one must fail), what the patch takes out. A test is a function of test/run.sh
+# between; each one must fail, and each passes on the baseline, HEAD without a patch), what the patch
+# takes out, and an optional fifth: the skips that may excuse it, an extended regex each skip line of a
+# test must match (a tool the proof needs, which a machine may lack): such a test, failing nothing,
+# reads SKIPPED; any other skip reads MISSED, since it may be the skip of the check itself. A test is a function of test/run.sh
 # (t_NAME, run alone with -j 1) or a cargo test (cargo:FILTER, cargo's substring match: a path such as
 # net::tests::rules where a bare name would match others). Lines starting with # are comments.
 #
@@ -14,13 +17,13 @@
 # outside host.rs, a guard stand-in's refusal for a command that acts (each entry here keeps the stand-in
 # from acting, or lets it reach the suite's own stub).
 #
-# name	rule	tests	what the patch takes out
+# name	rule	tests	what the patch takes out	skips that may excuse it
 s1-bind-source	S1	cargo:check_bind_is_the_oracle cargo:no_seat_path_gets_through	bwrap.rs check_bind: a bind's source no longer checked against the seat's paths
 s1-self-check	S1	t_seat_check	up's look at the started box's own mounts (seat_mounts): a mount under the runtime dir's path no longer ends the box
 s2-desk-secret-scan	S2	t_unit_desk_shell	desk_files' walk (--desk-shell): a file that holds a key or token copied all the same
 s2-look-secret-scan	S2	t_extensions_secret	the look's copy (theme, extensions/): a file that holds a key or token copied all the same
-s2-tree-password-text	S2	t_tree_password	tree.c text_of: a password field's text read as any field's (#586)
-s2-tree-password-child	S2	t_tree_password	tree.c walk: what is under a password field read as usual (#586; its proof needs qml6)
+s2-tree-password-text	S2	t_tree_password	tree.c text_of: a password field's text read as any field's (#586)	no python3-gobject with GTK 4
+s2-tree-password-child	S2	t_tree_password	tree.c walk: what is under a password field read as usual (#586; its proof needs qml6)	no python3-gobject with GTK 4|no qml6
 s2-cmdlog-values	S2	cargo:typed_text_is_its_length_only t_cmdlog_secrets	cmdlog.rs value: the value of an option kept by length logged as given (keys -t's text, --accept's password)
 s2-cmdlog-unknown-option	S2	cargo:unlisted_values_are_hidden t_cmdlog_secrets	cmdlog.rs redact: a value written into an option the command does not know (--x=VALUE) logged as given
 s2-suite-home-scan	S2	t_unit_home_secrets	the suite's own scan of a box HOME (home_shapes): a GitHub token's shape no longer looked for
@@ -38,7 +41,7 @@ s8-leak-scan-keys	S8	t_unit_leak_scan t_leak_control	the suite's leak scan: keys
 s8-guard-omarchy	S8	t_unit_guard_dispatcher	share/guard/omarchy: `omarchy theme set` and the rest go to the real omarchy (#590)
 s8-guard-uinput	S8	t_unit_guard_dispatcher	share/guard/ydotool (and the five that run it): the refusal exits 0 (#590)
 s9-jail-any-namespace	S9	cargo:find_jail_wants_ai_jail_in_the_brokers_namespaces	broker_side.rs find_jail: an ai-jail in any namespace taken as the jail (a fake one inside it)
-s10-protect-tcp-only	S10	cargo:net::tests::rules t_protect_ports_ns	net.rs protect_rules: UDP to a protected port no longer rejected
+s10-protect-tcp-only	S10	cargo:net::tests::rules t_protect_ports_ns	net.rs protect_rules: UDP to a protected port no longer rejected	no user and network namespace of the test's own
 s10-pasta-forwards-protected	S10	cargo:pasta_opens_what_it_should t_protect_ports	net.rs pasta_args: protected ports no longer left out of pasta's forwards
 s11-marginal-trust	S11	cargo:pkg::tests::verdicts cargo:signatures_with_gpg	pkg.rs: a signature by a key trusted marginally, or not at all, taken as good
 s12-lan-address-global	S12	cargo:addresses_classified cargo:sources_pinned	aur.rs v4_global: 10/8 taken as a global address
