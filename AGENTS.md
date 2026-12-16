@@ -80,7 +80,7 @@ Hyprland links and the aquamarine it loads (`setup --aquamarine`, `install::AQ_S
 655, 767): 0.15.1@7bb8bdf4 (`.so.14`, for 0.56), v0.16.0 (`.so.15`, for 0.57) and v0.16.0 on
 Omarchy's patches (for a Hyprland built against them, #504), each with omabox's patches for
 interactive boxes; a build whose ABI does not match is skipped (#503); everything else runs on the
-system's. labwc 0.20.3 as parent compositor, quickshell 0.3.2. Distributions: Omarchy 4.6 (rc) on
+system's. labwc 0.20.3 as parent compositor, quickshell 0.3.2. Distributions: Omarchy 4.6 on
 the dev machine; Arch without Omarchy, Debian sid and openSUSE Tumbleweed in rootless podman
 containers (`test/distros.sh --boxes`, findings 646, 657); NixOS not (a box runs its programs from
 `/usr/bin`). The binary (since 2026-10-25): Rust 1.100 (edition 2024, `rust-version` 1.85).
