@@ -11,8 +11,8 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   code, a captcha). While it is lent, the agent's `keys`, `click`, `scroll`, `drag`, `pointer` and
   `window` exit 75 and a waiting `--wait` gives way; shots and reads go on. Ctrl+Shift+Escape in the
   window, closing it or `--timeout` gives it back: what was held is let go, the box's clipboard is
-  cleared (the live selection only: a shell box's clipboard history keeps what was copied), and the
-  agent's next call says the user had it. `omabox wait released` waits for that. It needs wl-copy.
+  cleared (and what was copied while lent is dropped from Omarchy's clipboard history, its shell
+  restarted when it got something), and the agent's next call says the user had it. `omabox wait released` waits for that. It needs wl-copy.
 
 ### Changed
 - **Each security rule's tests are proven to fail without their check** (#592): `test/mutants.sh`

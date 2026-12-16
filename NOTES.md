@@ -18059,17 +18059,38 @@ from them.
     of a paste could read it) clears the box's clipboard and primary selection (`wl-copy [--primary]
     --clear` in the box, 5 s at most). Fail closed: not cleared, the record stays and the call ends
     with 75 saying so, so every call on the box (reads too: `run` could read the clipboard) is
-    refused until it works (or `down`), and the refusal says so. Only the live selection is
-    cleared: a box with Omarchy's shell keeps a clipboard history (`wl-paste --watch` into
-    `~/.local/state/omarchy/clipboard-history.json` in its HOME, finding 119's note) and the shell
-    holds it in memory too, as the file's only writer; no IPC clears it and a rewritten file is
-    written over at the next copy, so trimming it would need the box's shell restarted under the
-    agent. Not done; help and the skill say it (copy nothing secret there or clear it in the box's
-    panel; the agent never reads it). A wl-copy --clear does not bring the last item back: the
-    shell's restore runs when a source goes (`nil`), not on a clear. Then it drops the record
-    under the box's lock and says once, as a note, "the user took over box 'NAME' (lent N ago) and
-    gave it back: what you saw before may have changed, and its clipboard and primary selection
-    were cleared; look again".
+    refused until it works (or `down`), and the refusal says so. A box with Omarchy's shell also
+    keeps a clipboard history; what the lend added to it is dropped next (below). A wl-copy --clear
+    does not bring the last item back: the shell's restore runs when a source goes (`nil`), not on
+    a clear. Then it drops the record under the box's lock and says once, as a note, "the user took
+    over box 'NAME' (lent N ago) and gave it back: what you saw before may have changed, and its
+    clipboard and primary selection were cleared; look again" (with "its shell was restarted, to
+    drop what was copied while it was lent from its clipboard history" when it was).
+    **The shell's clipboard history** (2026-12-16, a follow-up): Omarchy's shell writes every copy
+    (`wl-paste --watch`) into `~/.local/state/omarchy/clipboard-history.json` in the box HOME (images
+    in `clipboard-images/` beside it, under its `.lock`), and holds the list in memory as the file's
+    only writer: no IPC, loaded once at its start, the whole file rewritten at each copy, so a file
+    trimmed under it is written over at the next one; and its watcher captures the selection at its
+    start. The first slice left it (help said to copy nothing secret there). Now `peek --take` copies
+    the file into the box dir (`lend-history`, where the box cannot see it; `lent.history` says
+    "none", "kept" or "unread"), and the return (lendhist.rs), after the selection is cleared,
+    reads it again: none there, the same bytes, or no entry the copy had not (by the plugin's own
+    key, ClipboardHistory.js `entryKey`: an entry moved up or removed is nothing new) leave the
+    history and the shell alone (most lends). Otherwise the box's shell is stopped (`shell.sh --stop
+    TOKEN`, the stop half of a restart, waited for by its token), the selection cleared again (the
+    new shell's watcher must find it empty), the file rewritten to the entries the copy had (a new
+    0600 file renamed over it), every file in the images folder no kept entry names deleted, and
+    the shell started again the way `restart-shell` starts it (its code, `restart_shell::start`).
+    A history with no shell running is trimmed alone. Fail closed: a history unparseable now keeps
+    the copy's entries, one unread at the start keeps none; any step that fails keeps the record and
+    refuses every call with 75 saying why, and a shell this return stopped is started at the next
+    try. The HOME is the box's: the folder is opened from the HOME's fd with no link followed
+    (`boxes::box_home_dir`, openat2 RESOLVE_NO_SYMLINKS), the file and the images by name in it
+    with O_NOFOLLOW; a link at the file or at the images folder is refused (fail closed), a link in
+    the images folder is unlinked, never followed. One return at a time (`<box dir>/lend-return`,
+    flock): a second call waits for the first, up to 60 s. Not closed: a copy made the instant
+    before the box is given back whose capture (`capture.sh`, up to 2 s for its read) has not
+    reached the file when the return reads it is written after, and stays.
     The call that dropped the record says it; another at the same moment says nothing. A SIGKILLed
     peek cannot release what it held itself: Hyprland lets go of a virtual pointer's buttons when
     the pointer goes (seen in the stand-in: the pointer tool's `down` was released as the tool
@@ -18079,7 +18100,10 @@ from them.
     giving way, a click and keys through the window at the place it shows, the stand-in's clipboard,
     windows and focus unchanged while the lent box copies and opens a window, a held button released
     on Ctrl+Shift+Escape, `wait released`, the clipboard cleared, the note once, `--timeout`, a
-    SIGKILLed peek); lend.rs's `states` and `refusals_and_note`. Later (#591): a lend epoch for
+    SIGKILLed peek; a lent box with the shell: a text and an image copied while lent dropped from
+    its history and their image file deleted, the shell restarted with the selection still empty,
+    and a lend with no copy leaving the shell's pid as it was); lend.rs's `states` and
+    `refusals_and_note`, lendhist.rs's `plans`, `trims` and `links_refused`. Later (#591): a lend epoch for
     `click --in`, the host clipboard into the box on an explicit paste, the same refusal for an
     interactive box the user is at, and the bar widget's button.
 
