@@ -8011,9 +8011,32 @@ t_main() {
   if [ "$(jq -r .wayland_screen "$D/box.json")" = true ]; then
     check_eq "NVIDIA uses the private Wayland screen" WAYLAND-1 "$screen_name"
     check "NVIDIA control node is present" ob run -b "$B" -- test -c /dev/nvidiactl
-    # #149: CUDA's memory node goes in when the driver made it (cuInit 999 without it); never
-    # nvidia-modeset, NVIDIA's mode-setting node, which reaches the GPU's displays.
-    check_fails "...never nvidia-modeset (the GPU's displays)" ob run -b "$B" -- test -e /dev/nvidia-modeset
+    # #149: CUDA's memory node goes in when the driver made it (cuInit 999 without it). #580:
+    # nvidia-modeset, NVIDIA's mode-setting node, which Vulkan's Wayland surfaces need, only while no
+    # NVIDIA card drives a screen; with one, never (it reaches the GPU's displays).
+    # The oracle, apart from nvidia_screens_off: a card with no connector listed counts as a screen.
+    local nv_screens=0 nv_cards=0 c s n drv
+    for c in /sys/class/drm/card*; do
+      drv=$(readlink -f "$c/device/driver"); drv=${drv##*/}
+      [[ ${c##*/} =~ ^card[0-9]+$ ]] && [ "$drv" = nvidia ] || continue
+      nv_cards=$((nv_cards + 1)) n=0
+      for s in "$c/${c##*/}"-*/status; do
+        [ -e "$s" ] || continue
+        n=$((n + 1))
+        [ "$(cat "$s")" = disconnected ] || nv_screens=1
+      done
+      [ "$n" -gt 0 ] || nv_screens=1
+    done
+    if [ -c /dev/nvidia-modeset ] && [ "$nv_cards" -gt 0 ] && [ "$nv_screens" = 0 ]; then
+      check "...nvidia-modeset, no NVIDIA card driving a screen (#580)" ob run -b "$B" -- test -c /dev/nvidia-modeset
+      if command -v vulkaninfo >/dev/null; then
+        local vk; vk=$(ob run -b "$B" -- vulkaninfo --summary 2>&1)
+        check_eq "...apps' Vulkan answers on Wayland, no ERROR_UNKNOWN (#580)" "NVIDIA ok" \
+          "$(grep -q 'deviceName *= NVIDIA' <<<"$vk" && echo NVIDIA) $(grep -q ERROR_UNKNOWN <<<"$vk" && echo failed || echo ok)"
+      else skip "apps' Vulkan on NVIDIA (#580)" "no vulkaninfo (vulkan-tools) here"; fi
+    else
+      check_fails "...never nvidia-modeset while an NVIDIA card drives a screen (#580)" ob run -b "$B" -- test -e /dev/nvidia-modeset
+    fi
     # Finding 294 (#204): the GPU's card path is an empty read-only file, never the device, so NVIDIA's
     # Wayland EGL finds the GPU and apps draw on it, not llvmpipe.
     local card; card=$(probe nvidia_card "$(jq -r .render.node "$D/box.json")")

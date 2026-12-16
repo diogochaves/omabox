@@ -17702,6 +17702,34 @@ from them.
     when the box has none of them, as `plain_shell` does since 898; one of yours copied (a 1.x user's
     DankMaterialShell): nothing made beside it. Test: deskcopy's `dux_shell_2` (no folder: `dms`
     only, empty; a 1.x state folder: copied, no `dms` made).
+909. **NVIDIA boxes get `/dev/nvidia-modeset` while no NVIDIA card drives a screen** (2026-12-16,
+    #580; follows 283 and 294, the plan on #204). The Vulkan failure 294 left open is that node.
+    Measured on a GTX 950 (GM206, nvidia-580xx 580.196.11), the only GPU, no screen connected (every
+    `card0-*/status` `disconnected`): a wgpu probe run from the host against a box's Wayland socket,
+    with one node at a time hidden behind an empty file (`bwrap --dev-bind / / --ro-bind EMPTY
+    NODE`), configured an NVIDIA Vulkan surface unless `/dev/nvidia-modeset` was hidden; then
+    `get_physical_device_surface_present_modes` gave VK_ERROR_UNKNOWN and no formats, as in a box.
+    Hiding `/dev/dri/card0` or `/dev/nvidia-caps` changed nothing. In a box, `vkcube --wsi wayland`
+    segfaulted in `libnvidia-eglcore` after the first configure, and a GPUI app panicked (no
+    adapter); wgpu's GL path is no fallback, since NVIDIA's EGL configs are not natively renderable
+    there (wgpu-hal's `presentable` false, no formats; outside a box too). Since the node is NVIDIA's
+    mode-setting interface for all its GPUs, `up` binds it only when `nvidia_screens_off`: an NVIDIA
+    card is there, every NVIDIA card lists connectors, and each reads `disconnected` (`unknown`, an
+    unreadable status or a card with no connector listed, as under `nvidia-drm.modeset=0` where NVKMS
+    may drive a screen out of DRM's sight, counts as a screen; a compute-only card so gets no node).
+    The node is there when the driver made it (`nvidia-modprobe -m`), else nothing, as for
+    nvidia-uvm. Not handled: a screen plugged in while such a box runs (read once at `up`; the box
+    keeps the node until it is taken down). The host's own Hyprland was running on the same GTX 950
+    (holding its card0 and nvidia-modeset, no outputs) throughout; nothing of it changed. Measured in
+    headless boxes only; an interactive box gets the node by the same rule (not measured). With it,
+    in a box on the GTX 950: `vulkaninfo --summary` without errors, `vkcube` drawn, a GPUI app a C+G
+    process in `nvidia-smi`. Not measured on a card that drives a screen (nothing changes there: the
+    node stays out). Reasoned, not verified: NVKMS lets one client own mode-setting at a time, and
+    nvidia-drm holds it while the desktop's compositor is DRM master. Tests: render.rs's
+    `nvidia_screens_off_only_without_a_screen` (a stand-in sysfs: no NVIDIA card, one with no
+    connector, all disconnected, another GPU's screen, connected, unknown, a second NVIDIA card's
+    screen), t_main's NVIDIA branch (its own sysfs read decides: the node present and Vulkan without
+    ERROR_UNKNOWN when screens are off, both failing on the code before; absent otherwise).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

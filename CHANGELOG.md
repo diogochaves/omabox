@@ -3,6 +3,16 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
+## Unreleased
+
+### Fixed
+- **Vulkan apps start in a box on an NVIDIA GPU that drives no screen** (#580): wgpu apps (GPUI,
+  eframe, iced, Bevy) and `vkcube` failed there (`No GPU adapter found`, or a segfault in NVIDIA's
+  driver), because NVIDIA's Vulkan answers a Wayland surface's queries through
+  `/dev/nvidia-modeset`, which a box never had. A box now gets it when every connector of every
+  NVIDIA card reads `disconnected` (a headless or dev machine); with a screen on one, nothing
+  changes.
+
 ## 1.14.0 — 2026-12-09
 
 Try a shell without installing it: `up --pkg NAME` lays Arch's packages, signatures checked

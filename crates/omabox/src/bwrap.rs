@@ -120,8 +120,9 @@ fn box_dir_refused(d: &[u8], runtime: &[u8], home: &[u8]) -> Option<&'static str
     None
 }
 
-/// A device a box may have (S1): a render node, NVIDIA's numbered nodes, its control node and its
-/// unified memory node (#149). Nothing else can be made one.
+/// A device a box may have (S1): a render node, NVIDIA's numbered nodes, its control node, its
+/// unified memory node (#149) and its mode-setting node (#580, bound only when no NVIDIA card drives
+/// a screen). Nothing else can be made one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DevNode(Vec<u8>);
 
@@ -134,7 +135,8 @@ impl DevNode {
             || p.strip_prefix(b"/dev/nvidia".as_slice())
                 .is_some_and(digits)
             || p == b"/dev/nvidiactl"
-            || p == b"/dev/nvidia-uvm";
+            || p == b"/dev/nvidia-uvm"
+            || p == b"/dev/nvidia-modeset";
         ok.then(|| DevNode(p.to_vec()))
     }
 
@@ -886,6 +888,7 @@ mod tests {
             "/dev/nvidia0",
             "/dev/nvidiactl",
             "/dev/nvidia-uvm",
+            "/dev/nvidia-modeset",
         ] {
             assert!(DevNode::new(p.as_bytes()).is_some(), "{p}");
         }
@@ -894,7 +897,6 @@ mod tests {
             "/dev/dri/renderD",
             "/dev/dri/renderD1x",
             "/dev/input/event0",
-            "/dev/nvidia-modeset",
             "/dev/dri/renderD128/../card0",
             "/dev/nvidia",
         ] {
@@ -1781,7 +1783,8 @@ pub(crate) mod oracle {
                 let dev = node(&s, b"/dev/dri/renderD")
                     || node(&s, b"/dev/nvidia")
                     || s == b"/dev/nvidiactl"
-                    || s == b"/dev/nvidia-uvm";
+                    || s == b"/dev/nvidia-uvm"
+                    || s == b"/dev/nvidia-modeset";
                 if !dev || s != m.dest {
                     return Err(format!(
                         "{how} {} {}: not a device a box may have",

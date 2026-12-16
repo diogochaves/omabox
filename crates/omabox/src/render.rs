@@ -4,7 +4,9 @@
 //! S1 by construction (#355): a box's GPU goes in only as one of the types here, each made only from a
 //! path of its kind. A RenderNode is `/dev/dri/renderD<digits>` and nothing else, so the seat's card
 //! nodes (`/dev/dri/card*`, which Hyprland would take the seat through: finding 5) can never be one;
-//! an NvidiaDev is `/dev/nvidia<digits>`, `/dev/nvidiactl` or `/dev/nvidia-uvm`; NVIDIA's EGL wants the
+//! an NvidiaDev is `/dev/nvidia<digits>`, `/dev/nvidiactl`, `/dev/nvidia-uvm` or `/dev/nvidia-modeset`
+//! (the last only when the box starts with no NVIDIA card driving a screen: nvidia_screens_off, #580);
+//! NVIDIA's EGL wants the
 //! card's path to exist (finding 294), which a CardPlaceholder gives as an empty file of the box dir's,
 //! read-only at `/dev/dri/cardN`, never the device.
 
@@ -52,8 +54,9 @@ impl RenderNode {
     }
 }
 
-/// One of NVIDIA's userspace device nodes a box's GPU needs: `/dev/nvidia<digits>`, `/dev/nvidiactl`
-/// or `/dev/nvidia-uvm` (CUDA's, #149). Never a DRM node.
+/// One of NVIDIA's userspace device nodes a box's GPU needs: `/dev/nvidia<digits>`, `/dev/nvidiactl`,
+/// `/dev/nvidia-uvm` (CUDA's, #149) or `/dev/nvidia-modeset` (Vulkan's Wayland surfaces, #580; bound
+/// only when the box starts with no NVIDIA card driving a screen: nvidia_screens_off). Never a DRM node.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NvidiaDev(Vec<u8>);
 
@@ -61,6 +64,7 @@ impl NvidiaDev {
     pub fn new(p: &[u8]) -> Option<NvidiaDev> {
         (p == b"/dev/nvidiactl"
             || p == b"/dev/nvidia-uvm"
+            || p == b"/dev/nvidia-modeset"
             || shell::re_match("^/dev/nvidia[0-9]+$", p))
         .then(|| NvidiaDev(p.to_vec()))
     }
@@ -69,6 +73,9 @@ impl NvidiaDev {
     }
     pub fn uvm() -> NvidiaDev {
         NvidiaDev(b"/dev/nvidia-uvm".to_vec())
+    }
+    pub fn modeset() -> NvidiaDev {
+        NvidiaDev(b"/dev/nvidia-modeset".to_vec())
     }
     pub fn as_bytes(&self) -> &[u8] {
         &self.0
@@ -879,6 +886,40 @@ pub fn nvidia_card_in(render: &[u8], sys: &[u8]) -> Option<Vec<u8>> {
         .find(|n| shell::re_match("^card[0-9]+$", n))
 }
 
+/// nvidia_screens_off: an NVIDIA card is here and none has a screen connected (#580, finding 909).
+/// `/dev/nvidia-modeset` is NVIDIA's mode-setting interface for every one of its GPUs, so a box gets
+/// it only then: every NVIDIA card lists its connectors and each reads `disconnected`. A card with
+/// none listed (`nvidia-drm.modeset=0`, where NVKMS drives the screen out of DRM's sight) counts as
+/// one with a screen. Read once, when the box starts: a screen plugged in later does not take the
+/// node back.
+pub fn nvidia_screens_off() -> bool {
+    nvidia_screens_off_in(b"/")
+}
+
+/// nvidia_screens_off, the devices under ROOT. Anything but `disconnected` (`connected`, `unknown`, a
+/// status that cannot be read) counts as a screen.
+pub fn nvidia_screens_off_in(root: &[u8]) -> bool {
+    let sys = at(root, SYSDRM.as_bytes());
+    let cards: Vec<Vec<u8>> = shell::glob(&shell::path(&sys), false)
+        .into_iter()
+        .filter(|n| shell::re_match("^card[0-9]+$", n))
+        .filter(|n| render_driver_in(n, root) == b"nvidia")
+        .collect();
+    !cards.is_empty()
+        && cards.iter().all(|c| {
+            let dir = cat!(&sys, "/", c);
+            let connectors: Vec<Vec<u8>> = shell::glob(&shell::path(&dir), false)
+                .into_iter()
+                .filter(|n| n.starts_with(&cat!(c, "-")))
+                .collect();
+            !connectors.is_empty()
+                && connectors.iter().all(|n| {
+                    std::fs::read(shell::path(&cat!(&dir, "/", n, "/status")))
+                        .is_ok_and(|s| s.trim_ascii() == b"disconnected")
+                })
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -908,18 +949,63 @@ mod tests {
     }
 
     #[test]
+    fn nvidia_screens_off_only_without_a_screen() {
+        // #580: /dev/nvidia-modeset only while no NVIDIA card drives a screen.
+        let t = std::env::temp_dir().join(format!("omabox-nvscr-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let tb = t.as_os_str().as_bytes().to_vec();
+        let drm = t.join("sys/class/drm");
+        let card = |c: &str, driver: &str| {
+            std::fs::create_dir_all(t.join("sys/bus/pci/drivers").join(driver)).unwrap();
+            std::fs::create_dir_all(drm.join(c).join("device")).unwrap();
+            std::os::unix::fs::symlink(
+                t.join("sys/bus/pci/drivers").join(driver),
+                drm.join(c).join("device/driver"),
+            )
+            .unwrap();
+        };
+        let status = |c: &str, conn: &str, st: &str| {
+            let d = drm.join(c).join(format!("{c}-{conn}"));
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("status"), format!("{st}\n")).unwrap();
+        };
+        // no NVIDIA card: not off (nothing to bind for)
+        assert!(!nvidia_screens_off_in(&tb));
+        card("card0", "nvidia");
+        // no connector listed (nvidia-drm.modeset=0: NVKMS may drive a screen DRM cannot see)
+        assert!(!nvidia_screens_off_in(&tb));
+        status("card0", "DP-1", "disconnected");
+        status("card0", "HDMI-A-1", "disconnected");
+        assert!(nvidia_screens_off_in(&tb));
+        // another GPU's screen does not count
+        card("card1", "amdgpu");
+        status("card1", "eDP-1", "connected");
+        assert!(nvidia_screens_off_in(&tb));
+        // a screen on any NVIDIA card, or a status it cannot tell, does
+        status("card0", "HDMI-A-1", "connected");
+        assert!(!nvidia_screens_off_in(&tb));
+        status("card0", "HDMI-A-1", "unknown");
+        assert!(!nvidia_screens_off_in(&tb));
+        status("card0", "HDMI-A-1", "disconnected");
+        card("card2", "nvidia");
+        status("card2", "DP-1", "connected");
+        assert!(!nvidia_screens_off_in(&tb));
+        std::fs::remove_dir_all(&t).unwrap();
+    }
+
+    #[test]
     fn nvidia_nodes_only() {
         for ok in [
             &b"/dev/nvidia0"[..],
             b"/dev/nvidia12",
             b"/dev/nvidiactl",
             b"/dev/nvidia-uvm",
+            b"/dev/nvidia-modeset",
         ] {
             assert!(NvidiaDev::new(ok).is_some(), "{ok:?}");
         }
         for bad in [
             &b"/dev/nvidia"[..],
-            b"/dev/nvidia-modeset",
             b"/dev/nvidia-uvm-tools",
             b"/dev/dri/card0",
             b"/dev/nvidia0/../input",
