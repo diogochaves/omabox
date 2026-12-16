@@ -1,0 +1,53 @@
+#!/bin/sh
+# The agent guard's omarchy (#590): first on a guarded agent's PATH, as omarchy-theme-set is. Omarchy's
+# own dispatcher runs each command by its path (`omarchy theme set X` is .../omarchy-theme-set X), past
+# the stand-ins beside this one, so from a guarded shell it switched the user's real theme, font or
+# wallpaper; Omarchy's own agent skill teaches those words. This finds the command as the dispatcher's
+# fast path does (the longest run of the first words that, joined by `-`, names an omarchy-* command:
+# `theme bg next` is omarchy-theme-bg-next, `theme set Tokyo Night` omarchy-theme-set), and when that
+# command has a stand-in here (omarchy-theme-set, -theme-bg-set, -theme-bg-next, -font-set, -shell,
+# -notification-send) runs the stand-in with the words left, so each decides as it does by name (the
+# theme ones whatever the display and handed on under Omarchy's update, omarchy-shell by the display).
+# `restart shell` too: omarchy-restart-shell stops the shell with `quickshell kill --any-display` and
+# starts it again through hyprctl, which both refuse here, so it could only leave the bar half restarted
+# after a minute's wait; omabox restart-shell is the box's. Anything else, and a request for a command's
+# help (-h/--help before a `--`), goes on to the real omarchy, words whole.
+# Not caught (the guard is not a boundary, SECURITY.md): Omarchy's aliases (`omarchy background` is
+# the wallpaper picker, which needs the display) and a caller naming the dispatcher by its path.
+g=${0%/*}
+unset OMABOX_GUARD_AS
+# The next omarchy on PATH that is not a guard's (any checkout's, as caller_path in bin/omabox).
+real=""
+set -f; IFS=:
+for d in $PATH; do
+  case $d in */share/guard|*/share/guard/|"") continue ;; esac
+  [ -x "$d/omarchy" ] && { real=$d/omarchy; break; }
+done
+unset IFS; set +f
+# Where the dispatcher finds its commands: its own folder and OMARCHY_SYSTEM_BIN_DIR (/usr/bin).
+od=${real%/*} sd=${OMARCHY_SYSTEM_BIN_DIR-/usr/bin}
+hit="" cnt=0 i=0 name=omarchy
+for a in "$@"; do
+  i=$((i + 1))
+  case $a in */* | "" | -*) break ;; esac   # (no command's name has a slash or starts with -)
+  name=$name-$a
+  if [ "$name" = omarchy-restart-shell ] || [ -f "$g/$name" ]; then hit=$name cnt=$i
+  elif { [ -n "$real" ] && [ -x "$od/$name" ]; } || { [ -n "$sd" ] && [ -x "$sd/$name" ]; }; then hit="" cnt=$i
+  fi
+done
+i=0
+for a in "$@"; do
+  i=$((i + 1))
+  [ "$i" -gt "$cnt" ] || continue
+  case $a in --) break ;; -h | --help) hit="" ;; esac
+done
+if [ -n "$hit" ]; then
+  shift "$cnt"
+  if [ "$hit" = omarchy-restart-shell ]; then
+    echo "omabox guard: not running omarchy restart shell here: it stops the user's desktop shell (their bar, menus and panels) and starts it through their Hyprland, which this shell cannot reach, so it would be left stopped. For a box's shell: omabox restart-shell. Only when the user asked for their real desktop: omabox host -- omarchy restart shell" >&2
+    exit 4
+  fi
+  exec "$g/$hit" "$@"
+fi
+[ -n "$real" ] || { echo "omabox guard: no omarchy on PATH" >&2; exit 127; }
+exec "$real" "$@"

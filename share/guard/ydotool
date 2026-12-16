@@ -1,0 +1,11 @@
+#!/bin/sh
+# The agent guard's ydotool (#590), and through the five files beside it that run this one, its
+# ydotoold, dotool, dotoolc, evemu-event and evemu-play: first on a guarded agent's PATH, as
+# notify-send is. They type, move and click through /dev/uinput (or write an evdev node), a kernel
+# device the logged-in user may write (the seat's uaccess ACL), so they drive the real seat whatever
+# the display says: the user's cursor, keyboard focus and windows. Refused whatever the display, saying
+# what drives a box instead. Not caught (the guard is not a boundary, SECURITY.md): a tool named by its
+# path, python-evdev or any program that opens /dev/uinput itself (docs/guard.md).
+n=${OMABOX_GUARD_AS:-${0##*/}}
+echo "omabox guard: not running $n here: it types and clicks through /dev/uinput, which drives the user's real seat (their cursor, keyboard and windows) whatever the display, a box's too. In a box: omabox keys -b BOX COMBO (or -t TEXT), omabox click -b BOX X Y (or --find TEXT), omabox pointer -b BOX. Only when the user asked for their real desktop: omabox host -- $n ..." >&2
+exit 4

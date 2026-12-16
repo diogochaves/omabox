@@ -139,7 +139,10 @@ a turn. Five rules keep every omabox call plain:
   `omarchy-shell` are refused ("not running quickshell kill"): they would reach the user's desktop
   shell; a box's shell is `omabox run -- qs ipc …` (or `omarchy-shell …`) or `omabox restart-shell`.
   `notify-send` and `omarchy-notification-send` are refused too (exit 1): a test that sends one runs
-  in your box (`omabox run -- CMD`, then `omabox log notifications`).
+  in your box (`omabox run -- CMD`, then `omabox log notifications`). So are `omarchy theme set`,
+  `font set`, `theme bg next|set`, `shell` and `restart shell` (the box's way: `omabox run --
+  omarchy-theme-set NAME`, `omabox restart-shell`), and `ydotool`, `dotool` and `evemu-*`, which drive
+  the user's real seat through /dev/uinput whatever the display (`omabox keys`, `click`).
 - `omabox host -- CMD` examples, once the user asked for their real desktop: `omabox host -- hyprctl
   reload`, `omabox host -- omarchy-theme-set NAME`. Testing, screenshots and anything the user did not
   ask to see on their desktop stay in a box: `shot` works on a hidden interactive box.

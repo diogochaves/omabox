@@ -17819,6 +17819,27 @@ from them.
     (finding 702's list): a box has a seat of its own and nothing of the user's to keep from its own
     clients. `t_desk_permissions`: a stand-in HOME whose hyprland.lua turns it on, the option off in
     the box and `shot` a PNG (without the line: the option on and grim's 10 s, checked).
+918. **The guard stands in for `omarchy` and for uinput injectors** (2026-12-16, #590; follows 750,
+    #540). Omarchy's `omarchy` dispatcher runs each command by its path, past the stand-ins, so
+    `omarchy theme set X`, `font set`, `theme bg next` (the words Omarchy's own agent skill teaches)
+    still changed the user's real theme, font and wallpaper from a guarded shell, and
+    `omarchy restart shell` waited a minute on a shell its refused `quickshell kill` and `hyprctl`
+    could neither stop nor start. `share/guard/omarchy` finds the command as the dispatcher's fast
+    path does (the longest run of the first words that, joined by `-`, names an `omarchy-*` command in
+    the real dispatcher's folder or `OMARCHY_SYSTEM_BIN_DIR`, so a longer real command still wins) and,
+    when the guard has a stand-in of that name (theme-set, theme-bg-set, theme-bg-next, font-set,
+    omarchy-shell, notification-send), runs that stand-in with the words left: each decides as by name
+    (the theme ones whatever the display and handed on under Omarchy's update, omarchy-shell by the
+    display, the notification one exit 1). `restart shell` is refused outright, naming `omabox
+    restart-shell`, as `quickshell kill` is. A `-h`/`--help` before a `--`, and every other command,
+    go on to the real `omarchy`, words whole. `/dev/uinput` is writable by the logged-in user (the
+    uaccess ACL), so `ydotool`, `ydotoold`, `dotool`, `dotoolc`, `evemu-event` and `evemu-play` drive
+    the real seat whatever the display: `share/guard/ydotool` refuses (exit 4), naming `omabox keys`
+    and `click`, and the other five run it under their own name. Still not caught (docs/guard.md): an
+    injector or `omarchy` named by its path, python-evdev, Omarchy's aliases. The guard's folder is on
+    PATH as a whole (exec.rs, the hooks), so nothing else needed wiring. `t_unit_guard_dispatcher`
+    (against stubs: each refusal, the hand-offs, the update and socket-display cases),
+    `t_unit_guard_exec_host` (`host` runs none of them).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

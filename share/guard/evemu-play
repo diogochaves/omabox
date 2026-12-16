@@ -1,0 +1,3 @@
+#!/bin/sh
+# The guard's evemu-play: ydotool beside it says why, under this name (#590).
+OMABOX_GUARD_AS=evemu-play exec "${0%/*}/ydotool" "$@"

@@ -15,8 +15,9 @@
 # this process's callers), which an agent runs on the real system anyway: omarchy-migrate is `set -e`,
 # and three of 4.5's migrations re-stage the theme through here, so a refusal would stop the update
 # after its packages, its later migrations left pending (docs/guard.md).
-# Not caught (the guard is not a boundary, SECURITY.md): `omarchy theme set` and the rest of Omarchy's
-# own `omarchy` dispatcher, which runs each command by its path, and a caller naming the path itself.
+# Omarchy's own `omarchy` dispatcher runs each command by its path: the guard's omarchy beside this
+# one runs this for `omarchy theme set` and the rest (#590). Not caught (the guard is not a boundary,
+# SECURITY.md): a caller naming the path itself.
 name=${OMABOX_GUARD_AS:-${0##*/}}
 unset OMABOX_GUARD_AS
 # Omarchy's update among the callers, up to init: a process whose argv[0], or argv[1] when argv[0] is a

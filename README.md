@@ -219,9 +219,10 @@ omabox guard exec -- AGENT    # any other agent: start it under the guard
 
 It stops accidents, not an agent that sets the variables back on purpose, processes the agent starts
 outside its shell (a headed browser MCP opens on your desktop), writes to the files your shell
-watches, `omarchy theme set` and the rest of Omarchy's `omarchy` command, or anything over the
-session bus. Codex gets the variables only: for its stand-ins too, start it with `omabox guard exec
--- codex`. What it sets for each agent, and the full list:
+watches, Omarchy's commands that only write your files (`omarchy-theme-install`), a uinput tool
+named by its path, or anything over the session bus. Codex gets the variables only: for its
+stand-ins too, start it with `omabox guard exec -- codex`. What it sets for each agent, and the full
+list:
 [docs/guard.md](docs/guard.md).
 
 ## With ai-jail

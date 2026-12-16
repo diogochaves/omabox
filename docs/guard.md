@@ -7,9 +7,9 @@ The skill is advice: an agent that does not think of `./build/tests/tst_x` as GU
 its windows on your desktop, because its shell holds your real display. The guard (opt-in; Claude
 Code and Codex, or any agent through `guard exec`) makes that fail instead: agents' shells get a
 display that does not exist, so a stray window, `hyprctl` or `grim` fails with an error the skill
-explains, Omarchy's theme, wallpaper and font commands are refused by name, and a link an agent
-opens is refused instead of landing in your browser. `install.sh` asks (yes by default); it never
-turns the guard on by itself.
+explains, Omarchy's theme, wallpaper and font commands are refused by name and through `omarchy`,
+so are uinput injectors (`ydotool`, `dotool`), and a link an agent opens is refused instead of
+landing in your browser. `install.sh` asks (yes by default); it never turns the guard on by itself.
 
 ```bash
 omabox guard on               # every installed agent (or: on claude | on codex); a backup next to each file
@@ -58,6 +58,19 @@ mentions the name), they hand over to Omarchy's. Three of Omarchy 4.5's migratio
 `omarchy-theme-set`, and `omarchy-migrate` stops at the first command that fails, so a refusal there
 would leave an update with its packages upgraded and its later migrations pending. An agent that runs
 `omarchy update` is changing your real system anyway; the guard does not stop that.
+Omarchy's own `omarchy` command runs each of those by its path, past the stand-ins, so the same PATH
+puts `share/guard/omarchy` first (#590): it finds the command as Omarchy's does (`omarchy theme set
+NAME` is `omarchy-theme-set NAME`, `omarchy theme bg next` is `omarchy-theme-bg-next`) and, when the
+guard has a stand-in of that name (the theme, wallpaper and font ones, `omarchy-shell`,
+`omarchy-notification-send`), runs it with the words left, so each decides as it does by name. It
+refuses `omarchy restart shell` outright (it stops your shell with `quickshell kill` and starts it
+through `hyprctl`, both refused here, so it could only leave you without a bar; a box's is `omabox
+restart-shell`), and hands everything else to Omarchy's, words whole, a command's `--help` included.
+uinput needs no display either: `/dev/uinput` is writable by the logged-in user (the seat's uaccess
+ACL), so `ydotool`, `dotool` and `evemu-event` move your real cursor and type into your focused window
+whatever the display says, a box's too. The same PATH puts refusing stand-ins first for `ydotool`,
+`ydotoold`, `dotool`, `dotoolc`, `evemu-event` and `evemu-play`, which name `omabox keys` and `omabox
+click` (#590).
 
 - **Claude Code**: one `SessionStart` hook in `~/.claude/settings.json` (merged with yours). Every
   shell command of the session gets the variables, subagents' too, plus a core limit of 1 byte, so a
@@ -86,7 +99,8 @@ would leave an update with its packages upgraded and its later migrations pendin
   cannot put a folder first on PATH, so Codex gets **none of the stand-ins** above: `omarchy restart
   shell` from its shell stops your bar (the real `quickshell kill`; its relaunch through `hyprctl` then
   fails), `hyprctl -i`/`--instance` reaches your Hyprland, `omarchy-theme-set` and the font and
-  wallpaper commands change your real look, and `xdg-open` opens on your desktop (only `BROWSER` and
+  wallpaper commands (by name or through `omarchy`) change your real look, `ydotool` and the other
+  uinput tools drive your seat, and `xdg-open` opens on your desktop (only `BROWSER` and
   `GH_BROWSER` name the guard's). To give Codex the whole guard, start it with `omabox guard exec --
   codex` (Codex's own process then loses the display too). The guard's file in your runtime directory
   (which keeps Omarchy 4.5's `omarchy-shell` off your shell) is made by `guard on codex` and, after
@@ -115,14 +129,15 @@ It stops accidents. It does not stop:
   directly reach your session);
 - processes the agent starts itself rather than through its shell (MCP servers: a headed browser
   MCP opens on your desktop);
-- Omarchy's own `omarchy` command (`omarchy theme set`, `omarchy font set`, `omarchy theme bg
-  next`): it runs each command by its path, past the stand-ins, so it changes your real theme, fonts
-  or wallpaper; nor the commands that only write your files without needing a display or the shell
+- Omarchy's commands that only write your files without needing a display or the shell
   (`omarchy-theme-install`, which clones into `~/.config/omarchy/themes` before its theme switch is
-  refused; `omarchy-theme-remove`; `omarchy-theme-bg-intro`);
+  refused; `omarchy-theme-remove`; `omarchy-theme-bg-intro`), by name or through `omarchy`; nor an
+  `omarchy` named by its path (`/usr/bin/omarchy theme set`), or one of Omarchy's aliases;
+- uinput used any other way: an injector named by its path (`/usr/bin/ydotool`), python-evdev, or
+  any program that opens `/dev/uinput` itself, drives your real seat whatever the display;
 - under Codex (the variables only, no PATH entry; see above): the stand-ins, so `omarchy restart
   shell` stops your bar, `hyprctl -i` reaches your Hyprland, the theme, font and wallpaper commands
-  change your look; `omabox guard exec -- codex` gives it all of them;
+  change your look, `ydotool` drives your seat; `omabox guard exec -- codex` gives it all of them;
 - file writes: your shell watches `~/.config/omarchy/shell.json` and `~/.config/omarchy/plugins/`,
   so an agent editing them (or running `omarchy plugin add` on the host) changes your real bar at
   once; the skill sends those writes to the box's HOME;
