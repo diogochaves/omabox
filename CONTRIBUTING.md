@@ -37,7 +37,7 @@ test/run.sh            # the whole suite in real, headless boxes, side by side (
 test/run.sh -j 1       # the same, one test at a time (~8.5 min): what a leak is pinned to, exactly
 OMABOX_AQUAMARINE=system test/run.sh   # on the system's aquamarine, as a package without the fix runs
 test/run.sh --installed   # against omabox installed read-only at /usr/lib/omabox, as a package would (a throwaway namespace)
-shellcheck install.sh release.sh docs/demo.sh test/run.sh share/*.sh share/bin/* $(grep -l "^#!" share/guard/*)
+shellcheck install.sh release.sh docs/demo.sh test/run.sh test/mutants.sh share/*.sh share/bin/* $(grep -l "^#!" share/guard/*)
 cargo fmt --all --check && cargo clippy --all-targets -- -D warnings && cargo test   # omabox itself (crates/omabox)
 ```
 
@@ -66,6 +66,12 @@ Then:
 
 For the maintainer. After the last pull request of the release is merged and the full suite has passed
 on `main`:
+
+0. `test/mutants.sh` from the main checkout, from a Hyprland session (a build and a run of its tests
+   for each entry; about 20 minutes on 16 CPUs): every entry `caught`. A `MISSED` one is a test that no longer
+   tests its check: fix the test. A `BROKEN` one has a patch that no longer applies: make it again
+   against the code as it is now (never delete the entry). A `SKIPPED` one needs a tool this
+   machine lacks: say so in the release notes, or run it where it is.
 
 1. One commit, `omabox X.Y.Z`: `VERSION`, `plugin/manifest.json`'s `version` and
    `plugin/Panel.qml`'s `pluginVersion` all to X.Y.Z; in `CHANGELOG.md`, `## Unreleased` becomes

@@ -22,6 +22,9 @@ built: the suite builds it (cargo, into `build/omabox`) and its `tools/*` with m
 `install.sh` there, which would link your omabox to the worktree),
 and its boxes use the main checkout's `build/prefix` when it has none of its own (`omabox --version`
 says which), else `omabox setup --aquamarine` builds one.
+`test/mutants.sh` proves the security tests fail without their checks (`test/mutants.tsv`, #592):
+before a release, not in the suite; a refactor that breaks one of its patches makes it again
+(`test/mutants.sh --check` says which, in seconds).
 `spike/` is the original record; the CLI supersedes it.
 
 ## Non-negotiables
