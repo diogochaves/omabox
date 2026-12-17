@@ -3,7 +3,14 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
-## Unreleased
+## 1.15.0 — 2026-12-16
+
+Lend a running box to the user with `peek --take`: a password, a 2FA code or a sign-in is typed
+into the box by them, never told in chat, with the agent's input refused until it is given back.
+Each security rule's tests are proven to fail without their check before every release, and Fedora
+45 joins plain Arch in the release VMs. A window that took a closed one's address no longer passes
+as it, `tree` never shows a password field's text, and a page in Chromium is placed right on a
+scaled box.
 
 ### Added
 - **Lend a headless box to the user** (#591): `omabox peek --take` opens a peek window whose keys
