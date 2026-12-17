@@ -231,7 +231,9 @@ run_tests() {
   [ ${#t_tests[@]} -gt 0 ] || return 0
   echo "== test/run.sh -j 1 ${t_tests[*]}" >> "$log"
   : > "$STEP"; rc=0
-  child "$STEP" "$dir/test/run.sh" -j 1 "${t_tests[@]}" || rc=$?
+  # (From inside the worktree: a box mounts the repo it was started from, and a test that runs the
+  # worktree's omabox inside a box, as t_leak_control's nested box does, needs that repo to be it.)
+  child "$STEP" env -C "$dir" "$dir/test/run.sh" -j 1 "${t_tests[@]}" || rc=$?
   out=$(cat "$STEP"); cat "$STEP" >> "$log"
   SUITE_RC=$rc
   for x in "${t_tests[@]}"; do

@@ -18027,6 +18027,11 @@ from them.
     before its test, BROKEN on the baseline with no mutant build; a box run under
     `OMABOX_TEST_STRICT=1` set, s6-reused-pid and s2-tree-password-child: baseline passed, both
     caught in real boxes (nothing skipped on this machine, so the strict case itself was not seen).
+    The first whole run (1.15.0's, on c6847c5: 26 caught) had s8-leak-scan-keys BROKEN: its
+    t_leak_control failed on the baseline, which the full suite passed. The box tests ran from the
+    main checkout, so every box mounted that repo, and the nested box t_leak_control starts inside
+    its stand-in ran the worktree's `bin/omabox`, which was not in it. They run from inside the
+    worktree now (`env -C`).
 
 925. **A headless box lent to the user: `peek --take`** (2026-12-16, #591, first slice). A login in
     a headless box (a password, a 2FA code, a captcha, an OAuth sign-in) had two ways out: an
