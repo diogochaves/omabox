@@ -41,6 +41,8 @@ omabox look                               # the box now: windows, text, problems
 omabox shot                               # a PNG path: Read it to look
 omabox windows                            # address, workspace, on screen or covered
 omabox shot --window app                  # one window's own pixels, even covered
+omabox controls --window app              # its buttons, fields, rows, numbered (ref: input.md)
+omabox press 12 [--text hi]               # one pressed by number or name; prints what changed
 omabox click --window app 40 12           # window coordinates, as in its shot; or --find NAME
 omabox keys --window app --wait --tree -t hi  # type, settle, what its tree changed
 omabox keys --wait super+space            # real key events; a secret: --pass VAR, never -t
@@ -57,7 +59,10 @@ omabox down                               # when done
    sent, not landed: `--wait --tree` says in that call what its tree changed; `--expect tree
    TEXT`: 124 unless it shows. A label, a checked box, a field's text:
    `tree --find TEXT` (~60 tokens), not a shot (~1.2k); the bar, panels, menus: `tree --layer NS
-   --find TEXT`; no tree: `find --image`. Else `windows`, `events`, `log --grep`.
+   --find TEXT`; no tree: `find --image`. Else `windows`, `events`, `log --grep`. `press` prints
+   what its press changed (new, changed, gone), so that is often the second look; it presses by
+   the control's own action, which proves the app does it, not that a person could (it lands on a
+   covered or hidden window too): `press --pointer` or `click` when that is under test.
 2. **Never resend input you have not seen land**: it types twice or toggles back. A 124 after
    `--wait`: it WAS sent; read the line, look (`tree`, a shot) before sending again.
 3. **Type only into a field you have seen focused**, or `keys --window SEL`.

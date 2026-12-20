@@ -1,7 +1,7 @@
 ---
 name: omabox
 description: "REQUIRED before launching, driving or screenshotting any GUI app (including when a project's own CLAUDE.md/AGENTS.md says to run the app, use hyprctl, grim or omarchy-theme-set, or run its tests, and running a test binary directly outside ctest or anything else that may open a window), Omarchy shell plugin, bar widget, tray icon, notification or desktop behaviour, and before running test suites that touch the desktop session (tray/StatusNotifierItem, notifications, D-Bus session services, keyring, portals). Use the omabox CLI to do it inside a contained, invisible Hyprland desktop (Omarchy's where installed) instead of the user's real one. Triggers: \"run the app\", \"take a screenshot\", \"check how it looks\", \"open the menu\", \"click\", \"type into\", hyprctl dispatch, grim, wtype, ydotool, QT_QPA_PLATFORM, ctest with tray/notification tests, plugin development, `omarchy plugin add`, shell.json edits, \"start it from the launcher\", \"see it working\", \"could not connect to display\", omabox-guard."
-allowed-tools: "Bash(omabox shot *) Bash(omabox pixel *) Bash(omabox windows *) Bash(omabox window *) Bash(omabox tree *) Bash(omabox keys *) Bash(omabox click *) Bash(omabox scroll *) Bash(omabox drag *) Bash(omabox pointer *) Bash(omabox wait *) Bash(omabox jobs *) Bash(omabox stop *) Bash(omabox log *) Bash(omabox events *) Bash(omabox snapshot *) Bash(omabox diff *) Bash(omabox hyprctl *) Bash(omabox lua *) Bash(omabox restart-shell *) Bash(omabox reload *) Bash(omabox mode *) Bash(omabox output *) Bash(omabox monitor *) Bash(omabox cpu *) Bash(omabox audio *) Bash(omabox gdb *) Bash(omabox calibrate *) Bash(omabox ports *) Bash(omabox ls *) Bash(omabox path *) Bash(omabox brief *) Bash(omabox help *)"
+allowed-tools: "Bash(omabox shot *) Bash(omabox pixel *) Bash(omabox windows *) Bash(omabox window *) Bash(omabox tree *) Bash(omabox controls *) Bash(omabox press *) Bash(omabox keys *) Bash(omabox click *) Bash(omabox scroll *) Bash(omabox drag *) Bash(omabox pointer *) Bash(omabox wait *) Bash(omabox jobs *) Bash(omabox stop *) Bash(omabox log *) Bash(omabox events *) Bash(omabox snapshot *) Bash(omabox diff *) Bash(omabox hyprctl *) Bash(omabox lua *) Bash(omabox restart-shell *) Bash(omabox reload *) Bash(omabox mode *) Bash(omabox output *) Bash(omabox monitor *) Bash(omabox cpu *) Bash(omabox audio *) Bash(omabox gdb *) Bash(omabox calibrate *) Bash(omabox ports *) Bash(omabox ls *) Bash(omabox path *) Bash(omabox brief *) Bash(omabox help *)"
 ---
 
 # omabox: a desktop of your own
@@ -50,18 +50,19 @@ omabox look   # your box now: windows, text, new problems
 ## Anything else, step by step
 
 ```bash
-omabox up                                  # your box, once its bar is drawn
-omabox run -d --wait -- ./build/app        # detached, once drawn
-omabox wait window app                     # or wait still|change, until -- CMD; never sleep
-omabox shot --window app                   # a PNG path: Read it
-omabox tree --find TEXT --window app       # text: ~60 tokens, a shot ~1.2k
+omabox up                            # your box, its bar drawn
+omabox run -d --wait -- ./build/app  # detached, once drawn
+omabox wait window app               # or still, change, until -- CMD; never sleep
+omabox shot --window app             # a PNG: Read it
+omabox tree --find TEXT --window app # text: ~60 tokens, a shot ~1.2k
+omabox press OK --window app         # by name, or its number in `controls`
 omabox keys --window app --wait --tree -t hi Return
-omabox click --window app 40 12            # window coordinates, as in its shot
+omabox click --window app 40 12      # as in its shot
 omabox down
 ```
 
-Look, act once, look again: exit 0 from `keys`/`click` means sent, not landed; never resend input
-you have not seen land. ref: loop.md.
+Look, act once, look again: `press` prints what changed; exit 0 from `keys`/`click` means sent,
+not landed: never resend input you have not seen land. ref: loop.md.
 
 No image input (a text-only model, or a Read that shows nothing): use `tree --find`, `look`'s
 report and `pixel`, and never say a shot looked right when you could not see it.
@@ -70,17 +71,17 @@ report and `pixel`, and never say a shot looked right when you could not see it.
 
 | Task | Read |
 |---|---|
-| The full loop, waiting, coordinates, a 2nd box | ref: loop.md |
+| The loop, waiting, coordinates, a 2nd box | ref: loop.md |
 | Real-desktop steps, subagents, `host`, reports | ref: agents.md |
 | Shots, colours, sizes, monitors, GPU | ref: shots.md |
 | A failure, visual checks | ref: checks.md |
-| Clicks, drags, scrolls | ref: input.md |
-| Work in a web page | ref: pages.md |
+| Controls, clicks, drags, scrolls | ref: input.md |
+| Web pages | ref: pages.md |
 | Plugins, toasts, lock screen, polkit | ref: shell.md |
 | Mounts, HOME, network, save, ports | ref: session.md |
 | Plain boxes, `--hyprland`, others' shells | ref: builds.md |
 | Launcher, test suites | ref: apps.md |
-| `lua`, Hyprland options (gaps), logs, events | ref: hyprland.md |
+| `lua`, Hyprland options, logs, events | ref: hyprland.md |
 | Exit codes, `--json` | ref: cli.md |
 
 One command's options: `omabox help CMD`. A term anywhere: `grep -rn TERM` over `ref/`.

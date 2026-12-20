@@ -94,16 +94,13 @@ Sections:
   `12 button "Approve" in "Invoice 7" [disabled]`, a field with its value (`=VALUE`), `(out of
   view)` for one scrolled out of its viewport or past the window's edge (pressed by action, not by
   the pointer), `(pointer)` where a press can only go by the pointer, `(refused)` for a slider or
-  spin button. Labels and text are not controls: `tree` reads them. `--find TEXT --scroll` scrolls
-  the one found into view and prints its line again (a web page does; GTK and Qt refuse: exit 1,
-  use `omabox scroll`).
+  spin button. Labels and text are not controls: `tree` reads them. A combo box is one line; its
+  options are listed only while it is open (`press N --text OPTION` chooses one). `--find TEXT
+  --scroll` scrolls the one found into view and prints its line again (a web page does; GTK and Qt
+  refuse: exit 1, use `omabox scroll`).
 - The numbers are the box's: a control keeps its number while its window lists it, a new one gets
   the next, and none is given twice while the box lives, so a number names one control in one
   window. Read it again after anything changed before going by its number.
-- `--layer NS` on the Omarchy shell's layers lists their text items (`text item`), which the pointer
-  presses (`click --layer NS --find TEXT`). Nothing published (a terminal, XWayland, a canvas,
-  Chromium without `--force-renderer-accessibility`): exit 1, said so; look with `shot`, press with
-  `click X Y`.
 - `omabox press N|NAME [--window SEL | --layer SEL] [--role ROLE] [--pointer] [--no-changes]
   [--json]` presses one: by the number `controls` printed (no `--window`: a number names one control
   in one window), or by its name in the window (exact, or the one it starts). Its first line says
@@ -122,6 +119,10 @@ Sections:
 - A press by action lands on a covered window, one on a workspace not shown, and under a modal
   dialog: it does not prove a person could press it. When a test must prove that, `--pointer` or
   `click`.
+- `--layer NS` on the Omarchy shell's layers lists their text items (`text item`), which `press`
+  clicks with the pointer (`clicked at X,Y`), as `click --layer NS --find TEXT` does. Nothing
+  published (a terminal, XWayland, a canvas, Chromium without `--force-renderer-accessibility`):
+  exit 1, said so; look with `shot`, press with `click X Y`.
 
 ## Waiting, in detail
 

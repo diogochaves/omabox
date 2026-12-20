@@ -3023,10 +3023,12 @@ t_unit_version() {
   # whole size for every model, small local ones too, so the cap is the core's + a margin. Claude
   # Code's load is the body (the front matter left out); an agent that reads the file reads both,
   # the front matter's allowed-tools (#338) too. #595 added one paragraph (Omarchy's agent computer
-  # and browser: a box or omabox host) to a body 8 bytes under 4 000: the cap grew by its size.
+  # and browser: a box or omabox host) to a body 8 bytes under 4 000: the cap grew by its size. #597
+  # pre-approved controls and press (66 bytes of allowed-tools, the body tightened to make room for
+  # its press line): the whole file's cap grew by what the body could not give back.
   local sk_body; sk_body=$(awk 'f >= 2; /^---$/ && f < 2 { f++ }' "$ROOT/skill/SKILL.md")
   check "...and stays short (its body under 4 250 bytes: #143, #270, #464, #595)" test "$(wc -c <<<"$sk_body")" -lt 4250
-  check "...the whole file under 6 000 (#338, #464)" test "$(wc -c < "$ROOT/skill/SKILL.md")" -lt 6000
+  check "...the whole file under 6 065 (#338, #464, #597)" test "$(wc -c < "$ROOT/skill/SKILL.md")" -lt 6065
   # #461: the four looks are the first commands it names, each on a line of its own.
   check_eq "...its first commands are the four looks (#461)" "app plugin theme page" \
     "$(grep -oE '^omabox [a-z-]+ [a-z]+' <<<"$sk_body" | head -n 4 | awk '$2 == "look" { print $3 }' | paste -sd ' ')"
@@ -3076,7 +3078,7 @@ skill_tools() { python3 -I -c "$SKILL_TOOLS" "$@"; }
 t_unit_skill_tools() {
   # The verbs that act only inside a box and read none of the user's files (SECURITY.md S1-S8): what
   # the skill may pre-approve. A verb added to the skill's list is added here, after that review.
-  local safe=' shot pixel windows window tree keys click scroll drag pointer wait jobs stop log events snapshot diff hyprctl lua restart-shell reload mode output monitor cpu audio gdb calibrate ports ls path brief help '
+  local safe=' shot pixel windows window tree controls press keys click scroll drag pointer wait jobs stop log events snapshot diff hyprctl lua restart-shell reload mode output monitor cpu audio gdb calibrate ports ls path brief help '
   # Never pre-approved: the real desktop, the user's settings and files, other boxes, host commands.
   local never=' host peek keys-to-box clip config guard setup broker up run down save saves gpu record check '
   local verbs v bad='' out='' dup

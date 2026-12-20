@@ -17,6 +17,9 @@ omabox scene desk.json                 # the windows a file lists, each on its w
 omabox shot --window myapp             # one window's own pixels, covered or on another workspace too
 omabox pixel 40 12                     # the colour there, #rrggbb; shot -g … --zoom 8: 1 px detail
 omabox tree --find 'dark mode'         # text, not a shot: check box "Dark mode" [checked] @12,148 1872x26
+omabox controls --window myapp         # what can be pressed, numbered: 12 button "Save" [disabled]
+omabox press 12                        # pressed by its own action (or by name), then what that changed
+omabox press Name --text Ada --enter   # a field filled and read back, Return typed; a combo box's option chosen
 omabox tray click myapp sync           # a tray menu's row clicked over the box's bus; omabox tray lists them
 omabox shot --changed --window myapp   # only what changed since its last shot, cropped
 omabox shot --burst 12 --sheet --after -- keys super+space   # a transition in frames

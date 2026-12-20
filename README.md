@@ -82,7 +82,8 @@ Each use, with what to ask and the commands the agent runs: [omabox.app/uses](ht
 
 Looking is cheap. `omabox look app -- ./build/app` opens the app in a box and returns its
 screenshot and the errors it logged, in one call. `omabox tree` reads an app's controls as text,
-about 60 tokens where a screenshot costs about 1.2k (a 1920x1080 screen at `--fit 1280`). And an
+about 60 tokens where a screenshot costs about 1.2k (a 1920x1080 screen at `--fit 1280`), and
+`omabox press Save` presses one by name and says what that changed. And an
 agent scripts a visual pass once; every later build runs it in a clean box and gets "same", or the
 regions that changed and the button that moved, by how many pixels.
 
