@@ -18176,6 +18176,54 @@ from them.
     x`, `-- --help` refused, `--help` and `-h` handed on, `agent`, `agent other`, `agent computers`,
     `phone status`, `launch phone` handed on, and a socket display handing `agent computer` on, words
     whole); nothing run against Omarchy's real commands.
+927. **What each toolkit publishes for a press, and `omabox-tree --controls`** (2026-12-20, #597, step
+    1 of 6). Measured in an Omarchy box (Hyprland 0.57.2, at-spi2-core 2.62.2) with one demo per
+    toolkit holding the same controls (GTK 3.24.52 and 4.24.2 through PyGObject, Qt 6.12.1 Widgets
+    and Qt Quick, Chromium 159 with `--force-renderer-accessibility`, the Omarchy shell's layers),
+    every call through libatspi inside the box, every result read back from the app (a label its
+    handler writes), never from the call's return. A button's action is `click` (GTK 3 and 4; GTK 4
+    runs it a moment later), `Press` (Qt Widgets, with `Set Focus`; Qt Quick) or `press` (Chromium):
+    names differ in case, so they are compared without it. A disabled button keeps its action and
+    the call returns true in GTK 3, Qt Quick and Chromium: disabled is `tree`'s own test (no
+    SENSITIVE, no ENABLED; GTK 4 never sets ENABLED on anything), read before any call. GTK 4's check
+    box has an Action interface with no actions (its switch has `toggle`); GTK 4 puts eight actions on
+    every label (`clipboard.copy`, `link.open`...), Chromium `doDefault` and `showContextMenu` on every
+    node and `clickAncestor` on text in a link, Qt `Set Focus` and `Show Menu` on containers and
+    `Increase`/`Decrease` on scroll bars: what is a control is decided by role, never by having an
+    action. Rows: GTK 3's list box selects through its own Selection, GTK 4's rows have no actions,
+    Qt Widgets' rows `Toggle` (selects, does not activate), Chromium's cells `doDefault`; a Qt Quick
+    Repeater has no rows at all. A press by action landed where a person's could not: under a modal
+    dialog (GTK 3, Qt Quick), on a covered window, on a workspace not shown, on a control scrolled
+    out of its viewport; a handler that blocks (`gtk_dialog_run`) still lets the call return at once.
+    **A control's identity is its accessible's bus name and object path:** the same across separate
+    readers and across every action that did not replace the widget; a twin put in its place (same
+    role, name and place) got a new path in all five, rows rebuilt by a re-sort new paths, rows left
+    alone kept theirs, and no path was reused. The shell's layers publish four frames and no control.
+    The settled rules (the issue's comment of that day, fourteen of them) are built in six steps.
+    Step 1: `tools/tree --controls` lists a window's controls as one JSON array on the existing walk
+    (what `tree` leaves out is not listed): bus name and path, role, name (with `tree`'s label and
+    placeholder fallbacks), value (a field's text, a password field's length only as #586 has it, a
+    combo box's shown choice, a slider's value), `tree`'s state words, bounds in window coordinates,
+    `in_view` (`--click`'s test: nothing of it inside the window and what it is in, or it or an
+    ancestor not showing), `in` (the nearest list item, table row, tree item, page tab or dialog
+    around it: its name, else its first three texts outside its controls, so one "Open" among many is
+    told apart), and
+    `how`: `action` with the name as published and its index, `select` (a list item, tree item or
+    table cell whose parent advertises Selection), `pointer` (no action to take), `disabled`,
+    `refused` (slider, spin button). Roles (`tools/tree/controls.h`, pure, `t_unit_tree_controls`
+    compiles it alone): button, toggle button, check box, radio button, switch, combo box, spin
+    button, slider, link, menu items, page tab, list item, tree item; text, entry and password field
+    only when EDITABLE; a table cell only when SELECTABLE or FOCUSABLE. A press takes the first of
+    `click`, `press`, `activate`, `toggle`, `check`/`uncheck`, `jump`, `open`, `select`, nothing else
+    (no `doDefault`, `clickAncestor`, `showContextMenu`, `Set Focus`, `Show Menu`, increase or
+    decrease, no dotted name); a row only `toggle` or `select` (never `activate` or `open`, a
+    double-click); a field never `activate` (GTK 3's is the field's Enter, GTK 4's the window's
+    default action). `clickable()` (the `clickable` state on an anonymous node, #544) now compares
+    without case too. Calls as `tree` makes them: an interface only when the node advertises it,
+    never GetAll. With `--layer` it lists what the layer publishes on AT-SPI, `[]` for a frame with
+    nothing (the shell's): its text items are no controls. Verified: `t_controls` (one box, a GTK 4
+    and a Qt Quick demo). Omarchy's computer-use skill was read for the traps it documents; no code
+    was taken from it.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
