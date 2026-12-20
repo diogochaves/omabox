@@ -375,6 +375,10 @@ pub struct Settle {
     /// wait still|change (#487): an app Hyprland holds as not responding is no screen settled or
     /// changed: None, not asked; Some(empty), any app's; Some(ADDRS), the app of those windows.
     pub anr: Option<Vec<Vec<u8>>>,
+    /// The answer kept, not printed (press, #597: it prints its own): `said` holds the tool's result
+    /// and reason (`unsatisfied nothing`: no change began within --start) and the message.
+    pub quiet: bool,
+    pub said: Option<(Vec<u8>, Vec<u8>, Vec<u8>)>,
     tree_before: Option<Result<crate::treewait::Snap, Vec<u8>>>,
     snap: Option<JoinHandle<Vec<u8>>>,
     before: Vec<u8>,
@@ -1330,7 +1334,8 @@ impl Settle {
             Some(hs) => crate::anr::json(hs).to_string(),
             None => "null".to_owned(),
         };
-        if json {
+        self.said = Some((res.clone(), reason.clone(), msg.clone()));
+        if !self.quiet && json {
             let r = Args::new(&["-nc"])
                 .kv("--arg", "res", &res)
                 .kv("--arg", "cond", cond)
@@ -1367,7 +1372,7 @@ impl Settle {
                 .run(None, jq::Err::Inherit);
             // (a write that fails is not settle_end's end: its status is the answer's)
             let _ = out(&r.out);
-        } else {
+        } else if !self.quiet {
             let _ = out(cat!(res, ": ", msg, "\n", tree_lines));
         }
         // A spot the tool took for a blinker (#307): the wait went on without it, said.

@@ -477,38 +477,11 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     } else {
         found(ctx, &mut st, raise, &mut sels, &layer, &find, index)?
     };
-    let mut seq = vec![
-        b"move".to_vec(),
-        num(x),
-        num(y),
-        b"click".to_vec(),
-        btn.clone(),
-    ];
-    if double {
-        seq.extend([b"click".to_vec(), btn.clone()]);
-    }
+    let seq = click_seq(x, y, &btn, double);
     let ext = extent(ctx)?;
     on_screen(ctx, "click", &num(x), &num(y), &ext)?;
-    // --steps or --glide: the way there first, on its own, so --wait watches what the click does,
-    // not the pointer crossing the screen, and --mod holds its modifiers for the click alone.
-    if steps.unwrap_or(1) > 1 || glide.is_some() {
-        let (fx, fy) = pointer_at(ctx)?;
-        let mut way = Vec::new();
-        match glide {
-            Some(g) => glide_to(&mut way, [&num(fx), &num(fy), &num(x), &num(y)], g),
-            None => steps_to(&mut way, [fx, fy, x, y], steps.unwrap_or(1)),
-        }
-        let t0 = epoch_us();
-        if !way.is_empty() {
-            sh_e(pointer_tool(ctx, &ext, &way)?)?;
-            rec_input(ctx, &t0, &[cat!("ptr ", ext, " ", way.join(&b' '))]);
-        }
-    }
-    // The mark (for a peek window) has the screen pixels the click went to, however they were given.
-    let mut marks = vec![cat!("ptr ", ext, " ", seq.join(&b' '))];
-    if !mods.is_empty() {
-        marks.push(cat!("combo ", mods, "+click"));
-    }
+    travel(ctx, &ext, x, y, steps, glide)?;
+    let marks = click_marks(&ext, &seq, &mods);
     if !st.wait {
         let t0 = epoch_us();
         sh_e(with_mods(ctx, &mods, |c| pointer_tool(c, &ext, &seq))?)?;
@@ -523,6 +496,75 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     mark(ctx, &t0, false, &marks);
     let json = st.json;
     code(st.end(ctx, "settle", json, b"the click was sent")?)
+}
+
+/// The pointer tool's steps for a click of BTN at the screen's X Y (twice when DOUBLE).
+fn click_seq(x: i64, y: i64, btn: &[u8], double: bool) -> Vec<Vec<u8>> {
+    let mut seq = vec![
+        b"move".to_vec(),
+        num(x),
+        num(y),
+        b"click".to_vec(),
+        btn.to_vec(),
+    ];
+    if double {
+        seq.extend([b"click".to_vec(), btn.to_vec()]);
+    }
+    seq
+}
+
+/// --steps or --glide: the way to the screen's X Y first, on its own, so --wait watches what the
+/// click does, not the pointer crossing the screen, and --mod holds its modifiers for the click alone.
+fn travel(
+    ctx: &Ctx,
+    ext: &[u8],
+    x: i64,
+    y: i64,
+    steps: Option<i64>,
+    glide: Option<i64>,
+) -> Res<()> {
+    if steps.unwrap_or(1) > 1 || glide.is_some() {
+        let (fx, fy) = pointer_at(ctx)?;
+        let mut way = Vec::new();
+        match glide {
+            Some(g) => glide_to(&mut way, [&num(fx), &num(fy), &num(x), &num(y)], g),
+            None => steps_to(&mut way, [fx, fy, x, y], steps.unwrap_or(1)),
+        }
+        let t0 = epoch_us();
+        if !way.is_empty() {
+            sh_e(pointer_tool(ctx, ext, &way)?)?;
+            rec_input(ctx, &t0, &[cat!("ptr ", ext, " ", way.join(&b' '))]);
+        }
+    }
+    Ok(())
+}
+
+/// The marks (for a peek window) of a click: the screen pixels it went to, however they were given.
+fn click_marks(ext: &[u8], seq: &[Vec<u8>], mods: &[u8]) -> Vec<Vec<u8>> {
+    let mut marks = vec![cat!("ptr ", ext, " ", seq.join(&b' '))];
+    if !mods.is_empty() {
+        marks.push(cat!("combo ", mods, "+click"));
+    }
+    marks
+}
+
+/// A left click at X,Y of the window SELS picks (its own coordinates), or with no SELS at the
+/// screen's X,Y: sent as `click --window SEL X Y` (or `click X Y`) sends it, the window raised, a
+/// covered point or one outside the window refused as click refuses them, a recording's glide taken.
+/// `press` (#597) presses a control with no action through it. The screen point it went to.
+pub fn click_at(ctx: &mut Ctx, sels: &[Vec<u8>], x: i64, y: i64) -> Res<(i64, i64)> {
+    let mut st = Settle::default();
+    let mut sels = sels.to_vec();
+    let (x, y) = to_screen(ctx, &mut st, true, &[], &mut sels, x, y)?;
+    let glide = rec_glide(ctx).and_then(|g| shell::dec(&g));
+    let seq = click_seq(x, y, b"left", false);
+    let ext = extent(ctx)?;
+    on_screen(ctx, "click", &num(x), &num(y), &ext)?;
+    travel(ctx, &ext, x, y, None, glide)?;
+    let t0 = epoch_us();
+    sh_e(pointer_tool(ctx, &ext, &seq)?)?;
+    mark(ctx, &t0, false, &click_marks(&ext, &seq, b""));
+    Ok((x, y))
 }
 
 /// `awk -v a=V 'BEGIN { exit a == 0 }'` and the like: a number awk reads from a word.
