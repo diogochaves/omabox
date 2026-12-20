@@ -168,7 +168,7 @@ user's files: `shot`, `pixel`, `windows`, `window`, `tree`, `controls`, `press`,
   session, until the user's next message), only to `omabox VERB ...` as typed: `omabox -b NAME shot`,
   `bin/omabox shot` or `FOO=1 omabox shot` still ask. Put `-b NAME` after the verb. A `&&` chain is
   pre-approved only when every part is.
-- **Still asked:** `host`, `peek`, `keys-to-box`, `clip` (the real desktop and clipboard); `config`,
+- **Still asked:** `host`, `peek`, `ask`, `keys-to-box`, `clip` (the real desktop and clipboard); `config`,
   `guard`, `setup`, `broker` (the user's settings); `up` and `run` (a rule cannot tell `up` from `up
   --interactive`, or a box's `run` from a throwaway's `--ro-bind`, `--seed`, `--plugin`,
   `--desk-shell` or `run --env-file FILE`); `down` (`--all`), `save`, `saves`, `gpu` (`gpu release`
@@ -264,6 +264,14 @@ and data cannot be verified in a box: do not report it as tested. (`systemctl --
   and the box's clipboard is cleared, along with what they copied into the shell's clipboard history
   (the note says when the shell was restarted for that): take a new shot before acting. Never look
   for their secret anywhere in the box. With `save` the login survives the box.
+- **When the user may not be reading the chat**, `omabox ask -b NAME "Please sign in to the test
+  server" --wait --timeout 10m` puts one notification on their desktop whose one button lends them the
+  box as above (0 once they gave it back, 124 no answer in time, 1 dismissed; without `--wait` it
+  returns at once and the button still works until its timeout). Only for what only they can do in
+  the box (a sign-in, a choice, a file of theirs); never for progress reports or for a question the
+  chat can carry. Your message is shown as plain text, one line, 300 bytes at most. An answer does not
+  say they did what you asked: take a shot and check the box before going on. It asks the user each
+  time (it reaches their desktop); none from a box or ai-jail.
 - **A guided demo** (a tour of a shell, a walkthrough of an app): to *show* it, a headless box and
   `peek`; it is view-only, so nothing the user does lands between your steps, and they see your
   pointer's ring and key captions. To let them *try* it: `up --interactive`, and keep your hands off

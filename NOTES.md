@@ -18515,6 +18515,88 @@ from them.
     URL to the first and exits, which the driver reports as the pipe closing (the page says one
     browser per profile). **Assumed, not run:** a driver from a project's `node_modules` or venv
     (Puppeteer, Playwright) in a box; signing in to a real site and starting from its save.
+931. **`omabox ask`: a notification whose one button lends the box** (2026-12-20, #598, SECURITY.md
+    S13). An agent that reaches what only the person can do in a headless box (a sign-in, a choice,
+    a file of theirs) could say so only in its chat, which they may not be reading. `ask -b NAME
+    MESSAGE [--wait] [--timeout DURATION] [--json]` puts one notification on their desktop with one
+    button that runs `omabox peek -b NAME --take --focus` (finding 925's lend, its rules unchanged).
+    It needs only a notification server on the session bus, so it is the same on any desktop: no
+    Omarchy command, no notify-send. **Why each limit.** The notification is the only thing that
+    reaches the desktop: nothing opens, takes focus or is raised until the person presses the
+    button, and the button runs what they could run themselves, by the same code path (a child
+    `omabox peek`, every check of its own: lent already, the peek's lock, interactive). `--focus`
+    because the press is the person asking for the box (the bar widget's click is the same
+    exception, S8's HostAsked): without it the window would open unseen on workspace 9. The agent
+    controls the message alone, and it is data: the body only (the spec's summary is plain text but
+    the title is what a person trusts at a glance, so it is omabox's, `omabox: box NAME asks`, NAME a
+    box name, which cannot hold markup), control characters, newlines, line separators, direction
+    marks and overrides and the BOM made spaces (an override could turn the line after it around), cut
+    at 300 bytes at a character with `…` (a notification is a glance), `&<>` escaped only when the
+    server says `body-markup` (one without shows the text raw, so escaping there would show
+    `&lt;`), then omabox's line, "The button lends you this box until you give it back.", so the
+    agent's words cannot redefine the button. App name `omabox`, no icon, urgency normal (1), expiry
+    0 (never by the server: the ask's own timeout closes it), one action, `open`, "Open the box"; no
+    option for any of them. One ask a box, replaced not stacked: a second ask takes the record away
+    first (so the first waiter, ended by TERM, leaves the notification), ends that waiter, and
+    sends its id as `replaces_id`; no floor between asks is needed when nothing piles up. **Who
+    listens.** Signals may be sent to the notification's sender alone (a server is free to: some send
+    ActionInvoked and NotificationClosed to that connection only), so the process that sends Notify
+    keeps its connection and listens on it: `ask --wait` itself, or a waiter `ask` leaves (`omabox
+    _ask-wait NAME MS` started with `setsid -f`, as the reaper is, the message on its stdin, never
+    its command line; one status line back, `asked ID` or `refused CODE WORDS`, then its stdout is
+    the box dir's `ask.log`). Its record, `<box dir>/ask` (`ID PID START`), is how a second ask and
+    `down` find it (pinned by a pidfd, its start time and an `ask`/`_ask-wait` word in its command
+    line checked: S6). The button counts only from the unique name that owned
+    `org.freedesktop.Notifications` when the ask was sent, on that path and interface, for that id
+    and that action; NameOwnerChanged for the name ends the wait. At its timeout (10 minutes by
+    default, 24 h at most), on INT, TERM or HUP and when the box is gone it closes the notification
+    (CloseNotification), and after the button too, so no button is left that would lend a box later
+    (one whose server keeps a pressed notification would otherwise keep it). The waiter starts the
+    lend and ends; `--wait` waits for the lend to end (0, `answered: true`, `lent_secs`, the box taken
+    back as lend.rs's next call takes it: the note on stderr), or 124 at the timeout (also when the
+    person still has the box then), 1 dismissed (NotificationClosed reason 2; reason 1, expired by
+    the server, is 124). Neither says the person did what was asked: help, the answer and the skill
+    say to look at the box after. **The bus**: `/run/user/UID/bus` by the uid, never
+    DBUS_SESSION_BUS_ADDRESS (the agent's shell is under the guard, and its variables are the
+    caller's to set). **Refused at once**, nothing sent: inside a box (tools/common/box.h's test in
+    Rust: `/opt/omabox/share` a mount point, no system bus; the bus there is the box's own, nobody
+    is at it), a jailed agent (the broker refuses `ask` as it refuses `peek`; without the broker, a
+    caller that cannot make a user namespace, front.rs's own test), no server (its name has no owner:
+    an activatable server not yet started counts as none), one without `actions` (named by its
+    GetServerInformation, plain), an interactive box (its own window already), a lent one (75, the
+    lend's exit), a box not up (need_box). The jailed agent: refused rather than sent by the broker,
+    the stricter precedent (`peek` and `host` are refused there); the broker building the
+    notification itself from validated text would be a second path to the desktop for a jail. **The
+    client**: no D-Bus crate and no `gdbus` or `busctl` (a subprocess call closes its connection, and
+    with it a sender-only signal): `dbus.rs` speaks the wire protocol on the unix socket, EXTERNAL
+    login by uid, Hello, the calls `ask` makes (strings, numbers, a string array, a dict of byte
+    hints) and the replies and signals it reads (a message over 1 MiB refused), about 650 lines with
+    its tests. **The seam**: the suite's stand-in for the host (finding 26) runs omabox inside a box,
+    where `ask` is refused; `OMABOX_ASK_STAND_IN=1` lifts that refusal and nothing else (the bus is
+    still `/run/user/UID/bus`, which in that box is the stand-in's). **The command log** keeps the
+    message as its length (cmdlog.rs's POS_HIDDEN: every other box command's words are kept), and
+    `docs/guard.md` says `ask` is the one notification an agent sends past the `notify-send`
+    stand-ins. Not in the skill's allowed-tools (it reaches the person): asked each time.
+    **Verified against the stand-in** (`t_ask`: a no-shell box standing in for the host, a
+    notification server of the test's own on its bus, python-gi, sending its signals to the
+    notification's sender alone, with a test object to press or dismiss; what was sent read from the
+    stand-in bus's own recorder, omabox-notices): the refusals (no box, inside a box without the
+    seam, no server, a server without `actions`: 1, said, nothing sent); a hostile message (markup, a
+    link, an image, a newline, a control character, 2 kB) sent as app `omabox`, summary `omabox: box
+    NAME asks`, icon empty, actions `open`/`Open the box`, hints `{urgency: 1}`, expiry 0, body
+    escaped, one line, cut at 300 bytes, omabox's line after; the stand-in's windows and focus
+    unchanged until the button; another client's ActionInvoked sent to the waiter's own name
+    ignored; a second ask replacing the first (same id, `replaces_id`, one waiter, the first not
+    closed); the button lending the box (its peek window up and focused, the agent's keys 75, the
+    notification closed, the waiter gone); `ask` on the lent box 75; `--wait` answered once given
+    back; `--timeout 2s` 124 with CloseNotification; dismissed 1, no lend; `down` ending a waiter
+    and closing its notification; `log commands` with the message's length only. Unit tests: the
+    cleaning and escaping, the fields, the refusal table, the signals (another sender, id, action),
+    the wire format read back. **Not tried**: a real notification server on a real desktop (mako,
+    dunst, swaync, GNOME's, KDE's, the Omarchy shell's own): their capabilities, whether they keep
+    a pressed notification, how they show `…` and the escaped text, and whether they send the
+    signals to the sender alone or to everyone were not measured; nor a server started by D-Bus
+    activation (refused today as no server).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

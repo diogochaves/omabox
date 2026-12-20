@@ -50,7 +50,9 @@ fontconfig. The same PATH puts `share/guard` stand-ins for those four first, whi
 display either: they reach your desktop's notification daemon over the session bus, so a test whose
 code under test sends one popped it up on your screen. The same PATH puts `share/guard` stand-ins for
 both first, which refuse with exit 1 (as their own failures) and name `omabox run -- CMD` and `omabox
-log notifications` (#540). They refuse whatever `WAYLAND_DISPLAY` names: a box's
+log notifications` (#540). `omabox ask` is the one notification an agent can send to your desktop
+(#598, SECURITY.md S13): omabox's own, past these stand-ins, with a fixed title ("omabox: box NAME
+asks"), the agent's message as plain text only, and one fixed button that lends you that box. They refuse whatever `WAYLAND_DISPLAY` names: a box's
 socket there (`eval "$(omabox env)"`) changes nothing about where they write, your HOME. One
 exception: run by Omarchy's own update (`omarchy update`, or `omarchy-migrate`, among their callers:
 the program a caller runs, or the script its shell runs, by that name; not a command that only
