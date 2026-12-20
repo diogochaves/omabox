@@ -14,6 +14,7 @@ mod bwrap;
 mod cmd;
 mod cmdlog;
 mod conf;
+mod controls;
 mod crashwatch;
 mod desk;
 mod deskcopy;

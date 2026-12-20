@@ -9,6 +9,7 @@ pub mod check;
 pub mod click;
 pub mod clip;
 pub mod config;
+pub mod controls;
 pub mod cpu;
 pub mod dnd;
 pub mod dock;
@@ -91,6 +92,7 @@ pub fn by_name(name: &str) -> Option<Run> {
         "stop" => Some(jobs::stop),
         "tray" => Some(tray::run),
         "tree" => Some(tree::run),
+        "controls" => Some(controls::run),
         "find" => Some(find::run),
         "pixel" => Some(pixel::run),
         "keys" => Some(keys::run),

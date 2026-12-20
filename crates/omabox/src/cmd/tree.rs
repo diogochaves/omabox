@@ -112,6 +112,13 @@ pub struct Reading {
     lys: Vec<u8>,
 }
 
+impl Reading {
+    /// The layer read (its LAYER_LIST_JQ object: namespace, address, pid...); empty for a window.
+    pub fn layer(&self) -> &[u8] {
+        &self.l
+    }
+}
+
 /// omabox-tree with TARGS on the window SELS picks (none: the active one) or the layer LAYER: its
 /// output on stdout, or in Read's `out` when CAPTURE. CMD names the command in what it says. A read
 /// may take 30 s (then 124).

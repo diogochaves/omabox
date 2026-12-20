@@ -64,6 +64,9 @@ pub fn cmd_opts(cmd: &[u8]) -> Option<&'static str> {
         ),
         b"scene" => Some("-b= --box= --timeout= --json"),
         b"tree" => Some("-b= --box= -w= --window= --active -l= --layer= --find= --json --all"),
+        b"controls" => {
+            Some("-b= --box= -w= --window= --active -l= --layer= --find= --role= --limit= --json")
+        }
         b"tray" => Some("-b= --box= --json --all --secondary --index="),
         b"pixel" => Some("-b= --box= -w= --window= --active --in= --json"),
         b"find" => Some("-b= --box= --image= --similar= -g= -w= --window= --active --all --json"),

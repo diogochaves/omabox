@@ -60,6 +60,8 @@ omabox: a contained, invisible Hyprland desktop for agents, Omarchy's or plain.
   omabox jobs [-b NAME] [--json]                         the box's run -d jobs: pid, age, processes, log, command
   omabox stop [-b NAME] (JOB... | --all)                 stop run -d jobs (JOB: a pid jobs lists), their windows gone
   omabox tree [-b NAME] [--window SEL | --layer SEL] [--find TEXT] [--json] [--all]   a window's (or a layer's) accessibility tree as text
+  omabox controls [-b NAME] [--window SEL | --layer SEL] [--find TEXT] [--role ROLE] [--limit N] [--json]
+                                                         what can be pressed there, numbered: a line a control
   omabox tray [-b NAME] [--json] [--all]                 the box's tray items and their menus (rows, checked, enabled)
   omabox tray menu ID [-b NAME] [--json] [--all]         one item's menu, opened as a host opens it (AboutToShow)
   omabox tray activate ID [-b NAME] [--secondary]        a left (--secondary: middle) click on its icon, over the bus
@@ -192,12 +194,12 @@ another agent's as theirs, `down` warns of one another agent used just now, and 
 agent's box of the session up, `run` starts a throwaway box and `run -d`, `path` and `look` act as
 with no box: a sibling's box is used only when named with -b. Without one, `ls` says which agent is a
 guess, by directory.
-@+ up run look shot record pixel find calibrate windows window scene jobs stop tree tray check keys keys-to-box click scroll pointer drag wait hyprctl lua log gdb pid events peek restart-shell plugin dnd dock reload mode output monitor gpu frames cpu audio polkit ports env path down save snapshot diff clip brief
+@+ up run look shot record pixel find calibrate windows window scene jobs stop tree controls tray check keys keys-to-box click scroll pointer drag wait hyprctl lua log gdb pid events peek restart-shell plugin dnd dock reload mode output monitor gpu frames cpu audio polkit ports env path down save snapshot diff clip brief
 -b NAME (or --box NAME) picks the box, in every command that takes one; it goes before the command
 too (omabox -b NAME windows).
 @+ shot record calibrate check
 -o (or --output) names what the command writes.
-@short shot pixel find tree check keys click scroll pointer drag wait window
+@short shot pixel find tree controls check keys click scroll pointer drag wait window
 --window SEL (or -w SEL): a window: active (or --active), 0x... (its address), pid:N, class:RE, title:RE, a word
 @short keys click scroll drag run
 --wait [--start 2s] [--quiet 300ms] [--timeout 10s] [-g GEOM] [--ignore GEOM]... [--strict] [--json]
@@ -208,7 +210,7 @@ too (omabox -b NAME windows).
 -d (or --detach): the command left running in the box, its pid on stdout (J=$(omabox run -d -- APP)), pid and log said on stderr; --replace: the same one stopped first
 @short shot
 --monitor NAME: one monitor of the box's (omabox monitor list)
-@short shot tree click wait
+@short shot tree controls click wait
 --layer SEL (or -l SEL): a layer surface (the bar, a panel, a menu): its namespace, address:0x... or pid:N;
 NAMESPACE:top, :bottom, :left or :right when several share a namespace (a frame of one layer per screen edge)
 @short log events
@@ -510,7 +512,7 @@ private API, so the build must be one against the installed Qt: `up` refuses a b
 another Qt, or one needing a library the box lacks, naming both. `ls` and `windows` name it;
 `ls --json` has quickshell_version (`quickshell --version` in the box, every box's), which is the
 last release's number, never proof that a fix is in: a build of an unreleased commit says it too.
-@ shot windows window keys click drag pointer scroll wait pixel find tree check
+@ shot windows window keys click drag pointer scroll wait pixel find tree controls check
 SEL picks one window: active, its address (0x...), pid:N, class:RE, title:RE, initialClass:RE,
 initialTitle:RE (any case), or a word (its class or the class's last part, nautilus for
 org.gnome.Nautilus, or part of its title; failing those, a hyphen-separated part of the class,
@@ -918,6 +920,29 @@ LD_PRELOAD=/opt/omabox/bin/omabox-qtext: "the layer publishes no accessible item
 process with one size cannot be told apart on AT-SPI (their frames have no names) unless one of them
 holds the keyboard (a launcher, an Omarchy 4.5 bar popup): said so, exit 1; the shell's text is read
 by the layer's namespace.
+@short controls
+--find TEXT: the controls holding TEXT (any case: role, name, value, row); --role ROLE: of that role; --limit N: the first N
+@ controls
+`controls` lists what can be pressed in a window (--window SEL; none: the active window), a line
+each, numbered: `12 button "Approve" in "Invoice 7" [disabled]`. A control is known by its role:
+button, toggle button, check box, radio button, switch, combo box, an editable field, spin button,
+slider, link, menu item, page tab, list item, tree item, a selectable table cell; never by having
+an action (labels and text are left out: `tree` reads them). A field says its value (=VALUE; a
+password field only its length), a control in a row, tab or dialog says it (`in "Invoice 7"`), a
+nameless row is named by its first texts. `(out of view)`: scrolled out of its viewport, there but
+not shown. `(pointer)`: it publishes no action a press can take (GTK 4's check box), so a press
+goes by the pointer; `(refused)`: a slider or spin button, set it with keys.
+The numbers are the box's, one counter for all its windows: a control keeps its number while its
+window lists it (its accessible's bus name and path, with its role), a new one gets the next, and
+a number is never given again while the box lives. A listing is numbered whole, then --find,
+--role and --limit choose what is printed; a read cut short (time, size) retires nothing.
+--json: an array, each `n` and the helper's fields: `bus, path, role, name, value, states, x, y, w,
+h` (the window's coordinates), `in_view, in, how` (`how`: action, select, pointer, disabled or
+refused; `action, index` for an action). --layer SEL (or -l SEL) lists what a layer publishes; the Omarchy
+shell's publish no control, so its text items, as `tree --layer` reads them: `text item`, pressed
+with the pointer (`click --layer SEL --find TEXT`). A window that publishes nothing (a terminal,
+XWayland, a canvas, Chromium without --force-renderer-accessibility) is said so, as `tree` says it,
+exit 1: look with `shot`, press with `click`. Exit 1 too when --find or --role matched nothing.
 @ tray
 `tray` reads the box's tray over its own session bus (never yours): each StatusNotifierItem the
 box's watcher has, `ID "TITLE" [status]` (active, passive, needs attention; Omarchy's bar leaves
@@ -1531,8 +1556,8 @@ HOME, `*` a glob in one part) adds to it, --all shows everything. --seed starts 
 Exit codes, the same in every command:
   0         done, or the condition held (wait, events --until; check run: nothing changed)
   1         it ran and failed, or the answer is no: no such box up, a refusal, wait's "unknown" (the
-            box went down), tree finding nothing, which's "not in a box"; check: a checkpoint changed;
-            check wants: none of its IDs taken this run
+            box went down), tree or controls finding nothing, which's "not in a box"; check: a
+            checkpoint changed; check wants: none of its IDs taken this run
   2         called wrong: an unknown option or command (the nearest one named), a value missing or
             not of its form, a word too many or too few; said with omabox help COMMAND. Also: --window
             SEL matching no window or several (listed), which PID for a process gone, check's errors

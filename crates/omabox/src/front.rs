@@ -22,6 +22,7 @@ pub const BOX_CMDS: &[&[u8]] = &[
     b"jobs",
     b"stop",
     b"tree",
+    b"controls",
     b"tray",
     b"find",
     b"check",

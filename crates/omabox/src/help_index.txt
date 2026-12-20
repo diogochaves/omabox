@@ -13,6 +13,7 @@ Boxes
 Look
   shot            a PNG: the screen, --window, --layer, -g region; --fit N
   tree            a window's accessibility tree as text; --find
+  controls        what can be pressed in a window, numbered
   windows         the box's windows, what covers them
   pixel, find     the colour at X Y; where an image is
   tray            the tray's items and menus

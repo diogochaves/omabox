@@ -78,6 +78,7 @@ const KEEP: &[&str] = &[
     "--index",
     "--keep",
     "--keys",
+    "--limit",
     "--like",
     "--message",
     "--mod",
@@ -98,6 +99,7 @@ const KEEP: &[&str] = &[
     "--quiet",
     "--report",
     "--report-scale",
+    "--role",
     "--ro-bind",
     "--runs",
     "--scene",
@@ -317,9 +319,9 @@ pub fn is_read(cmd: &[u8], r: &Redacted) -> bool {
     let first = r.first.as_deref();
     let has = |o: &[u8]| r.opts.iter().any(|x| x == o);
     match cmd {
-        b"shot" | b"screenshot" | b"windows" | b"tree" | b"pixel" | b"find" | b"jobs" | b"log"
-        | b"logs" | b"events" | b"path" | b"env" | b"pid" | b"brief" | b"gpu" | b"cpu"
-        | b"frames" | b"audio" | b"ports" | b"peek" | b"wait" | b"gdb" => true,
+        b"shot" | b"screenshot" | b"windows" | b"tree" | b"controls" | b"pixel" | b"find"
+        | b"jobs" | b"log" | b"logs" | b"events" | b"path" | b"env" | b"pid" | b"brief"
+        | b"gpu" | b"cpu" | b"frames" | b"audio" | b"ports" | b"peek" | b"wait" | b"gdb" => true,
         // (#446: they read the box HOME; a snapshot's record is on the host side, not in the box)
         b"snapshot" | b"diff" => true,
         // (no kind: the box as it is; a kind starts, restarts or sets something in it)
