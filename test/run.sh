@@ -3022,9 +3022,10 @@ t_unit_version() {
   # loop, where next); the rest is in ref/, the step-by-step loop in ref/loop.md. Each load costs its
   # whole size for every model, small local ones too, so the cap is the core's + a margin. Claude
   # Code's load is the body (the front matter left out); an agent that reads the file reads both,
-  # the front matter's allowed-tools (#338) too.
+  # the front matter's allowed-tools (#338) too. #595 added one paragraph (Omarchy's agent computer
+  # and browser: a box or omabox host) to a body 8 bytes under 4 000: the cap grew by its size.
   local sk_body; sk_body=$(awk 'f >= 2; /^---$/ && f < 2 { f++ }' "$ROOT/skill/SKILL.md")
-  check "...and stays short (its body under 4 000 bytes: #143, #270, #464)" test "$(wc -c <<<"$sk_body")" -lt 4000
+  check "...and stays short (its body under 4 250 bytes: #143, #270, #464, #595)" test "$(wc -c <<<"$sk_body")" -lt 4250
   check "...the whole file under 6 000 (#338, #464)" test "$(wc -c < "$ROOT/skill/SKILL.md")" -lt 6000
   # #461: the four looks are the first commands it names, each on a line of its own.
   check_eq "...its first commands are the four looks (#461)" "app plugin theme page" \
