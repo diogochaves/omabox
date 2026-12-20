@@ -18442,6 +18442,50 @@ from them.
     way, a `Set Focus` fallback (Qt Widgets' --enter), `--enter` on GTK 3 with its window on another
     workspace, a secret typed by keys into a field that is not a password field.
 
+    **A combo box's own parts, the rest of the tests, the words** (step 6 of 6). `controls` listed
+    GTK 4's DropDown twice (the combo and its toggle-button child, both named by the choice) and Qt
+    Quick's combo with the text that shows its choice as a `text ="Red" [editable disabled]` control:
+    two numbers for one thing. Under a combo box (`--controls`' ancestors now carry a combo's flags:
+    EDITABLE, and open = it or its toggle-button child EXPANDED), a control is listed only when it is a
+    field one types in (EDITABLE, not READ_ONLY, not disabled; or any field of an EDITABLE combo: GTK
+    3's combo with an entry is not EDITABLE itself, its entry is), or an option (menu item, list item,
+    option, ...) while the combo is open or the option itself shows (`ctl_combo_part`, controls.h,
+    unit-checked). Everything else under it (the toggle button, the shown choice) is the combo's own.
+    The closed options of GTK 3, Qt Widgets and Chromium were already out (tree's not-SHOWING skip);
+    open, each toolkit's options appear as `new:` in a plain press's answer. `--act` walks the same
+    rule; `open` and the choose verbs walk the combo themselves, so they lose nothing (t_act,
+    t_press_text unchanged and green). Measured in a box before → after, GTK 4: `1 button "Before"`,
+    `2 combo box "Red" (pointer)`, `3 toggle button "Red"`, `4 button "After"` → the same without the
+    toggle button; Qt Quick: `14 combo box "Colour" ="Red"`, `15 text ="Red" [editable disabled]` →
+    the combo alone; GTK 3's entry combo, Qt Quick's and Qt Widgets' editable combos keep their field.
+    Open options still list `(out of view)` in GTK 4, GTK 3, Qt Widgets and Chromium (their popup's
+    bounds fall outside the window's clip); not changed here. The skill pre-approves `controls` and
+    `press` (allowed-tools; SKILL.md's whole-file cap 6 000 → 6 065 for the two rules, its body
+    tightened to keep its 4 250 with a press line), `ref/loop.md` says press's answer is often the
+    second look and proves the app, not a person. **What the suite now proves, per toolkit** (`t_controls`,
+    `t_controls_cmd`, `t_act`, `t_press`, `t_press_text`, `t_press_more`; GTK 4.24, GTK 3.24, Qt 6.12
+    Widgets (PySide6) and Quick, Chromium 159, Omarchy 4.6's bar):
+
+    | | GTK 4 | GTK 3 | Qt Widgets | Qt Quick | Chromium | bar layer |
+    |---|---|---|---|---|---|---|
+    | listed, how a press goes | ✓ | – | – | ✓ | – | text items (pointer) |
+    | press by action, counted | ✓ | – | ✓ | ✓ | ✓ | – |
+    | covered, hidden workspace | ✓ | – | – | – | – | – |
+    | pointer fallback, `--pointer` | ✓ (fixture: no pointer event by action, a real one by `--pointer`) | – | – | – | ✓ (`--pointer` after `--scroll`) | ✓ (`clicked at`) |
+    | disabled, slider refused | ✓ | – | – | ✓ (helper) | – | – |
+    | stale (twin), retired, several | ✓ | – | – | – | – | – |
+    | re-sort keeps unrebuilt rows' numbers | ✓ | – | – | – | – | – |
+    | dialog | another window | – | another window | inside: new controls | `<dialog>`: new controls | – |
+    | fill read back, rewrite exit 1 | ✓ | fill | fill | ✓ | ✓ by keys | – |
+    | combo chosen | opened, clicked | by selection | opened, clicked | opened, clicked | by its action | – |
+    | combo parts left out, options when open | ✓ | ✓ (entry kept, options on open) | – | ✓ | – | – |
+    | `--enter` | ✓ (pointer focus) | ✓ | – | ✓ | ✓ | – |
+    | `--scroll` | exit 1 | – | – | – | ✓ | – |
+
+    Nothing published (the fixture client): `controls` exit 1, `press NAME` refused naming `shot`
+    and `click`. A layer that publishes controls of its own is not tested: the shell's publish none,
+    and a Qt Quick layer-shell demo would cost more than it proves.
+
 930. **Work in a web page: a DevTools driver in the box, not a command of omabox's** (2026-12-20,
     #599). `look page` is for looking (a shot, held keys, the console's errors); for a task in a page
     (fill a form, follow links, read results) pixels and the pointer are the slow way. Decided: no
