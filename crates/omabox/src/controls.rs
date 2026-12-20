@@ -378,9 +378,15 @@ fn cut(s: &str, n: usize) -> String {
     c
 }
 
+/// Whether ROLE is an editable field's (controls.h's FIELD_ROLES): what `press --text` fills.
+pub fn is_field(role: &str) -> bool {
+    matches!(role, "text" | "entry" | "password text")
+}
+
 /// One control's line: `12 button "Approve" in "Invoice 7" [disabled]`; a field's value after its
 /// name (`=VALUE`), its states, `(out of view)` for one outside its viewport, and the way a press
-/// goes only where it is not its plain action (`pointer`, `refused`).
+/// goes only where it is not its plain action (`pointer`, `refused`). A field never says `pointer`:
+/// it is filled (`press --text`), not pressed, and the hint would mislead (#597 step 5).
 pub fn line(x: &Numbered) -> String {
     let c = &x.c;
     let mut l = format!("{} {}", x.n, c.role);
@@ -402,7 +408,7 @@ pub fn line(x: &Numbered) -> String {
     if !c.in_view {
         notes.push("out of view");
     }
-    if matches!(c.how.as_str(), "pointer" | "refused") {
+    if c.how == "refused" || (c.how == "pointer" && !is_field(&c.role)) {
         notes.push(&c.how);
     }
     if !notes.is_empty() {
@@ -566,7 +572,16 @@ pub struct Diff<'a> {
     pub unchanged: usize,
 }
 
-/// BEFORE against AFTER, by number.
+/// Whether two state lists differ in more than `focused`: a change of focus alone is no change
+/// (GTK 4 moves focus to what was pressed on every press: noise, #597 step 5).
+fn states_differ(a: &[String], b: &[String]) -> bool {
+    let not_focus =
+        |v: &[String]| -> Vec<String> { v.iter().filter(|s| *s != "focused").cloned().collect() };
+    not_focus(a) != not_focus(b)
+}
+
+/// BEFORE against AFTER, by number. States that differ only in `focused` are the same; states that
+/// differ otherwise are given whole, `focused` too.
 pub fn diff<'a>(before: &'a [Numbered], after: &'a [Numbered]) -> Diff<'a> {
     let mut d = Diff {
         new: Vec::new(),
@@ -584,7 +599,8 @@ pub fn diff<'a>(before: &'a [Numbered], after: &'a [Numbered]) -> Diff<'a> {
             n: a.n,
             name: (bc.name != ac.name).then(|| (bc.name.clone(), ac.name.clone())),
             value: (bc.value != ac.value).then(|| (bc.value.clone(), ac.value.clone())),
-            states: (bc.states != ac.states).then(|| (bc.states.clone(), ac.states.clone())),
+            states: states_differ(&bc.states, &ac.states)
+                .then(|| (bc.states.clone(), ac.states.clone())),
         };
         if ch.name.is_none() && ch.value.is_none() && ch.states.is_none() {
             d.unchanged += 1;
@@ -896,6 +912,13 @@ mod tests {
         let mut p = ctl("/3", "check box", "");
         p.how = "pointer".into();
         assert_eq!(line(&Numbered { n: 4, c: p }), "4 check box (pointer)");
+        let mut e = ctl("/6", "entry", "Name");
+        e.how = "pointer".into();
+        assert_eq!(
+            line(&Numbered { n: 7, c: e }),
+            r#"7 entry "Name""#,
+            "a field is filled, not pressed: no pointer hint"
+        );
         let mut s = ctl("/4", "slider", "Level");
         s.value = Some("20".into());
         s.how = "refused".into();
@@ -1069,6 +1092,33 @@ mod tests {
                 same.gone.len()
             ),
             (3, 0, 0, 0)
+        );
+    }
+
+    #[test]
+    fn a_change_of_focus_alone_is_no_change() {
+        let mut nb = Numbers::default();
+        let w = win("0xa");
+        let mut focused = ctl("/1", "button", "Add");
+        focused.states = vec!["focused".into()];
+        let mut checked = ctl("/2", "check box", "Remember");
+        checked.states = vec!["focused".into()];
+        let before = renumber(
+            &mut nb,
+            &w,
+            vec![ctl("/1", "button", "Add"), checked.clone()],
+            true,
+        );
+        let mut checked2 = ctl("/2", "check box", "Remember");
+        checked2.states = vec!["checked".into()];
+        let after = renumber(&mut nb, &w, vec![focused, checked2], true);
+        let d = diff(&before, &after);
+        assert_eq!(d.unchanged, 1, "focus moved onto Add: unchanged");
+        assert_eq!(d.changed.len(), 1);
+        assert_eq!(
+            d.changed[0].states,
+            Some((vec!["focused".into()], vec!["checked".into()])),
+            "a change beyond focus: given whole, focused too"
         );
     }
 

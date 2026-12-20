@@ -321,6 +321,8 @@ impl Answer<'_> {
         }
         if let Some(f) = &self.focus {
             match &f.controls {
+                // (the window acted on is gone: where focus went, one line)
+                _ if self.closed => v.push(format!("focus now on {}", f.what)),
                 Some(cs) => {
                     v.push(format!("focus moved to {}:", f.what));
                     v.extend(cs.iter().map(controls::line));
@@ -478,6 +480,19 @@ fn place_of(r: &Reading) -> Place {
 fn active_address(ctx: &Ctx) -> Res<String> {
     let a = hypr_json(ctx, &["activewindow"])?;
     Ok(String::from_utf8_lossy(&jq_r(".address // empty", &strip_nl(&a))).into_owned())
+}
+
+/// The box's window at ADDRESS in words (`0x… class "title"`), the address alone when it is not
+/// found.
+fn window_words(ctx: &Ctx, address: &str) -> String {
+    crate::exit::muted(|| {
+        let wins = box_windows(ctx, None)?;
+        win_select(ctx, &wins, &[address.as_bytes().to_vec()])
+    })
+    .map_or_else(
+        |_| address.to_string(),
+        |w| String::from_utf8_lossy(&crate::win::win_desc(&w)).into_owned(),
+    )
 }
 
 /// Lines to stderr, as they are (a listing in a refusal).
@@ -853,7 +868,14 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         let (sels, layer) = place.args();
         list_numbered(ctx, &sels, &layer)?.all
     };
-    let focus = if focus_moved(&place.address, &active_before, &active_after) {
+    let focus = if closed && focus_moved(&place.address, &active_before, &active_after) {
+        // The window acted on is gone (a dialog answered): where focus went, not its listing.
+        Some(Focus {
+            what: window_words(ctx, &active_after),
+            address: active_after.clone(),
+            controls: None,
+        })
+    } else if focus_moved(&place.address, &active_before, &active_after) {
         let sels = [active_after.clone().into_bytes()];
         let f = list_numbered(ctx, &sels, &[]);
         let what = match &f {
@@ -1191,6 +1213,26 @@ mod tests {
         assert_eq!(
             a.text(),
             "pressed by action click: 3 button \"Quit\"\nclosed\n"
+        );
+        let f = Answer {
+            how: how.clone(),
+            control: &t,
+            diff: None,
+            after: &[],
+            closed: true,
+            focus: Some(Focus {
+                what: "0xa app \"Calc\"".into(),
+                address: "0xa".into(),
+                controls: Some(vec![Numbered {
+                    n: 9,
+                    c: ctl("/9", "button", "OK"),
+                }]),
+            }),
+        };
+        assert_eq!(
+            f.text(),
+            "pressed by action click: 3 button \"Quit\"\nclosed\nfocus now on 0xa app \"Calc\"\n",
+            "closed: where focus went is one line, never a listing"
         );
         assert_eq!(a.json()["closed"], true);
         assert_eq!(a.json()["new"], Value::Null);
