@@ -101,6 +101,17 @@ Sections:
   presses (`click --layer NS --find TEXT`). Nothing published (a terminal, XWayland, a canvas,
   Chromium without `--force-renderer-accessibility`): exit 1, said so; look with `shot`, press with
   `click X Y`.
+- `omabox press N|NAME [--window SEL | --layer SEL] [--role ROLE] [--pointer] [--no-changes]
+  [--json]` presses one: by the number `controls` printed (no `--window`: a number names one control
+  in one window), or by its name in the window (exact, or the one it starts). Its first line says
+  which way it went: `pressed by action click: 12 button "Approve"`, `selected: ...` (a row),
+  `clicked at X,Y: ...` (no action to take, or `--pointer`). Then what changed, by number: `new:`,
+  `changed:` (old -> new), `gone:`, `N unchanged`, `focus moved to WINDOW:` with its listing (a
+  dialog of its own), or `closed`. A number whose control is gone or no longer what was printed is
+  refused (exit 3): list again. Several matching a name: exit 3, listed; say it by number.
+- A press by action lands on a covered window, one on a workspace not shown, and under a modal
+  dialog: it does not prove a person could press it. When a test must prove that, `--pointer` or
+  `click`.
 
 ## Waiting, in detail
 
