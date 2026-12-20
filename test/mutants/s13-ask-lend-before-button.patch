@@ -1,0 +1,14 @@
+diff --git i/crates/omabox/src/ask.rs w/crates/omabox/src/ask.rs
+index b6fed31..71fd767 100644
+--- i/crates/omabox/src/ask.rs
++++ w/crates/omabox/src/ask.rs
+@@ -583,6 +583,9 @@ fn box_up(d: &[u8]) -> bool {
+ /// record goes with it.
+ pub fn watch(d: &[u8], a: &mut Asked, deadline: i64) -> End {
+     let end = loop {
++        if a.id != 0 {
++            break End::Pressed;
++        }
+         let sig = STOP.load(Ordering::SeqCst);
+         if sig != 0 {
+             if !mine(d) {

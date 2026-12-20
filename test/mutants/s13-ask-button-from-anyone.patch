@@ -1,0 +1,13 @@
+diff --git i/crates/omabox/src/ask.rs w/crates/omabox/src/ask.rs
+index b6fed31..f712f5d 100644
+--- i/crates/omabox/src/ask.rs
++++ w/crates/omabox/src/ask.rs
+@@ -173,7 +173,7 @@ pub fn event(m: &Msg, owner: &str, id: u32) -> Option<Event> {
+             _ => None,
+         };
+     }
+-    if m.sender != owner || m.interface != SERVER || m.path != SERVER_PATH {
++    if m.interface != SERVER || m.path != SERVER_PATH {
+         return None;
+     }
+     match (m.member.as_str(), m.values()?.as_slice()) {

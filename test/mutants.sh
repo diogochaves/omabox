@@ -58,7 +58,7 @@ while IFS=$'\t' read -r n r t w k extra || [ -n "$n" ]; do
   [[ -z $n || $n == \#* ]] && continue
   [ -z "${extra:-}" ] || die "$REG: $n: more than five columns"
   [[ $n =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "$REG: '$n' is no entry name (a-z, 0-9, -)"
-  [[ $r =~ ^S([1-9]|1[0-2])$ ]] || die "$REG: $n: '$r' is no rule (S1-S12)"
+  [[ $r =~ ^S([1-9]|1[0-3])$ ]] || die "$REG: $n: '$r' is no rule (S1-S13)"
   [ -n "$t" ] || die "$REG: $n: no test named"
   for x in $t; do
     [[ $x =~ ^t_[a-z0-9_]+$ || $x =~ ^cargo:[A-Za-z0-9_:]+$ ]] || die "$REG: $n: '$x' is no test (t_NAME or cargo:FILTER)"

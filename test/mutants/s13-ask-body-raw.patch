@@ -1,0 +1,15 @@
+diff --git i/crates/omabox/src/ask.rs w/crates/omabox/src/ask.rs
+index b6fed31..279109c 100644
+--- i/crates/omabox/src/ask.rs
++++ w/crates/omabox/src/ask.rs
+@@ -128,8 +128,8 @@ pub fn escape(t: &str) -> String {
+ 
+ /// The body: the agent's text cleaned (escaped when MARKUP), then omabox's line.
+ pub fn body(text: &[u8], markup: bool) -> String {
+-    let t = clean(text);
+-    let t = if markup { escape(&t) } else { t };
++    let _ = markup;
++    let t = String::from_utf8_lossy(text);
+     format!("{t}\n\n{LINE}")
+ }
+ 
