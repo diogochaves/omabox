@@ -695,6 +695,15 @@ static void emit_control(AtspiAccessible *a, const char *role, const char *name,
     }
     enum ctl_how how = ctl_how_of(role, disabled, selects, act_i);
     const char *where = control_in();
+    // A nameless row (GTK 4's list items) is named by its first texts, as its controls' `in` says it
+    // (#597 step 2): what a listing prints and a press by name finds. Never under a password field.
+    char *own = NULL;
+    if (!*name && ctl_is_row(role) && !secret) {
+        GString *g = g_string_new(NULL);
+        int left = 40, found = 0;
+        texts_scan(a, 0, g, &left, &found);
+        own = g_string_free(g, FALSE);
+    }
 
     g_string_append(out, out->len ? ",\n " : "[");
     g_string_append(out, "{\"bus\": ");
@@ -704,7 +713,8 @@ static void emit_control(AtspiAccessible *a, const char *role, const char *name,
     g_string_append(out, ", \"role\": ");
     json_str(out, role);
     g_string_append(out, ", \"name\": ");
-    json_str(out, name);
+    json_str(out, own ? own : name);
+    g_free(own);
     g_string_append(out, ", \"value\": ");
     if (val) json_str(out, val);
     else g_string_append(out, "null");
