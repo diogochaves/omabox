@@ -21938,6 +21938,34 @@ t_unit_guard_dispatcher() {
   : > "$d/stub.log"
   check_eq "omarchy update: the real omarchy" "real omarchy reached: [update]" "$("${gx[@]}" omarchy update >/dev/null 2>&1; cat "$d/stub.log")"
   : > "$d/stub.log"
+  # #595: agent computer and agent browser refused by their words alone (the stub has no
+  # omarchy-agent-* beside it), with a box for building or testing and omabox host for the user's own
+  # apps, their words echoed; the rest of `agent`, phone and launch phone go on.
+  check_eq "omarchy agent computer: refused, exit 4" 4 "$("${gx[@]}" omarchy agent computer launch app >/dev/null 2>&1; echo $?)"
+  check_match "...naming a box's commands, the user's own apps through omabox host, their words quoted" \
+    "^omabox guard: not running omarchy agent computer here: where this Omarchy has that command, .*Building or testing .*omabox up, omabox run -- APP, omabox shot, omabox click, omabox keys\. Only for a task in the user's own apps and accounts that they asked for in this task: omabox host -- omarchy agent computer launch \"a b\" --foreground$" \
+    "$("${gx[@]}" omarchy agent computer launch "a b" --foreground 2>&1)"
+  check_eq "...one message, one line" 1 "$("${gx[@]}" omarchy agent computer 2>&1 | wc -l)"
+  check_eq "omarchy agent browser: refused, exit 4" 4 "$("${gx[@]}" omarchy agent browser open example.com >/dev/null 2>&1; echo $?)"
+  check_match "...naming omabox look page" \
+    "^omabox guard: not running omarchy agent browser here: where this Omarchy has that command, .*omabox look page URL.*omabox host -- omarchy agent browser open example\.com$" \
+    "$("${gx[@]}" omarchy agent browser open example.com 2>&1)"
+  check_eq "omarchy \"agent computer\" x: refused, x its word" "4|omabox host -- omarchy agent computer x" \
+    "$("${gx[@]}" omarchy "agent computer" x >/dev/null 2>&1; echo $?)|$("${gx[@]}" omarchy "agent computer" x 2>&1 | sed 's/.*: omabox host/omabox host/')"
+  check_eq "omarchy agent computer -- --help: the command's word, refused" 4 "$("${gx[@]}" omarchy agent computer -- --help >/dev/null 2>&1; echo $?)"
+  check_eq "...nothing got past them" "" "$(cat "$d/stub.log")"
+  check_eq "omarchy agent computer --help: the real omarchy (its help)" "real omarchy reached: [agent] [computer] [--help]" \
+    "$("${gx[@]}" omarchy agent computer --help >/dev/null 2>&1; cat "$d/stub.log")"
+  : > "$d/stub.log"
+  check_eq "omarchy agent browser -h: the real omarchy" "real omarchy reached: [agent] [browser] [-h]" \
+    "$("${gx[@]}" omarchy agent browser -h >/dev/null 2>&1; cat "$d/stub.log")"
+  : > "$d/stub.log"
+  local w
+  for w in "agent" "agent other" "agent computers" "phone status" "launch phone"; do
+    # shellcheck disable=SC2086 # (the words, split)
+    check_eq "omarchy $w: the real omarchy" "real omarchy reached: [${w// /] [}]" "$("${gx[@]}" omarchy $w >/dev/null 2>&1; cat "$d/stub.log")"
+    : > "$d/stub.log"
+  done
   # Each stand-in decides as by name: run under Omarchy's update, theme set is handed on; a display that
   # is a socket lets omarchy-shell through, never the theme.
   printf '#!/bin/bash\nset -e\nomarchy theme set Lupine\necho migrated\n' > "$d/stub/omarchy-migrate"; chmod +x "$d/stub/omarchy-migrate"
@@ -21950,6 +21978,9 @@ t_unit_guard_dispatcher() {
     "$("${gp[@]}" omarchy shell ping >/dev/null 2>&1; cat "$d/stub.log")"
   : > "$d/stub.log"
   check_eq "...omarchy theme set refused all the same" "4|" "$("${gp[@]}" omarchy theme set x >/dev/null 2>&1; echo $?)|$(cat "$d/stub.log")"
+  check_eq "...omarchy agent computer goes on to the real omarchy, words whole (#595)" "real omarchy reached: [agent] [computer] [type] [a b]" \
+    "$("${gp[@]}" omarchy agent computer type "a b" >/dev/null 2>&1; cat "$d/stub.log")"
+  : > "$d/stub.log"
   # uinput injectors: refused whatever the display, each under its own name, with the box's ways.
   for n in ydotool ydotoold dotool dotoolc evemu-event evemu-play; do
     check_match "$n: refused, under its name, naming omabox keys and click" \
