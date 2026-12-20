@@ -12317,6 +12317,16 @@ int main(void) {
            HOW_WORD[ctl_how_of("check box", 0, 0, -1)], HOW_WORD[ctl_how_of("slider", 0, 0, 0)],
            HOW_WORD[ctl_how_of("spin button", 1, 0, 0)], HOW_WORD[ctl_how_of("list item", 0, 1, -1)],
            HOW_WORD[ctl_how_of("list item", 0, 0, 0)], HOW_WORD[ctl_how_of("button", 0, 1, -1)]);
+    const char *opts[] = {"Red", "green", "Green", "Blue", "Green"}, *gtk4[] = {"clipboard.copy", "toggle"};
+    const char *qtw[] = {"Press", "Set Focus"}, *gtk3[] = {"activate", "Toggle", "select"};
+    printf("act: press=%d choose-option=%d bogus=%d none=%d option-needed=%d,%d,%d; pick: exact=%d case=%d second=%d "
+           "past=%d none=%d empty=%d; named: row=%d qtw-focus=%d open=%d gtk4-open=%d\n",
+           ctl_verb_of("press"), ctl_verb_of("choose-option"), ctl_verb_of("Press"), ctl_verb_of(NULL),
+           ctl_verb_option(VERB_CHOOSE_SELECTION), ctl_verb_option(VERB_CHOOSE_OPTION), ctl_verb_option(VERB_OPEN),
+           ctl_option_pick(opts, 5, "Green", 0), ctl_option_pick(opts, 5, "RED", 0), ctl_option_pick(opts, 5, "Green", 2),
+           ctl_option_pick(opts, 5, "Green", 3), ctl_option_pick(opts, 5, "Purple", 0), ctl_option_pick(opts, 5, "", 0),
+           ctl_pick_named(gtk3, 3, ROW_ACTIONS), ctl_pick_named(qtw, 2, FOCUS_ACTIONS), ctl_pick_named(qtw, 2, OPEN_ACTIONS),
+           ctl_pick_named(gtk4, 2, OPEN_ACTIONS));
     return 0;
 }
 C
@@ -12333,6 +12343,9 @@ C
     "row: qtw=0 open=-1 select=1; field: gtk3-entry=-1 click=1" "$(sed -n 3p <<<"$out")"
   check_eq "rule 4: disabled first, slider and spin refused, a row through its parent's Selection, else pointer" \
     "how: action disabled pointer refused disabled select action pointer" "$(sed -n 4p <<<"$out")"
+  check_eq "--act (#597 step 3): its verbs, --option for the two chooses; an option exact before any case, the Nth of several; a row's toggle or select, Qt's Set Focus, an opener" \
+    "act: press=0 choose-option=5 bogus=-1 none=-1 option-needed=1,1,0; pick: exact=2 case=0 second=4 past=-1 none=-1 empty=-1; named: row=1 qtw-focus=1 open=0 gtk4-open=-1" \
+    "$(sed -n 5p <<<"$out")"
   rm -rf "$d"
 }
 
@@ -23187,6 +23200,239 @@ PY
   check "down" ob down "$B"
 }
 
+# omabox-tree --act (#597 step 3, finding 929): the helper does one thing to a control named by its bus
+# name and path, checked against its role and name, and says what it read back. GTK 4, Qt Quick and
+# GTK 3 demos in one box, each skipped where missing: a press by action (the app's label proves it), a
+# disabled button and a slider refused, a stale name and a path gone after a twin swap (exit 3), a fill
+# read back, one the app upper-cases (exit 1, what it reads), a password field by length with its text
+# nowhere, a row selected, a GTK 3 combo chosen by its Selection and by an option's action, GTK 4's not
+# taking (its choice unchanged), GTK 4's drop-down opened with the option's bounds (a click there
+# chooses it), focus taken (Qt Quick) and not (GTK 4: need pointer), scroll_to failing where the
+# toolkit lacks it. Also --controls' one line for a walk cut short.
+t_act() {
+  local B=$P-act H secret=Sw0rdfish7 out rc ref old W4='title:^Act GTK4$' WQ='title:^Act Qt$' W3='title:^Act GTK3$'
+  up_ok "$B" --no-shell --net isolated || { no "up" "$UP_OUT"; return; }
+  H=$(ob path -b "$B" --home)
+  # act_ref TITLE ROLE NAME: "BUS PATH" of the first such control, from omabox controls --json.
+  act_ref() {
+    ob controls -b "$B" --window "title:^$1\$" --json 2>/dev/null </dev/null |
+      jq -r --arg r "$2" --arg n "$3" '[.[] | select(.role == $r and .name == $n)][0] | "\(.bus) \(.path)"' 2>&1
+  }
+  # act_on TITLE BUS PATH VERB ROLE NAME [ARG...]: the helper's answer, run as the CLI runs it in the box.
+  act_on() {
+    local t=$1 bus=$2 path=$3 v=$4 r=$5 n=$6 pid size; shift 6
+    read -r pid size < <("$CLI" hyprctl -b "$B" -j clients </dev/null | jq -r --arg t "$t" '.[] | select(.title == $t) | "\(.pid) \(.size[0])x\(.size[1])"')
+    ob run -b "$B" -- /opt/omabox/bin/omabox-tree --pid "${pid:-0}" --title "$t" --size "${size:-0x0}" --act "$v" \
+      --bus "$bus" --path "$path" --role "$r" --name "$n" "$@"
+  }
+  # act TITLE VERB ROLE NAME [ARG...]: act_on the control listed with that role and name.
+  act() {
+    local t=$1 v=$2 r=$3 n=$4 ref; shift 4
+    ref=$(act_ref "$t" "$r" "$n")
+    # shellcheck disable=SC2086 # bus and path
+    act_on "$t" ${ref:-none none} "$v" "$r" "$n" "$@"
+  }
+  # did OUT: its verb and what it did, as one line.
+  did() { jq -r '"\(.verb): \(.did)"' <<<"$1" 2>&1; }
+  rc=0; ob run -b "$B" -- /opt/omabox/bin/omabox-tree --pid 1 --title x --act bogus --bus a --path b --role c --name d >/dev/null 2>&1 || rc=$?
+  check_eq "--act with no such verb: usage, exit 2" 2 "$rc"
+  rc=0; ob run -b "$B" -- /opt/omabox/bin/omabox-tree --pid 1 --title x --act choose-option --bus a --path b --role c --name d >/dev/null 2>&1 || rc=$?
+  check_eq "--act choose-option without --option: usage, exit 2" 2 "$rc"
+
+  if python3 -c 'import gi; gi.require_version("Gtk", "4.0")' >/dev/null 2>&1; then
+    cat > "$H/act4.py" <<'PY'
+import gi
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk, GLib
+def build(app):
+    w = Gtk.ApplicationWindow(application=app, title="Act GTK4")
+    w.set_default_size(420, 640)
+    b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    n = [0]
+    count = Gtk.Label(label="count 0"); b.append(count)
+    def inc(_):
+        n[0] += 1
+        count.set_text("count %d" % n[0])
+    ap = Gtk.Button(label="Approve"); ap.connect("clicked", inc); b.append(ap)
+    d = Gtk.Button(label="Forbidden"); d.set_sensitive(False); b.append(d)
+    e = Gtk.Entry(); e.set_placeholder_text("Name"); b.append(e)
+    up = Gtk.Entry(); up.set_placeholder_text("Upper"); b.append(up)
+    def onch(_):
+        t = up.get_text()
+        if t != t.upper(): GLib.idle_add(lambda: up.set_text(t.upper()) and False)
+    up.connect("changed", onch)
+    p = Gtk.PasswordEntry(); p.set_property("placeholder-text", "Secret"); b.append(p)
+    plen = Gtk.Label(label="secret 0"); b.append(plen)
+    p.connect("changed", lambda *_: plen.set_text("secret %d" % len(p.get_text())))
+    dd = Gtk.DropDown.new_from_strings(["Red", "Green", "Blue"]); b.append(dd)
+    col = Gtk.Label(label="colour Red"); b.append(col)
+    dd.connect("notify::selected", lambda *_: col.set_text("colour " + dd.get_selected_item().get_string()))
+    s = Gtk.Scale.new_with_range(0, 0, 100, 1); s.set_value(20); b.append(s)
+    lb = Gtk.ListBox()
+    for r in ("alpha", "beta"): lb.append(Gtk.Label(label=r))
+    b.append(lb)
+    tw = Gtk.Box(); tw.append(Gtk.Button(label="Twin")); b.append(tw)
+    def swap(_):
+        tw.remove(tw.get_first_child()); tw.append(Gtk.Button(label="Twin"))
+    sw = Gtk.Button(label="Swap"); sw.connect("clicked", swap); b.append(sw)
+    w.set_child(b)
+    w.present()
+app = Gtk.Application(application_id="org.omabox.Act4")
+app.connect("activate", build)
+app.run(None)
+PY
+    ob run -b "$B" -d -- python3 /home/sbx/act4.py >/dev/null 2>&1
+    ob wait -b "$B" --timeout 20s window "$W4" >/dev/null
+    rc=0; out=$(act "Act GTK4" press button Approve 2>&1) || rc=$?
+    check_eq "GTK 4: press by its action, answered" "0 press: action click true" "$rc $(did "$out") $(jq -r .answered <<<"$out" 2>&1)"
+    check "...the app counted it (its label, read by tree)" ob wait -b "$B" --timeout 5s tree 'count 1' --window "$W4"
+    rc=0; out=$(act "Act GTK4" press button Forbidden 2>&1) || rc=$?
+    check_match "...a disabled button: refused, exit 1" '^1 .*disabled: refused' "$rc $out"
+    rc=0; out=$(act "Act GTK4" press slider "" 2>&1) || rc=$?
+    check_match "...a slider: refused, exit 1" '^1 .*slider or spin button: refused' "$rc $out"
+    check "...nothing pressed by either" ob wait -b "$B" --timeout 1s tree 'count 1' --window "$W4"
+    ref=$(act_ref "Act GTK4" button Approve)
+    rc=0
+    # shellcheck disable=SC2086 # bus and path
+    out=$(act_on "Act GTK4" $ref press button Approved 2>/dev/null) || rc=$?
+    check_eq "...a name that is not the control's: stale, exit 3, its name now" '3 name Approve' "$rc $(jq -r '"\(.stale) \(.name)"' <<<"$out" 2>&1)"
+    check "...and not pressed" ob wait -b "$B" --timeout 1s tree 'count 1' --window "$W4"
+    old=$(act_ref "Act GTK4" button Twin)
+    act "Act GTK4" press button Swap >/dev/null 2>&1
+    for _ in $(seq 20); do [ "$(act_ref "Act GTK4" button Twin)" = "$old" ] || break; sleep 0.5; done
+    rc=0
+    # shellcheck disable=SC2086 # bus and path
+    out=$(act_on "Act GTK4" $old press button Twin 2>/dev/null) || rc=$?
+    check_eq "...a control the app replaced by a twin, by its old path: stale gone, exit 3" "3 gone" "$rc $(jq -r .stale <<<"$out" 2>&1)"
+    rc=0; out=$(printf %s 'hello there' | act "Act GTK4" fill text Name 2>&1) || rc=$?
+    check_eq "...fill (stdin), read back equal" "0 fill: set text hello there true" "$rc $(did "$out") $(jq -r '"\(.reads) \(.equal)"' <<<"$out" 2>&1)"
+    rc=0; out=$(printf abc | act "Act GTK4" fill text Upper 2>/dev/null) || rc=$?
+    check_eq "...a field the app upper-cases: exit 1, what it reads" "1 ABC false" "$rc $(jq -r '"\(.reads) \(.equal)"' <<<"$out" 2>&1)"
+    rc=0; out=$(printf %s "$secret" | act "Act GTK4" fill "password text" Secret 2>&1) || rc=$?
+    check_eq "...a password field: compared by length" "0 ${#secret} ${#secret} true null" \
+      "$rc $(jq -r '"\(.length) \(.reads_length) \(.equal) \(.reads)"' <<<"$out" 2>&1)"
+    check_fails "...its text nowhere in the answer" grep -qF "$secret" <<<"$out"
+    check "...the app has it (its length, as the app counts it)" ob wait -b "$B" --timeout 5s tree "secret ${#secret}" --window "$W4"
+    rc=0; out=$(act "Act GTK4" select "list item" beta 2>&1) || rc=$?
+    check_eq "...a row: selected through its list, read back" "0 select: select true" "$rc $(did "$out") $(jq -r .selected <<<"$out" 2>&1)"
+    rc=0; out=$(act "Act GTK4" choose-selection "combo box" Red --option Green 2>/dev/null) || rc=$?
+    check_eq "...choose-selection on GTK 4's drop-down: not taken, exit 1, its choice as it was" "1 false Red" \
+      "$rc $(jq -r '"\(.chose) \(.reads)"' <<<"$out" 2>&1)"
+    check "...the app's choice unchanged" ob wait -b "$B" --timeout 1s tree 'colour Red' --window "$W4"
+    rc=0; out=$(act "Act GTK4" open "combo box" Red --option Blue 2>&1) || rc=$?
+    check_eq "...open the drop-down (its toggle button's click): its three options showing (EXPANDED may come later)" \
+      "0 open: its toggle button's action click 3 Red,Green,Blue" \
+      "$rc $(did "$out") $(jq -r '"\(.showing) \(.options | join(","))"' <<<"$out" 2>&1)"
+    local ox oy
+    read -r ox oy < <(jq -r '"\(.option.x + (.option.w / 2 | floor)) \(.option.y + (.option.h / 2 | floor))"' <<<"$out" 2>/dev/null)
+    check_match "...the option's bounds, below the combo box" '^[0-9]+ [0-9]+$' "$ox $oy"
+    ob click -b "$B" --window "$W4" "${ox:-0}" "${oy:-0}" >/dev/null 2>&1
+    check "...a click there chooses it (the app's label)" ob wait -b "$B" --timeout 5s tree 'colour Blue' --window "$W4"
+    rc=0; out=$(act "Act GTK4" read "combo box" Blue 2>&1) || rc=$?
+    check_eq "...read: the drop-down's shown choice" "0 Blue" "$rc $(jq -r .reads <<<"$out" 2>&1)"
+    rc=0; out=$(act "Act GTK4" focus text "" 2>/dev/null) || rc=$?
+    check_eq "...focus on an entry (GTK 4's grab_focus fails): not focused, need pointer, its bounds" "0 false pointer true" \
+      "$rc $(jq -r '"\(.focused) \(.need) \(.w > 0)"' <<<"$out" 2>&1)"
+    rc=0; out=$(act "Act GTK4" scroll button Swap 2>&1) || rc=$?
+    check_match "...scroll: GTK 4's scroll_to fails, exit 1, naming omabox scroll" '^1 .*scroll_to failed.*omabox scroll' "$rc $out"
+  else
+    skip "act: a GTK 4 window" "no python3-gobject with GTK 4 here"
+  fi
+
+  if python3 -c 'import gi; gi.require_version("Gtk", "3.0")' >/dev/null 2>&1; then
+    cat > "$H/act3.py" <<'PY'
+import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk
+w = Gtk.Window(title="Act GTK3"); w.set_default_size(400, 300)
+b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2); w.add(b)
+cb = Gtk.ComboBoxText()
+for x in ("Red", "Green", "Blue"): cb.append_text(x)
+cb.set_active(0); b.add(cb)
+col = Gtk.Label(label="colour Red"); b.add(col)
+cb.connect("changed", lambda *_: col.set_text("colour " + (cb.get_active_text() or "")))
+lb = Gtk.ListBox()
+for r in ("alpha", "beta"): lb.add(Gtk.Label(label=r))
+b.add(lb)
+e = Gtk.Entry(); e.get_accessible().set_name("Name"); b.add(e)
+w.connect("destroy", Gtk.main_quit); w.show_all(); Gtk.main()
+PY
+    ob run -b "$B" -d -- python3 /home/sbx/act3.py >/dev/null 2>&1
+    ob wait -b "$B" --timeout 20s window "$W3" >/dev/null
+    rc=0; out=$(act "Act GTK3" choose-selection "combo box" Red --option Green 2>&1) || rc=$?
+    check_eq "GTK 3: choose-selection, through the combo box's own Selection" "0 choose-selection: select 1 true Green" \
+      "$rc $(did "$out") $(jq -r '"\(.chose) \(.reads)"' <<<"$out" 2>&1)"
+    check "...the app's choice (its label)" ob wait -b "$B" --timeout 5s tree 'colour Green' --window "$W3"
+    rc=0; out=$(act "Act GTK3" choose-option "combo box" Green --option blue 2>&1) || rc=$?
+    check_eq "...choose-option (any case): the option's own click" "0 choose-option: action click true Blue" \
+      "$rc $(did "$out") $(jq -r '"\(.chose) \(.reads)"' <<<"$out" 2>&1)"
+    check "...the app's choice" ob wait -b "$B" --timeout 5s tree 'colour Blue' --window "$W3"
+    rc=0; out=$(act "Act GTK3" choose-option "combo box" Blue --option Purple 2>/dev/null) || rc=$?
+    check_eq "...an option it does not have: exit 1, the options it saw, the choice as it was" "1 false Blue Red,Green,Blue" \
+      "$rc $(jq -r '"\(.chose) \(.reads) \(.options | join(","))"' <<<"$out" 2>&1)"
+    rc=0; out=$(act "Act GTK3" select "list item" beta 2>&1) || rc=$?
+    check_eq "...a row: selected" "0 true" "$rc $(jq -r .selected <<<"$out" 2>&1)"
+    rc=0; out=$(act "Act GTK3" scroll text Name 2>&1) || rc=$?
+    check_match "...scroll: GTK 3's scroll_to returns false, exit 1, naming omabox scroll" '^1 .*returned false.*omabox scroll' "$rc $out"
+  else
+    skip "act: a GTK 3 window" "no python3-gobject with GTK 3 here"
+  fi
+
+  # (last: the newest window has the box's keyboard, and Qt says a field FOCUSED only in it)
+  if ob run -b "$B" -- sh -c 'command -v qml6' >/dev/null 2>&1; then
+    cat > "$H/actq.qml" <<'QML'
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+ApplicationWindow {
+    id: win; width: 420; height: 420; visible: true; title: "Act Qt"
+    property int n: 0
+    ColumnLayout {
+        anchors.fill: parent
+        Label { text: "count " + win.n }
+        Button { text: "Approve"; onClicked: win.n++ }
+        Button { text: "Forbidden"; enabled: false }
+        TextField { placeholderText: "Name"; Accessible.name: "Name" }
+        TextField { id: up; Accessible.name: "Upper"; onTextChanged: if (text !== text.toUpperCase()) text = text.toUpperCase() }
+        TextField { id: pw; echoMode: TextInput.Password }
+        Label { text: "secret " + pw.text.length }
+        Slider { from: 0; to: 100; value: 20; Accessible.name: "Level" }
+    }
+}
+QML
+    ob run -b "$B" -d -- qml6 /home/sbx/actq.qml >/dev/null 2>&1
+    ob wait -b "$B" --timeout 20s window "$WQ" >/dev/null
+    rc=0; out=$(act "Act Qt" focus text Name 2>&1) || rc=$?
+    check_eq "Qt Quick: focus, read back FOCUSED" "0 true" "$rc $(jq -r .focused <<<"$out" 2>&1)"
+    rc=0; out=$(act "Act Qt" press button Approve 2>&1) || rc=$?
+    check_eq "...press by its action (Press)" "0 press: action Press" "$rc $(did "$out")"
+    check "...the app counted it" ob wait -b "$B" --timeout 5s tree 'count 1' --window "$WQ"
+    rc=0; out=$(act "Act Qt" press button Forbidden 2>&1) || rc=$?
+    check_match "...a disabled button (Press still listed): refused, exit 1" '^1 .*disabled: refused' "$rc $out"
+    rc=0; out=$(act "Act Qt" press slider Level 2>&1) || rc=$?
+    check_match "...a slider: refused" '^1 .*refused' "$rc $out"
+    rc=0; out=$(printf abc | act "Act Qt" fill text Upper 2>/dev/null) || rc=$?
+    check_eq "...a field the app upper-cases: exit 1, what it reads" "1 ABC" "$rc $(jq -r .reads <<<"$out" 2>&1)"
+    rc=0; out=$(printf %s "$secret" | act "Act Qt" fill "password text" "" 2>&1) || rc=$?
+    check_eq "...a password field: by length" "0 ${#secret} true" "$rc $(jq -r '"\(.reads_length) \(.equal)"' <<<"$out" 2>&1)"
+    check_fails "...its text nowhere in the answer" grep -qF "$secret" <<<"$out"
+    rc=0; out=$(act "Act Qt" read "password text" "" 2>&1) || rc=$?
+    check_eq "...read on it: its length only" "0 ${#secret} null" "$rc $(jq -r '"\(.length) \(.reads)"' <<<"$out" 2>&1)"
+    check_fails "...its text nowhere" grep -qF "$secret" <<<"$out"
+    check "...the app has it" ob wait -b "$B" --timeout 5s tree "secret ${#secret}" --window "$WQ"
+    rc=0; out=$(act "Act Qt" scroll button Approve 2>&1) || rc=$?
+    check_match "...scroll: Qt's scroll_to fails, exit 1" '^1 .*scroll_to failed.*omabox scroll' "$rc $out"
+    # --controls' line for a walk cut short (a deadline it cannot meet), alone, for the CLI to match.
+    local pid size
+    read -r pid size < <("$CLI" hyprctl -b "$B" -j clients | jq -r '.[] | select(.title == "Act Qt") | "\(.pid) \(.size[0])x\(.size[1])"')
+    out=$(ob run -b "$B" -- /opt/omabox/bin/omabox-tree --pid "${pid:-0}" --title "Act Qt" --size "${size:-0x0}" --controls --deadline-ms 1 2>&1 >/dev/null)
+    check "--controls cut short: its one line, whole, on stderr" grep -qx 'omabox-tree: controls: cut' <<<"$out"
+  else
+    skip "act: a Qt Quick window" "no qml6 (qt6-declarative)"
+  fi
+  check "down" ob down "$B"
+}
+
 # #585 (finding 923): on a scaled box Chromium gives a page's document in physical pixels; tree divides
 # its subtree by the factor its size has over its parent's, so tree --find says where the page drew
 # a button and click --find lands on it (the page proves it: its title the click's place). Electron the
@@ -28589,7 +28835,7 @@ t_gpu_shared_nvidia() {
 UNIT=(t_unit_json t_unit_frames t_unit_fd_exposed t_unit_flag_forms t_unit_exit_codes t_unit_cli_contract t_unit_tree_layer t_unit_tree_controls t_unit_ns_fds t_unit_rec_ff t_unit_gdb_crashes t_unit_home_secrets t_unit_down_jail_race t_unit_calibrate t_unit_git_dirs t_unit_on_box_kill t_unit_monitors t_unit_agent_session t_unit_orphan t_unit_clip t_unit_keys_to_box t_unit_shot_hidden t_unit_config t_unit_shot_fit t_unit_bar_seed_note t_unit_bar_filter t_unit_wait t_unit_wait_facts t_unit_pixel t_unit_gpu t_unit_cpu t_unit_pointer t_unit_window_select t_unit_guard_exec_host t_unit_guard_omarchy_shell t_unit_guard_theme_set t_unit_guard_dispatcher t_unit_layout t_unit_parse_mode t_unit_record t_unit_scene t_unit_duration t_unit_deprecated t_unit_mount_rules t_unit_refusals t_unit_run_named_dead t_unit_cli t_unit_uwsm_guard t_unit_install t_unit_host_session t_unit_guard_settings t_unit_guard_codex_merge t_unit_theme_dir t_unit_plugin_cmd t_unit_plugin_link t_unit_shell_warnings t_unit_xwayland t_unit_desk_shell t_unit_no_seed t_unit_desk_fonts t_unit_version t_unit_skill_tools t_unit_bash_changes t_unit_omarchy_contract t_unit_omarchy45 t_unit_inotifywait t_unit_monitor_add_window t_unit_signal_cleanup t_unit_capture_errors t_unit_jailed_caller t_unit_broker_side t_unit_cli_opts t_unit_skill_opts t_unit_rust_ignored t_unit_saves t_unit_host_dispatch t_unit_bench_checks t_unit_mutants
   t_unit_aquamarine t_unit_aq_runpath t_unit_theme_check t_unit_aq_worktree t_unit_setup t_unit_no_theme t_unit_hyprland t_unit_quickshell t_unit_registry t_unit_leak_scan t_unit_evidence t_unit_jail_policy t_unit_jail_covers t_unit_jail_paths t_unit_relay t_unit_broker_units t_unit_inspect t_unit_parallel t_unit_which t_unit_brief t_unit_run_job t_unit_replace_others t_unit_link_out t_unit_user_unit t_unit_run_cwd_note t_unit_check t_unit_standin_mounts t_unit_doctor t_unit_session_scan t_unit_desk_copy t_unit_autostart t_unit_desk_shell_lua t_unit_missing_hook t_unit_inbox_refusals)
 BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_dms t_desk_waybar t_up_pkg t_aur_build t_pkg_caches t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_input t_record_hold t_record_frames_log t_frames t_gpu_shared t_record_shared t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_stock_bar t_saves t_save_killed t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
-  t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_password t_controls t_controls_cmd t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
+  t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_password t_controls t_controls_cmd t_act t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
 
 # The tests of what only Omarchy has (#247): its shell, bar and widget, plugins, themes, the desk's
 # look, its Hyprland modules. Where Omarchy is not (omarchy_here) every box is plain and refuses what
