@@ -60,7 +60,8 @@
 // disabled. Several in view: exit 8 with their lines, numbered for --index N.
 //
 // --controls (#597, NOTES finding 927): instead of the tree, the window's controls as one JSON array in
-// the walk's order, read under the same rules (what tree leaves out is not listed), each
+// the walk's order, read under the same rules (what tree leaves out is not listed, but for one wholly
+// outside the window or its page's view: listed, in_view false, step 5), each
 //   {"bus": ":1.7", "path": "/org/a11y/atspi/accessible/12", "role": "button", "name": "Open",
 //    "value": null, "states": [...], "x": 10, "y": 40, "w": 80, "h": 30, "in_view": true,
 //    "in": "alpha", "how": {"how": "action", "action": "click", "index": 0}}
@@ -109,7 +110,8 @@
 //                     child's (GTK 4's DropDown): "expanded", "showing" (options showing), "options",
 //                     and with --option TEXT the showing option's bounds ("option", window coordinates,
 //                     its name or first texts), for the CLI to click; none: exit 1. No action to open it:
-//                     need pointer.
+//                     need pointer, unless it is open already (the CLI's click opened it): then read
+//                     as opened, "did": "nothing (open already)".
 //   focus             grab_focus, else a `Set Focus` action (never the field's activate), read back from
 //                     FOCUSED (500 ms): "focused"; false: need pointer.
 //   scroll            Component.scroll_to: "before", "after", "moved", "in_view"; false, an error, or
@@ -857,13 +859,15 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
         if (depth > 0 && ss && !(HAS(ATSPI_STATE_SHOWING) && HAS(ATSPI_STATE_VISIBLE))) hidden = 1;
     } else if (ss && !HAS(ATSPI_STATE_SHOWING) && !HAS(ATSPI_STATE_VISIBLE) && depth > 0 && !opt_all) skip = 1;
     // Wholly outside the window (scrolled out of a long page): a shot would not show it either.
-    else if (depth > 0 && hasb && win_w > 0 && !opt_all &&
+    // --controls (and --act) keep it (#597 step 5): listed with in_view false, for --scroll and a
+    // press by action, which reach it there.
+    else if (depth > 0 && hasb && win_w > 0 && !opt_all && !opt_controls &&
              (b[0] >= win_w || b[1] >= win_h || b[0] + b[2] <= 0 || b[1] + b[3] <= 0)) {
         skip = 1;
     }
     // ...or wholly outside its page's document in view (#552: an iframe's rows past its bottom, at
     // places on the page a click would not reach them). --click's clip has every ancestor's already.
-    else if (depth > 0 && hasb && have_doc && !opt_all && !meet(b, doc_clip, (int[4]){0})) {
+    else if (depth > 0 && hasb && have_doc && !opt_all && !opt_controls && !meet(b, doc_clip, (int[4]){0})) {
         skip = 1;
     }
     if (skip) goto done;
@@ -1997,14 +2001,29 @@ static int act_open(void) {
             did = d;
         }
     }
+    // No action opens it, but it is open already (the CLI's pointer opened it, #597 step 5): what it
+    // shows is read as after an open of its own; else the CLI clicks it.
+    int already = 0;
     if (rc == 1) {
+        already = state_now(tgt.a, ATSPI_STATE_EXPANDED) || (tb && state_now(tb, ATSPI_STATE_EXPANDED));
+        if (!already) {
+            GPtrArray *opts = g_ptr_array_new_with_free_func(g_object_unref), *all = g_ptr_array_new_with_free_func(g_free);
+            int left = 400;
+            atspi_accessible_clear_cache(tgt.a);
+            options_scan(tgt.a, 0, opts, all, &left);
+            for (guint i = 0; i < opts->len && !already; i++) already = showing_now(opts->pdata[i]);
+            g_ptr_array_unref(opts);
+            g_ptr_array_unref(all);
+        }
+    }
+    if (rc == 1 && !already) {
         if (tb) g_object_unref(tb);
         ans_s("did", "nothing");
         ans_s("need", "pointer");
         if (tgt.hasb) ans_box(NULL, tgt.b);
         return answer(0, "it has no action that opens it: click it");
     }
-    ans_s("did", did);
+    ans_s("did", already ? "nothing (open already)" : did);
     if (rc == FAILED) {
         if (tb) g_object_unref(tb);
         int r = answer(1, why);
