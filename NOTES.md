@@ -18271,6 +18271,36 @@ from them.
     box: a walk cut short (only by the unit tests on the helper's words), a layer that publishes
     controls of its own.
 
+930. **Work in a web page: a DevTools driver in the box, not a command of omabox's** (2026-12-20,
+    #599). `look page` is for looking (a shot, held keys, the console's errors); for a task in a page
+    (fill a form, follow links, read results) pixels and the pointer are the slow way. Decided: no
+    page driver of omabox's and no new command. Any driver that speaks the DevTools protocol runs in
+    the box with `omabox run`, against a Chromium it starts there, so the browser has the box HOME as
+    its profile and the box's network rules. The skill gains `ref/pages.md` (one row in SKILL.md's
+    "Where next", the table's other rows tightened so the file stays 5 998 bytes) and the example
+    beside it, `skill/ref/page-driver.py`: Python's standard library only (no websocket client
+    needed), it starts Chromium with `--remote-debugging-pipe` (commands on its fd 3, replies on fd 4,
+    NUL-ended JSON), attaches to the first tab, types into fields with `Input.insertText`, clicks,
+    and polls the page for the element to read (a navigation in between is retried); `--keep` leaves
+    the browser up for a shot, `--profile` defaults to `~/.config/page-driver` (a save leaves
+    `~/.cache` out). It comes in on stdin (`python3 -I - URL ... < page-driver.py`), so it need not be
+    mounted. Omarchy's `omarchy agent browser` is named as one such driver, its behaviour in a box
+    not measured; nothing of ours reads its code, variables, state or output.
+    **Verified in a box** (Chromium 159, Omarchy 4.6's box): `t_page_driver` runs the file the page
+    names with the page's arguments in an isolated box: it filled a form, submitted it (a GET to a
+    second file) and printed the second page's text; Chromium's command line had the pipe and no
+    port, `ss` in the box showed no socket of Chromium's listening, `ports` no server of the box, no
+    `DevToolsActivePort` in the profile, the profile in the box HOME, every Chromium process gone
+    when the driver ended; a selector that never appears exits 1 naming the wait. By hand, once: a
+    headless Chromium with `--remote-debugging-port` in a connected box was listed by `ports` and
+    answered `/json/version` on the host's 127.0.0.1 (the page's reason for the pipe); in an isolated
+    box `ports` said "not forwarded" and the host's connection was refused; `save` then `run --from`
+    kept the driver's profile. Two traps met, both handled: Python's stdout to a pipe is buffered,
+    so the result is flushed before `--keep` waits; a second Chromium on a profile in use hands its
+    URL to the first and exits, which the driver reports as the pipe closing (the page says one
+    browser per profile). **Assumed, not run:** a driver from a project's `node_modules` or venv
+    (Puppeteer, Playwright) in a box; signing in to a real site and starting from its save.
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.
