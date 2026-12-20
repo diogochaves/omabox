@@ -22996,6 +22996,8 @@ PY
       "$(jq -r '[.[] | select(.role == "button" and .name == "Open") | .in] | join(" ")' <<<"$j" 2>&1)"
     check_eq "...a row: selected through its list" "select select" \
       "$(jq -r '[.[] | select(.role == "list item") | .how.how] | join(" ")' <<<"$j" 2>&1)"
+    check_eq "...a nameless row named by its first texts, not its button's (#597 step 2)" "alpha beta" \
+      "$(jq -r '[.[] | select(.role == "list item") | .name] | join(" ")' <<<"$j" 2>&1)"
     check_eq "...a password field: its length, never its text" "(hidden: ${#secret} characters)" \
       "$(jq -r '.[] | select(.role == "password text") | .value' <<<"$j" 2>&1)"
     check_fails "...the text nowhere in the listing" grep -qF "$secret" <<<"$j"
@@ -23036,6 +23038,151 @@ QML
     check_fails "...the text nowhere in the listing" grep -qF "$secret" <<<"$j"
   else
     skip "controls: a Qt Quick window" "no qml6 (qt6-declarative)"
+  fi
+  check "down" ob down "$B"
+}
+
+# `omabox controls` (#597 step 2, finding 928): a GTK 4 window's controls numbered, the numbers the
+# box's: kept across listings, the next for a new control, never one given twice (a control removed,
+# a twin swapped in), one counter for a second window and for two listings at once; --find, --role,
+# --limit, --json; a window that publishes nothing (the fixture client); the bar's text items where
+# Omarchy is.
+t_controls_cmd() {
+  local B=$P-cc H D fx=$ROOT/tools/fixture/omabox-fixture j j2 n1 n2 out rc tw extra1 extra2 twin1 twin2 W
+  if ! python3 -c 'import gi; gi.require_version("Gtk", "4.0")' >/dev/null 2>&1; then
+    skip "omabox controls" "no python3-gobject with GTK 4 here"; return
+  fi
+  local fxbind=(--ro-bind "${fx%/*}"); [[ $fx != /usr/* ]] || fxbind=()
+  local shell=(--no-shell); ! omarchy_here || shell=("${OM[@]}")
+  up_ok "$B" --net isolated "${shell[@]}" "${fxbind[@]}" || { no "up" "$UP_OUT"; return; }
+  H=$(ob path -b "$B" --home); D=$(ob path -b "$B")
+  cat > "$H/cc.py" <<'PY'
+import gi
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk
+def build(app):
+    w = Gtk.ApplicationWindow(application=app, title="Controls Cmd")
+    b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    b.append(Gtk.Button(label="Approve"))
+    extras, twin, n = Gtk.Box(orientation=Gtk.Orientation.VERTICAL), Gtk.Box(), [0]
+    twin.append(Gtk.Button(label="Twin"))
+    def add(_):
+        n[0] += 1
+        extras.append(Gtk.Button(label="Extra %d" % n[0]))
+    def remove(_):
+        c = extras.get_last_child()
+        if c: extras.remove(c)
+    def replace(_):
+        twin.remove(twin.get_first_child())
+        twin.append(Gtk.Button(label="Twin"))
+    for label, f in (("Add", add), ("Remove", remove), ("Replace", replace)):
+        x = Gtk.Button(label=label); x.connect("clicked", f); b.append(x)
+    b.append(twin); b.append(extras)
+    b.append(Gtk.CheckButton(label="Remember"))
+    e = Gtk.Entry(); e.set_text("Ada"); b.append(e)
+    lb = Gtk.ListBox()
+    for r in ("alpha", "beta"):
+        h = Gtk.Box(spacing=6); h.append(Gtk.Label(label=r)); h.append(Gtk.Button(label="Open")); lb.append(h)
+    b.append(lb)
+    w.set_child(b)
+    w.present()
+    for t in ("Controls Two", "Controls Three"):
+        w2 = Gtk.Window(application=app, title=t); w2.set_child(Gtk.Button(label=t.split()[1])); w2.present()
+app = Gtk.Application(application_id="org.omabox.Cc")
+app.connect("activate", build)
+app.run(None)
+PY
+  ob run -b "$B" -d -- python3 /home/sbx/cc.py >/dev/null 2>&1
+  for tw in 'Controls Cmd' 'Controls Two' 'Controls Three'; do ob wait -b "$B" --timeout 20s window "title:^$tw\$" >/dev/null; done
+  W=(--window 'title:^Controls Cmd$')
+  # ccn J NAME: the number J gives the control named NAME (one line each).
+  ccn() { jq -r --arg n "$2" '.[] | select(.name == $n) | .n' <<<"$1" 2>&1; }
+  j=$(ob controls -b "$B" "${W[@]}" --json 2>&1)
+  check_match "--json: an array, each with n, its bus name and path, as the helper gives them" '^[0-9]+ :[0-9]+\.[0-9]+ /[^ ]+ button Approve action$' \
+    "$(jq -r '.[] | select(.name == "Approve") | "\(.n) \(.bus) \(.path) \(.role) \(.name) \(.how.how)"' <<<"$j" 2>&1)"
+  check_eq "...every control a number of its own" "$(jq 'length' <<<"$j" 2>&1)" "$(jq '[.[].n] | unique | length' <<<"$j" 2>&1)"
+  j2=$(ob controls -b "$B" "${W[@]}" --json 2>&1)
+  check_eq "...the same numbers for the same controls, listed again" "$(jq -c 'map([.path, .n])' <<<"$j" 2>&1)" "$(jq -c 'map([.path, .n])' <<<"$j2" 2>&1)"
+  out=$(ob controls -b "$B" "${W[@]}" 2>&1); rc=$?
+  check_match "text: a line each, its number first" "^$(ccn "$j" Approve) button \"Approve\"( \\[[a-z ]+\\])?\$" "$(grep '"Approve"' <<<"$out")"
+  check_match "...a field with its value" '^[0-9]+ text ="Ada"' "$(grep '="Ada"' <<<"$out")"
+  check_match "...the check box (no action): pressed by the pointer, said so" '^[0-9]+ check box "Remember" .*\(pointer\)$' "$(grep Remember <<<"$out")"
+  check_match "...a nameless row named by its first texts" '^[0-9]+ list item "alpha"' "$(grep 'list item' <<<"$out" | head -1)"
+  check_match "...a row's button says its row" '^[0-9]+ button "Open" in "beta"' "$(grep 'in "beta"' <<<"$out")"
+  check_eq "...exit 0" 0 "$rc"
+  out=$(ob controls -b "$B" "${W[@]}" --find approve 2>&1)
+  check_eq "--find (any case): its line alone" "$(ccn "$j" Approve)" "$(awk '{print $1}' <<<"$out")"
+  check_eq "--role check box: the check box alone" "$(ccn "$j" Remember)" "$(ob controls -b "$B" "${W[@]}" --role 'check box' 2>/dev/null | awk '{print $1}')"
+  out=$(ob controls -b "$B" "${W[@]}" --limit 2 2>&1 >/dev/null)
+  check_eq "--limit 2: two lines" 2 "$(ob controls -b "$B" "${W[@]}" --limit 2 2>/dev/null | wc -l)"
+  check_match "...the rest said on stderr" "controls: [0-9]+ more past --limit 2" "$out"
+  check_eq "...--json with --find: one object, its n" "$(ccn "$j" Approve)" "$(ob controls -b "$B" "${W[@]}" --find Approve --json 2>/dev/null | jq -r '.[].n')"
+  out=$(ob controls -b "$B" "${W[@]}" --find 'no such control' 2>&1); rc=$?
+  check_match "--find matching nothing: exit 1, said" "^1 omabox: controls: no control in .* holds \"no such control\" \\([0-9]+ controls\\)$" "$rc $out"
+  check_eq "--window matching none: exit 2" 2 "$(ob controls -b "$B" --window 'title:^nope$' >/dev/null 2>&1; echo $?)"
+  check_eq "--window and --layer: exit 2" 2 "$(ob controls -b "$B" --window x --layer y >/dev/null 2>&1; echo $?)"
+  check_eq "--limit 0: exit 2" 2 "$(ob controls -b "$B" "${W[@]}" --limit 0 >/dev/null 2>&1; echo $?)"
+  # A new control: the next number; one removed, then another added: never the removed one's.
+  ob click -b "$B" "${W[@]}" --find Add >/dev/null 2>&1
+  ob wait -b "$B" --timeout 10s tree 'Extra 1' "${W[@]}" >/dev/null 2>&1
+  j2=$(ob controls -b "$B" "${W[@]}" --json 2>&1)
+  extra1=$(ccn "$j2" "Extra 1")
+  check_eq "a control added: the next number, past every one given" "$(($(jq '[.[].n] | max' <<<"$j" 2>&1) + 1))" "$extra1"
+  check_eq "...the others keep theirs" "$(jq -c 'map([.path, .n])' <<<"$j" 2>&1)" "$(jq -c --argjson e "${extra1:-0}" 'map(select(.n != $e) | [.path, .n])' <<<"$j2" 2>&1)"
+  ob click -b "$B" "${W[@]}" --find Remove >/dev/null 2>&1
+  ob wait -b "$B" --timeout 10s tree 'Extra 1' --gone "${W[@]}" >/dev/null 2>&1
+  ob controls -b "$B" "${W[@]}" >/dev/null 2>&1
+  check_eq "...removed, its number retired (the box's file)" true "$(jq --argjson e "${extra1:-0}" '.entries[] | select(.n == $e) | .retired' "$D/controls.json" 2>&1)"
+  ob click -b "$B" "${W[@]}" --find Add >/dev/null 2>&1
+  ob wait -b "$B" --timeout 10s tree 'Extra 2' "${W[@]}" >/dev/null 2>&1
+  extra2=$(ccn "$(ob controls -b "$B" "${W[@]}" --json 2>&1)" "Extra 2")
+  check_eq "...the next one added gets a new number, never the retired one" "$((${extra1:-0} + 1))" "$extra2"
+  twin1=$(ccn "$(ob controls -b "$B" "${W[@]}" --json --find Twin 2>&1)" Twin)
+  ob click -b "$B" "${W[@]}" --find Replace >/dev/null 2>&1
+  until_ok 10 bash -c "'$CLI' controls -b '$B' --window 'title:^Controls Cmd\$' --json --find Twin 2>/dev/null | jq -e '.[0].n != ${twin1:-0}' >/dev/null"
+  twin2=$(ccn "$(ob controls -b "$B" "${W[@]}" --json --find Twin 2>&1)" Twin)
+  check_match "a twin swapped in (same role, name, place, a new path): a new number" "^$twin1 ([0-9]+)\$" "$twin1 $twin2"
+  check "...past every number given" test "${twin2:-0}" -gt "${extra2:-0}"
+  # A second window: the same counter.
+  n1=$(jq -r '.next' "$D/controls.json" 2>&1)
+  n2=$(ob controls -b "$B" --window 'title:^Controls Two$' --json 2>&1 | jq -r '.[0].n' 2>&1)
+  check_eq "a second window: its control numbered from the box's counter" "$n1" "$n2"
+  check_eq "...the first window's numbers untouched" "$twin2" "$(ccn "$(ob controls -b "$B" "${W[@]}" --json --find Twin 2>&1)" Twin)"
+  # Two listings at once (the third window, and Controls Cmd's): one file, under its lock; no number twice.
+  "$CLI" controls -b "$B" --window 'title:^Controls Three$' --json > "$TMP/cc3.json" 2>&1 &
+  ob controls -b "$B" "${W[@]}" --json > "$TMP/cc1.json" 2>&1
+  wait
+  check_eq "two listings at once: no number in both" "" \
+    "$(jq -rs '(.[0] | map(.n)) - ((.[0] | map(.n)) - (.[1] | map(.n))) | .[]' "$TMP/cc3.json" "$TMP/cc1.json" 2>&1)"
+  check_eq "...the box's file names each number once" "$(jq '.entries | length' "$D/controls.json" 2>&1)" "$(jq '[.entries[].n] | unique | length' "$D/controls.json" 2>&1)"
+  # Nothing published: the fixture client draws with no accessibility at all.
+  if [ -x "$fx" ]; then
+    ob run -b "$B" -d -q -- "$fx" --windows 1 --log /tmp/fx.log >/dev/null 2>&1
+    ob wait -b "$B" --timeout 10s window 'class:^omabox-fixture$' >/dev/null 2>&1
+    out=$(ob controls -b "$B" --window 'class:^omabox-fixture$' 2>&1); rc=$?
+    check_eq "a window that publishes nothing: exit 1" 1 "$rc"
+    check_match "...said as tree says it, then shot and click named" \
+      "no accessibility tree.*omabox shot --window SEL.*omabox click X Y" "$(tr '\n' ' ' <<<"$out")"
+  else
+    no "a window that publishes nothing" "the fixture is not built ($fx)"
+  fi
+  # A window gone: its numbers retired when noticed.
+  ob run -b "$B" -- pkill -f /home/sbx/cc.py >/dev/null 2>&1 || true
+  ob wait -b "$B" --timeout 10s window 'title:^Controls Two$' --gone >/dev/null 2>&1
+  [ ! -x "$fx" ] || ob controls -b "$B" --window 'class:^omabox-fixture$' >/dev/null 2>&1
+  check_eq "its windows gone: every number of theirs retired" "[]" \
+    "$(jq -c '[.entries[] | select(.label | test("Controls")) | select(.retired | not) | .n]' "$D/controls.json" 2>&1)"
+  if omarchy_here; then
+    j=$(ob controls -b "$B" --layer "$BAR_NS" --json 2>&1); rc=$?
+    check_eq "--layer on Omarchy's bar (no control published): its text items, exit 0" "0 true" \
+      "$rc $(jq '(length > 0) and all(.role == "text item" and .how.how == "pointer")' <<<"$j" 2>&1)"
+    j2=$(ob controls -b "$B" --layer "$BAR_NS" --json 2>&1)
+    check_eq "...a text item keeps its number while it shows the same words" "[]" \
+      "$(jq -nc --argjson a "$j" --argjson b "$j2" '[$a[] as $x | $b[] | select(.name == $x.name and .n != $x.n) | .name]' 2>&1)"
+    check_match "...as text: text item and (pointer)" '^[0-9]+ text item "[^"]+".* \(pointer\)$' \
+      "$(ob controls -b "$B" --layer "$BAR_NS" --limit 1 2>/dev/null)"
+  else
+    skip "controls --layer on Omarchy's bar" "$NO_OMARCHY"
   fi
   check "down" ob down "$B"
 }
@@ -28401,7 +28548,7 @@ t_gpu_shared_nvidia() {
 UNIT=(t_unit_json t_unit_frames t_unit_fd_exposed t_unit_flag_forms t_unit_exit_codes t_unit_cli_contract t_unit_tree_layer t_unit_tree_controls t_unit_ns_fds t_unit_rec_ff t_unit_gdb_crashes t_unit_home_secrets t_unit_down_jail_race t_unit_calibrate t_unit_git_dirs t_unit_on_box_kill t_unit_monitors t_unit_agent_session t_unit_orphan t_unit_clip t_unit_keys_to_box t_unit_shot_hidden t_unit_config t_unit_shot_fit t_unit_bar_seed_note t_unit_bar_filter t_unit_wait t_unit_wait_facts t_unit_pixel t_unit_gpu t_unit_cpu t_unit_pointer t_unit_window_select t_unit_guard_exec_host t_unit_guard_omarchy_shell t_unit_guard_theme_set t_unit_guard_dispatcher t_unit_layout t_unit_parse_mode t_unit_record t_unit_scene t_unit_duration t_unit_deprecated t_unit_mount_rules t_unit_refusals t_unit_run_named_dead t_unit_cli t_unit_uwsm_guard t_unit_install t_unit_host_session t_unit_guard_settings t_unit_guard_codex_merge t_unit_theme_dir t_unit_plugin_cmd t_unit_plugin_link t_unit_shell_warnings t_unit_xwayland t_unit_desk_shell t_unit_no_seed t_unit_desk_fonts t_unit_version t_unit_skill_tools t_unit_bash_changes t_unit_omarchy_contract t_unit_omarchy45 t_unit_inotifywait t_unit_monitor_add_window t_unit_signal_cleanup t_unit_capture_errors t_unit_jailed_caller t_unit_broker_side t_unit_cli_opts t_unit_skill_opts t_unit_rust_ignored t_unit_saves t_unit_host_dispatch t_unit_bench_checks t_unit_mutants
   t_unit_aquamarine t_unit_aq_runpath t_unit_theme_check t_unit_aq_worktree t_unit_setup t_unit_no_theme t_unit_hyprland t_unit_quickshell t_unit_registry t_unit_leak_scan t_unit_evidence t_unit_jail_policy t_unit_jail_covers t_unit_jail_paths t_unit_relay t_unit_broker_units t_unit_inspect t_unit_parallel t_unit_which t_unit_brief t_unit_run_job t_unit_replace_others t_unit_link_out t_unit_user_unit t_unit_run_cwd_note t_unit_check t_unit_standin_mounts t_unit_doctor t_unit_session_scan t_unit_desk_copy t_unit_autostart t_unit_desk_shell_lua t_unit_missing_hook t_unit_inbox_refusals)
 BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_dms t_desk_waybar t_up_pkg t_aur_build t_pkg_caches t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_cpu t_wait t_replace t_look t_look_box t_jobs t_dbus_user_app t_tree t_wait_tree t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_input t_record_hold t_record_frames_log t_frames t_gpu_shared t_record_shared t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_stock_bar t_saves t_save_killed t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
-  t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_password t_controls t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
+  t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_password t_controls t_controls_cmd t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
 
 # The tests of what only Omarchy has (#247): its shell, bar and widget, plugins, themes, the desk's
 # look, its Hyprland modules. Where Omarchy is not (omarchy_here) every box is plain and refuses what
