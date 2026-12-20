@@ -7,8 +7,8 @@ The skill is advice: an agent that does not think of `./build/tests/tst_x` as GU
 its windows on your desktop, because its shell holds your real display. The guard (opt-in; Claude
 Code and Codex, or any agent through `guard exec`) makes that fail instead: agents' shells get a
 display that does not exist, so a stray window, `hyprctl` or `grim` fails with an error the skill
-explains, Omarchy's theme, wallpaper and font commands are refused by name and through `omarchy`,
-so are uinput injectors (`ydotool`, `dotool`), and a link an agent opens is refused instead of
+explains, Omarchy's theme, wallpaper and font commands are refused by name and through `omarchy`
+(and its `agent computer` and `agent browser`, where it has them), so are uinput injectors (`ydotool`, `dotool`), and a link an agent opens is refused instead of
 landing in your browser. `install.sh` asks (yes by default); it never turns the guard on by itself.
 
 ```bash
@@ -66,6 +66,15 @@ guard has a stand-in of that name (the theme, wallpaper and font ones, `omarchy-
 refuses `omarchy restart shell` outright (it stops your shell with `quickshell kill` and starts it
 through `hyprctl`, both refused here, so it could only leave you without a bar; a box's is `omabox
 restart-shell`), and hands everything else to Omarchy's, words whole, a command's `--help` included.
+It also refuses `omarchy agent computer` and `omarchy agent browser` while the display names no
+socket (#595): where an Omarchy has those commands, they run and drive apps (a browser) as you, from
+your real session and HOME. The refusal names a box for building and testing (`omabox up`, `omabox
+run -- APP`, `omabox shot`, `omabox click`, `omabox keys`; `omabox look page URL` for a page) and
+`omabox host -- omarchy agent computer ARGS`, the agent's own words, for a task in your own apps
+that you asked for. It goes by those two words alone, not by whether your Omarchy has them, so it
+changes nothing where it does not; and it refuses rather than starting them in a box, which would
+tell the agent they had worked where they had not. Their `--help`, the rest of `omarchy agent`, and
+both commands under `omabox host` or inside a box (a display that is a socket) go on to Omarchy's.
 uinput needs no display either: `/dev/uinput` is writable by the logged-in user (the seat's uaccess
 ACL), so `ydotool`, `dotool` and `evemu-event` move your real cursor and type into your focused window
 whatever the display says, a box's too. The same PATH puts refusing stand-ins first for `ydotool`,
@@ -133,6 +142,12 @@ It stops accidents. It does not stop:
   (`omarchy-theme-install`, which clones into `~/.config/omarchy/themes` before its theme switch is
   refused; `omarchy-theme-remove`; `omarchy-theme-bg-intro`), by name or through `omarchy`; nor an
   `omarchy` named by its path (`/usr/bin/omarchy theme set`), or one of Omarchy's aliases;
+- Omarchy's agent tools reached other than as `omarchy agent computer|browser`: the program behind
+  those words run by its own name or path, the dispatcher by its path, an alias, or other words, should
+  Omarchy rename them (the refusal then simply stops matching); under Codex, none of it (no stand-ins).
+  A command that only opens a window for you (a phone mirror, say) has no refusal of its own: started
+  from a guarded shell, its window fails on the guard's display like any other, unless something
+  starts it in your session's environment instead (over D-Bus, or as a user service, below);
 - uinput used any other way: an injector named by its path (`/usr/bin/ydotool`), python-evdev, or
   any program that opens `/dev/uinput` itself, drives your real seat whatever the display;
 - under Codex (the variables only, no PATH entry; see above): the stand-ins, so `omarchy restart

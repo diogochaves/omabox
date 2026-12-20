@@ -18134,6 +18134,49 @@ from them.
     `click --in`, the host clipboard into the box on an explicit paste, the same refusal for an
     interactive box the user is at, and the bar widget's button.
 
+926. **The guard refuses Omarchy's `agent computer` and `agent browser`; the skill splits the work**
+    (2026-12-20, #595). Omarchy's unreleased branch has `omarchy agent computer` and `omarchy agent
+    browser`, with agent skills of their own linked into every agent: they run and drive apps (a
+    Chromium) as the user, from their real session and HOME. An agent under the guard then holds two
+    instructions for the same "click" or "take a screenshot". Decided: building or testing (an app, a
+    plugin, a theme, a test suite) goes in a box; a task in the user's own apps and accounts that they
+    asked for goes through `omabox host -- omarchy agent computer ...` (`--foreground` the same), under
+    the rule `host` already has. `share/guard/omarchy` refuses both (exit 4) while the display names no
+    socket, as omarchy-shell's stand-in decides, with one message naming the box's commands (`omabox
+    look page URL` too for the browser) and the `host` line with the agent's words, quoted as the theme
+    stand-in quotes a name. **Refused, never redirected into a box**: a redirect would exist only where
+    Omarchy is, tie the guard to another program's arguments, and tell the agent it worked somewhere
+    it did not. **Keyed on the two words alone** (a word with spaces counts as those words, as for the
+    rest of the dispatcher's stand-in), never on Omarchy's files, environment, state or output: the
+    commands are unreleased and may be renamed, reshaped or dropped, and the message says "where this
+    Omarchy has that command", so it is true on 4.6 (no such command) and with no Omarchy; a rename
+    makes the refusal stop matching, never block anything else. `-h`/`--help` before a `--`, `omarchy
+    agent` alone or with any other word, `omarchy phone` and `omarchy launch phone` go on, words whole;
+    so do both under `host` or in a box (a socket display; the guard's folder is off PATH there
+    anyway). Not caught (docs/guard.md): the program behind the words run by name or path, the
+    dispatcher by its path, an alias, Codex (no stand-ins). The skill gains one paragraph near its
+    top with the split; its body was 8 bytes under the 4 000-byte cap of `t_unit_version`, which grew
+    to 4 250 by the paragraph's size. `share/guard/hook-version` unchanged: it hashes the hooks `guard
+    on` writes, and the stand-ins are found on PATH, not named in them.
+    **Read on the unreleased branch, not run** (Omarchy's `quattro` at 60e48dc4c): `agent computer`'s
+    Python finds Hyprland by `HYPRLAND_INSTANCE_SIGNATURE` and `XDG_RUNTIME_DIR`, calls `hyprctl -j
+    instances` and `hyprctl -i SIG` by name, and keeps its own desktop's environment in a state file
+    it switches to: one more reason the refusal does not leave it to the display. `omarchy launch
+    phone` talks to the phone over adb, then opens scrcpy's window through `omarchy-launch-app`, a
+    `systemd-run --user --scope` (no hyprctl dispatch, no uwsm-app); its first-run and picker paths open
+    a floating terminal the same way, its notices go through `omarchy-notification-send` by name, and
+    its wait for the window is `hyprctl clients`. A scope keeps its caller's environment (checked here:
+    a scope started with the guard's `WAYLAND_DISPLAY` and empty `DISPLAY` saw both), so from a guarded
+    shell scrcpy and the terminal get the guard's display and no X11, the notices meet the guard's
+    stand-in (exit 1), and `hyprctl` the guard's signature: no window on the user's desktop, so no
+    refusal by name. Assumed, not run: scrcpy (SDL) then fails rather than trying another video
+    backend (SDL's KMSDRM was not checked). `omarchy phone` drives the phone over adb and touches no
+    desktop: left alone. Verified: `t_unit_guard_dispatcher` (against its stub `omarchy`, with no
+    `omarchy-agent-*` anywhere: both refusals, exit 4, one line, the quoted words, `"agent computer"
+    x`, `-- --help` refused, `--help` and `-h` handed on, `agent`, `agent other`, `agent computers`,
+    `phone status`, `launch phone` handed on, and a socket display handing `agent computer` on, words
+    whole); nothing run against Omarchy's real commands.
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.
