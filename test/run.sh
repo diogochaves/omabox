@@ -12327,6 +12327,9 @@ int main(void) {
            ctl_option_pick(opts, 5, "Green", 3), ctl_option_pick(opts, 5, "Purple", 0), ctl_option_pick(opts, 5, "", 0),
            ctl_pick_named(gtk3, 3, ROW_ACTIONS), ctl_pick_named(qtw, 2, FOCUS_ACTIONS), ctl_pick_named(qtw, 2, OPEN_ACTIONS),
            ctl_pick_named(gtk4, 2, OPEN_ACTIONS));
+    printf("combo part: toggle=%d qtquick-text=%d gtk3-entry=%d editable-combo-field=%d option-closed=%d option-open=%d\n",
+           ctl_combo_part("toggle button", 0, 0, 0), ctl_combo_part("text", 0, 0, 0), ctl_combo_part("text", 1, 0, 0),
+           ctl_combo_part("text", 0, 1, 0), ctl_combo_part("menu item", 0, 0, 0), ctl_combo_part("list item", 0, 0, 1));
     return 0;
 }
 C
@@ -12346,6 +12349,8 @@ C
   check_eq "--act (#597 step 3): its verbs, --option for the two chooses; an option exact before any case, the Nth of several; a row's toggle or select, Qt's Set Focus, an opener" \
     "act: press=0 choose-option=5 bogus=-1 none=-1 option-needed=1,1,0; pick: exact=2 case=0 second=4 past=-1 none=-1 empty=-1; named: row=1 qtw-focus=1 open=0 gtk4-open=-1" \
     "$(sed -n 5p <<<"$out")"
+  check_eq "#597 step 6: a combo box's own parts are no controls; a field one types in is, its options only open or shown" \
+    "combo part: toggle=1 qtquick-text=1 gtk3-entry=0 editable-combo-field=0 option-closed=1 option-open=0" "$(sed -n 6p <<<"$out")"
   rm -rf "$d"
 }
 

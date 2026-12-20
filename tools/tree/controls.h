@@ -37,6 +37,22 @@ static inline int ctl_is_control(const char *role, int editable, int selectable,
     if (!strcmp(role, "table cell")) return selectable || focusable;
     return 0;
 }
+// A combo box's options, as rule 7 looks for them under it.
+static const char *const OPTION_ROLES[] = {"menu item", "check menu item", "radio menu item", "list item", "option",
+    "tree item", "table cell", NULL};
+
+// #597 step 6: whether a control of ROLE that sits under a combo box is one of its own (nothing to press
+// on its own: GTK 4's toggle button named by the choice, Qt Quick's text that shows it), given whether
+// the node is a field one can type in (EDITABLE, neither disabled nor READ_ONLY: Qt Quick's shown
+// choice is disabled), whether the combo is EDITABLE (an input with suggestions, whose field is a real
+// one), and whether the combo is open (it or its toggle button EXPANDED) or the option itself SHOWING.
+// GTK 3's combo with an entry is not EDITABLE itself; its entry is a field one types in. An option is
+// listed only while it can be seen; a closed combo's are reached with press COMBO --text OPTION.
+static inline int ctl_combo_part(const char *role, int typable, int combo_editable, int open_or_showing) {
+    if (ctl_in_set(role, FIELD_ROLES)) return !(typable || combo_editable);
+    if (ctl_in_set(role, OPTION_ROLES)) return !open_or_showing;
+    return 1;
+}
 static inline int ctl_is_row(const char *role) { return ctl_in_set(role, ROW_ROLES); }
 static inline int ctl_is_field(const char *role) { return ctl_in_set(role, FIELD_ROLES); }
 static inline int ctl_refused(const char *role) { return !strcmp(role, "slider") || !strcmp(role, "spin button"); }

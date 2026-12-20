@@ -638,8 +638,17 @@ static int defunct(AtspiAccessible *a) {
 
 // --controls (#597): every node the walk is inside (printed or not), for a control's parent and its
 // `in`. A row's `in` words are worked out once, when a control under it first asks.
-static struct { AtspiAccessible *a; const char *role, *name; char *in; int in_done; } anc[MAX_DEPTH];
+// combo: for a combo box, 1 | COMBO_EDITABLE | COMBO_OPEN (#597 step 6); 0 for anything else.
+enum { COMBO_EDITABLE = 2, COMBO_OPEN = 4 };
+static struct { AtspiAccessible *a; const char *role, *name; char *in; int in_done, combo; } anc[MAX_DEPTH];
 static int anc_n;
+static AtspiAccessible *toggle_child(AtspiAccessible *x, int depth);
+// The nearest combo box the node being read sits in: its combo flags, 0 for none.
+static int combo_above(void) {
+    for (int i = anc_n - 1; i >= 1; i--)
+        if (anc[i].combo) return anc[i].combo;
+    return 0;
+}
 
 // The first texts (at most 3) under A that are not input nor a control's own: a nameless row's words
 // ("alpha" beside its "Open" button). Bounded (4 levels, 40 nodes); nothing under a password field (#586).
@@ -973,6 +982,13 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
 
     int is_ctl = opt_controls && depth > 0 &&
                  ctl_is_control(role, HAS(ATSPI_STATE_EDITABLE), HAS(ATSPI_STATE_SELECTABLE), HAS(ATSPI_STATE_FOCUSABLE));
+    // A combo box's own parts are not controls; its options only while open or shown (#597 step 6).
+    int combo = is_ctl ? combo_above() : 0;
+    int typable = HAS(ATSPI_STATE_EDITABLE) && !HAS(ATSPI_STATE_READ_ONLY) &&
+                  !(ss && !HAS(ATSPI_STATE_SENSITIVE) && !HAS(ATSPI_STATE_ENABLED));
+    if (combo && ctl_combo_part(role, typable, combo & COMBO_EDITABLE,
+                                (combo & COMBO_OPEN) || (!hidden && HAS(ATSPI_STATE_SHOWING) && HAS(ATSPI_STATE_VISIBLE))))
+        is_ctl = 0;
     if (act_verb != VERB_NONE && depth > 0 && is_target(a)) {
         if (!is_ctl) tgt.found = 2, tgt.role = g_strdup(role); // (--act: there, but no control now)
     } else if (act_verb != VERB_NONE) {
@@ -984,6 +1000,18 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
     int anc_pushed = 0;
     if (opt_controls && anc_n < MAX_DEPTH) {
         anc[anc_n].a = a, anc[anc_n].role = role, anc[anc_n].name = name, anc[anc_n].in = NULL, anc[anc_n].in_done = 0;
+        anc[anc_n].combo = 0;
+        if (depth > 0 && !strcmp(role, "combo box")) {
+            int open = HAS(ATSPI_STATE_EXPANDED);
+            AtspiAccessible *tb = open ? NULL : toggle_child(a, 0);
+            if (tb) {
+                AtspiStateSet *ts = atspi_accessible_get_state_set(tb);
+                open = ts && atspi_state_set_contains(ts, ATSPI_STATE_EXPANDED);
+                if (ts) g_object_unref(ts);
+                g_object_unref(tb);
+            }
+            anc[anc_n].combo = 1 | (HAS(ATSPI_STATE_EDITABLE) ? COMBO_EDITABLE : 0) | (open ? COMBO_OPEN : 0);
+        }
         anc_n++, anc_pushed = 1;
     }
     int pushed = 0;
@@ -1723,8 +1751,6 @@ static char *choice_now(AtspiAccessible *x) {
 
 // A combo box's options: the items under it (menu, list and the like in between), each named by its
 // name, else its first texts (GTK 4's rows are nameless). Bounded (5 levels, 400 nodes).
-static const char *const OPTION_ROLES[] = {"menu item", "check menu item", "radio menu item", "list item", "option",
-    "tree item", "table cell", NULL};
 static void options_scan(AtspiAccessible *x, int depth, GPtrArray *opts, GPtrArray *names, int *left) {
     gint n = child_count(x);
     for (int i = 0; i < MIN(n, 200) && *left > 0; i++) {
