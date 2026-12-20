@@ -182,6 +182,9 @@ fn down_one_with<S: BoxSys + ?Sized>(
     for p in peeks {
         p.signal(libc::SIGTERM);
     }
+    // Its pending ask's waiter (#598, S13): ended before the box, so it closes its notification
+    // (no button is left that would lend a box that is gone).
+    crate::ask::end_waiter(&ctx.d);
     let was_interactive = BoxMeta::load(&ctx.d).interactive();
     if !sys.kill_box(ctx) {
         return Ok(false);

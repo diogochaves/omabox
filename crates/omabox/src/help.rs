@@ -45,6 +45,7 @@ pub const COMMANDS: &[&str] = &[
     "look",
     "events",
     "peek",
+    "ask",
     "restart-shell",
     "dnd",
     "dock",

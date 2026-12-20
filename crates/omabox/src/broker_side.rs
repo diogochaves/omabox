@@ -552,6 +552,12 @@ pub fn refusal(cmd: &[u8], args: &[Vec<u8>]) -> Option<Vec<u8>> {
             }
             (!read).then(|| b"config: a jailed agent does not change omabox's settings".to_vec())
         }
+        // ask (#598, S13): it reaches the user's desktop, as peek does; the broker sends nothing
+        // of a jail's there.
+        b"ask" => Some(
+            b"omabox ask is not for an agent inside ai-jail: it reaches the user's desktop, as peek does (say it in the chat)"
+                .to_vec(),
+        ),
         // Never on the allowed list: it hands the user's clipboard over (finding 119).
         b"clip" => Some(
             b"omabox clip is not for agents: the user hands their clipboard over themselves"
@@ -632,6 +638,7 @@ mod tests {
         for c in [
             "host",
             "peek",
+            "ask x",
             "keys-to-box",
             "guard",
             "broker",

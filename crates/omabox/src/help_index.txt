@@ -3,15 +3,15 @@ omabox: a contained, invisible Hyprland desktop for agents, Omarchy's or plain.
 Boxes
   up              start a box (your plugin, theme or desk in it)
   run             a command in the box; -d: an app left running
-  look            an app, plugin, theme, page or the box now: shot and checked
+  look            an app, plugin, theme, page or the box: shot, checked
   jobs, stop      the box's run -d jobs; stop them
   down, ls        take a box down; the boxes up
   path            the box's folder; --home: its HOME
   save, saves     keep a box's HOME to start from; list them
-  snapshot, diff  the box HOME recorded; what an app wrote in it since
+  snapshot, diff  the box HOME recorded; what an app wrote since
   brief           a subagent's prompt for box work
 Look
-  shot            a PNG: the screen, --window, --layer, -g region; --fit N
+  shot            a PNG: screen, --window, --layer, -g region; --fit N
   tree            a window's accessibility tree as text; --find
   controls        what can be pressed in a window, numbered
   windows         the box's windows, what covers them
@@ -21,6 +21,7 @@ Look
   check           visual checks against a baseline
   calibrate       do your clicks need --fit?
   peek            a live view of a box on your desktop
+  ask             the user to take the box (a notification)
 Act
   keys            key combos, -t TEXT, --pass VAR; --wait
   click           at X Y, --find TEXT or --image; --wait
@@ -28,13 +29,13 @@ Act
   scroll, drag    a wheel; a press, move and release
   pointer         raw pointer steps; hide, show
   window          size, float, tile, fullscreen, maximize, pin
-  scene           windows on workspaces from a file; up --scene
+  scene           windows on workspaces from a file
   clip            your clipboard in or out (interactive)
   keys-to-box     SUPER keys to the box (interactive)
 Wait
   wait            still, change, window, layer, tree, log, job...
 In the box
-  log, events     the box's logs, the omabox commands run on it; its events
+  log, events     the box's logs, commands run on it; its events
   hyprctl, lua    Hyprland's commands; Lua in it
   restart-shell   reload the Omarchy shell (after plugin edits)
   reload          the box's Hyprland config again
@@ -44,7 +45,7 @@ In the box
   output          a screen dropped and back
 Measure and debug
   cpu, gpu        CPU and memory; GPU time
-  frames          how the screen ran: frame times, late frames
+  frames          frame times and late frames
   audio, polkit   an --audio box's sound; its polkit agent
   gdb             a backtrace of Hyprland or the shell
   ports           the boxes' servers your 127.0.0.1 reaches
@@ -52,7 +53,7 @@ Measure and debug
   env             exports for host-side Wayland tools
 This machine
   setup, doctor   links, guard, builds; can boxes run here?
-  aur             an AUR package built in a box, for up --pkg aur/NAME
+  aur             an AUR package built in a box (up --pkg aur/NAME)
   config          settings: workspace, gpu, shot-fit...
   guard, host     the agent guard; one real-desktop command
   broker          boxes for agents inside ai-jail

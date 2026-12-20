@@ -5,6 +5,7 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 mod anr;
 mod args;
+mod ask;
 mod aur;
 mod bell;
 mod boxes;
@@ -16,6 +17,7 @@ mod cmdlog;
 mod conf;
 mod controls;
 mod crashwatch;
+mod dbus;
 mod desk;
 mod deskcopy;
 mod deskguard;
@@ -168,6 +170,14 @@ fn main() -> ExitCode {
     {
         let rest: Vec<OsString> = std::env::args_os().skip(2).collect();
         return cmd::save::watch_main(&rest);
+    }
+    // `ask`'s waiter (#598): sends the notification, waits for its button, starts the lend. As
+    // `_save-watch`, never for a broker's caller (S9: every internal word is refused there).
+    if std::env::args_os().nth(1).is_some_and(|a| a == "_ask-wait")
+        && std::env::var_os("OMABOX_BROKER_PEER").is_none_or(|p| p.is_empty())
+    {
+        let rest: Vec<OsString> = std::env::args_os().skip(2).collect();
+        return ask::waiter_main(&rest);
     }
     // Bash ignores SIGQUIT for itself (a Ctrl-\ does not end the script), and what it runs in the
     // foreground gets the default back: a handler that does nothing is that (reset at exec). One

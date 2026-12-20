@@ -113,6 +113,7 @@ omabox: a contained, invisible Hyprland desktop for agents, Omarchy's or plain.
   omabox lua [-b NAME] [--json] (EXPR | -)               Lua in the box's Hyprland, printing what it returns
   omabox peek [-b NAME] [--monitor NAME] [--fps N] [--focus] [--workspace WS]  live view-only window of a box (workspace 9)
   omabox peek [-b NAME] --take [--timeout DURATION] [--focus] ...   lend the box to the user: their keys and pointer go in
+  omabox ask [-b NAME] [--wait] [--timeout DURATION] [--json] MESSAGE   a notification on the user's desktop; its button lends them the box
   omabox keys-to-box [-b NAME] [on|off]                  interactive: SUPER keys to the box while focused, pointer on it
   omabox restart-shell [-b NAME]                         reload the Omarchy shell (after plugin edits)
   omabox plugin [-b NAME] (add PATH|ID | remove ID)      a shell plugin into a box that is up (as up --plugin), or out
@@ -1289,6 +1290,23 @@ keeps what is copied in its clipboard history: what you copied while it was lent
 Lending needs wl-copy (wl-clipboard) on the host, which the box uses. An agent asks and waits in one
 call: `omabox wait released` (exit 0 when given back, 124 not in time; --timeout 2m by default). A
 box whose HOME is kept with `save` keeps the login.
+@ ask
+`ask MESSAGE` is for what only the user can do in the box (a sign-in, a choice, a file of theirs),
+when they may not be reading the chat: one notification on their desktop, titled "omabox: box NAME
+asks", with your MESSAGE as its body and one button, "Open the box", which lends them the box as
+`peek --take --focus` does (its rules: your input refused, 75, until they give it back; the
+clipboard cleared after). Nothing opens on their desktop until they press it. MESSAGE is shown as
+text only: newlines and control characters become spaces, it is cut at 300 bytes, markup is
+escaped, and omabox adds a line saying what the button does; no option sets the title, icon,
+urgency or button. A second ask on the box replaces the first. It needs a notification server
+with buttons on the desktop's session bus (/run/user/UID/bus); none, one without buttons, a box
+inside a box, an agent in ai-jail, an interactive box and a lent one (75) are refused at once.
+Without --wait it returns once the notification is up, and a waiter of omabox's listens for the
+button (--timeout, 10m by default: then the notification is closed; `down` closes it too). With
+--wait: 0 once the lend that followed has ended (`answered: true`, `lent_secs`), 124 at the
+timeout (the notification closed; or the user still has the box), 1 when they dismissed it.
+Neither says they did what you asked: look at the box after. --json: {asked, box, id, answered,
+lent_secs, ended}. Not for progress reports or for questions the chat can carry.
 @ up peek config
 Interactive boxes and peek windows open on workspace 9, without focus: `omabox config workspace WS`
 (1-99; special:omabox, a special workspace of omabox's own: the bar widget's Show opens it, a
@@ -1610,7 +1628,7 @@ Exit codes, the same in every command:
   0         done, or the condition held (wait, events --until; check run: nothing changed)
   1         it ran and failed, or the answer is no: no such box up, a refusal, wait's "unknown" (the
             box went down), tree or controls finding nothing, which's "not in a box"; check: a
-            checkpoint changed; check wants: none of its IDs taken this run
+            checkpoint changed; check wants: none of its IDs taken this run; ask --wait: dismissed
   2         called wrong: an unknown option or command (the nearest one named), a value missing or
             not of its form, a word too many or too few; said with omabox help COMMAND. Also: --window
             SEL matching no window or several (listed), which PID for a process gone, check's errors
@@ -1618,8 +1636,8 @@ Exit codes, the same in every command:
   4         check run: no baseline to compare with
   75        the box is lent to the user (peek --take): keys, click, press, scroll, drag, pointer, window
             and any input refused, nothing sent (a --wait already waiting gives way, its input sent);
-            omabox wait released waits for it to be given back
-  124       not in time: wait, --wait (keys, click, scroll, drag, run -d), press, events --until
+            omabox wait released waits for it to be given back; ask on a lent box
+  124       not in time: wait, --wait (keys, click, scroll, drag, run -d, ask), press, events --until
   125       run: omabox's own failure (no box, a bad option, a throwaway that did not start, the box
             going down while the command ran), never the command's
   126, 127  run: the command could not be run / was not found in the box

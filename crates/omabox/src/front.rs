@@ -42,6 +42,7 @@ pub const BOX_CMDS: &[&[u8]] = &[
     b"pid",
     b"events",
     b"peek",
+    b"ask",
     b"restart-shell",
     b"dnd",
     b"dock",

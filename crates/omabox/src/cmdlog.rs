@@ -12,8 +12,9 @@
 //! geometry, a time, a path, a name...); --env's and --detail's KEY=VALUE as KEY=<hidden>; any other
 //! value, `keys -t`'s text, `--accept`'s password and an option this module has no word for, as its
 //! length. A command's own words (a run's command line, a key combo, coordinates) are kept for the
-//! commands in POS_KEEP, which are every box command now; a new command's are lengths until it is
-//! added. An action after `shot --after --` or `record --` is redacted as the command it is. The
+//! commands in POS_KEEP, which are every box command now but `ask` (POS_HIDDEN: its message, the
+//! agent's words to the user, is logged as its length, #598); a new command's are lengths until it
+//! is added. An action after `shot --after --` or `record --` is redacted as the command it is. The
 //! environment of a command is never read. A hidden value is taken out of the error line too.
 
 use crate::args::cmd_opts;
@@ -140,6 +141,10 @@ const LENGTH: &[&str] = &["-t", "--type", "--accept", "--text"];
 /// The commands whose own words (not an option's) are logged as given.
 const POS_KEEP: &[&[u8]] = crate::front::BOX_CMDS;
 
+/// The box commands whose own words are free text, logged as their length all the same: `ask`'s
+/// message (#598).
+const POS_HIDDEN: &[&[u8]] = &[b"ask"];
+
 /// The commands whose words, from their first that is no option of omabox's, are another program's
 /// (eq_split's `front`): logged as given, an option among them too.
 const FRONT: &[&[u8]] = &[b"run", b"pointer", b"hyprctl", b"lua"];
@@ -220,7 +225,7 @@ pub fn redact(cmd: &[u8], args: &[Vec<u8>]) -> Redacted {
             }
         })
     };
-    let keep_pos = POS_KEEP.contains(&cmd);
+    let keep_pos = POS_KEEP.contains(&cmd) && !POS_HIDDEN.contains(&cmd);
     let mut i = 0;
     while i < args.len() {
         let a = &args[i];
@@ -839,6 +844,12 @@ mod tests {
         );
         let r = redact(b"keys", &w(&["-t", "hunter2"]));
         assert_eq!(r.secrets, w(&["hunter2"]));
+        // #598: ask's message, the agent's words to the user, by its length; its options as given.
+        assert_eq!(
+            red("ask", &["-b", "x", "Sign in", "--wait", "--timeout", "2s"]),
+            ["-b", "x", "<hidden: 7 bytes>", "--wait", "--timeout", "2s"]
+        );
+        assert_eq!(red("ask", &["--", "-x"]), ["--", "<hidden: 2 bytes>"]);
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! The commands ported from bin/omabox, one module each.
 
+pub mod ask;
 pub mod audio;
 pub mod aur;
 pub mod brief;
@@ -95,6 +96,7 @@ pub fn by_name(name: &str) -> Option<Run> {
         "tree" => Some(tree::run),
         "controls" => Some(controls::run),
         "press" => Some(press::run),
+        "ask" => Some(ask::run),
         "find" => Some(find::run),
         "pixel" => Some(pixel::run),
         "keys" => Some(keys::run),
