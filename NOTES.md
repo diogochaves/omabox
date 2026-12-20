@@ -18224,6 +18224,52 @@ from them.
     nothing (the shell's): its text items are no controls. Verified: `t_controls` (one box, a GTK 4
     and a Qt Quick demo). Omarchy's computer-use skill was read for the traps it documents; no code
     was taken from it.
+928. **`omabox controls`: what can be pressed, numbered by the box** (2026-12-20, #597, step 2 of 6).
+    `controls [--window SEL | --layer SEL] [--find TEXT] [--role ROLE] [--limit N] [--json]` runs
+    step 1's `omabox-tree --controls` on the window (none: the active one, as `tree`) and prints a
+    line a control: `12 button "Approve" in "Invoice 7" [disabled]`, a field's value as `="Ada"`,
+    the row or tab it sits in, `tree`'s state words, `(out of view)` for one outside its viewport,
+    and the way a press goes only where it is not the plain action: `(pointer)` (GTK 4's check box,
+    no action), `(refused)` (slider, spin button). `--json`: the helper's objects, each with `n`
+    first. **The numbers are the box's** (rule 10): one counter, so a number names one control in one
+    window and a later `press 12` needs no `--window`. The file is `<box dir>/controls.json` (the
+    host side, which the box cannot see or write), rewritten whole (`state_write`) under
+    `controls.lock` (flock): two listings at once never hand out one number. Each number keeps the
+    window's kind, address and pid, the accessible's bus name and path, the role, and the name,
+    value and states **as last printed** (only what a listing printed is recorded: a control renamed
+    while filtered out keeps the name the agent saw, so a press on it is stale). Identity is bus name
+    plus path because finding 927 measured it to be the widget's in all five toolkits (kept across
+    readers and actions, new for a twin swapped in and for rebuilt rows, never reused), and the path
+    alone is opaque (GTK 4's are the app's own object paths, not `/org/a11y/...`), so it is compared,
+    never parsed. A control keeps its number while that window lists that bus name and path with that
+    role; anything else gets the next number; none is given twice while the box lives (`next` only
+    grows; retired entries are kept, the oldest past 2 000 dropped, their numbers still used). A
+    listing is numbered whole, saved, and only then filtered by `--find` (any case: role, name, value,
+    row), `--role` and `--limit`. A walk cut short (the helper's deadline, its node budget, an app that
+    stopped answering: its `stopped at` / `stopped answering` words) retires nothing; a whole one
+    retires that window's numbers it no longer lists; a window or layer that is gone has its numbers
+    retired by the next `controls` call, one that fails too. The pure part is `crate::controls`
+    (`renumber`, `shown`, `printed`, `retire_gone`, `line`, `json_of`, and for steps 4-5
+    `stale_check` (ok only for the same bus name and path with the same role and the printed name;
+    else gone, not reached, now another role, or the name changed from A to B), `lookup` (the exact
+    name, else the one name starting with three letters or more, `--role` narrowing; several: the
+    candidates) and `diff` (new, changed old → new, gone, unchanged by number)), unit-tested. A
+    nameless row (GTK 4's list items) is named by its first texts in `--controls` mode, the same scan
+    its controls' `in` uses (`tools/tree`). `--layer`: what the layer publishes; the Omarchy shell's
+    publish no control, so its text items as `tree --layer` reads them (#467), as `text item`
+    (`how` pointer, no bus identity: known by their text). A window that publishes nothing (a
+    terminal, the fixture client, XWayland, a canvas, Chromium without the flag) is said in `tree`'s
+    words, then `shot` and `click` are named; exit 1, as `--find` or `--role` matching nothing.
+    `controls` is a read in `log commands` and open to a jailed agent, like `tree`. Verified in an
+    Omarchy box (`t_controls_cmd`, a GTK 4 demo with three windows): the numbers kept across two
+    listings, a button added gets the next number, removed then another added never gets its number
+    back (the file says it retired), a twin swapped in gets a new one, a second window and two
+    listings at once draw from one counter with no number twice, `--find`, `--role`, `--limit` (the
+    rest said on stderr), `--json`, exit 1 and 2 where due, the fixture client said as `tree` says it
+    with `shot` and `click` named, the windows' numbers retired once they are gone, and the bar's text
+    items as `text item` keeping their numbers; `t_controls` checks the rows' names. Not checked in a
+    box: a walk cut short (only by the unit tests on the helper's words), a layer that publishes
+    controls of its own.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
