@@ -199,7 +199,7 @@ another agent's as theirs, `down` warns of one another agent used just now, and 
 agent's box of the session up, `run` starts a throwaway box and `run -d`, `path` and `look` act as
 with no box: a sibling's box is used only when named with -b. Without one, `ls` says which agent is a
 guess, by directory.
-@+ up run look shot record pixel find calibrate windows window scene jobs stop tree controls press tray check keys keys-to-box click scroll pointer drag wait hyprctl lua log gdb pid events peek restart-shell plugin dnd dock reload mode output monitor gpu frames cpu audio polkit ports env path down save snapshot diff clip brief
+@+ up run look shot record pixel find calibrate windows window scene jobs stop tree controls press tray check keys keys-to-box click scroll pointer drag wait hyprctl lua log gdb pid events peek ask restart-shell plugin dnd dock reload mode output monitor gpu frames cpu audio polkit ports env path down save snapshot diff clip brief
 -b NAME (or --box NAME) picks the box, in every command that takes one; it goes before the command
 too (omabox -b NAME windows).
 @+ shot record calibrate check
