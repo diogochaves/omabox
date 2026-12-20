@@ -135,7 +135,7 @@ const NAMES: &[&str] = &["--env", "--detail"];
 /// The options whose value is never logged, only its length (as every option not in KEEP or NAMES):
 /// named so a test can tell a choice made from one forgotten.
 #[cfg(test)]
-const LENGTH: &[&str] = &["-t", "--type", "--accept"];
+const LENGTH: &[&str] = &["-t", "--type", "--accept", "--text"];
 
 /// The commands whose own words (not an option's) are logged as given.
 const POS_KEEP: &[&[u8]] = crate::front::BOX_CMDS;

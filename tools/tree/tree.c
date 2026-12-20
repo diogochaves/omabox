@@ -2107,7 +2107,9 @@ static int act_scroll(void) {
     GError *e = NULL;
     gboolean ok = atspi_component_scroll_to(c, ATSPI_SCROLL_ANYWHERE, &e);
     g_object_unref(c);
-    char *why = e ? g_strdup_printf("the toolkit's scroll_to failed (%s): use omabox scroll", e->message)
+    // (GTK 4 and Qt fail it with an empty message: no empty parentheses then)
+    char *why = e && e->message && *e->message ? g_strdup_printf("the toolkit's scroll_to failed (%s): use omabox scroll", e->message)
+                : e ? g_strdup("the toolkit's scroll_to failed: use omabox scroll")
                 : !ok ? g_strdup("the toolkit's scroll_to returned false: use omabox scroll") : NULL;
     g_clear_error(&e);
     if (why) {

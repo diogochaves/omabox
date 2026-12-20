@@ -64,9 +64,9 @@ pub fn cmd_opts(cmd: &[u8]) -> Option<&'static str> {
         ),
         b"scene" => Some("-b= --box= --timeout= --json"),
         b"tree" => Some("-b= --box= -w= --window= --active -l= --layer= --find= --json --all"),
-        b"controls" => {
-            Some("-b= --box= -w= --window= --active -l= --layer= --find= --role= --limit= --json")
-        }
+        b"controls" => Some(
+            "-b= --box= -w= --window= --active -l= --layer= --find= --role= --limit= --scroll --json",
+        ),
         b"tray" => Some("-b= --box= --json --all --secondary --index="),
         b"pixel" => Some("-b= --box= -w= --window= --active --in= --json"),
         b"find" => Some("-b= --box= --image= --similar= -g= -w= --window= --active --all --json"),
@@ -77,7 +77,7 @@ pub fn cmd_opts(cmd: &[u8]) -> Option<&'static str> {
         b"dnd" => Some("-b= --box= --clear"),
         b"dock" => Some("-b= --box= --json"),
         b"press" => Some(
-            "-b= --box= -w= --window= --active -l= --layer= --role= --pointer --no-changes --json",
+            "-b= --box= -w= --window= --active -l= --layer= --role= --pointer --text= --enter --no-changes --json",
         ),
         b"click" => Some(
             "-b= --box= -w= --window= --active --in= --no-raise --double --steps= --glide= --mod= -l= --layer= --find= --index= --image= --similar= --offset= --cell= --wait --start= --quiet= --timeout= --strict --json --ignore= -g= --expect= --tree",

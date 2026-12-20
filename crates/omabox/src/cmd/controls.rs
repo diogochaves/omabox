@@ -3,7 +3,9 @@
 //! each. omabox-tree --controls lists them in the box (step 1, finding 927); the numbers are the
 //! box's (crate::controls, rule 10), kept in `<box dir>/controls.json` under `controls.lock`. A layer
 //! that publishes no control lists the text the shell draws, as `tree --layer` reads it, to press
-//! with the pointer (rule 13); a window that publishes nothing says so (rule 14).
+//! with the pointer (rule 13); a window that publishes nothing says so (rule 14). One outside the
+//! window or its viewport is listed `(out of view)`; `--find TEXT --scroll` scrolls the one it finds
+//! into view by its toolkit's scroll_to (rule 9, #597 step 5).
 
 use crate::args::{optarg, unexpected, unknown_opt};
 use crate::boxes::{lock_file, need_box, state_write};
@@ -28,6 +30,7 @@ struct Opts {
     role: Option<String>,
     limit: Option<usize>,
     json: bool,
+    scroll: bool,
 }
 
 /// The command line read; None for `--help` (said).
@@ -40,6 +43,7 @@ fn parse(ctx: &Ctx, args: &[Vec<u8>]) -> Res<Option<Opts>> {
         role: None,
         limit: None,
         json: false,
+        scroll: false,
     };
     let text = |v: &[u8]| String::from_utf8_lossy(v).into_owned();
     let mut i = 0;
@@ -83,6 +87,7 @@ fn parse(ctx: &Ctx, args: &[Vec<u8>]) -> Res<Option<Opts>> {
                 i += 1;
             }
             b"--json" => o.json = true,
+            b"--scroll" => o.scroll = true,
             b"-h" | b"--help" => {
                 crate::args::usage("controls")?;
                 return Ok(None);
@@ -101,6 +106,11 @@ fn parse(ctx: &Ctx, args: &[Vec<u8>]) -> Res<Option<Opts>> {
     }
     if !o.layer.is_empty() && !o.sels.is_empty() {
         return Err(ctx.usage_die("controls: --window or --layer, not both"));
+    }
+    if o.scroll && o.find.is_none() {
+        return Err(ctx.usage_die(
+            "controls: --scroll scrolls the one control --find TEXT finds into view: give --find",
+        ));
     }
     Ok(Some(o))
 }
@@ -153,6 +163,9 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         ));
         return Err(Exit(1));
     }
+    if o.scroll {
+        return scroll(ctx, &o, &r, &shown);
+    }
     if o.json {
         let items: Vec<String> = shown
             .iter()
@@ -168,6 +181,104 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             "controls: {more} more past --limit {}",
             o.limit.unwrap_or_default()
         ));
+    }
+    Ok(())
+}
+
+/// `--find TEXT --scroll` (rule 9): the one control SHOWN holds, scrolled into view by the helper's
+/// `--act scroll` (the toolkit's scroll_to), then listed again: its line, in view, on stdout. Several
+/// found: listed, exit 3 (as `press` says several); the toolkit's scroll_to refusing or not moving it:
+/// exit 1 in the helper's words, which name `omabox scroll`.
+fn scroll(ctx: &mut Ctx, o: &Opts, r: &Reading, shown: &[controls::Numbered]) -> Res<()> {
+    use std::io::Write;
+    if shown.len() > 1 {
+        say(format!(
+            "controls: --scroll: {} found {} controls: narrow --find (or --role) to one:",
+            controls::quote(o.find.as_deref().unwrap_or_default()),
+            shown.len()
+        ));
+        let lines: Vec<String> = shown.iter().map(controls::line).collect();
+        let _ = std::io::stderr().write_all(
+            crate::term::plain_cap((lines.join("\n") + "\n").as_bytes(), usize::MAX).as_slice(),
+        );
+        return Err(Exit(3));
+    }
+    let t = &shown[0];
+    let c = &t.c;
+    if c.path.is_empty() {
+        say(format!(
+            "controls: {}: a text the shell draws has no accessible to scroll: use omabox scroll",
+            controls::line(t)
+        ));
+        return Err(Exit(1));
+    }
+    crate::lend::refuse_input(ctx)?;
+    let w = win_of(r);
+    let (sels, layer) = match w.kind {
+        Kind::Window => (vec![w.address.clone().into_bytes()], Vec::new()),
+        Kind::Layer => (Vec::new(), format!("address:{}", w.address).into_bytes()),
+    };
+    let targs: Vec<Vec<u8>> = [
+        "--act", "scroll", "--bus", &c.bus, "--path", &c.path, "--role", &c.role, "--name", &c.name,
+    ]
+    .iter()
+    .map(|s| s.as_bytes().to_vec())
+    .collect();
+    crate::exit::input_sent();
+    let a = tree::read(ctx, "controls", &sels, &layer, targs, true)?;
+    let ans: serde_json::Value = serde_json::from_slice(&a.out).unwrap_or_default();
+    let why = ans
+        .get("why")
+        .and_then(serde_json::Value::as_str)
+        .map_or_else(
+            || String::from_utf8_lossy(&a.why).into_owned(),
+            str::to_string,
+        );
+    match a.rc {
+        0 => {}
+        1 => {
+            say(format!("controls: {}: {why}", controls::line(t)));
+            return Err(Exit(1));
+        }
+        3 if ans.get("stale").is_some() => {
+            say(format!(
+                "controls: {}: {why}; list again",
+                controls::line(t)
+            ));
+            return Err(Exit(3));
+        }
+        _ => {
+            tree::fail(ctx, "controls", &a)?;
+            return Err(Exit(1));
+        }
+    }
+    // Listed again: its line now (its number kept: the same path and role).
+    let (r2, listed) = listing(ctx, "controls", &sels, &layer)?;
+    let whole = controls::walk_whole(&r2.why);
+    let w2 = win_of(&r2);
+    let now = with_numbers(ctx, "controls", |nb| {
+        let all = controls::renumber(nb, &w2, listed, whole);
+        let x = all.iter().find(|x| x.n == t.n).cloned();
+        if let Some(x) = &x {
+            nb.printed(&[x]);
+        }
+        x
+    })?;
+    let Some(now) = now else {
+        say(format!(
+            "controls: {}: scrolled, then not listed again: gone, or the read was cut short",
+            controls::line(t)
+        ));
+        return Err(Exit(1));
+    };
+    if o.json {
+        out(cat!(crate::json::compact(&controls::json_of(&now)), "\n"))?;
+    } else {
+        out(cat!(controls::line(&now), "\n"))?;
+    }
+    if !now.c.in_view {
+        say("controls: scroll_to answered, and it is still out of view: use omabox scroll");
+        return Err(Exit(1));
     }
     Ok(())
 }
