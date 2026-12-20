@@ -76,6 +76,9 @@ pub fn cmd_opts(cmd: &[u8]) -> Option<&'static str> {
         b"keys-to-box" => Some("-b= --box="),
         b"dnd" => Some("-b= --box= --clear"),
         b"dock" => Some("-b= --box= --json"),
+        b"press" => Some(
+            "-b= --box= -w= --window= --active -l= --layer= --role= --pointer --no-changes --json",
+        ),
         b"click" => Some(
             "-b= --box= -w= --window= --active --in= --no-raise --double --steps= --glide= --mod= -l= --layer= --find= --index= --image= --similar= --offset= --cell= --wait --start= --quiet= --timeout= --strict --json --ignore= -g= --expect= --tree",
         ),

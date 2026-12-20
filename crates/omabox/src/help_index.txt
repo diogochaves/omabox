@@ -24,6 +24,7 @@ Look
 Act
   keys            key combos, -t TEXT, --pass VAR; --wait
   click           at X Y, --find TEXT or --image; --wait
+  press           a control by number or name
   scroll, drag    a wheel; a press, move and release
   pointer         raw pointer steps; hide, show
   window          size, float, tile, fullscreen, maximize, pin

@@ -30,7 +30,9 @@ pub const LOCK: &str = "lend";
 pub const STARTING_S: i64 = 45;
 
 /// The commands that are input: refused while lent, at need_box (nothing sent yet).
-const INPUT_CMDS: [&[u8]; 6] = [b"keys", b"click", b"scroll", b"drag", b"pointer", b"window"];
+const INPUT_CMDS: [&[u8]; 7] = [
+    b"keys", b"click", b"press", b"scroll", b"drag", b"pointer", b"window",
+];
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Lend {

@@ -1037,7 +1037,7 @@ mod tests {
         assert!(rd("snapshot", &["before"]));
         assert!(rd("diff", &["before", "--ignore", ".config/x"]));
         for c in [
-            "keys", "click", "run", "up", "down", "reload", "hyprctl", "lua", "plugin",
+            "keys", "click", "press", "run", "up", "down", "reload", "hyprctl", "lua", "plugin",
         ] {
             assert!(!rd(c, &["x"]), "{c}");
         }

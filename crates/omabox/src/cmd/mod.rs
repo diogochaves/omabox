@@ -43,6 +43,7 @@ pub mod plugin;
 pub mod pointer;
 pub mod polkit;
 pub mod ports;
+pub mod press;
 pub mod reap;
 pub mod record;
 pub mod record_frames;
@@ -93,6 +94,7 @@ pub fn by_name(name: &str) -> Option<Run> {
         "tray" => Some(tray::run),
         "tree" => Some(tree::run),
         "controls" => Some(controls::run),
+        "press" => Some(press::run),
         "find" => Some(find::run),
         "pixel" => Some(pixel::run),
         "keys" => Some(keys::run),

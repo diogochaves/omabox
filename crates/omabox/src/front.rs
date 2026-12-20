@@ -23,6 +23,7 @@ pub const BOX_CMDS: &[&[u8]] = &[
     b"stop",
     b"tree",
     b"controls",
+    b"press",
     b"tray",
     b"find",
     b"check",
@@ -302,7 +303,10 @@ pub fn front(boxes: &[u8], argv: &[Vec<u8>]) -> Res<Option<Call>> {
     if json_asked(&cmd, &rest) {
         crate::exit::json_errors();
     }
-    if matches!(cmd.as_slice(), b"keys" | b"click" | b"scroll" | b"drag") {
+    if matches!(
+        cmd.as_slice(),
+        b"keys" | b"click" | b"press" | b"scroll" | b"drag"
+    ) {
         crate::exit::input_command();
     }
     let rest = eq_split(&ctx, &cmd, &rest)?;

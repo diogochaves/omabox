@@ -238,7 +238,6 @@ impl Numbers {
     }
 
     /// Number N's entry, live or retired.
-    #[cfg_attr(not(test), allow(dead_code, reason = "press (#597 step 4) calls it"))]
     pub fn get(&self, n: u64) -> Option<&Entry> {
         self.entries.iter().find(|e| e.n == n)
     }
@@ -413,7 +412,7 @@ pub fn line(x: &Numbered) -> String {
 }
 
 /// S in double quotes, a quote or backslash in it escaped, a control character a space.
-fn quote(s: &str) -> String {
+pub fn quote(s: &str) -> String {
     let mut q = String::with_capacity(s.len() + 2);
     q.push('"');
     for ch in s.chars() {
@@ -446,7 +445,6 @@ pub fn json_of(x: &Numbered) -> Value {
 
 /// Why a number no longer names what was printed for it (`press N` refuses it, exit 3).
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code, reason = "press (#597 step 4) builds it"))]
 pub enum Stale {
     /// Its window no longer lists it (or the number was retired, or its window is gone).
     Gone,
@@ -458,7 +456,6 @@ pub enum Stale {
     Name { was: String, now: String },
 }
 
-#[cfg_attr(not(test), allow(dead_code, reason = "press (#597 step 4) says it"))]
 impl Stale {
     /// The reason in words: `gone`, `now a check box, not a button`, `its name changed from "A" to "B"`.
     pub fn words(&self) -> String {
@@ -477,7 +474,6 @@ impl Stale {
 /// when the walk was not cut short). OK (its index in LISTING) only if that window lists E's bus name
 /// and path with E's role and the name last printed for it; else why not. The caller says Gone itself
 /// for a window that is gone.
-#[cfg_attr(not(test), allow(dead_code, reason = "press (#597 step 4) calls it"))]
 pub fn stale_check(e: &Entry, listing: &[Control], whole: bool) -> Result<usize, Stale> {
     if e.retired {
         return Err(Stale::Gone);
@@ -509,7 +505,6 @@ pub fn stale_check(e: &Entry, listing: &[Control], whole: bool) -> Result<usize,
 
 /// What a name names in a numbered listing ([`lookup`]).
 #[derive(Debug, PartialEq)]
-#[cfg_attr(not(test), allow(dead_code, reason = "press (#597 step 4) builds it"))]
 pub enum Lookup<'a> {
     One(&'a Numbered),
     /// Several match: they are listed (exit 3).
@@ -520,7 +515,6 @@ pub enum Lookup<'a> {
 /// The control TEXT names in ALL (ROLE, when given, narrows it, any case): the one whose name is TEXT
 /// (any case); else the one whose name starts with TEXT (any case, three letters or more). Several
 /// at either step: those.
-#[cfg_attr(not(test), allow(dead_code, reason = "press (#597 step 4) calls it"))]
 pub fn lookup<'a>(all: &'a [Numbered], text: &str, role: Option<&str>) -> Lookup<'a> {
     let t = text.trim().to_lowercase();
     let pool: Vec<&Numbered> = all
@@ -555,10 +549,6 @@ pub fn lookup<'a>(all: &'a [Numbered], text: &str, role: Option<&str>) -> Lookup
 
 /// One control changed between two listings, by number: each part that changed, old then new.
 #[derive(Debug, PartialEq)]
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "press's answer (#597 step 4) builds it")
-)]
 pub struct Changed {
     pub n: u64,
     pub name: Option<(String, String)>,
@@ -569,10 +559,6 @@ pub struct Changed {
 /// The difference between two numbered listings of one window (rule 11): `new` (numbers only
 /// AFTER has), `changed`, `gone` (numbers only BEFORE has), and how many are the same.
 #[derive(Debug, PartialEq)]
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "press's answer (#597 step 4) builds it")
-)]
 pub struct Diff<'a> {
     pub new: Vec<&'a Numbered>,
     pub changed: Vec<Changed>,
@@ -581,10 +567,6 @@ pub struct Diff<'a> {
 }
 
 /// BEFORE against AFTER, by number.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "press's answer (#597 step 4) calls it")
-)]
 pub fn diff<'a>(before: &'a [Numbered], after: &'a [Numbered]) -> Diff<'a> {
     let mut d = Diff {
         new: Vec::new(),

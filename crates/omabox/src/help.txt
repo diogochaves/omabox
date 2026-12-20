@@ -62,6 +62,8 @@ omabox: a contained, invisible Hyprland desktop for agents, Omarchy's or plain.
   omabox tree [-b NAME] [--window SEL | --layer SEL] [--find TEXT] [--json] [--all]   a window's (or a layer's) accessibility tree as text
   omabox controls [-b NAME] [--window SEL | --layer SEL] [--find TEXT] [--role ROLE] [--limit N] [--json]
                                                          what can be pressed there, numbered: a line a control
+  omabox press [-b NAME] (N | NAME) [--window SEL | --layer SEL] [--role ROLE] [--pointer] [--no-changes] [--json]
+                                                         one control pressed, by its number or name: what that changed
   omabox tray [-b NAME] [--json] [--all]                 the box's tray items and their menus (rows, checked, enabled)
   omabox tray menu ID [-b NAME] [--json] [--all]         one item's menu, opened as a host opens it (AboutToShow)
   omabox tray activate ID [-b NAME] [--secondary]        a left (--secondary: middle) click on its icon, over the bus
@@ -194,12 +196,12 @@ another agent's as theirs, `down` warns of one another agent used just now, and 
 agent's box of the session up, `run` starts a throwaway box and `run -d`, `path` and `look` act as
 with no box: a sibling's box is used only when named with -b. Without one, `ls` says which agent is a
 guess, by directory.
-@+ up run look shot record pixel find calibrate windows window scene jobs stop tree controls tray check keys keys-to-box click scroll pointer drag wait hyprctl lua log gdb pid events peek restart-shell plugin dnd dock reload mode output monitor gpu frames cpu audio polkit ports env path down save snapshot diff clip brief
+@+ up run look shot record pixel find calibrate windows window scene jobs stop tree controls press tray check keys keys-to-box click scroll pointer drag wait hyprctl lua log gdb pid events peek restart-shell plugin dnd dock reload mode output monitor gpu frames cpu audio polkit ports env path down save snapshot diff clip brief
 -b NAME (or --box NAME) picks the box, in every command that takes one; it goes before the command
 too (omabox -b NAME windows).
 @+ shot record calibrate check
 -o (or --output) names what the command writes.
-@short shot pixel find tree controls check keys click scroll pointer drag wait window
+@short shot pixel find tree controls press check keys click scroll pointer drag wait window
 --window SEL (or -w SEL): a window: active (or --active), 0x... (its address), pid:N, class:RE, title:RE, a word
 @short keys click scroll drag run
 --wait [--start 2s] [--quiet 300ms] [--timeout 10s] [-g GEOM] [--ignore GEOM]... [--strict] [--json]
@@ -210,7 +212,7 @@ too (omabox -b NAME windows).
 -d (or --detach): the command left running in the box, its pid on stdout (J=$(omabox run -d -- APP)), pid and log said on stderr; --replace: the same one stopped first
 @short shot
 --monitor NAME: one monitor of the box's (omabox monitor list)
-@short shot tree controls click wait
+@short shot tree controls press click wait
 --layer SEL (or -l SEL): a layer surface (the bar, a panel, a menu): its namespace, address:0x... or pid:N;
 NAMESPACE:top, :bottom, :left or :right when several share a namespace (a frame of one layer per screen edge)
 @short log events
@@ -512,7 +514,7 @@ private API, so the build must be one against the installed Qt: `up` refuses a b
 another Qt, or one needing a library the box lacks, naming both. `ls` and `windows` name it;
 `ls --json` has quickshell_version (`quickshell --version` in the box, every box's), which is the
 last release's number, never proof that a fix is in: a build of an unreleased commit says it too.
-@ shot windows window keys click drag pointer scroll wait pixel find tree controls check
+@ shot windows window keys click drag pointer scroll wait pixel find tree controls press check
 SEL picks one window: active, its address (0x...), pid:N, class:RE, title:RE, initialClass:RE,
 initialTitle:RE (any case), or a word (its class or the class's last part, nautilus for
 org.gnome.Nautilus, or part of its title; failing those, a hyphen-separated part of the class,
@@ -943,6 +945,33 @@ shell's publish no control, so its text items, as `tree --layer` reads them: `te
 with the pointer (`click --layer SEL --find TEXT`). A window that publishes nothing (a terminal,
 XWayland, a canvas, Chromium without --force-renderer-accessibility) is said so, as `tree` says it,
 exit 1: look with `shot`, press with `click`. Exit 1 too when --find or --role matched nothing.
+@short press
+--role ROLE: a name of that role only; --pointer: the real pointer at its middle, as click; --no-changes: the first line only
+@ press
+`press` presses one control: N, a number `controls` printed (no --window needed: a number names
+one control in one window), or NAME, looked up in the window (--window SEL or --layer SEL; none:
+the active one) read now: the control of that name (any case), else the one whose name starts with
+it; --role narrows; --layer SEL (or -l SEL) a layer's. A word of digits is the number while that number is live; a control also named
+so (a calculator's "7") makes it ambiguous: exit 3, both listed. Before a number is pressed its
+window is read again: refused (exit 3, said why, `controls --window ...` to list again) when the
+control is gone, or its role or name is no longer what was printed (a number names what you saw).
+The press goes by the control's own action (click, press, activate, toggle...) or, for a row, its
+list's Selection; with none (GTK 4's check box, a layer's text item) or with --pointer, by the real
+pointer at its middle, as `click --window SEL X Y` sends it (the window raised; a covered point
+refused). A disabled control, a slider and a spin button are refused (exit 1; set a slider with
+keys). A press by action lands on a covered window, one on a workspace not shown, and under a modal
+dialog, where a person could not press: it does not prove the control can be pressed by hand
+(--pointer or `click` does).
+Then, as --wait does, the screen is let settle (no change begun in 2 s is no wait: listed as it is),
+the window read again, and what changed said by number: the first line how it went (`pressed by
+action click: 12 button "Approve"`, `selected: ...`, `clicked at X,Y: ...` in the window's
+coordinates; `(sent, not answered)` when the app took longer than the call), then `new:` lines,
+`changed:` (name, value or states, old -> new), `gone:`, `N unchanged`; `focus moved to WINDOW:`
+and that window's listing when another window of the box took the focus (a dialog); `closed` when
+the window is gone. --no-changes: the first line only, nothing waited for. --json: one object `how
+{way, did, answered, at}, control, new, changed, gone, unchanged, focus_moved {window, address,
+controls}, closed`. Exit 3: no control matched, several did (listed), a number stale or retired;
+124: the screen did not settle (the difference as it stood then).
 @ tray
 `tray` reads the box's tray over its own session bus (never yours): each StatusNotifierItem the
 box's watcher has, `ID "TITLE" [status]` (active, passive, needs attention; Omarchy's bar leaves
@@ -1561,11 +1590,12 @@ Exit codes, the same in every command:
   2         called wrong: an unknown option or command (the nearest one named), a value missing or
             not of its form, a word too many or too few; said with omabox help COMMAND. Also: --window
             SEL matching no window or several (listed), which PID for a process gone, check's errors
-  3, 4      check run: the scenario itself failed / no baseline to compare with
-  75        the box is lent to the user (peek --take): keys, click, scroll, drag, pointer, window
+  3         press: no control matched, several did, a number stale or retired; check run: it failed
+  4         check run: no baseline to compare with
+  75        the box is lent to the user (peek --take): keys, click, press, scroll, drag, pointer, window
             and any input refused, nothing sent (a --wait already waiting gives way, its input sent);
             omabox wait released waits for it to be given back
-  124       not in time: wait, --wait (keys, click, scroll, drag, run -d), events --until
+  124       not in time: wait, --wait (keys, click, scroll, drag, run -d), press, events --until
   125       run: omabox's own failure (no box, a bad option, a throwaway that did not start, the box
             going down while the command ran), never the command's
   126, 127  run: the command could not be run / was not found in the box
@@ -1576,5 +1606,5 @@ An option that takes a value takes it as --opt VALUE or --opt=VALUE, in every co
 A form on its way out still works for one minor release, warned on stderr ("omabox: deprecated:
 OLD: write NEW"), then is refused (2). OMABOX_STRICT=1 refuses it at once (2), for CI.
 With --json, an error is also one object on stdout: {"error": {exit, code, message, hint}}, and for
-keys, click, scroll and drag delivered (none, sent) and retry (safe only for none). Their refusals
+keys, click, press, scroll and drag delivered (none, sent) and retry (safe only for none). Their refusals
 before any input went out end in "(nothing sent)".

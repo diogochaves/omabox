@@ -28,6 +28,7 @@ pub const COMMANDS: &[&str] = &[
     "stop",
     "tree",
     "controls",
+    "press",
     "tray",
     "find",
     "check",
