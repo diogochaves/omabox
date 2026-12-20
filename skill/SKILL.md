@@ -70,14 +70,15 @@ report and `pixel`, and never say a shot looked right when you could not see it.
 
 | Task | Read |
 |---|---|
-| The loop in full, waiting, coordinates, a second box | ref: loop.md |
-| Project steps for the real desktop; subagents, `host`, reporting | ref: agents.md |
+| The full loop, waiting, coordinates, a 2nd box | ref: loop.md |
+| Real-desktop steps, subagents, `host`, reports | ref: agents.md |
 | Shots, colours, sizes, monitors, GPU | ref: shots.md |
 | A failure, visual checks | ref: checks.md |
-| Clicks, drags, scrolls, waiting | ref: input.md |
+| Clicks, drags, scrolls | ref: input.md |
+| Work in a web page | ref: pages.md |
 | Plugins, toasts, lock screen, polkit | ref: shell.md |
 | Mounts, HOME, network, save, ports | ref: session.md |
-| Plain boxes, `--hyprland`, someone else's shell | ref: builds.md |
+| Plain boxes, `--hyprland`, others' shells | ref: builds.md |
 | Launcher, test suites | ref: apps.md |
 | `lua`, Hyprland options (gaps), logs, events | ref: hyprland.md |
 | Exit codes, `--json` | ref: cli.md |
