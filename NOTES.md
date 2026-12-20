@@ -18271,6 +18271,64 @@ from them.
     box: a walk cut short (only by the unit tests on the helper's words), a layer that publishes
     controls of its own.
 
+929. **`omabox-tree --act`: the helper does one thing to a control** (2026-12-20, #597, step 3 of 6).
+    `omabox-tree --pid PID (--title T | --layer ...) --act VERB --bus BUS --path PATH --role ROLE
+    --name NAME [--option TEXT [--index N]]` walks the window as `--controls` does (same rules, same
+    names: the walk records the control instead of printing it, and stops once it has it), finds the
+    node whose bus name and object path are BUS and PATH (compared as opaque strings), and checks its
+    role and name are ROLE and NAME as `--controls` prints them: else exit 3, the answer's `"stale"`
+    `gone`, `role`, `name` (with what it is now), or `not reached` when the walk was cut short. The
+    CLI checks first (finding 928's `stale_check`); this is the last line. Then one verb, one JSON
+    object on stdout: `verb`, `role`, `name`, `did`, the bounds where useful, the read-back. No
+    pointer and no keyboard in the helper: where one is needed it answers `"need": "pointer"` (with
+    bounds) or `"need": "keys"`, exit 0, nothing done, and the CLI (steps 4-5) does it. A disabled
+    control (no SENSITIVE), a slider and a spin button are refused, exit 1, for every verb but `read`
+    and `scroll` (rule 4). `press` re-derives the action `--controls` chose (rule 2: never an index
+    from the caller), goes as `select` for a row whose list selects, `need pointer` with no action;
+    false or an error exit 1, no answer within the call's timeout `"answered": false`, exit 0 (rule
+    5). `select`: the parent's `Selection.select_child` by the row's index in it, else the row's own
+    `toggle`/`select` (never `activate`/`open`), read back from SELECTED (500 ms). `fill`: the text on
+    stdin (never argv; 1 MiB, UTF-8), `set_text_contents`, then read back through Text until it holds
+    still for 150 ms (500 ms at most: GTK 4 applies a set and an app's rewrite later, so the first
+    read can equal the text and still be rewritten): equal exit 0, else exit 1 with `"reads"`; a
+    password field by `length`/`reads_length` only, its text never read (#586) and fill's text never
+    printed; no EditableText or the set refused: `need keys`; the set not answered in time: exit 1
+    (it may still land: typing then would double it). `read`: a field's text (a password field's
+    length), a combo box's shown choice, else the control's value, and its states. `choose-selection`
+    (the combo's own Selection, the option's index among the options under it) and `choose-option`
+    (that option's own `select` or `click`), each read back from the shown choice (500 ms):
+    `"chose"`, `"reads"`, `"options"` (names seen); not taken, exit 1. `open`: the combo's
+    `open`/`press`/`click`, else its toggle-button child's (GTK 4's DropDown); `"expanded"`,
+    `"showing"`, and with `--option` the showing option's bounds (window coordinates; a nameless row
+    named by its first texts), else exit 1; no opener: `need pointer`. `focus`: `grab_focus`, else a
+    `Set Focus` action, read back from FOCUSED; false: `need pointer` with bounds; never the field's
+    `activate`. `scroll`: `scroll_to(ANYWHERE)`, bounds before and after; false, an error, or no move
+    while out of view: exit 1 naming `omabox scroll`. Also: `--controls` cut short now ends its stderr
+    with one machine line, `omabox-tree: controls: cut`, which `controls::walk_whole` matches whole
+    (the old words still count) and `omabox controls` leaves out of what it says. **Verified in a box**
+    (`t_act`, one box, three demos): GTK 4.24: press by `click` counted by the app, a disabled button
+    and a slider refused, a wrong name stale (exit 3, its name now), a twin swapped in leaves the old
+    path `gone`, fill read back, the upper-casing field exit 1 reading `ABC`, a password entry filled
+    (the app counts 10) and compared by length with its text nowhere in the answer, a row selected
+    through its list, `choose-selection` not taking (no Selection on the DropDown; closed, its options
+    are not published: `"options": []`) with the choice unchanged, `open` by the toggle button giving
+    the option's bounds where a pointer click chose it (its options show before it always says
+    EXPANDED: once in two runs `"expanded": false` with all three showing), `focus` not taken (`grab_focus` fails) so
+    `need pointer`, `scroll_to` an error. GTK 3.24: `choose-selection` through the combo's own
+    Selection and `choose-option` by the menu item's `click` both chose (the app's label), an option it
+    lacks exit 1 with the three it has, a row selected, `scroll_to` false. Qt Quick 6: `focus` by
+    `grab_focus` read back FOCUSED (the `Set Focus` fallback not needed there), press by `Press`
+    counted, the disabled button (its `Press` still listed) refused, a slider refused, the rewrite
+    exit 1, a password field by length (`read` too) with its text nowhere, `scroll_to` an error.
+    **Measured here, new:** the choice of a GTK 3 combo and of a GTK 4 drop-down is its accessible
+    *name* (neither has a Value nor a named selected item), so the reader falls back to the name and a
+    choice renames the control; a GTK 4 entry named by its placeholder loses that name once it holds
+    text (it lists as a nameless `text ="..."`); both make the next stale check by name fail, which
+    steps 4-5 have to expect (list again after a fill or a choice). **Not checked in a box:** Qt
+    Widgets and Chromium (step 6), a press that gets no answer (`answered: false`), `need keys` (every
+    toolkit here has EditableText), a `Set Focus` fallback taking, a `scroll_to` that works (only
+    Chromium's, measured in finding 927), `--layer` with `--act`.
+
 930. **Work in a web page: a DevTools driver in the box, not a command of omabox's** (2026-12-20,
     #599). `look page` is for looking (a shot, held keys, the console's errors); for a task in a page
     (fill a form, follow links, read results) pixels and the pointer are the slow way. Decided: no
