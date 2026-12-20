@@ -2,11 +2,13 @@
 
 The safety rules are in `SKILL.md` ("Never"), some spelled out here; nothing here relaxes them.
 
-Read it for clicks, drags, scrolls, the pointer, and waiting for something to happen.
+Read it for clicks, drags, scrolls, the pointer, what can be pressed (`controls`), and waiting for
+something to happen.
 
 Sections:
 
 - Pointer, in detail
+- Controls, by number
 - Waiting, in detail
 
 ## Pointer, in detail
@@ -84,6 +86,21 @@ Sections:
   the left button is Hyprland's move window and with the right its resize (Omarchy's binds): the app
   gets no click, and `drag --mod super` moves the window. Shift-click in foot is its own selection,
   not reported to the program in it.
+
+## Controls, by number
+
+- `omabox controls [--window SEL | --layer SEL] [--find TEXT] [--role ROLE] [--limit N] [--json]`
+  lists what can be pressed in a window (none: the active one), a line each:
+  `12 button "Approve" in "Invoice 7" [disabled]`, a field with its value (`=VALUE`), `(out of
+  view)` for one scrolled out of its viewport, `(pointer)` where a press can only go by the pointer,
+  `(refused)` for a slider or spin button. Labels and text are not controls: `tree` reads them.
+- The numbers are the box's: a control keeps its number while its window lists it, a new one gets
+  the next, and none is given twice while the box lives, so a number names one control in one
+  window. Read it again after anything changed before going by its number.
+- `--layer NS` on the Omarchy shell's layers lists their text items (`text item`), which the pointer
+  presses (`click --layer NS --find TEXT`). Nothing published (a terminal, XWayland, a canvas,
+  Chromium without `--force-renderer-accessibility`): exit 1, said so; look with `shot`, press with
+  `click X Y`.
 
 ## Waiting, in detail
 
