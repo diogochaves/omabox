@@ -12289,6 +12289,53 @@ t_unit_tree_layer() {
     "$(cat "$ROOT"/skill/ref/*.md | tr '\n' ' ' | tr -s ' ')"
 }
 
+# tools/tree's --controls tables (#597, finding 927), compiled alone: which roles are controls (rule
+# 1), which action a press takes (rule 2, any case, never doDefault and the like), a row's (rule 3), a
+# field's (never activate), and how a press goes (rule 4: disabled first, slider and spin refused).
+t_unit_tree_controls() {
+  command -v cc >/dev/null || { skip "omabox-tree --controls: its tables" "no cc"; return; }
+  local d; d=$(mktemp -d "$TMP/ctl.XXXX")
+  cat > "$d/t.c" <<'C'
+#include <stdio.h>
+#include "controls.h"
+#define PICK(row, field, ...) ({ const char *n_[] = {__VA_ARGS__}; ctl_pick_action(n_, sizeof n_ / sizeof *n_, row, field); })
+int main(void) {
+    printf("control: button=%d label=%d text=%d text-editable=%d password-editable=%d cell=%d cell-selectable=%d "
+           "cell-focusable=%d slider=%d link=%d page-tab=%d frame=%d\n",
+           ctl_is_control("button", 0, 0, 0), ctl_is_control("label", 0, 0, 0), ctl_is_control("text", 0, 0, 1),
+           ctl_is_control("text", 1, 0, 0), ctl_is_control("password text", 1, 0, 0), ctl_is_control("table cell", 0, 0, 0),
+           ctl_is_control("table cell", 0, 1, 0), ctl_is_control("table cell", 0, 0, 1), ctl_is_control("slider", 0, 0, 0),
+           ctl_is_control("link", 0, 0, 0), ctl_is_control("page tab", 0, 0, 0), ctl_is_control("frame", 0, 0, 0));
+    printf("pick: gtk=%d qt=%d qtw=%d chromium=%d chromium-text=%d gtk4-label=%d none=%d check=%d toggle-before-press=%d "
+           "scroll=%d\n",
+           PICK(0, 0, "click"), PICK(0, 0, "Press"), PICK(0, 0, "Set Focus", "Press"), PICK(0, 0, "doDefault", "press", "showContextMenu"),
+           PICK(0, 0, "doDefault", "clickAncestor", "showContextMenu"), PICK(0, 0, "clipboard.copy", "link.open", "menu.popup"),
+           ctl_pick_action(NULL, 0, 0, 0), PICK(0, 0, "check"), PICK(0, 0, "Toggle", "Press"), PICK(0, 0, "Increase", "Decrease", "Show Menu"));
+    printf("row: qtw=%d open=%d select=%d; field: gtk3-entry=%d click=%d\n", PICK(1, 0, "Toggle"), PICK(1, 0, "activate", "open"),
+           PICK(1, 0, "click", "select"), PICK(0, 1, "activate"), PICK(0, 1, "activate", "click"));
+    printf("how: %s %s %s %s %s %s %s %s\n", HOW_WORD[ctl_how_of("button", 0, 0, 0)], HOW_WORD[ctl_how_of("button", 1, 0, 0)],
+           HOW_WORD[ctl_how_of("check box", 0, 0, -1)], HOW_WORD[ctl_how_of("slider", 0, 0, 0)],
+           HOW_WORD[ctl_how_of("spin button", 1, 0, 0)], HOW_WORD[ctl_how_of("list item", 0, 1, -1)],
+           HOW_WORD[ctl_how_of("list item", 0, 0, 0)], HOW_WORD[ctl_how_of("button", 0, 1, -1)]);
+    return 0;
+}
+C
+  local out
+  if ! out=$(cc -Wall -Wextra -Werror -I "$ROOT/tools/tree" -o "$d/t" "$d/t.c" 2>&1); then no "omabox-tree --controls: its tables build" "$out"; return; fi
+  out=$("$d/t")
+  check_eq "rule 1: a control by role; a field only editable, a table cell only selectable or focusable" \
+    "control: button=1 label=0 text=0 text-editable=1 password-editable=1 cell=0 cell-selectable=1 cell-focusable=1 slider=1 link=1 page-tab=1 frame=0" \
+    "$(sed -n 1p <<<"$out")"
+  check_eq "rule 2: click, Qt's Press (any case) past Set Focus, Chromium's press; never doDefault, clickAncestor, a dotted name, Increase" \
+    "pick: gtk=0 qt=0 qtw=1 chromium=1 chromium-text=-1 gtk4-label=-1 none=-1 check=0 toggle-before-press=1 scroll=-1" \
+    "$(sed -n 2p <<<"$out")"
+  check_eq "rule 3: a row takes toggle or select, never activate or open; a field never activate" \
+    "row: qtw=0 open=-1 select=1; field: gtk3-entry=-1 click=1" "$(sed -n 3p <<<"$out")"
+  check_eq "rule 4: disabled first, slider and spin refused, a row through its parent's Selection, else pointer" \
+    "how: action disabled pointer refused disabled select action pointer" "$(sed -n 4p <<<"$out")"
+  rm -rf "$d"
+}
+
 # t467_plugin DIR: a bar widget whose text is worked out at run time ("tally 42"), with a panel that
 # says "panel holds 126", and two Texts that draw nothing (hidden, at opacity 0), for the shell's text
 # in `tree --layer` and `look plugin` (#467, finding 727).
@@ -22887,6 +22934,112 @@ QML
   check "down" ob down "$B"
 }
 
+# omabox-tree --controls (#597 step 1, finding 927): a GTK 4 and a Qt Quick window's controls as JSON,
+# each with its bus name and path, and how a press would go: by its action (GTK's click, Qt's Press),
+# disabled, refused (a slider), by the pointer (GTK 4's check box publishes no action), a row selected
+# through its list; a label is no control; a row's button says its row; a password field's length only.
+t_controls() {
+  local B=$P-ctl H secret=Sw0rdfish7 j rc
+  up_ok "$B" --no-shell --net isolated || { no "up" "$UP_OUT"; return; }
+  H=$(ob path -b "$B" --home)
+  # ctl_json TITLE: the helper's listing of that window, as the CLI runs it in the box.
+  ctl_json() {
+    local ps; ps=$("$CLI" hyprctl -b "$B" -j clients | jq -r --arg t "$1" '.[] | select(.title == $t) | "\(.pid) \(.size[0])x\(.size[1])"')
+    # shellcheck disable=SC2086 # pid and size
+    set -- "$1" $ps
+    ob run -b "$B" -- /opt/omabox/bin/omabox-tree --pid "$2" --title "$1" --size "$3" --controls
+  }
+  # ctl_how J ROLE NAME: that control's how, as "how action index" (one line per match).
+  ctl_how() { jq -r --arg r "$2" --arg n "$3" '.[] | select(.role == $r and .name == $n) | [.how.how, .how.action // "-", .how.index // "-"] | join(" ")' <<<"$1" 2>&1; }
+  rc=0; ob run -b "$B" -- /opt/omabox/bin/omabox-tree --pid 1 --controls --find x >/dev/null 2>&1 || rc=$?
+  check_eq "--controls with --find: usage, exit 2" 2 "$rc"
+  if python3 -c 'import gi; gi.require_version("Gtk", "4.0")' >/dev/null 2>&1; then
+    cat > "$H/ctl4.py" <<PY
+import gi
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk
+def build(app):
+    w = Gtk.ApplicationWindow(application=app, title="Controls GTK4")
+    b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    b.append(Gtk.Label(label="just words"))
+    b.append(Gtk.Button(label="Approve"))
+    d = Gtk.Button(label="Forbidden"); d.set_sensitive(False); b.append(d)
+    e = Gtk.Entry(); e.set_placeholder_text("Name"); b.append(e)
+    p = Gtk.PasswordEntry(); p.set_text("$secret"); b.append(p)
+    b.append(Gtk.CheckButton(label="Remember"))
+    s = Gtk.Scale.new_with_range(0, 0, 100, 1); s.set_value(20); b.append(s)
+    lb = Gtk.ListBox()
+    for r in ("alpha", "beta"):
+        h = Gtk.Box(spacing=6); h.append(Gtk.Label(label=r)); h.append(Gtk.Button(label="Open")); lb.append(h)
+    b.append(lb)
+    w.set_child(b)
+    w.present()
+app = Gtk.Application(application_id="org.omabox.Ctl4")
+app.connect("activate", build)
+app.run(None)
+PY
+    ob run -b "$B" -d -- python3 /home/sbx/ctl4.py >/dev/null 2>&1
+    ob wait -b "$B" --timeout 20s window 'title:^Controls GTK4$' >/dev/null
+    j=$(ctl_json "Controls GTK4" 2>&1)
+    check_match "GTK 4: a JSON array of controls, each with its bus name and object path" '^:[0-9]+\.[0-9]+ /[^ ]+$' \
+      "$(jq -r '.[0] | "\(.bus) \(.path)"' <<<"$j" 2>&1)"
+    check_eq "...every path its own" "$(jq 'length' <<<"$j" 2>&1)" "$(jq '[.[].path] | unique | length' <<<"$j" 2>&1)"
+    check_eq "...a button: by its action, click" "action click 0" "$(ctl_how "$j" button Approve)"
+    check_eq "...a disabled button: disabled" "disabled - -" "$(ctl_how "$j" button Forbidden)"
+    check_eq "...the slider: refused" "refused" "$(jq -r '.[] | select(.role == "slider") | .how.how' <<<"$j" 2>&1)"
+    check_eq "...its value" "20" "$(jq -r '.[] | select(.role == "slider") | .value' <<<"$j" 2>&1)"
+    check_eq "...the check box (an Action interface with no actions): the pointer" "pointer - -" "$(ctl_how "$j" "check box" Remember)"
+    check_eq "...the entry, named by its placeholder, said so" "true" \
+      "$(jq '[.[] | select(.name == "Name") | .states | index("placeholder") != null] | all and length > 0' <<<"$j" 2>&1)"
+    check_eq "...a label is no control" "0" "$(jq '[.[] | select(.role == "label" or .name == "just words")] | length' <<<"$j" 2>&1)"
+    check_eq "...a row's button says its row (its first texts)" "alpha beta" \
+      "$(jq -r '[.[] | select(.role == "button" and .name == "Open") | .in] | join(" ")' <<<"$j" 2>&1)"
+    check_eq "...a row: selected through its list" "select select" \
+      "$(jq -r '[.[] | select(.role == "list item") | .how.how] | join(" ")' <<<"$j" 2>&1)"
+    check_eq "...a password field: its length, never its text" "(hidden: ${#secret} characters)" \
+      "$(jq -r '.[] | select(.role == "password text") | .value' <<<"$j" 2>&1)"
+    check_fails "...the text nowhere in the listing" grep -qF "$secret" <<<"$j"
+    check_eq "...bounds and in view" "true" "$(jq '[.[] | select(.name == "Approve") | .in_view and .w > 0 and .h > 0] | all' <<<"$j" 2>&1)"
+  else
+    skip "controls: a GTK 4 window" "no python3-gobject with GTK 4 here"
+  fi
+  if ob run -b "$B" -- sh -c 'command -v qml6' >/dev/null 2>&1; then
+    cat > "$H/ctlq.qml" <<QML
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+ApplicationWindow {
+    width: 420; height: 360; visible: true; title: "Controls Qt"
+    ColumnLayout {
+        anchors.fill: parent
+        Label { text: "just words" }
+        Button { text: "Approve" }
+        Button { text: "Forbidden"; enabled: false }
+        TextField { echoMode: TextInput.Password; text: "$secret"; Accessible.name: "Secret" }
+        CheckBox { text: "Remember" }
+        Slider { from: 0; to: 100; value: 20; Accessible.name: "Level" }
+    }
+}
+QML
+    ob run -b "$B" -d -- qml6 /home/sbx/ctlq.qml >/dev/null 2>&1
+    ob wait -b "$B" --timeout 20s window 'title:^Controls Qt$' >/dev/null
+    j=$(ctl_json "Controls Qt" 2>&1)
+    check_match "Qt Quick: its controls with bus name and path" '^:[0-9]+\.[0-9]+ /[^ ]+$' \
+      "$(jq -r '.[0] | "\(.bus) \(.path)"' <<<"$j" 2>&1)"
+    check_match "...a button: by its action, Press (Qt's case)" '^action Press [0-9]+$' "$(ctl_how "$j" button Approve)"
+    check_eq "...a disabled button (Press still listed): disabled" "disabled - -" "$(ctl_how "$j" button Forbidden)"
+    check_eq "...the slider: refused" "refused" "$(jq -r '.[] | select(.role == "slider") | .how.how' <<<"$j" 2>&1)"
+    check_match "...the check box: its action" '^action (Press|Toggle) [0-9]+$' "$(ctl_how "$j" "check box" Remember)"
+    check_eq "...a label is no control" "0" "$(jq '[.[] | select(.role == "label" or .name == "just words")] | length' <<<"$j" 2>&1)"
+    check_eq "...a password field: its length, never its text" "(hidden: ${#secret} characters)" \
+      "$(jq -r '.[] | select(.role == "password text") | .value' <<<"$j" 2>&1)"
+    check_fails "...the text nowhere in the listing" grep -qF "$secret" <<<"$j"
+  else
+    skip "controls: a Qt Quick window" "no qml6 (qt6-declarative)"
+  fi
+  check "down" ob down "$B"
+}
+
 # #585 (finding 923): on a scaled box Chromium gives a page's document in physical pixels; tree divides
 # its subtree by the factor its size has over its parent's, so tree --find says where the page drew
 # a button and click --find lands on it (the page proves it: its title the click's place). Electron the
@@ -28245,10 +28398,10 @@ t_gpu_shared_nvidia() {
 
 # --- runner --------------------------------------------------------------------------------------
 
-UNIT=(t_unit_json t_unit_frames t_unit_fd_exposed t_unit_flag_forms t_unit_exit_codes t_unit_cli_contract t_unit_tree_layer t_unit_ns_fds t_unit_rec_ff t_unit_gdb_crashes t_unit_home_secrets t_unit_down_jail_race t_unit_calibrate t_unit_git_dirs t_unit_on_box_kill t_unit_monitors t_unit_agent_session t_unit_orphan t_unit_clip t_unit_keys_to_box t_unit_shot_hidden t_unit_config t_unit_shot_fit t_unit_bar_seed_note t_unit_bar_filter t_unit_wait t_unit_wait_facts t_unit_pixel t_unit_gpu t_unit_cpu t_unit_pointer t_unit_window_select t_unit_guard_exec_host t_unit_guard_omarchy_shell t_unit_guard_theme_set t_unit_guard_dispatcher t_unit_layout t_unit_parse_mode t_unit_record t_unit_scene t_unit_duration t_unit_deprecated t_unit_mount_rules t_unit_refusals t_unit_run_named_dead t_unit_cli t_unit_uwsm_guard t_unit_install t_unit_host_session t_unit_guard_settings t_unit_guard_codex_merge t_unit_theme_dir t_unit_plugin_cmd t_unit_plugin_link t_unit_shell_warnings t_unit_xwayland t_unit_desk_shell t_unit_no_seed t_unit_desk_fonts t_unit_version t_unit_skill_tools t_unit_bash_changes t_unit_omarchy_contract t_unit_omarchy45 t_unit_inotifywait t_unit_monitor_add_window t_unit_signal_cleanup t_unit_capture_errors t_unit_jailed_caller t_unit_broker_side t_unit_cli_opts t_unit_skill_opts t_unit_rust_ignored t_unit_saves t_unit_host_dispatch t_unit_bench_checks t_unit_mutants
+UNIT=(t_unit_json t_unit_frames t_unit_fd_exposed t_unit_flag_forms t_unit_exit_codes t_unit_cli_contract t_unit_tree_layer t_unit_tree_controls t_unit_ns_fds t_unit_rec_ff t_unit_gdb_crashes t_unit_home_secrets t_unit_down_jail_race t_unit_calibrate t_unit_git_dirs t_unit_on_box_kill t_unit_monitors t_unit_agent_session t_unit_orphan t_unit_clip t_unit_keys_to_box t_unit_shot_hidden t_unit_config t_unit_shot_fit t_unit_bar_seed_note t_unit_bar_filter t_unit_wait t_unit_wait_facts t_unit_pixel t_unit_gpu t_unit_cpu t_unit_pointer t_unit_window_select t_unit_guard_exec_host t_unit_guard_omarchy_shell t_unit_guard_theme_set t_unit_guard_dispatcher t_unit_layout t_unit_parse_mode t_unit_record t_unit_scene t_unit_duration t_unit_deprecated t_unit_mount_rules t_unit_refusals t_unit_run_named_dead t_unit_cli t_unit_uwsm_guard t_unit_install t_unit_host_session t_unit_guard_settings t_unit_guard_codex_merge t_unit_theme_dir t_unit_plugin_cmd t_unit_plugin_link t_unit_shell_warnings t_unit_xwayland t_unit_desk_shell t_unit_no_seed t_unit_desk_fonts t_unit_version t_unit_skill_tools t_unit_bash_changes t_unit_omarchy_contract t_unit_omarchy45 t_unit_inotifywait t_unit_monitor_add_window t_unit_signal_cleanup t_unit_capture_errors t_unit_jailed_caller t_unit_broker_side t_unit_cli_opts t_unit_skill_opts t_unit_rust_ignored t_unit_saves t_unit_host_dispatch t_unit_bench_checks t_unit_mutants
   t_unit_aquamarine t_unit_aq_runpath t_unit_theme_check t_unit_aq_worktree t_unit_setup t_unit_no_theme t_unit_hyprland t_unit_quickshell t_unit_registry t_unit_leak_scan t_unit_evidence t_unit_jail_policy t_unit_jail_covers t_unit_jail_paths t_unit_relay t_unit_broker_units t_unit_inspect t_unit_parallel t_unit_which t_unit_brief t_unit_run_job t_unit_replace_others t_unit_link_out t_unit_user_unit t_unit_run_cwd_note t_unit_check t_unit_standin_mounts t_unit_doctor t_unit_session_scan t_unit_desk_copy t_unit_autostart t_unit_desk_shell_lua t_unit_missing_hook t_unit_inbox_refusals)
 BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_dms t_desk_waybar t_up_pkg t_aur_build t_pkg_caches t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_cpu t_wait t_replace t_look t_look_box t_jobs t_dbus_user_app t_tree t_wait_tree t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_input t_record_hold t_record_frames_log t_frames t_gpu_shared t_record_shared t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_stock_bar t_saves t_save_killed t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
-  t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_password t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
+  t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_password t_controls t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
 
 # The tests of what only Omarchy has (#247): its shell, bar and widget, plugins, themes, the desk's
 # look, its Hyprland modules. Where Omarchy is not (omarchy_here) every box is plain and refuses what
