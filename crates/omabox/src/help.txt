@@ -60,10 +60,12 @@ omabox: a contained, invisible Hyprland desktop for agents, Omarchy's or plain.
   omabox jobs [-b NAME] [--json]                         the box's run -d jobs: pid, age, processes, log, command
   omabox stop [-b NAME] (JOB... | --all)                 stop run -d jobs (JOB: a pid jobs lists), their windows gone
   omabox tree [-b NAME] [--window SEL | --layer SEL] [--find TEXT] [--json] [--all]   a window's (or a layer's) accessibility tree as text
-  omabox controls [-b NAME] [--window SEL | --layer SEL] [--find TEXT] [--role ROLE] [--limit N] [--json]
+  omabox controls [-b NAME] [--window SEL | --layer SEL] [--find TEXT [--scroll]] [--role ROLE] [--limit N] [--json]
                                                          what can be pressed there, numbered: a line a control
   omabox press [-b NAME] (N | NAME) [--window SEL | --layer SEL] [--role ROLE] [--pointer] [--no-changes] [--json]
                                                          one control pressed, by its number or name: what that changed
+  omabox press [-b NAME] (N | NAME) [--window SEL] (--text TEXT | --text - | --enter)... [--no-changes] [--json]
+                                                         a field filled, a combo box's option chosen, Enter typed
   omabox tray [-b NAME] [--json] [--all]                 the box's tray items and their menus (rows, checked, enabled)
   omabox tray menu ID [-b NAME] [--json] [--all]         one item's menu, opened as a host opens it (AboutToShow)
   omabox tray activate ID [-b NAME] [--secondary]        a left (--secondary: middle) click on its icon, over the bus
@@ -923,7 +925,7 @@ process with one size cannot be told apart on AT-SPI (their frames have no names
 holds the keyboard (a launcher, an Omarchy 4.5 bar popup): said so, exit 1; the shell's text is read
 by the layer's namespace.
 @short controls
---find TEXT: the controls holding TEXT (any case: role, name, value, row); --role ROLE: of that role; --limit N: the first N
+--find TEXT: the controls holding TEXT (any case: role, name, value, row); --role ROLE: of that role; --limit N: the first N; --find TEXT --scroll: the one found scrolled into view
 @ controls
 `controls` lists what can be pressed in a window (--window SEL; none: the active window), a line
 each, numbered: `12 button "Approve" in "Invoice 7" [disabled]`. A control is known by its role:
@@ -931,9 +933,13 @@ button, toggle button, check box, radio button, switch, combo box, an editable f
 slider, link, menu item, page tab, list item, tree item, a selectable table cell; never by having
 an action (labels and text are left out: `tree` reads them). A field says its value (=VALUE; a
 password field only its length), a control in a row, tab or dialog says it (`in "Invoice 7"`), a
-nameless row is named by its first texts. `(out of view)`: scrolled out of its viewport, there but
-not shown. `(pointer)`: it publishes no action a press can take (GTK 4's check box), so a press
-goes by the pointer; `(refused)`: a slider or spin button, set it with keys.
+nameless row is named by its first texts. `(out of view)`: scrolled out of its viewport or past the
+window's edge, there but not shown: `press` reaches it by its action, not by the pointer. `--find
+TEXT --scroll` scrolls the one control found into view by its toolkit (scroll_to: a web page's
+work, GTK and Qt refuse: exit 1, use `omabox scroll`) and prints its line again; several found:
+listed, exit 3. `(pointer)`: it publishes no action a press can take (GTK 4's check box), so a press
+goes by the pointer (never said of a field: it is filled); `(refused)`: a slider or spin button,
+set it with keys.
 The numbers are the box's, one counter for all its windows: a control keeps its number while its
 window lists it (its accessible's bus name and path, with its role), a new one gets the next, and
 a number is never given again while the box lives. A listing is numbered whole, then --find,
@@ -947,6 +953,7 @@ XWayland, a canvas, Chromium without --force-renderer-accessibility) is said so,
 exit 1: look with `shot`, press with `click`. Exit 1 too when --find or --role matched nothing.
 @short press
 --role ROLE: a name of that role only; --pointer: the real pointer at its middle, as click; --no-changes: the first line only
+--text TEXT: a field filled, or a combo box's option chosen, read back; --text -: the text from stdin (a secret); --enter: Return typed into the field
 @ press
 `press` presses one control: N, a number `controls` printed (no --window needed: a number names
 one control in one window), or NAME, looked up in the window (--window SEL or --layer SEL; none:
@@ -968,10 +975,27 @@ action click: 12 button "Approve"`, `selected: ...`, `clicked at X,Y: ...` in th
 coordinates; `(sent, not answered)` when the app took longer than the call), then `new:` lines,
 `changed:` (name, value or states, old -> new), `gone:`, `N unchanged`; `focus moved to WINDOW:`
 and that window's listing when another window of the box took the focus (a dialog); `closed` when
-the window is gone. --no-changes: the first line only, nothing waited for. --json: one object `how
-{way, did, answered, at}, control, new, changed, gone, unchanged, focus_moved {window, address,
-controls}, closed`. Exit 3: no control matched, several did (listed), a number stale or retired;
-124: the screen did not settle (the difference as it stood then).
+the window is gone, then `focus now on WINDOW` (one line). A change of `focused` alone is no change.
+--no-changes: the first line only, nothing waited for. --json: one object `how {way, did, answered,
+at, enter}, control, new, changed, gone, unchanged, focus_moved {window, address, controls},
+closed`. Exit 3: no control matched, several did (listed), a number stale or retired; 124: the
+screen did not settle (the difference as it stood then).
+--text TEXT on a field (text, entry, password text) sets its text and reads it back: `filled: 7
+text "Name"`. A field that takes no text that way (a web page's) is focused, its text selected and
+TEXT typed through the box's keyboard as `keys --window` types (its window raised): `filled by
+keys: ...`. A field that reads otherwise after (the app rewrote it): exit 1, `the field now says
+"ABC"`. The text goes to the box on stdin, never on a command line; --text - reads it from your
+stdin (one final newline dropped): give a secret that way, as `keys --pass` types one: kept out of
+the command log, and said nowhere but by its length (a password field's text is never read back,
+only its length). --text OPTION on a combo box chooses that option, each way read back from the
+choice it shows, the first that takes: its own selection, the option's own action, then opened
+(its action, else a click on it) and the option clicked with the pointer: `chose "Green" by
+selection: ...`, `by its action`, `, opened and clicked at X,Y`. An option not among those it
+shows: exit 3, listed; none took: what it left open closed (Escape), exit 1. --enter (alone, or
+after --text on a field): the field focused (its own way, else a click on it) with its window the
+active one, and only once it says it is focused, Return typed through the box's keyboard: `...,
+then Enter typed by the box's keyboard (its window raised)`; not focused: exit 1, nothing typed.
+A disabled field, a slider and a spin button are refused as press refuses them.
 @ tray
 `tray` reads the box's tray over its own session bus (never yours): each StatusNotifierItem the
 box's watcher has, `ID "TITLE" [status]` (active, passive, needs attention; Omarchy's bar leaves

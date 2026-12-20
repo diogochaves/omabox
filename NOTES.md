@@ -18375,6 +18375,73 @@ from them.
     pointer), `answered: false`, the 124 path (a window that keeps changing), `--window` naming
     another window than a number's (2), Qt Widgets and Chromium (step 6).
 
+    **`press --text`, `--enter`, `controls --find --scroll`** (step 5 of 6, rules 6-9;
+    `cmd/press/text.rs`). `--text TEXT` (or `--text -`: omabox's own stdin, one final newline
+    dropped, 1 MiB, UTF-8, no NUL; for a secret) on a field (`text`, `entry`, `password text`): the
+    helper's `--act fill` with the text on the helper's stdin (a pipe put on fd 0 for that one call:
+    never a command line the box's process list shows; `--text`'s value is hidden in the command log
+    as any unkept value is, `-` keeps it out of omabox's own argv too). Equal: `filled: 1 text
+    "Name"`. Read back otherwise: exit 1, `the field now says "ABC"`, and for a secret (a password
+    field, or text given through `-`) only `the field holds N characters, not M`. `need keys` (a
+    Chromium page's field, no EditableText): the field focused as for --enter (below), then `ctrl+a
+    BackSpace` and the text typed through the keyboard tool as `keys --pass` types (its value on the
+    tool's stdin, NUL-ended; the peek's mark `secret N` for a secret), read back for up to a second:
+    `filled by keys: 19 entry "Name"`, or exit 1 `typed by keys, but the field now says "ABC"`.
+    `--text OPTION` on a combo box (rule 7) is a small state machine over the helper's answers
+    (`choose_next`, unit-tested): `choose-selection`, then `choose-option`, then `open --option` and a
+    real click at the option's middle (`click::click_at`), then `read` until the combo shows it (a
+    second at most). An option missing from a non-empty `options`: exit 3 listing them (Escape first
+    when the answer says something is open: EXPANDED or options showing). `open` answering `need
+    pointer`: a click on the combo, then `open` again; the helper now reads a combo that is open
+    already instead of asking for the pointer again (`"did": "nothing (open already)"`, tree.c). Qt
+    Quick puts the open list in the window's overlay, not under the combo, so when `open` still sees
+    nothing the options are the rows (list/menu/tree items, in view) the click brought into the
+    window's `--controls` listing (`popup_options`). None took: Escape where something is open,
+    exit 1, the options seen. `--enter` (alone or after `--text`, fields only): the window made the
+    keyboard's as `keys --window` makes it (`keys::window_for_keys`, shared now), the field read;
+    not FOCUSED: `--act focus`, and on `need pointer` a real click on it; FOCUSED polled for a
+    second; only then `Return` (`keys::type_keys`); else exit 1 `it does not say it is focused after
+    grab_focus (failed), then a pointer click: nothing typed`. The first line says it: `filled, then
+    Enter typed by the box's keyboard (its window raised): ...`. `--json`'s `how` gains `enter` and
+    the ways `fill`, `keys`, `choose`, `enter`. A call refused as stale by name alone (same bus,
+    path, role) is asked again once by the name the helper says it has now: GTK's combo is named by
+    its choice and GTK 4's entry by its placeholder until it holds text. `--pointer` and `--layer`
+    with `--text`/`--enter` are usage (2); a control of the wrong role exit 1. Also from the
+    orchestrator's three calls: a change of `focused` alone is no change in press's difference
+    (`controls::diff`; listings still show it); after `closed`, the window focus went to is one
+    line, `focus now on 0x... org.omabox.Text4 "Text GTK4"`, without its listing; a field's line
+    never says `(pointer)`. And rule 1's "one out of its viewport is listed": `--controls` (and
+    `--act`) no longer skip a control wholly outside the window or its page's view (tree's text
+    keeps the clip rule): listed `in_view: false`, `(out of view)`; `press` by action reaches it,
+    by the pointer refuses it (exit 1, naming `controls --find TEXT --scroll` and `omabox scroll`).
+    `controls --find TEXT --scroll` (--find required, else 2): several found exit 3 listed (as
+    press's several; `controls` alone exits 0 with several); one: `--act scroll`, then listed again
+    and its line printed, exit 1 if still out of view; the helper's refusal exits 1 in its words
+    (`the toolkit's scroll_to failed: use omabox scroll`; the empty `()` GTK 4 and Qt gave is gone).
+    **Verified in a box** (`t_press_text`, one box, five demos, 63 checks): GTK 4.24: fill by
+    EditableText (`filled: 1 text "Name"`), the upper-casing field exit 1 `the field now says
+    "ABC"`, a password entry from `--text -` filled with the app counting 10 and the text in no
+    output and not in `log commands`, the drop-down chosen at step 3 (`chose "Green", opened and
+    clicked at 947,277`, the app's label; its renaming said under `changed`, not stale), `Purple`
+    exit 3 with `"Red", "Green", "Blue"` and the choice unchanged, `--text sub --enter` focused by
+    the pointer (grab_focus fails) and the entry's `activate` ran, `--json` way `fill`, a field
+    with `can-focus` off refused (1, nothing typed), `Noop` pressed: `9 unchanged` and no `changed`,
+    `Deep` (y 1772 in a 600-high window) listed `(out of view)`, `--scroll` exit 1 naming `omabox
+    scroll`, `--pointer` refused, by action pressed (the app said so), a dialog's OK: `closed` then
+    one `focus now on` line (three lines). Qt Quick 6: `--text qq --enter` filled and accepted; the
+    upper-casing field exit 1; the combo chosen by the overlay fallback (`opened and clicked at
+    60,802`). GTK 3.24: `--text g3 --enter` activated; the combo `by selection`. Qt Widgets
+    (PySide6 6.12): filled; the combo at step 3 (`opened and clicked at 981,112`: its item's Toggle
+    does nothing, as measured). Chromium 159: `filled by keys` (`ctrl+a`, typed), the upper-casing
+    input exit 1 by keys, a password input from stdin by keys (the page counts 10, nowhere in output
+    or the log), the `<select>` `by its action` (step 2), `Purple` exit 3, `--text sub --enter`
+    submitted the form (grab_focus took), `Deep` 3000 px down listed out of view, `controls --find
+    Deep --scroll` printed `23 button "Deep"` in view, then `--pointer` clicked it and the page said
+    so. **Not checked in a box:** a `fill` answered late (exit 1, the helper's words), a field with
+    no Text to read back (`filled (not read back ...)`), the Escape after a choice that took no
+    way, a `Set Focus` fallback (Qt Widgets' --enter), `--enter` on GTK 3 with its window on another
+    workspace, a secret typed by keys into a field that is not a password field.
+
 930. **Work in a web page: a DevTools driver in the box, not a command of omabox's** (2026-12-20,
     #599). `look page` is for looking (a shot, held keys, the console's errors); for a task in a page
     (fill a form, follow links, read results) pixels and the pointer are the slow way. Decided: no

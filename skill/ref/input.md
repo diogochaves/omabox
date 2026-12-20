@@ -89,11 +89,14 @@ Sections:
 
 ## Controls, by number
 
-- `omabox controls [--window SEL | --layer SEL] [--find TEXT] [--role ROLE] [--limit N] [--json]`
-  lists what can be pressed in a window (none: the active one), a line each:
+- `omabox controls [--window SEL | --layer SEL] [--find TEXT [--scroll]] [--role ROLE] [--limit N]
+  [--json]` lists what can be pressed in a window (none: the active one), a line each:
   `12 button "Approve" in "Invoice 7" [disabled]`, a field with its value (`=VALUE`), `(out of
-  view)` for one scrolled out of its viewport, `(pointer)` where a press can only go by the pointer,
-  `(refused)` for a slider or spin button. Labels and text are not controls: `tree` reads them.
+  view)` for one scrolled out of its viewport or past the window's edge (pressed by action, not by
+  the pointer), `(pointer)` where a press can only go by the pointer, `(refused)` for a slider or
+  spin button. Labels and text are not controls: `tree` reads them. `--find TEXT --scroll` scrolls
+  the one found into view and prints its line again (a web page does; GTK and Qt refuse: exit 1,
+  use `omabox scroll`).
 - The numbers are the box's: a control keeps its number while its window lists it, a new one gets
   the next, and none is given twice while the box lives, so a number names one control in one
   window. Read it again after anything changed before going by its number.
@@ -109,6 +112,13 @@ Sections:
   `changed:` (old -> new), `gone:`, `N unchanged`, `focus moved to WINDOW:` with its listing (a
   dialog of its own), or `closed`. A number whose control is gone or no longer what was printed is
   refused (exit 3): list again. Several matching a name: exit 3, listed; say it by number.
+- `press N --text TEXT` fills a field and reads it back (`filled: ...`; a web page's field by the
+  box's keyboard: `filled by keys: ...`); one that reads otherwise (the app rewrote it) exits 1
+  with what it says. On a combo box it chooses that option (`chose "Green" by selection`, `by its
+  action`, `opened and clicked at X,Y`); one it does not show: exit 3, listed. A secret goes
+  through `--text -` (stdin): no command line or log holds it, and nothing prints more than its
+  length. `--enter` (alone or after `--text`) types Return once the field says it is focused (its
+  window raised; not focused: exit 1, nothing typed).
 - A press by action lands on a covered window, one on a workspace not shown, and under a modal
   dialog: it does not prove a person could press it. When a test must prove that, `--pointer` or
   `click`.
