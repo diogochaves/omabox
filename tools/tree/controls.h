@@ -79,4 +79,55 @@ static inline enum ctl_how ctl_how_of(const char *role, int disabled, int parent
     return action >= 0 ? HOW_ACTION : HOW_POINTER;
 }
 
+// --act (#597 step 3, NOTES finding 929): the one thing the helper does to a control.
+enum ctl_verb { VERB_NONE = -1, VERB_PRESS, VERB_SELECT, VERB_FILL, VERB_READ, VERB_CHOOSE_SELECTION, VERB_CHOOSE_OPTION,
+                VERB_OPEN, VERB_FOCUS, VERB_SCROLL };
+static const char *const VERB_WORD[] = {"press", "select", "fill", "read", "choose-selection", "choose-option", "open",
+    "focus", "scroll", NULL};
+static inline enum ctl_verb ctl_verb_of(const char *s) {
+    for (int i = 0; s && VERB_WORD[i]; i++)
+        if (!strcmp(s, VERB_WORD[i])) return (enum ctl_verb)i;
+    return VERB_NONE;
+}
+// Whether VERB takes --option TEXT (and needs it).
+static inline int ctl_verb_option(enum ctl_verb v) {
+    return v == VERB_CHOOSE_SELECTION || v == VERB_CHOOSE_OPTION;
+}
+
+// The index among NAMES (N of them, compared without case) of the first one in WANT's order, -1 for
+// none. Rule 3's own action of a row ({"toggle", "select"}), rule 7's option's ({"select", "click"})
+// and its combo's opener ({"open", "press", "click"}), rule 8's {"set focus"}.
+static inline int ctl_pick_named(const char *const *names, int n, const char *const *want) {
+    for (; *want; want++)
+        for (int i = 0; i < n; i++)
+            if (names[i] && !strcasecmp(names[i], *want)) return i;
+    return -1;
+}
+static const char *const ROW_ACTIONS[] = {"toggle", "select", NULL};
+static const char *const OPTION_ACTIONS[] = {"select", "click", NULL};
+static const char *const OPEN_ACTIONS[] = {"open", "press", "click", NULL};
+static const char *const FOCUS_ACTIONS[] = {"set focus", NULL};
+
+// Rule 7: how well an option named NAME answers --option WANT: 2 the same, 1 the same without case
+// (ASCII), 0 not. An option a person would call by another name (a nameless GTK 4 row) is named by
+// its first texts before it gets here.
+static inline int ctl_option_match(const char *name, const char *want) {
+    if (!name || !want || !*want) return 0;
+    if (!strcmp(name, want)) return 2;
+    return !strcasecmp(name, want);
+}
+
+// The option to take among NAMES (N of them) for WANT: the best match, and with several as good, the
+// INDEX-th of them (1 on, 0 for the first); -1 for none.
+static inline int ctl_option_pick(const char *const *names, int n, const char *want, int index) {
+    int best = 0;
+    for (int i = 0; i < n; i++)
+        if (ctl_option_match(names[i], want) > best) best = ctl_option_match(names[i], want);
+    if (!best) return -1;
+    int k = 0;
+    for (int i = 0; i < n; i++)
+        if (ctl_option_match(names[i], want) == best && ++k >= (index > 0 ? index : 1)) return i;
+    return -1;
+}
+
 #endif

@@ -5,6 +5,8 @@
 //   omabox-tree --bus-on   (only turns the box's accessibility bus on: omabox run, before a command
 //                           with --force-renderer-accessibility, #551)
 //   omabox-tree ... --click TEXT [--index N]
+//   omabox-tree ... --controls
+//   omabox-tree ... --act VERB --bus BUS --path PATH --role ROLE --name NAME [--option TEXT [--index N]]
 //
 // Run by `omabox tree` inside the box (box_exec: the box's session bus and pid numbering), never on the
 // host, where it would read the real desktop's apps: it refuses outside a box. PID is the window's
@@ -70,7 +72,48 @@
 // "action" (with the action's name as published and its index), "select" (a row, through its parent's
 // Selection), "pointer" (no action to take), "disabled", "refused" (a slider, a spin button). Which
 // roles are controls and which action a press takes: controls.h. With --layer, what the layer
-// publishes on AT-SPI (its text read by tools/qtext is not a control): often nothing, `[]`.
+// publishes on AT-SPI (its text read by tools/qtext is not a control): often nothing, `[]`. A walk cut
+// short (its deadline, its node budget, an app that stopped answering) adds the line
+// `omabox-tree: controls: cut` on stderr, alone and always in those words, after the words for people:
+// the CLI matches it whole, and retires no number on such a read.
+//
+// --act VERB --bus BUS --path PATH --role ROLE --name NAME [--option TEXT [--index N]] (#597 step 3,
+// NOTES finding 929): walks as --controls does, finds the control whose bus name and object path are
+// BUS and PATH, checks its role and name are ROLE and NAME as --controls prints them (else exit 3, the
+// answer's "stale": "gone", "role", "name", or "not reached" when the walk was cut short), then does
+// one thing and prints one JSON object: "verb", "role", "name", "did" (what it did: `action click`,
+// `select`, `set text`, ...), the control's bounds (x, y, w, h) where useful, and what it read back.
+// No pointer and no keyboard here: where one is needed it says "need": "pointer" or "keys" (exit 0,
+// nothing done) and the CLI does it. A disabled control (no SENSITIVE), a slider and a spin button
+// are refused (exit 1) for every verb but read and scroll. Nothing secret: a password field's text
+// is never read, only its length (#586), and fill's text is never printed.
+//   press             the action --controls chose (re-derived here, never the caller's index); a row
+//                     whose list selects goes as select; none: need pointer. False or an error: exit 1;
+//                     no answer in the call's time: "answered": false, exit 0 (sent, not answered).
+//   select            a row: its parent's Selection.select_child, read back from SELECTED (500 ms);
+//                     else its own toggle or select action (never activate or open). "selected"; not
+//                     selected after it: exit 1.
+//   fill              the text on stdin (never argv): EditableText.set_text_contents, read back through
+//                     Text until it holds still (500 ms): "reads" and "equal", else exit 1; a password
+//                     field by "length" and "reads_length" only. No EditableText, or the set refused:
+//                     need keys.
+//   read              a field's text ("reads"; a password field's "length"), a combo box's shown
+//                     choice, else the control's value; and its states.
+//   choose-selection  --option TEXT through the combo box's own Selection (its index among the options
+//                     under it); never an inner menu's or list's (true, and nothing, in GTK 3 and Qt).
+//   choose-option     --option TEXT by that option's own select or click action.
+//                     Both read the shown choice back (500 ms): "chose", "reads", "options" (the names
+//                     seen); not taken: exit 1, nothing else changed. --index N: the Nth of several
+//                     options of that name.
+//   open              a combo box opened by its open, press or click action, or its toggle-button
+//                     child's (GTK 4's DropDown): "expanded", "showing" (options showing), "options",
+//                     and with --option TEXT the showing option's bounds ("option", window coordinates,
+//                     its name or first texts), for the CLI to click; none: exit 1. No action to open it:
+//                     need pointer.
+//   focus             grab_focus, else a `Set Focus` action (never the field's activate), read back from
+//                     FOCUSED (500 ms): "focused"; false: need pointer.
+//   scroll            Component.scroll_to: "before", "after", "moved", "in_view"; false, an error, or
+//                     no move while it was out of view: exit 1, naming omabox scroll.
 //
 // An unnamed node takes the name of what labels it (LABELLED_BY: an entry and its label), and a node
 // is read once however many parents it has (some Qt WebEngine nodes sit under two).
@@ -79,7 +122,8 @@
 // accessibility bus; 5 the layer's frame has nothing under it and no text is read from it; 6 several frames are the layer's size,
 // or the app's only frame is the size of several of its windows; 7 the app's only frame is not the
 // window's size (that window is not on the bus); 8 --click: several in view; 9 --click: the one
-// matching cannot be clicked (said why); 2 usage, or outside a box.
+// matching cannot be clicked (said why); 2 usage, or outside a box. --act: 0 done (or a need said), 1
+// refused or not taken, 3 stale (or no tree for that window), 4 and 124 as for a read.
 #define _GNU_SOURCE
 #include <atspi/atspi.h>
 #include <gio/gio.h>
@@ -667,7 +711,26 @@ static char *combo_shown(AtspiAccessible *a, int depth) {
     return found;
 }
 
+// --act (#597 step 3): the control asked for (--bus, --path), as the walk found it: its role and name
+// as --controls prints them (the stale check), and what a verb needs of it.
+static enum ctl_verb act_verb = VERB_NONE;
+static const char *act_bus, *act_path, *act_role, *act_name, *act_option;
+static int act_index;
+static struct {
+    int found; // 1 a control, 2 there but no control (its role is not one now)
+    AtspiAccessible *a, *parent;
+    char *role, *name, *value, *action;
+    int act_i, disabled, in_view, hasb, b[4], offx, offy;
+    enum ctl_how how;
+    double scale;
+} tgt;
+static int is_target(AtspiAccessible *a) {
+    AtspiObject *o = ATSPI_OBJECT(a);
+    return o->app && o->app->bus_name && o->path && !strcmp(o->app->bus_name, act_bus) && !strcmp(o->path, act_path);
+}
+
 // --controls: the control A as one object of the array (controls.h says which nodes are controls).
+// With --act, the control asked for, kept in tgt instead.
 static void emit_control(AtspiAccessible *a, const char *role, const char *name, const char *val, GPtrArray *states,
                          const int *b, int in_view, int disabled) {
     AtspiObject *o = ATSPI_OBJECT(a);
@@ -694,7 +757,6 @@ static void emit_control(AtspiAccessible *a, const char *role, const char *name,
         if (s) selects = 1, g_object_unref(s);
     }
     enum ctl_how how = ctl_how_of(role, disabled, selects, act_i);
-    const char *where = control_in();
     // A nameless row (GTK 4's list items) is named by its first texts, as its controls' `in` says it
     // (#597 step 2): what a listing prints and a press by name finds. Never under a password field.
     char *own = NULL;
@@ -704,6 +766,20 @@ static void emit_control(AtspiAccessible *a, const char *role, const char *name,
         texts_scan(a, 0, g, &left, &found);
         own = g_string_free(g, FALSE);
     }
+    if (act_verb != VERB_NONE) {
+        tgt.found = 1;
+        tgt.a = g_object_ref(a);
+        tgt.parent = anc_n > 0 ? g_object_ref(anc[anc_n - 1].a) : NULL;
+        tgt.role = g_strdup(role);
+        tgt.name = own ? own : g_strdup(name);
+        tgt.value = g_strdup(val);
+        tgt.action = act;
+        tgt.act_i = act_i, tgt.how = how, tgt.disabled = disabled, tgt.in_view = in_view;
+        if ((tgt.hasb = b != NULL)) memcpy(tgt.b, b, sizeof tgt.b);
+        tgt.offx = off_x, tgt.offy = off_y, tgt.scale = doc_scale;
+        return;
+    }
+    const char *where = control_in();
 
     g_string_append(out, out->len ? ",\n " : "[");
     g_string_append(out, "{\"bus\": ");
@@ -742,7 +818,7 @@ static void emit_control(AtspiAccessible *a, const char *role, const char *name,
 // for it: its parent reads that child again).
 static int walk(AtspiAccessible *a, int depth, const char *parent_name, const int *parent_b) {
     if (nodes >= BUDGET) { truncated = 1; return 0; }
-    if (stalled) return 0;
+    if (stalled || tgt.found) return 0;
     if (deadline_at && now() > deadline_at) { late = 1; return 0; }
     if (read_before(a)) return 0;
     nodes++;
@@ -891,8 +967,14 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
         if (dup && *parent_name) goto done;
     }
 
-    if (opt_controls && depth > 0 &&
-        ctl_is_control(role, HAS(ATSPI_STATE_EDITABLE), HAS(ATSPI_STATE_SELECTABLE), HAS(ATSPI_STATE_FOCUSABLE)))
+    int is_ctl = opt_controls && depth > 0 &&
+                 ctl_is_control(role, HAS(ATSPI_STATE_EDITABLE), HAS(ATSPI_STATE_SELECTABLE), HAS(ATSPI_STATE_FOCUSABLE));
+    if (act_verb != VERB_NONE && depth > 0 && is_target(a)) {
+        if (!is_ctl) tgt.found = 2, tgt.role = g_strdup(role); // (--act: there, but no control now)
+    } else if (act_verb != VERB_NONE) {
+        is_ctl = 0;
+    }
+    if (is_ctl)
         emit_control(a, role, name, cval, states, hasb ? b : NULL, !hidden && hasvis,
                      ss && !HAS(ATSPI_STATE_SENSITIVE) && !HAS(ATSPI_STATE_ENABLED));
     int anc_pushed = 0;
@@ -928,7 +1010,7 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
     }
     int cap = MIN(n, MAX_CHILDREN);
     if (!opt_all && !opt_json && !find && !click && !opt_controls && cap > LIST_CAP) cap = LIST_CAP;
-    for (int i = 0; i < cap && nodes < BUDGET && !stalled && !late; i++) {
+    for (int i = 0; i < cap && nodes < BUDGET && !stalled && !late && !tgt.found; i++) {
         GError *e = NULL;
         AtspiAccessible *ch = atspi_accessible_get_child_at_index(a, i, &e);
         if (no_answer(e)) stalled = 1;
@@ -1501,6 +1583,578 @@ static int pick(void) {
     return rc;
 }
 
+// ---- --act (#597 step 3, NOTES finding 929): one thing done to the control the walk found ----
+
+static GString *ans;       // the answer: one JSON object
+static char *fill_text;    // fill's text, from stdin (never argv; never printed)
+#define SETTLE_MS 500      // a read-back's wait for the app to settle (GTK 4 applies a set later)
+
+static void ans_key(const char *k) { g_string_append_printf(ans, ", \"%s\": ", k); }
+static void ans_s(const char *k, const char *v) {
+    ans_key(k);
+    if (v) json_str(ans, v);
+    else g_string_append(ans, "null");
+}
+static void ans_i(const char *k, long v) { ans_key(k), g_string_append_printf(ans, "%ld", v); }
+static void ans_b(const char *k, int v) { ans_key(k), g_string_append(ans, v ? "true" : "false"); }
+// Bounds (window coordinates as tree prints them, a layer's offset in), flat or under K.
+static void ans_box(const char *k, const int b[4]) {
+    if (k) ans_key(k), g_string_append_c(ans, '{');
+    g_string_append_printf(ans, "%s\"x\": %d, \"y\": %d, \"w\": %d, \"h\": %d", k ? "" : ", ", b[0] + layer_ox, b[1] + layer_oy, b[2], b[3]);
+    if (k) g_string_append_c(ans, '}');
+}
+// The answer printed, with EXIT; a failure's words (WHY) also on stderr, as one line.
+static int answer(int rc, const char *why) {
+    if (why) {
+        ans_s("why", why);
+        fprintf(stderr, "omabox-tree: act: %s\n", why);
+    }
+    g_string_append(ans, "}\n");
+    fputs(ans->str, stdout);
+    return rc;
+}
+
+// ms of waiting, the box's bus served meanwhile.
+static void pause_ms(int ms) {
+    for (double end = now() + ms / 1000.0; now() < end;)
+        if (!g_main_context_iteration(NULL, FALSE)) g_usleep(10000);
+}
+// Whether X has state ST now (libatspi's cached states dropped first).
+static int state_now(AtspiAccessible *x, AtspiStateType st) {
+    atspi_accessible_clear_cache_single(x);
+    AtspiStateSet *ss = atspi_accessible_get_state_set(x);
+    int r = ss && atspi_state_set_contains(ss, st);
+    if (ss) g_object_unref(ss);
+    return r;
+}
+// Polls (every 50 ms, SETTLE_MS at most) until X has ST; whether it has.
+static int wait_state(AtspiAccessible *x, AtspiStateType st) {
+    for (double end = now() + SETTLE_MS / 1000.0;; pause_ms(50))
+        if (state_now(x, st) || now() > end) return state_now(x, st);
+}
+// X's bounds now, as the walk said the target's (its popup offset and page scale).
+static int bounds_now(AtspiAccessible *x, int b[4]) {
+    atspi_accessible_clear_cache_single(x);
+    if (!extents_in(x, ATSPI_COORD_TYPE_WINDOW, b)) return 0;
+    b[0] += tgt.offx, b[1] += tgt.offy;
+    if (tgt.scale) unscale(b, tgt.scale);
+    return b[2] > 0 && b[3] > 0;
+}
+
+// X's action names (16 at most) into NAMES, their count. Its Action interface only when advertised.
+static int action_names(AtspiAccessible *x, char *names[16]) {
+    memset(names, 0, 16 * sizeof *names);
+    AtspiAction *ac = atspi_accessible_get_action_iface(x);
+    if (!ac) return 0;
+    GError *e = NULL;
+    gint n = atspi_action_get_n_actions(ac, &e);
+    no_answer(e);
+    g_clear_error(&e);
+    n = MIN(MAX(n, 0), 16);
+    for (gint i = 0; i < n; i++) names[i] = atspi_action_get_action_name(ac, i, NULL);
+    g_object_unref(ac);
+    return n;
+}
+static void names_free(char *names[16]) {
+    for (int i = 0; i < 16; i++) g_free(names[i]);
+}
+
+enum { DONE = 0, FAILED = -1, NO_ANSWER = -2 };
+// Does X's action I (NAME); "action NAME" into *did. DONE, FAILED (*why), NO_ANSWER (rule 5: sent, not
+// answered: a handler may be blocking in a dialog).
+static int do_action(AtspiAccessible *x, int i, const char *name, char **did, char **why) {
+    AtspiAction *ac = atspi_accessible_get_action_iface(x);
+    *did = g_strdup_printf("action %s", name);
+    if (!ac) {
+        *why = g_strdup("its Action interface is gone");
+        return FAILED;
+    }
+    GError *e = NULL;
+    gboolean ok = atspi_action_do_action(ac, i, &e);
+    g_object_unref(ac);
+    int rc = DONE;
+    if (e && no_answer(e)) rc = NO_ANSWER;
+    else if (e) *why = g_strdup_printf("the action %s failed: %s", name, e->message), rc = FAILED;
+    else if (!ok) *why = g_strdup_printf("the action %s returned false", name), rc = FAILED;
+    g_clear_error(&e);
+    return rc;
+}
+// Does X's first action among WANT (controls.h's lists); 1 none such, else do_action's.
+static int do_named(AtspiAccessible *x, const char *const *want, char **did, char **why) {
+    char *names[16];
+    int n = action_names(x, names), i = ctl_pick_named((const char *const *)names, n, want), rc = 1;
+    if (i >= 0) rc = do_action(x, i, names[i], did, why);
+    names_free(names);
+    return rc;
+}
+
+// A field's text now, raw (a password field's never: NULL, its length in *count).
+static char *field_text(AtspiAccessible *x, int *count) {
+    atspi_accessible_clear_cache_single(x);
+    AtspiText *t = atspi_accessible_get_text_iface(x);
+    *count = -1;
+    if (!t) return NULL;
+    GError *e = NULL;
+    *count = atspi_text_get_character_count(t, &e);
+    g_clear_error(&e);
+    char *s = NULL;
+    if (!secret_role(tgt.role)) s = *count > 0 ? atspi_text_get_text(t, 0, MIN(*count, 1 << 20), NULL) : NULL;
+    if (!s && !secret_role(tgt.role)) s = g_strdup("");
+    g_object_unref(t);
+    return s;
+}
+// A combo box's shown choice now, as --controls reads it.
+static char *choice_now(AtspiAccessible *x) {
+    atspi_accessible_clear_cache(x);
+    char *v = value_of(x);
+    if (!v) v = combo_choice(x);
+    if (!v) v = combo_shown(x, 0);
+    // (GTK 4's DropDown says its choice as its own name, measured in step 3, and nothing else does)
+    if (!v) {
+        v = name_of(x, FULL);
+        if (!*v) g_clear_pointer(&v, g_free);
+    }
+    return v;
+}
+
+// A combo box's options: the items under it (menu, list and the like in between), each named by its
+// name, else its first texts (GTK 4's rows are nameless). Bounded (5 levels, 400 nodes).
+static const char *const OPTION_ROLES[] = {"menu item", "check menu item", "radio menu item", "list item", "option",
+    "tree item", "table cell", NULL};
+static void options_scan(AtspiAccessible *x, int depth, GPtrArray *opts, GPtrArray *names, int *left) {
+    gint n = child_count(x);
+    for (int i = 0; i < MIN(n, 200) && *left > 0; i++) {
+        AtspiAccessible *c = child_at(x, i);
+        if (!c) continue;
+        (*left)--;
+        char *r = role_of(c);
+        if (secret_role(r)) {
+        } else if (ctl_in_set(r, OPTION_ROLES)) {
+            char *nm = name_of(c, FULL);
+            if (!*nm) {
+                GString *g = g_string_new(NULL);
+                int l = 40, found = 0;
+                texts_scan(c, 0, g, &l, &found);
+                g_free(nm);
+                nm = g_string_free(g, FALSE);
+            }
+            g_ptr_array_add(opts, g_object_ref(c));
+            g_ptr_array_add(names, nm);
+        } else if (depth < 5) {
+            options_scan(c, depth + 1, opts, names, left);
+        }
+        g_free(r);
+        g_object_unref(c);
+    }
+}
+static void ans_names(const char *k, GPtrArray *names) {
+    ans_key(k), g_string_append_c(ans, '[');
+    for (guint i = 0; i < names->len; i++) {
+        if (i) g_string_append(ans, ", ");
+        json_str(ans, names->pdata[i]);
+    }
+    g_string_append_c(ans, ']');
+}
+// Rule 7's read-back: polls the combo's shown choice until it is WANT (SETTLE_MS at most); what it shows.
+static char *wait_choice(const char *want) {
+    char *v = NULL;
+    for (double end = now() + SETTLE_MS / 1000.0;; pause_ms(50)) {
+        g_free(v);
+        v = choice_now(tgt.a);
+        if ((v && !strcmp(v, want)) || now() > end) return v;
+    }
+}
+
+static int act_press(void);
+static int act_select(void) {
+    if (!ctl_is_row(tgt.role)) return answer(1, "not a row (a list item, tree item or table cell): press it instead");
+    GString *did = g_string_new(NULL);
+    int sel = 0, tried = 0;
+    char *why = NULL;
+    // The parent's Selection, by the row's place in it (rule 3).
+    AtspiSelection *s = tgt.parent ? atspi_accessible_get_selection_iface(tgt.parent) : NULL;
+    if (s) {
+        GError *e = NULL;
+        gint idx = atspi_accessible_get_index_in_parent(tgt.a, &e);
+        if (!e && idx >= 0) {
+            gboolean ok = atspi_selection_select_child(s, idx, &e);
+            g_string_append(did, "select");
+            tried = 1;
+            if (!e && ok) sel = wait_state(tgt.a, ATSPI_STATE_SELECTED);
+        }
+        g_clear_error(&e);
+        g_object_unref(s);
+    }
+    // Else its own toggle or select; never activate or open (a double-click).
+    if (!sel) {
+        char *d = NULL;
+        int rc = do_named(tgt.a, ROW_ACTIONS, &d, &why);
+        if (rc != 1) {
+            g_string_append_printf(did, "%s%s", did->len ? ", then " : "", d);
+            tried = 1;
+            if (rc == DONE || rc == NO_ANSWER) sel = wait_state(tgt.a, ATSPI_STATE_SELECTED);
+        }
+        g_free(d);
+    }
+    ans_s("did", tried ? did->str : "nothing");
+    g_string_free(did, TRUE);
+    if (!tried) {
+        g_free(why);
+        ans_s("need", "pointer");
+        if (tgt.hasb) ans_box(NULL, tgt.b);
+        return answer(0, "the row's list has no Selection and the row no toggle or select action: click it");
+    }
+    ans_b("selected", sel);
+    int rc = answer(sel ? 0 : 1, sel ? NULL : why ? why : "the row does not say it is selected after it");
+    g_free(why);
+    return rc;
+}
+
+static int act_press(void) {
+    if (tgt.how == HOW_SELECT) return act_select();
+    if (tgt.how == HOW_POINTER) {
+        ans_s("did", "nothing");
+        ans_s("need", "pointer");
+        if (tgt.hasb) ans_box(NULL, tgt.b);
+        return answer(0, "it publishes no action a press takes: click it");
+    }
+    char *did = NULL, *why = NULL;
+    int rc = do_action(tgt.a, tgt.act_i, tgt.action, &did, &why);
+    ans_s("did", did);
+    ans_b("answered", rc != NO_ANSWER);
+    if (tgt.hasb) ans_box(NULL, tgt.b);
+    int r = answer(rc == FAILED ? 1 : 0, why);
+    g_free(did);
+    g_free(why);
+    return r;
+}
+
+static int act_fill(void) {
+    int editable_combo = !strcmp(tgt.role, "combo box") && state_now(tgt.a, ATSPI_STATE_EDITABLE);
+    if (!ctl_is_field(tgt.role) && !editable_combo) return answer(1, "not a text field");
+    int secret_field = secret_role(tgt.role);
+    long want_len = g_utf8_strlen(fill_text, -1);
+    AtspiEditableText *ed = atspi_accessible_get_editable_text_iface(tgt.a);
+    if (!ed) {
+        ans_s("did", "nothing");
+        ans_s("need", "keys");
+        if (tgt.hasb) ans_box(NULL, tgt.b);
+        return answer(0, "the field has no EditableText interface: focus it and type");
+    }
+    GError *e = NULL;
+    gboolean ok = atspi_editable_text_set_text_contents(ed, fill_text, &e);
+    g_object_unref(ed);
+    ans_s("did", "set text");
+    if (e || !ok) {
+        int late_answer = e && no_answer(e);
+        char *why = late_answer ? g_strdup("the app did not answer the set in time (it may still apply): read it back with --act read")
+                    : e ? g_strdup_printf("the set was refused (%s): focus it and type", e->message)
+                        : g_strdup("the set was refused (it returned false): focus it and type");
+        g_clear_error(&e);
+        if (!late_answer) ans_s("need", "keys");
+        if (tgt.hasb) ans_box(NULL, tgt.b);
+        int r = answer(late_answer ? 1 : 0, why);
+        g_free(why);
+        return r;
+    }
+    // Read back until it has said the same for 150 ms (a rewrite lands after the set), SETTLE_MS at most.
+    char *got = NULL, *last = NULL;
+    int count = -1, last_count = -2;
+    double end = now() + SETTLE_MS / 1000.0, same_since = 0;
+    for (;; pause_ms(50)) {
+        g_free(got);
+        got = field_text(tgt.a, &count);
+        int same = count == last_count && (secret_field || (got && last && !strcmp(got, last)));
+        if (!same) same_since = now();
+        int equal = secret_field ? count == want_len : got && !strcmp(got, fill_text);
+        if ((equal && now() - same_since >= 0.15) || now() > end) break;
+        g_free(last);
+        last = g_strdup(got);
+        last_count = count;
+    }
+    g_free(last);
+    int equal = secret_field ? count == want_len : got && !strcmp(got, fill_text);
+    if (count < 0) {
+        g_free(got);
+        ans_b("checked", 0);
+        return answer(0, "set, but the field has no Text interface to read it back by");
+    }
+    if (secret_field) {
+        // (#586: its text is never read; the count is what it has, as tree says it)
+        ans_i("length", want_len);
+        ans_i("reads_length", count);
+    } else {
+        ans_s("reads", got);
+    }
+    g_free(got);
+    ans_b("equal", equal);
+    return answer(equal ? 0 : 1, equal ? NULL : secret_field ? "the field holds another number of characters than were set"
+                                                            : "the field reads otherwise than was set (the app rewrote it?)");
+}
+
+static int act_read(void) {
+    ans_s("did", "read");
+    int count = -1;
+    if (ctl_is_field(tgt.role) || (!strcmp(tgt.role, "combo box") && state_now(tgt.a, ATSPI_STATE_EDITABLE))) {
+        char *s = field_text(tgt.a, &count);
+        if (secret_role(tgt.role)) ans_i("length", count);
+        else ans_s("reads", s);
+        g_free(s);
+    } else if (!strcmp(tgt.role, "combo box")) {
+        char *v = choice_now(tgt.a);
+        ans_s("reads", v);
+        g_free(v);
+    } else {
+        ans_s("reads", tgt.value);
+    }
+    const AtspiStateType st[] = {ATSPI_STATE_FOCUSED, ATSPI_STATE_CHECKED, ATSPI_STATE_SELECTED, ATSPI_STATE_EXPANDED};
+    const char *w[] = {"focused", "checked", "selected", "expanded"};
+    ans_key("states"), g_string_append_c(ans, '[');
+    atspi_accessible_clear_cache_single(tgt.a);
+    AtspiStateSet *ss = atspi_accessible_get_state_set(tgt.a);
+    for (int i = 0, k = 0; ss && i < 4; i++)
+        if (atspi_state_set_contains(ss, st[i])) g_string_append_printf(ans, "%s\"%s\"", k++ ? ", " : "", w[i]);
+    if (ss) g_object_unref(ss);
+    g_string_append_c(ans, ']');
+    return answer(0, NULL);
+}
+
+// choose-selection and choose-option (rule 7): the option named --option, by the combo's own
+// Selection or by the option's own select or click action, read back from the combo's shown choice.
+static int act_choose(int by_selection) {
+    if (strcmp(tgt.role, "combo box")) return answer(1, "not a combo box");
+    GPtrArray *opts = g_ptr_array_new_with_free_func(g_object_unref), *names = g_ptr_array_new_with_free_func(g_free);
+    int left = 400;
+    options_scan(tgt.a, 0, opts, names, &left);
+    int i = ctl_option_pick((const char *const *)names->pdata, (int)names->len, act_option, act_index);
+    char *did = NULL, *why = NULL;
+    if (i < 0) {
+        why = g_strdup_printf("no option named \"%s\" among the %u it publishes%s", act_option, names->len,
+                              names->len ? "" : " (none while closed: open it with --act open)");
+    } else if (by_selection) {
+        AtspiSelection *s = atspi_accessible_get_selection_iface(tgt.a);
+        if (!s) why = g_strdup("the combo box has no Selection of its own");
+        else {
+            GError *e = NULL;
+            gboolean ok = atspi_selection_select_child(s, i, &e);
+            did = g_strdup_printf("select %d", i);
+            if (e) why = g_strdup_printf("its Selection failed: %s", e->message);
+            else if (!ok) why = g_strdup("its Selection returned false");
+            g_clear_error(&e);
+            g_object_unref(s);
+        }
+    } else {
+        int rc = do_named(opts->pdata[i], OPTION_ACTIONS, &did, &why);
+        if (rc == 1) why = g_strdup_printf("the option \"%s\" has no select or click action", (char *)names->pdata[i]);
+    }
+    char *reads = i >= 0 && did && !why ? wait_choice(names->pdata[i]) : choice_now(tgt.a);
+    int chose = i >= 0 && reads && !strcmp(reads, names->pdata[i]);
+    if (!why && !chose) why = g_strdup("the combo box does not show the option after it");
+    ans_s("did", did ? did : "nothing");
+    ans_b("chose", chose);
+    ans_s("reads", reads);
+    ans_names("options", names);
+    int r = answer(chose ? 0 : 1, chose ? NULL : why);
+    g_free(reads);
+    g_free(did);
+    g_free(why);
+    g_ptr_array_unref(opts);
+    g_ptr_array_unref(names);
+    return r;
+}
+
+// The combo's toggle-button child (GTK 4's DropDown), within two levels, or NULL.
+static AtspiAccessible *toggle_child(AtspiAccessible *x, int depth) {
+    AtspiAccessible *found = NULL;
+    gint n = child_count(x);
+    for (int i = 0; i < MIN(n, 8) && !found; i++) {
+        AtspiAccessible *c = child_at(x, i);
+        if (!c) continue;
+        char *r = role_of(c);
+        if (!strcmp(r, "toggle button") || !strcmp(r, "button") || !strcmp(r, "push button")) found = g_object_ref(c);
+        else if (depth < 1 && strcmp(r, "menu") && strcmp(r, "list")) found = toggle_child(c, depth + 1);
+        g_free(r);
+        g_object_unref(c);
+    }
+    return found;
+}
+// Whether X shows (SHOWING and VISIBLE).
+static int showing_now(AtspiAccessible *x) {
+    return state_now(x, ATSPI_STATE_SHOWING) && state_now(x, ATSPI_STATE_VISIBLE);
+}
+
+// open: the combo opened for the CLI's pointer, and with --option the showing option's bounds.
+static int act_open(void) {
+    if (strcmp(tgt.role, "combo box")) return answer(1, "not a combo box");
+    char *did = NULL, *why = NULL;
+    int rc = do_named(tgt.a, OPEN_ACTIONS, &did, &why);
+    AtspiAccessible *tb = NULL;
+    if (rc == 1 && (tb = toggle_child(tgt.a, 0))) {
+        rc = do_named(tb, OPEN_ACTIONS, &did, &why);
+        if (rc != 1) {
+            char *d = g_strdup_printf("its toggle button's %s", did);
+            g_free(did);
+            did = d;
+        }
+    }
+    if (rc == 1) {
+        if (tb) g_object_unref(tb);
+        ans_s("did", "nothing");
+        ans_s("need", "pointer");
+        if (tgt.hasb) ans_box(NULL, tgt.b);
+        return answer(0, "it has no action that opens it: click it");
+    }
+    ans_s("did", did);
+    if (rc == FAILED) {
+        if (tb) g_object_unref(tb);
+        int r = answer(1, why);
+        g_free(did), g_free(why);
+        return r;
+    }
+    // Wait (SETTLE_MS) for it to say EXPANDED or for options to show, the one asked for among them.
+    int expanded = 0, shown = 0, ob[4], have_ob = 0;
+    GPtrArray *names = NULL;
+    for (double end = now() + SETTLE_MS / 1000.0;; pause_ms(50)) {
+        expanded = state_now(tgt.a, ATSPI_STATE_EXPANDED) || (tb && state_now(tb, ATSPI_STATE_EXPANDED));
+        GPtrArray *opts = g_ptr_array_new_with_free_func(g_object_unref);
+        if (names) g_ptr_array_unref(names);
+        names = g_ptr_array_new_with_free_func(g_free);
+        GPtrArray *all = g_ptr_array_new_with_free_func(g_free);
+        int left = 400;
+        atspi_accessible_clear_cache(tgt.a);
+        options_scan(tgt.a, 0, opts, all, &left);
+        GPtrArray *vis = g_ptr_array_new();
+        for (guint i = 0; i < opts->len; i++)
+            if (showing_now(opts->pdata[i])) g_ptr_array_add(vis, opts->pdata[i]), g_ptr_array_add(names, g_strdup(all->pdata[i]));
+        shown = (int)vis->len;
+        if (act_option) {
+            int i = ctl_option_pick((const char *const *)names->pdata, (int)names->len, act_option, act_index);
+            have_ob = i >= 0 && bounds_now(vis->pdata[i], ob);
+        }
+        g_ptr_array_free(vis, TRUE);
+        g_ptr_array_unref(opts);
+        g_ptr_array_unref(all);
+        if ((act_option ? have_ob : expanded || shown) || now() > end) break;
+    }
+    if (tb) g_object_unref(tb);
+    ans_b("answered", rc != NO_ANSWER);
+    ans_b("expanded", expanded);
+    ans_i("showing", shown);
+    if (names) ans_names("options", names);
+    if (act_option) {
+        if (have_ob) ans_box("option", ob);
+        else ans_s("option", NULL);
+    }
+    if (tgt.hasb) ans_box(NULL, tgt.b);
+    if (names) g_ptr_array_unref(names);
+    g_free(did);
+    g_free(why);
+    if (act_option && !have_ob) return answer(1, "no showing option of that name after opening it");
+    return answer(0, NULL);
+}
+
+// focus (rule 8): grab_focus, else a Set Focus action, read back from FOCUSED; never the field's activate.
+static int act_focus(void) {
+    GString *did = g_string_new("grab_focus");
+    int ok = 0;
+    AtspiComponent *c = atspi_accessible_get_component_iface(tgt.a);
+    if (c) {
+        GError *e = NULL;
+        ok = atspi_component_grab_focus(c, &e) && !e;
+        g_clear_error(&e);
+        g_object_unref(c);
+    }
+    if (!ok) {
+        char *d = NULL, *why = NULL;
+        if (do_named(tgt.a, FOCUS_ACTIONS, &d, &why) != 1) g_string_append_printf(did, " (failed), then %s", d);
+        else g_string_append(did, " (failed)");
+        g_free(d), g_free(why);
+    }
+    int focused = wait_state(tgt.a, ATSPI_STATE_FOCUSED);
+    ans_s("did", did->str);
+    g_string_free(did, TRUE);
+    ans_b("focused", focused);
+    if (!focused) ans_s("need", "pointer");
+    if (tgt.hasb) ans_box(NULL, tgt.b);
+    return answer(0, focused ? NULL : "it does not say it is focused after it: click it");
+}
+
+// scroll (rule 9): scroll_to, checked by the control's place before and after.
+static int act_scroll(void) {
+    ans_s("did", "scroll_to");
+    if (tgt.hasb) ans_box("before", tgt.b);
+    AtspiComponent *c = atspi_accessible_get_component_iface(tgt.a);
+    if (!c) return answer(1, "it has no Component interface to scroll by: use omabox scroll");
+    GError *e = NULL;
+    gboolean ok = atspi_component_scroll_to(c, ATSPI_SCROLL_ANYWHERE, &e);
+    g_object_unref(c);
+    char *why = e ? g_strdup_printf("the toolkit's scroll_to failed (%s): use omabox scroll", e->message)
+                : !ok ? g_strdup("the toolkit's scroll_to returned false: use omabox scroll") : NULL;
+    g_clear_error(&e);
+    if (why) {
+        int r = answer(1, why);
+        g_free(why);
+        return r;
+    }
+    int b[4], hasb = 0, moved = 0;
+    for (double end = now() + SETTLE_MS / 1000.0;; pause_ms(50)) {
+        hasb = bounds_now(tgt.a, b);
+        moved = hasb && tgt.hasb && memcmp(b, tgt.b, sizeof b);
+        if (moved || tgt.in_view || now() > end) break;
+    }
+    if (hasb) ans_box("after", b);
+    int whole[4] = {0, 0, win_w, win_h}, o[4];
+    int in_view = hasb && (win_w <= 0 || meet(b, whole, o));
+    ans_b("moved", moved);
+    ans_b("in_view", in_view);
+    if (!moved && !tgt.in_view) return answer(1, "scroll_to said yes and it did not move: use omabox scroll");
+    return answer(0, NULL);
+}
+
+// The control asked for, checked (rule 10's last line of defence: the CLI checks first), then the
+// verb. Exit 3 when it is gone, or its role or name is not the one asked for.
+static int act_run(void) {
+    ans = g_string_new(NULL);
+    g_string_append_printf(ans, "{\"verb\": \"%s\"", VERB_WORD[act_verb]);
+    const char *stale = NULL;
+    if (!tgt.found) stale = truncated || late || stalled ? "not reached" : "gone";
+    else if (strcmp(tgt.role, act_role)) stale = "role";
+    else if (strcmp(tgt.name, act_name)) stale = "name";
+    if (stale) {
+        ans_s("stale", stale);
+        if (tgt.found) ans_s("role", tgt.role);
+        if (tgt.found == 1) ans_s("name", tgt.name);
+        char *why = !strcmp(stale, "gone")
+                        ? g_strdup_printf("stale: gone (no control at %s %s in the window's listing)", act_bus, act_path)
+                    : !strcmp(stale, "not reached") ? g_strdup("stale: not reached (the read of the window was cut short)")
+                    : !strcmp(stale, "role") ? g_strdup_printf("stale: role (it is a %s now, not a %s)", tgt.role, act_role)
+                                             : g_strdup_printf("stale: name (it is \"%s\" now, not \"%s\")", tgt.name, act_name);
+        int r = answer(3, why);
+        g_free(why);
+        return r;
+    }
+    ans_s("role", tgt.role);
+    ans_s("name", tgt.name);
+    // Rule 4: disabled, checked before anything (the call's return says nothing); a slider and a spin
+    // button refused. A read is no change: it reads either.
+    if (act_verb != VERB_READ && act_verb != VERB_SCROLL) {
+        if (tgt.how == HOW_DISABLED) return answer(1, "disabled: refused");
+        if (tgt.how == HOW_REFUSED) return answer(1, "a slider or spin button: refused (its value is set by keys or the pointer)");
+    }
+    switch (act_verb) {
+    case VERB_PRESS: return act_press();
+    case VERB_SELECT: return act_select();
+    case VERB_FILL: return act_fill();
+    case VERB_READ: return act_read();
+    case VERB_CHOOSE_SELECTION: return act_choose(1);
+    case VERB_CHOOSE_OPTION: return act_choose(0);
+    case VERB_OPEN: return act_open();
+    case VERB_FOCUS: return act_focus();
+    case VERB_SCROLL: return act_scroll();
+    default: return answer(2, "no such verb");
+    }
+}
+
 static int tree_main(int argc, char **argv);
 static int found_or_not(void);
 static void walk_cut_note(void);
@@ -1544,6 +2198,16 @@ static int tree_main(int argc, char **argv) {
         else if (!strcmp(a, "--find") && v) find = argv[++i];
         else if (!strcmp(a, "--click") && v) click = argv[++i];
         else if (!strcmp(a, "--index") && v) click_index = atoi(argv[++i]);
+        else if (!strcmp(a, "--act") && v) {
+            if ((act_verb = ctl_verb_of(argv[++i])) == VERB_NONE) {
+                fprintf(stderr, "omabox-tree: --act takes press, select, fill, read, choose-selection, choose-option, open, focus or scroll, not %s\n", argv[i]);
+                return 2;
+            }
+        } else if (!strcmp(a, "--bus") && v) act_bus = argv[++i];
+        else if (!strcmp(a, "--path") && v) act_path = argv[++i];
+        else if (!strcmp(a, "--role") && v) act_role = argv[++i];
+        else if (!strcmp(a, "--name") && v) act_name = argv[++i];
+        else if (!strcmp(a, "--option") && v) act_option = argv[++i];
         else if (!strcmp(a, "--twins") && v) twins = atoi(argv[++i]);
         else if (!strcmp(a, "--deadline-ms") && v) deadline_ms = atoi(argv[++i]);
         else if (!strcmp(a, "--size") && v) {
@@ -1557,9 +2221,45 @@ static int tree_main(int argc, char **argv) {
             active_hint = !strcmp(v, "yes") ? 1 : !strcmp(v, "no") ? 0 : -1;
         } else {
             fprintf(stderr, "usage: omabox-tree --pid PID [--title TITLE | --layer] [--size WxH] [--twins N] [--offset X,Y] [--namespace NS] [--active yes|no] "
-                            "[--find TEXT | --click TEXT [--index N] | --controls] [--json] [--all] [--deadline-ms N]\n");
+                            "[--find TEXT | --click TEXT [--index N] | --controls | --act VERB --bus BUS --path PATH --role ROLE --name NAME [--option TEXT [--index N]]] "
+                            "[--json] [--all] [--deadline-ms N]\n");
             return 2;
         }
+    }
+    if (act_verb != VERB_NONE) {
+        if (!act_bus || !act_path || !act_role || !act_name || find || click || opt_all || opt_json || opt_controls) {
+            fprintf(stderr, "omabox-tree: --act VERB takes --bus, --path, --role and --name (as --controls prints them), "
+                            "and no --find, --click, --controls, --json or --all\n");
+            return 2;
+        }
+        if (ctl_verb_option(act_verb) ? !act_option || !*act_option : act_option && act_verb != VERB_OPEN) {
+            fprintf(stderr, "omabox-tree: --option TEXT goes with --act choose-selection and choose-option (needed), and open\n");
+            return 2;
+        }
+        if (click_index < 0 || (click_index && !act_option)) {
+            fprintf(stderr, "omabox-tree: --index N is 1 or more, with --option\n");
+            return 2;
+        }
+        // fill's text: stdin, never argv (a command line is seen by every process); 1 MiB at most.
+        if (act_verb == VERB_FILL) {
+            GString *g = g_string_new(NULL);
+            char buf[4096];
+            for (ssize_t n; (n = read(0, buf, sizeof buf)) != 0;) {
+                if (n < 0 && errno == EINTR) continue;
+                if (n < 0 || g->len + n > (gsize)1 << 20) {
+                    fprintf(stderr, "omabox-tree: --act fill: its text (stdin) could not be read, or is over 1 MiB\n");
+                    return 2;
+                }
+                g_string_append_len(g, buf, n);
+            }
+            if (!g_utf8_validate(g->str, g->len, NULL) || memchr(g->str, 0, g->len)) {
+                fprintf(stderr, "omabox-tree: --act fill: its text (stdin) is not UTF-8 text\n");
+                return 2;
+            }
+            fill_text = g_string_free(g, FALSE);
+        }
+        act_index = click_index, click_index = 0;
+        opt_controls = 1; // (the same walk, names and rules as the listing the caller read)
     }
     if (opt_layer && win_w <= 0) {
         fprintf(stderr, "omabox-tree: --layer needs the layer's --size WxH\n");
@@ -1669,6 +2369,7 @@ static int tree_main(int argc, char **argv) {
     int rc = opt_layer ? layer_frame(apps, pid, &win) : window_frame(apps, title, &win);
     if (rc && qt == QT_OK && !(rc == 5 && !qwin.items->len)) return text_only();
     if (rc && noreply) return no_reply_exit();
+    if (rc == 5 && act_verb != VERB_NONE) return act_run(); // (nothing there: gone)
     if (rc == 5 && opt_controls) { // (a layer that publishes nothing: no controls)
         fputs("[]\n", stdout);
         return 0;
@@ -1705,6 +2406,7 @@ static int tree_main(int argc, char **argv) {
     if (opt_controls && win_w > 0) clip[0] = clip[1] = 0, clip[2] = win_w, clip[3] = win_h, have_clip = 1;
     walk(win, 0, "", NULL);
     if (!opt_layer) walk_popups(apps, win);
+    if (act_verb != VERB_NONE) return act_run();
     if (qt == QT_OK) qtext_emit();
     if (opt_json || opt_controls) g_string_append(out, out->len ? "]\n" : "[]\n");
     fputs(out->str, stdout);
@@ -1720,6 +2422,8 @@ static int tree_main(int argc, char **argv) {
         fprintf(stderr, "omabox-tree: %d list%s cut at %d rows (+%d not read): --find TEXT, or --all, reads them\n",
                 cut_lists, cut_lists == 1 ? "" : "s", LIST_CAP, cut_rows);
     walk_cut_note();
+    // (#597 step 3: one stable line the CLI matches whole, its words above for people)
+    if (opt_controls && (truncated || late || stalled)) fputs("omabox-tree: controls: cut\n", stderr);
     return found_or_not();
 }
 
@@ -1744,7 +2448,7 @@ static void walk_popups(GPtrArray *apps, AtspiAccessible *win) {
     for (guint k = 0; k < apps->len && !stalled && !late; k++) {
         AtspiAccessible *app = apps->pdata[k];
         gint n = child_count(app);
-        for (int i = 0; i < MIN(n, 64) && !stalled && !late; i++) {
+        for (int i = 0; i < MIN(n, 64) && !stalled && !late && !tgt.found; i++) {
             AtspiAccessible *c = child_at(app, i);
             if (!c) continue;
             char *r = role_of(c), *nm = name_of(c, 80);
