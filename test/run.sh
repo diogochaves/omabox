@@ -23638,6 +23638,268 @@ QML
   check "down" ob down "$B"
 }
 
+# omabox press --text and --enter, controls --find --scroll (#597 step 5, finding 929): a field filled and
+# read back, a combo box's option chosen, Enter typed once the field says it is focused, in GTK 4, Qt
+# Quick, GTK 3, Qt Widgets and a Chromium page, each skipped where missing: the first line says the way
+# (filled, filled by keys, chose by selection, by its action, opened and clicked); a field the app
+# rewrites (1, what it says); a password field filled from stdin (`-`), its text in no output and not
+# in the command log; an option that does not exist (3, the options listed); --enter that cannot
+# confirm focus (1, nothing typed); a control outside the window listed (out of view), pressed by
+# action, refused by the pointer, scrolled into view in Chromium and refused with the omabox scroll hint
+# in GTK 4; a change of focus alone printed as no change; a closed window followed by one focus line.
+t_press_text() {
+  local B=$P-prt H out rc j n cb secret=Sw0rdfish7 W4='title:^Text GTK4$' WQ='title:^Text Qt$' W3='title:^Text GTK3$' WW='title:^Text QtW$' WC='title:^Text Web$'
+  up_ok "$B" --no-shell --net isolated || { no "up" "$UP_OUT"; return; }
+  H=$(ob path -b "$B" --home)
+  # lab TITLE TEXT: the app's label says TEXT (read by tree).
+  lab() { ob wait -b "$B" --timeout 5s tree "$2" --window "title:^$1\$" >/dev/null 2>&1; }
+  # combo TITLE: the number of the window's combo box (GTK names it by its choice).
+  combo() { ob controls -b "$B" --window "title:^$1\$" --json 2>/dev/null | jq -r '[.[] | select(.role == "combo box")][0].n' 2>&1; }
+  # pn J NAME: the number controls --json J gives the control named NAME.
+  pn() { jq -r --arg n "$2" '[.[] | select(.name == $n)][0].n' <<<"$1" 2>&1; }
+  one() { tr '\n' ' ' <<<"$1" | sed 's/ $//'; }
+  # logged: the box's command log holds the secret.
+  logged() { grep -qF "$secret" <<<"$(ob log commands -b "$B" --json 2>&1)"; }
+  rc=0; ob press -b "$B" 1 --text x --pointer >/dev/null 2>&1 || rc=$?
+  check_eq "press --text with --pointer: usage, exit 2" 2 "$rc"
+  rc=0; ob press -b "$B" 1 --enter --layer bar >/dev/null 2>&1 || rc=$?
+  check_eq "...--enter on a layer: exit 2" 2 "$rc"
+  rc=0; ob controls -b "$B" --scroll >/dev/null 2>&1 || rc=$?
+  check_eq "controls --scroll without --find: exit 2" 2 "$rc"
+
+  if python3 -c 'import gi; gi.require_version("Gtk", "4.0")' >/dev/null 2>&1; then
+    cat > "$H/text4.py" <<'PY'
+import gi
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk, GLib
+def build(app):
+    w = Gtk.ApplicationWindow(application=app, title="Text GTK4")
+    w.set_default_size(420, 600)
+    b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    e = Gtk.Entry(); e.set_placeholder_text("Name"); b.append(e)
+    ent = Gtk.Label(label="entered: -"); b.append(ent)
+    e.connect("activate", lambda *_: ent.set_text("entered: " + e.get_text()))
+    up = Gtk.Entry(); up.set_placeholder_text("Upper"); b.append(up)
+    def onch(_):
+        t = up.get_text()
+        if t != t.upper(): GLib.idle_add(lambda: up.set_text(t.upper()) and False)
+    up.connect("changed", onch)
+    p = Gtk.PasswordEntry(); p.set_property("placeholder-text", "Secret"); b.append(p)
+    plen = Gtk.Label(label="secret 0"); b.append(plen)
+    p.connect("changed", lambda *_: plen.set_text("secret %d" % len(p.get_text())))
+    fz = Gtk.Entry(); fz.set_placeholder_text("Frozen"); fz.set_can_focus(False); fz.set_can_target(False); b.append(fz)
+    dd = Gtk.DropDown.new_from_strings(["Red", "Green", "Blue"]); b.append(dd)
+    col = Gtk.Label(label="colour Red"); b.append(col)
+    dd.connect("notify::selected", lambda *_: col.set_text("colour " + dd.get_selected_item().get_string()))
+    b.append(Gtk.Button(label="Noop"))
+    deepl = Gtk.Label(label="deep -"); b.append(deepl)
+    def ask(_):
+        d = Gtk.Window(title="Sure?", transient_for=w, modal=True)
+        ok = Gtk.Button(label="OK"); ok.connect("clicked", lambda *_: d.destroy())
+        d.set_child(ok); d.present()
+    a = Gtk.Button(label="Ask"); a.connect("clicked", ask); b.append(a)
+    sc = Gtk.ScrolledWindow(); sc.set_vexpand(True)
+    inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    for i in range(80): inner.append(Gtk.Label(label="line %d" % i))
+    deep = Gtk.Button(label="Deep"); deep.connect("clicked", lambda *_: deepl.set_text("deep pressed")); inner.append(deep)
+    sc.set_child(inner); b.append(sc)
+    w.set_child(b)
+    w.present()
+app = Gtk.Application(application_id="org.omabox.Text4")
+app.connect("activate", build)
+app.run(None)
+PY
+    ob run -b "$B" -d -- python3 /home/sbx/text4.py >/dev/null 2>&1
+    ob wait -b "$B" --timeout 20s window "$W4" >/dev/null
+    j=$(ob controls -b "$B" --window "$W4" --json 2>&1)
+    n=$(pn "$j" Name)
+    rc=0; out=$(ob press -b "$B" "$n" --text 'hello there' 2>&1) || rc=$?
+    check_match "GTK 4: press N --text: filled through its EditableText, said first" "^0 filled: $n text \"Name\"" "$rc $out"
+    check_match "...the field holds it (controls says its value)" "^$n text .*=\"hello there\"" "$(ob controls -b "$B" --window "$W4" --find hello 2>&1)"
+    rc=0; out=$(ob press -b "$B" Upper --window "$W4" --text abc 2>&1) || rc=$?
+    check_match "...a field the app upper-cases: exit 1, what it says now" '^1 .*Upper.*the field now says "ABC"' "$rc $(one "$out")"
+    rc=0; out=$(printf '%s\n' "$secret" | ob press -b "$B" Secret --window "$W4" --text - 2>&1) || rc=$?
+    check_match "...a password field from stdin (-): filled" '^0 filled: [0-9]+ password text "Secret"' "$rc $out"
+    check_fails "...its text in no output" grep -qF "$secret" <<<"$out"
+    check "...the app has it (its length, the final newline dropped)" lab "Text GTK4" "secret ${#secret}"
+    check_fails "...its text not in the command log" logged
+    cb=$(combo "Text GTK4")
+    rc=0; out=$(ob press -b "$B" "$cb" --text Green 2>&1) || rc=$?
+    check_match "...a drop-down: opened and its option clicked (step 3)" "^0 chose \"Green\", opened and clicked at [0-9]+,[0-9]+: $cb combo box" "$rc $out"
+    check "...the app's choice (its label)" lab "Text GTK4" "colour Green"
+    check_match "...its name follows its choice: changed, not stale" "^changed: $cb combo box \"Green\": name \"Red\" → \"Green\"" "$(grep "^changed: $cb " <<<"$out")"
+    rc=0; out=$(ob press -b "$B" "$cb" --text Purple 2>&1) || rc=$?
+    check_match "...an option it does not have: exit 3, the options it showed" '^3 .*no option named "Purple".*"Red", "Green", "Blue"' "$rc $(one "$out")"
+    check "...its choice as it was" lab "Text GTK4" "colour Green"
+    rc=0; out=$(ob press -b "$B" "$n" --text sub --enter 2>&1) || rc=$?
+    check_match "...--text --enter: filled, focused by the pointer (grab_focus fails), Return typed" \
+      "^0 filled, then Enter typed by the box's keyboard \(its window raised\): $n text" "$rc $out"
+    check "...the field's activate ran (its label)" lab "Text GTK4" "entered: sub"
+    rc=0; out=$(ob press -b "$B" "$n" --text json --json 2>/dev/null) || rc=$?
+    check_eq "...--json: its way and enter" "0 fill false" "$rc $(jq -r '"\(.how.way) \(.how.enter)"' <<<"$out" 2>&1)"
+    rc=0; out=$(ob press -b "$B" Frozen --window "$W4" --enter 2>&1) || rc=$?
+    check_match "...--enter on a field that takes no focus: exit 1, nothing typed" '^1 .*Frozen.*does not say it is focused.*nothing typed' "$rc $(one "$out")"
+    rc=0; out=$(ob press -b "$B" Noop --window "$W4" 2>&1) || rc=$?
+    check_match "...a press that only moves focus: no changed line, all unchanged" '^0 pressed by action click: [0-9]+ button "Noop".* [0-9]+ unchanged$' "$rc $(one "$out")"
+    check_fails "...nothing under changed" grep -q '^changed:' <<<"$out"
+    check_match "a control outside the window: listed, out of view" '^[0-9]+ button "Deep" \(out of view\)$' "$(ob controls -b "$B" --window "$W4" --find Deep 2>&1)"
+    rc=0; out=$(ob controls -b "$B" --window "$W4" --find Deep --scroll 2>&1) || rc=$?
+    check_match "...controls --find --scroll: GTK 4's scroll_to fails, exit 1, naming omabox scroll" '^1 .*Deep.*omabox scroll' "$rc $(one "$out")"
+    rc=0; out=$(ob press -b "$B" Deep --window "$W4" --pointer 2>&1) || rc=$?
+    check_match "...pressed by the pointer: refused, exit 1" '^1 .*Deep.*out of view' "$rc $(one "$out")"
+    rc=0; out=$(ob press -b "$B" Deep --window "$W4" 2>&1) || rc=$?
+    check_match "...pressed by its action" '^0 pressed by action click: [0-9]+ button "Deep"' "$rc $out"
+    check "...the app says so" lab "Text GTK4" "deep pressed"
+    ob press -b "$B" Ask --window "$W4" --no-changes >/dev/null 2>&1
+    ob wait -b "$B" --timeout 10s window 'title:^Sure\?$' >/dev/null 2>&1
+    rc=0; out=$(ob press -b "$B" OK --window 'title:^Sure\?$' 2>&1) || rc=$?
+    check_match "a dialog's OK that closes it: closed, then where focus went, one line" \
+      '^0 pressed by action click: [0-9]+ button "OK"( \[[a-z ]+\])? closed focus now on 0x[0-9a-f]+ .*"Text GTK4"$' "$rc $(one "$out")"
+    check_eq "...three lines, no listing" 3 "$(wc -l <<<"$out")"
+    ob run -b "$B" -- pkill -f /home/sbx/text4.py >/dev/null 2>&1 || true
+  else
+    skip "press --text: a GTK 4 window" "no python3-gobject with GTK 4 here"
+  fi
+
+  if ob run -b "$B" -- sh -c 'command -v qml6' >/dev/null 2>&1; then
+    cat > "$H/textq.qml" <<'QML'
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+ApplicationWindow {
+    id: win; width: 420; height: 420; visible: true; title: "Text Qt"
+    ColumnLayout {
+        anchors.fill: parent
+        TextField { id: e; placeholderText: "Name"; Accessible.name: "Name"; onAccepted: ent.text = "entered: " + text }
+        Label { id: ent; text: "entered: -" }
+        TextField { Accessible.name: "Upper"; onTextChanged: if (text !== text.toUpperCase()) text = text.toUpperCase() }
+        ComboBox { id: cb; model: ["Red", "Green", "Blue"]; Accessible.name: "Colour" }
+        Label { text: "colour " + cb.currentText }
+    }
+}
+QML
+    ob run -b "$B" -d -- qml6 /home/sbx/textq.qml >/dev/null 2>&1
+    ob wait -b "$B" --timeout 20s window "$WQ" >/dev/null
+    rc=0; out=$(ob press -b "$B" Name --window "$WQ" --text qq --enter 2>&1) || rc=$?
+    check_match "Qt Quick: --text --enter: filled, focused (grab_focus), Return typed" \
+      "^0 filled, then Enter typed by the box's keyboard \(its window raised\): [0-9]+ text \"Name\"" "$rc $out"
+    check "...accepted (its label)" lab "Text Qt" "entered: qq"
+    rc=0; out=$(ob press -b "$B" Upper --window "$WQ" --text abc 2>&1) || rc=$?
+    check_match "...a field the app upper-cases: exit 1, what it says" '^1 .*the field now says "ABC"' "$rc $(one "$out")"
+    cb=$(combo "Text Qt")
+    rc=0; out=$(ob press -b "$B" "$cb" --text Green 2>&1) || rc=$?
+    check_match "...a combo box (no options while closed): opened and clicked" "^0 chose \"Green\", opened and clicked at [0-9]+,[0-9]+: $cb combo box" "$rc $out"
+    check "...the app's choice" lab "Text Qt" "colour Green"
+    ob run -b "$B" -- pkill -f /home/sbx/textq.qml >/dev/null 2>&1 || true
+  else
+    skip "press --text: a Qt Quick window" "no qml6 (qt6-declarative)"
+  fi
+
+  if python3 -c 'import gi; gi.require_version("Gtk", "3.0")' >/dev/null 2>&1; then
+    cat > "$H/text3.py" <<'PY'
+import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk
+w = Gtk.Window(title="Text GTK3"); w.set_default_size(400, 300)
+b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2); w.add(b)
+e = Gtk.Entry(); e.get_accessible().set_name("Name"); b.add(e)
+ent = Gtk.Label(label="entered: -"); b.add(ent)
+e.connect("activate", lambda *_: ent.set_text("entered: " + e.get_text()))
+cb = Gtk.ComboBoxText()
+for x in ("Red", "Green", "Blue"): cb.append_text(x)
+cb.set_active(0); b.add(cb)
+col = Gtk.Label(label="colour Red"); b.add(col)
+cb.connect("changed", lambda *_: col.set_text("colour " + (cb.get_active_text() or "")))
+w.connect("destroy", Gtk.main_quit); w.show_all(); Gtk.main()
+PY
+    ob run -b "$B" -d -- python3 /home/sbx/text3.py >/dev/null 2>&1
+    ob wait -b "$B" --timeout 20s window "$W3" >/dev/null
+    rc=0; out=$(ob press -b "$B" Name --window "$W3" --text g3 --enter 2>&1) || rc=$?
+    check_match "GTK 3: --text --enter: filled, focused (its window made active first), Return typed" \
+      "^0 filled, then Enter typed by the box's keyboard \(its window raised\): [0-9]+ text \"Name\"" "$rc $out"
+    check "...activated (its label)" lab "Text GTK3" "entered: g3"
+    cb=$(combo "Text GTK3")
+    rc=0; out=$(ob press -b "$B" "$cb" --text Green 2>&1) || rc=$?
+    check_match "...a combo box: by its own Selection (step 1)" "^0 chose \"Green\" by selection: $cb combo box" "$rc $out"
+    check "...the app's choice" lab "Text GTK3" "colour Green"
+    ob run -b "$B" -- pkill -f /home/sbx/text3.py >/dev/null 2>&1 || true
+  else
+    skip "press --text: a GTK 3 window" "no python3-gobject with GTK 3 here"
+  fi
+
+  if python3 -c 'import PySide6.QtWidgets' >/dev/null 2>&1; then
+    cat > "$H/textw.py" <<'PY'
+import sys
+from PySide6.QtWidgets import QApplication, QWidget, QVBoxLayout, QLineEdit, QLabel, QComboBox
+a = QApplication(sys.argv); w = QWidget(); w.setWindowTitle("Text QtW"); w.resize(400, 300); b = QVBoxLayout(w)
+e = QLineEdit(); e.setAccessibleName("Name"); b.addWidget(e)
+cb = QComboBox(); cb.addItems(["Red", "Green", "Blue"]); cb.setAccessibleName("Colour"); b.addWidget(cb)
+cl = QLabel("colour Red"); b.addWidget(cl); cb.currentTextChanged.connect(lambda t: cl.setText("colour " + t))
+b.addStretch(1)
+w.show(); sys.exit(a.exec())
+PY
+    ob run -b "$B" -d -- python3 /home/sbx/textw.py >/dev/null 2>&1
+    ob wait -b "$B" --timeout 20s window "$WW" >/dev/null
+    rc=0; out=$(ob press -b "$B" Name --window "$WW" --text qw 2>&1) || rc=$?
+    check_match "Qt Widgets: --text: filled" '^0 filled: [0-9]+ text "Name"' "$rc $out"
+    cb=$(combo "Text QtW")
+    rc=0; out=$(ob press -b "$B" "$cb" --text Green 2>&1) || rc=$?
+    check_match "...a combo box (its item's Toggle does nothing): opened and clicked" "^0 chose \"Green\", opened and clicked at [0-9]+,[0-9]+: $cb combo box" "$rc $out"
+    check "...the app's choice" lab "Text QtW" "colour Green"
+    ob run -b "$B" -- pkill -f /home/sbx/textw.py >/dev/null 2>&1 || true
+  else
+    skip "press --text: a Qt Widgets window" "no PySide6 here"
+  fi
+
+  if command -v chromium >/dev/null; then
+    cat > "$H/text.html" <<'HTML'
+<!doctype html><html><head><title>Text Web</title></head><body style="font:14px sans-serif">
+<form onsubmit="ent.textContent='entered: '+nm.value;return false"><input id=nm aria-label=Name></form>
+<p id=ent>entered: -</p>
+<input aria-label=Upper oninput="this.value=this.value.toUpperCase()">
+<input type=password aria-label=Secret oninput="pl.textContent='secret '+this.value.length"><p id=pl>secret 0</p>
+<select aria-label=Colour onchange="cl.textContent='colour '+this.value"><option>Red<option>Green<option>Blue</select>
+<p id=cl>colour Red</p>
+<div style="height:3000px"></div><p id=dl>deep -</p><button onclick="dl.textContent='deep pressed'">Deep</button>
+</body></html>
+HTML
+    ob run -b "$B" -d -- chromium --force-renderer-accessibility --no-first-run --user-data-dir=/home/sbx/prt-chromium \
+      --app=file:///home/sbx/text.html >/dev/null 2>&1
+    ob wait -b "$B" --timeout 30s window "$WC" >/dev/null
+    until_ok 15 bash -c "'$CLI' controls -b '$B' --window '$WC' --find Colour >/dev/null 2>&1" || true
+    rc=0; out=$(ob press -b "$B" Name --window "$WC" --text web 2>&1) || rc=$?
+    check_match "Chromium: --text on a page's field (no EditableText): filled by keys" '^0 filled by keys: [0-9]+ entry "Name"' "$rc $out"
+    check_match "...the field holds it" '="web"' "$(ob controls -b "$B" --window "$WC" --find Name 2>&1)"
+    rc=0; out=$(ob press -b "$B" Upper --window "$WC" --text abc 2>&1) || rc=$?
+    check_match "...a field the page upper-cases: exit 1, what it says" '^1 .*typed by keys, but the field now says "ABC"' "$rc $(one "$out")"
+    rc=0; out=$(printf '%s' "$secret" | ob press -b "$B" Secret --window "$WC" --text - 2>&1) || rc=$?
+    check_match "...a password field from stdin, by keys" '^0 filled by keys: [0-9]+ password text "Secret"' "$rc $out"
+    check_fails "...its text in no output" grep -qF "$secret" <<<"$out"
+    check "...the page has it" lab "Text Web" "secret ${#secret}"
+    check_fails "...its text not in the command log" logged
+    cb=$(combo "Text Web")
+    rc=0; out=$(ob press -b "$B" "$cb" --text Green 2>&1) || rc=$?
+    check_match "...a select: by the option's own action (step 2)" "^0 chose \"Green\" by its action: $cb combo box" "$rc $out"
+    check "...the page's choice" lab "Text Web" "colour Green"
+    rc=0; out=$(ob press -b "$B" "$cb" --text Purple 2>&1) || rc=$?
+    check_match "...an option it does not have: exit 3, its options" '^3 .*no option named "Purple".*"Red", "Green", "Blue"' "$rc $(one "$out")"
+    rc=0; out=$(ob press -b "$B" Name --window "$WC" --text sub --enter 2>&1) || rc=$?
+    check_match "...--text --enter: by keys, focused (grab_focus), Return submits" \
+      "^0 filled by keys, then Enter typed by the box's keyboard \(its window raised\): [0-9]+ entry \"Name\"" "$rc $out"
+    check "...submitted (the page's label)" lab "Text Web" "entered: sub"
+    check_match "a button far down the page: listed, out of view" '^[0-9]+ button "Deep" \(out of view\)$' "$(ob controls -b "$B" --window "$WC" --find Deep 2>&1)"
+    rc=0; out=$(ob controls -b "$B" --window "$WC" --find Deep --scroll 2>&1) || rc=$?
+    check_match "...controls --find --scroll: Chromium's scroll_to brings it in, its line now in view" '^0 [0-9]+ button "Deep"$' "$rc $out"
+    rc=0; out=$(ob press -b "$B" Deep --window "$WC" --pointer 2>&1) || rc=$?
+    check_match "...then pressed by the pointer" '^0 clicked at [0-9]+,[0-9]+: [0-9]+ button "Deep"' "$rc $out"
+    check "...the page says so" lab "Text Web" "deep pressed"
+    ob run -b "$B" -- pkill -f prt-chromium >/dev/null 2>&1 || true
+  else
+    skip "press --text: a Chromium page" "no chromium"
+  fi
+  check "down" ob down "$B"
+}
+
 # #585 (finding 923): on a scaled box Chromium gives a page's document in physical pixels; tree divides
 # its subtree by the factor its size has over its parent's, so tree --find says where the page drew
 # a button and click --find lands on it (the page proves it: its title the click's place). Electron the
@@ -29040,7 +29302,7 @@ t_gpu_shared_nvidia() {
 UNIT=(t_unit_json t_unit_frames t_unit_fd_exposed t_unit_flag_forms t_unit_exit_codes t_unit_cli_contract t_unit_tree_layer t_unit_tree_controls t_unit_ns_fds t_unit_rec_ff t_unit_gdb_crashes t_unit_home_secrets t_unit_down_jail_race t_unit_calibrate t_unit_git_dirs t_unit_on_box_kill t_unit_monitors t_unit_agent_session t_unit_orphan t_unit_clip t_unit_keys_to_box t_unit_shot_hidden t_unit_config t_unit_shot_fit t_unit_bar_seed_note t_unit_bar_filter t_unit_wait t_unit_wait_facts t_unit_pixel t_unit_gpu t_unit_cpu t_unit_pointer t_unit_window_select t_unit_guard_exec_host t_unit_guard_omarchy_shell t_unit_guard_theme_set t_unit_guard_dispatcher t_unit_layout t_unit_parse_mode t_unit_record t_unit_scene t_unit_duration t_unit_deprecated t_unit_mount_rules t_unit_refusals t_unit_run_named_dead t_unit_cli t_unit_uwsm_guard t_unit_install t_unit_host_session t_unit_guard_settings t_unit_guard_codex_merge t_unit_theme_dir t_unit_plugin_cmd t_unit_plugin_link t_unit_shell_warnings t_unit_xwayland t_unit_desk_shell t_unit_no_seed t_unit_desk_fonts t_unit_version t_unit_skill_tools t_unit_bash_changes t_unit_omarchy_contract t_unit_omarchy45 t_unit_inotifywait t_unit_monitor_add_window t_unit_signal_cleanup t_unit_capture_errors t_unit_jailed_caller t_unit_broker_side t_unit_cli_opts t_unit_skill_opts t_unit_rust_ignored t_unit_saves t_unit_host_dispatch t_unit_bench_checks t_unit_mutants
   t_unit_aquamarine t_unit_aq_runpath t_unit_theme_check t_unit_aq_worktree t_unit_setup t_unit_no_theme t_unit_hyprland t_unit_quickshell t_unit_registry t_unit_leak_scan t_unit_evidence t_unit_jail_policy t_unit_jail_covers t_unit_jail_paths t_unit_relay t_unit_broker_units t_unit_inspect t_unit_parallel t_unit_which t_unit_brief t_unit_run_job t_unit_replace_others t_unit_link_out t_unit_user_unit t_unit_run_cwd_note t_unit_check t_unit_standin_mounts t_unit_doctor t_unit_session_scan t_unit_desk_copy t_unit_autostart t_unit_desk_shell_lua t_unit_missing_hook t_unit_inbox_refusals)
 BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_dms t_desk_waybar t_up_pkg t_aur_build t_pkg_caches t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_input t_record_hold t_record_frames_log t_frames t_gpu_shared t_record_shared t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_stock_bar t_saves t_save_killed t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
-  t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_password t_controls t_controls_cmd t_act t_press t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
+  t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_password t_controls t_controls_cmd t_act t_press t_press_text t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
 
 # The tests of what only Omarchy has (#247): its shell, bar and widget, plugins, themes, the desk's
 # look, its Hyprland modules. Where Omarchy is not (omarchy_here) every box is plain and refuses what
