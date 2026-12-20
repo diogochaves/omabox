@@ -18329,6 +18329,52 @@ from them.
     toolkit here has EditableText), a `Set Focus` fallback taking, a `scroll_to` that works (only
     Chromium's, measured in finding 927), `--layer` with `--act`.
 
+    **`omabox press`, the plain press** (step 4 of 6). `press N|NAME [--window SEL | --layer SEL]
+    [--role ROLE] [--pointer] [--no-changes] [--json]` (`cmd/press.rs`). A number is its saved entry:
+    no `--window` needed (given, it must be that window, else 2); its window is read again (the
+    helper's `--controls`, renumbered and saved), then `controls::stale_check` against what was last
+    printed for it: gone, another role, or another name is exit 3, `press: 8 button "Twin" is stale:
+    gone; list again: omabox controls -b B --window 0x...`. A number already retired (a whole listing
+    without it, `press`'s own answer included) says `retired`; one never given says the last given;
+    one whose window closed says so. A name is looked up in the window read now (`controls::lookup`):
+    none or several exit 3, the several listed with their numbers on stderr and recorded as printed.
+    A word of digits is the number while it is live, and exit 3 when a control (another one) is also
+    named so, telling `press M` for the one named so or `--role`. Refused before anything goes out:
+    disabled, slider and spin button (exit 1; the slider's words name arrow keys). The press is the
+    helper's `--act press` for `action` and `select`, or the pointer at the control's middle through
+    `click::click_at`, the code `click --window SEL X Y` sends with (raise, covered and outside refused
+    as click's), for `pointer` (no usable action), `--pointer`, or the helper answering `need
+    pointer`. Before it, unless `--no-changes`, the screen watch of `--wait` starts (`Settle`, now
+    with `quiet`/`said` so press prints its own answer); after it, the watch's answer: settled, or
+    `unsatisfied nothing` (no change began within --start: a press on a window not shown, or one that
+    draws nothing) is listed at once, still changing at the timeout prints the difference as it stood
+    then and exits 124. Then the box's windows: the one acted on gone is `closed`; another window,
+    not active before, active now is `focus moved to WINDOW:` with its whole listing; else the window
+    read again and `controls::diff` said by number. Everything printed is recorded as printed, so a
+    combo renamed by its choice is pressed by its new name next. The answer, from a box:
+    `pressed by action click: 2 button "Add"` / `new: 15 button "Extra 1"` / `14 unchanged`;
+    `changed: 7 button "Target 2": name "Target" → "Target 2"`; GTK 4's check box: `clicked at
+    948,429: 11 check box "Remember" [unchecked] (pointer)` then `changed: 11 check box "Remember":
+    states [unchecked] → [focused checked]`; a dialog: `focus moved to 0x... python3 "Sure?":` /
+    `16 button "OK" [focused]`, and its OK: `closed`, then focus moved back to the main window. A press
+    moves the keyboard focus in GTK 4, so the control left says `states [focused] → []`: honest, and
+    the reason the answer is by states too. `press` is an input command: lent (#591) it is refused at
+    `need_box` as click is (75, nothing sent), and `click_at`/the helper path call `refuse_input` again
+    before sending; `--json` errors say delivered; the broker passes it as click; the command log
+    keeps its words and counts it as no read. **Verified in a box** (`t_press`, GTK 4.24 and Qt Quick
+    6): by number and by name (any case, a name's start) counted by the app; `--no-changes` one line;
+    `--json` keys; `--pointer` on a button counted; new, changed, gone by number; a removed control's
+    number retired (3); a twin swapped in unseen (`Swap --no-changes`): stale, 3, naming `omabox
+    controls`; two "Open" listed (3); "2" both number 2 and a button's name (3); a disabled button and
+    a slider refused (1); the check box by the pointer, checked after; GTK 4's dialog as another
+    window (focus moved, its listing) and its OK closing it (`closed`); a window under a fullscreen
+    one and one on workspace 5 while 1 is shown both pressed by action and counted, the cover still
+    active and fullscreen, the window still on 5; refused while `box.json` says lent (75, not
+    counted); Qt Quick's press by `Press` counted and its `Dialog` inside the window as new controls,
+    no focus moved. **Not checked in a box:** a press on a layer (the shell's text items by the
+    pointer), `answered: false`, the 124 path (a window that keeps changing), `--window` naming
+    another window than a number's (2), Qt Widgets and Chromium (step 6).
+
 930. **Work in a web page: a DevTools driver in the box, not a command of omabox's** (2026-12-20,
     #599). `look page` is for looking (a shot, held keys, the console's errors); for a task in a page
     (fill a form, follow links, read results) pixels and the pointer are the slow way. Decided: no
