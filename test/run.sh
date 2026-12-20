@@ -23652,6 +23652,8 @@ QML
 # confirm focus (1, nothing typed); a control outside the window listed (out of view), pressed by
 # action, refused by the pointer, scrolled into view in Chromium and refused with the omabox scroll hint
 # in GTK 4; a change of focus alone printed as no change; a closed window followed by one focus line.
+# Step 6: a combo box's own parts are no controls (GTK 4's toggle button, Qt Quick's shown choice),
+# GTK 3's entry in a combo is, and a combo's options are listed once a plain press opened it.
 t_press_text() {
   local B=$P-prt H out rc j n cb secret=Sw0rdfish7 W4='title:^Text GTK4$' WQ='title:^Text Qt$' W3='title:^Text GTK3$' WW='title:^Text QtW$' WC='title:^Text Web$'
   up_ok "$B" --no-shell --net isolated || { no "up" "$UP_OUT"; return; }
@@ -23729,6 +23731,8 @@ PY
     check "...the app has it (its length, the final newline dropped)" lab "Text GTK4" "secret ${#secret}"
     check_fails "...its text not in the command log" logged
     cb=$(combo "Text GTK4")
+    check_eq "...a drop-down listed once: its toggle button (named by the choice too) is no control of its own (step 6)" "" \
+      "$(ob controls -b "$B" --window "$W4" --role 'toggle button' 2>/dev/null)"
     rc=0; out=$(ob press -b "$B" "$cb" --text Green 2>&1) || rc=$?
     check_match "...a drop-down: opened and its option clicked (step 3)" "^0 chose \"Green\", opened and clicked at [0-9]+,[0-9]+: $cb combo box" "$rc $out"
     check "...the app's choice (its label)" lab "Text GTK4" "colour Green"
@@ -23792,6 +23796,8 @@ QML
     rc=0; out=$(ob press -b "$B" Upper --window "$WQ" --text abc 2>&1) || rc=$?
     check_match "...a field the app upper-cases: exit 1, what it says" '^1 .*the field now says "ABC"' "$rc $(one "$out")"
     cb=$(combo "Text Qt")
+    check_eq "...the combo's text that shows its choice is no control (step 6)" "" \
+      "$(ob controls -b "$B" --window "$WQ" --json 2>/dev/null | jq -r '.[] | select(.value == "Red" and .role != "combo box") | .n' 2>&1)"
     rc=0; out=$(ob press -b "$B" "$cb" --text Green 2>&1) || rc=$?
     check_match "...a combo box (no options while closed): opened and clicked" "^0 chose \"Green\", opened and clicked at [0-9]+,[0-9]+: $cb combo box" "$rc $out"
     check "...the app's choice" lab "Text Qt" "colour Green"
@@ -23815,6 +23821,7 @@ for x in ("Red", "Green", "Blue"): cb.append_text(x)
 cb.set_active(0); b.add(cb)
 col = Gtk.Label(label="colour Red"); b.add(col)
 cb.connect("changed", lambda *_: col.set_text("colour " + (cb.get_active_text() or "")))
+ce = Gtk.ComboBoxText.new_with_entry(); ce.append_text("One"); b.add(ce)
 w.connect("destroy", Gtk.main_quit); w.show_all(); Gtk.main()
 PY
     ob run -b "$B" -d -- python3 /home/sbx/text3.py >/dev/null 2>&1
@@ -23827,6 +23834,12 @@ PY
     rc=0; out=$(ob press -b "$B" "$cb" --text Green 2>&1) || rc=$?
     check_match "...a combo box: by its own Selection (step 1)" "^0 chose \"Green\" by selection: $cb combo box" "$rc $out"
     check "...the app's choice" lab "Text GTK3" "colour Green"
+    check_eq "...a combo with an entry keeps its entry, a field one types in (step 6): two fields" "true true" \
+      "$(ob controls -b "$B" --window "$W3" --role text --json 2>/dev/null | jq -r 'map(.states | index("editable") != null) | join(" ")' 2>&1)"
+    rc=0; out=$(ob press -b "$B" "$cb" 2>&1) || rc=$?
+    check_match "...a plain press opens the combo: its options, unlisted while closed, now new" \
+      "^0 pressed by action press: $cb combo box.*new: [0-9]+ menu item \"Red\".*new: [0-9]+ menu item \"Blue\"" "$rc $(one "$out")"
+    ob keys -b "$B" --window "$W3" Escape >/dev/null 2>&1
     ob run -b "$B" -- pkill -f /home/sbx/text3.py >/dev/null 2>&1 || true
   else
     skip "press --text: a GTK 3 window" "no python3-gobject with GTK 3 here"
@@ -23901,6 +23914,169 @@ HTML
     ob run -b "$B" -- pkill -f prt-chromium >/dev/null 2>&1 || true
   else
     skip "press --text: a Chromium page" "no chromium"
+  fi
+  check "down" ob down "$B"
+}
+
+# omabox press, the rest of #597's step 6 (finding 929): the plain press in Qt Widgets (a dialog as a
+# second window) and a Chromium page (a modal <dialog> as new controls), each skipped where missing;
+# numbers kept across a re-sort for the rows it did not rebuild (GTK 4), a new one for the row it did;
+# the fixture client's log as the proof that a press by action sends no pointer event and --pointer
+# moves the real pointer; a window that publishes nothing pressed by name (shot and click named); a
+# text item of Omarchy's bar pressed with the pointer (--layer), where Omarchy is. A layer that
+# publishes controls of its own is not here: the shell's publish none, and a layer-shell demo would
+# cost more than it proves.
+t_press_more() {
+  local B=$P-prm H fx=$ROOT/tools/fixture/omabox-fixture out rc j j2 n a c b1 b2 WW='title:^More QtW$' WC='title:^More Web$' WS='title:^More Sort$'
+  local fxbind=(--ro-bind "${fx%/*}"); [[ $fx != /usr/* ]] || fxbind=()
+  local shell=(--no-shell); ! omarchy_here || shell=("${OM[@]}")
+  up_ok "$B" --net isolated "${shell[@]}" "${fxbind[@]}" || { no "up" "$UP_OUT"; return; }
+  H=$(ob path -b "$B" --home)
+  # pn J NAME [ROLE]: the number J (controls --json) gives the control named NAME.
+  pn() { jq -r --arg n "$2" --arg r "${3:-}" '[.[] | select(.name == $n and ($r == "" or .role == $r))][0].n' <<<"$1" 2>&1; }
+  lab() { ob wait -b "$B" --timeout 5s tree "$2" --window "title:^$1\$" >/dev/null 2>&1; }
+  one() { tr '\n' ' ' <<<"$1" | sed 's/ $//'; }
+
+  if python3 -c 'import PySide6.QtWidgets' >/dev/null 2>&1; then
+    cat > "$H/morew.py" <<'PY'
+import sys
+from PySide6.QtWidgets import QApplication, QWidget, QVBoxLayout, QPushButton, QLabel, QDialog
+a = QApplication(sys.argv); w = QWidget(); w.setWindowTitle("More QtW"); w.resize(400, 300); b = QVBoxLayout(w)
+n = [0]; cl = QLabel("count 0"); b.addWidget(cl)
+def inc():
+    n[0] += 1; cl.setText("count %d" % n[0])
+ap = QPushButton("Approve"); ap.clicked.connect(inc); b.addWidget(ap)
+d = QDialog(w); d.setWindowTitle("Sure QtW"); dl = QVBoxLayout(d); ok = QPushButton("OK"); ok.clicked.connect(d.accept); dl.addWidget(ok)
+ask = QPushButton("Ask"); ask.clicked.connect(d.open); b.addWidget(ask)
+w.show(); sys.exit(a.exec())
+PY
+    ob run -b "$B" -d -- python3 /home/sbx/morew.py >/dev/null 2>&1
+    ob wait -b "$B" --timeout 20s window "$WW" >/dev/null
+    rc=0; out=$(ob press -b "$B" Approve --window "$WW" 2>&1) || rc=$?
+    check_match "Qt Widgets: press NAME, by its action (Press)" '^0 pressed by action Press: [0-9]+ button "Approve"' "$rc $out"
+    check "...counted" lab "More QtW" "count 1"
+    rc=0; out=$(ob press -b "$B" Ask --window "$WW" 2>&1) || rc=$?
+    check_match "...a dialog as a second window: focus moved to it, its controls listed" \
+      '^0 pressed by action Press: .*focus moved to 0x[0-9a-f]+ .*"Sure QtW": [0-9]+ button "OK"' "$rc $(one "$out")"
+    rc=0; out=$(ob press -b "$B" OK --window 'title:^Sure QtW$' 2>&1) || rc=$?
+    check_match "...its OK: closed" '^0 pressed by action Press: [0-9]+ button "OK".* closed' "$rc $(one "$out")"
+    ob run -b "$B" -- pkill -f /home/sbx/morew.py >/dev/null 2>&1 || true
+  else
+    skip "press: a Qt Widgets window" "no PySide6 here"
+  fi
+
+  if command -v chromium >/dev/null; then
+    cat > "$H/more.html" <<'HTML'
+<!doctype html><html><head><title>More Web</title></head><body style="font:14px sans-serif">
+<p id=cn>count 0</p><button onclick="cn.textContent='count '+(window.k=(window.k||0)+1)">Approve</button>
+<button onclick="dl.showModal()">Ask</button>
+<dialog id=dl><button onclick="dl.close()">Confirm</button></dialog>
+</body></html>
+HTML
+    ob run -b "$B" -d -- chromium --force-renderer-accessibility --no-first-run --user-data-dir=/home/sbx/prm-chromium \
+      --app=file:///home/sbx/more.html >/dev/null 2>&1
+    ob wait -b "$B" --timeout 30s window "$WC" >/dev/null
+    until_ok 15 bash -c "'$CLI' controls -b '$B' --window '$WC' --find Approve >/dev/null 2>&1" || true
+    rc=0; out=$(ob press -b "$B" Approve --window "$WC" 2>&1) || rc=$?
+    check_match "Chromium: a page's button pressed by its action (press)" '^0 pressed by action press: [0-9]+ button "Approve"' "$rc $out"
+    check "...the page counted it" lab "More Web" "count 1"
+    rc=0; out=$(ob press -b "$B" Ask --window "$WC" 2>&1) || rc=$?
+    check_match "...a modal <dialog>: new controls in the same window" '^0 pressed by action press: .*new: [0-9]+ button "Confirm"' "$rc $(one "$out")"
+    check_fails "...focus did not move to another window" grep -q 'focus moved' <<<"$out"
+    rc=0; out=$(ob press -b "$B" Confirm --window "$WC" 2>&1) || rc=$?
+    check_match "...its button closes it: gone" '^0 pressed by action press: .*gone: [0-9]+ button "Confirm"' "$rc $(one "$out")"
+    ob run -b "$B" -- pkill -f prm-chromium >/dev/null 2>&1 || true
+  else
+    skip "press: a Chromium page" "no chromium"
+  fi
+
+  if python3 -c 'import gi; gi.require_version("Gtk", "4.0")' >/dev/null 2>&1; then
+    cat > "$H/moresort.py" <<'PY'
+import gi
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk
+def build(app):
+    w = Gtk.ApplicationWindow(application=app, title="More Sort"); w.set_default_size(300, 400)
+    b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    lb = Gtk.ListBox(); desc = [False]
+    for t in ("alpha", "beta", "gamma"): lb.append(Gtk.Label(label=t))
+    def order(r1, r2):
+        x, y = r1.get_child().get_label(), r2.get_child().get_label()
+        return (x > y) - (x < y) if not desc[0] else (y > x) - (y < x)
+    lb.set_sort_func(order)
+    n = [0]; cl = Gtk.Label(label="count 0")
+    def resort(_):
+        desc[0] = not desc[0]
+        for r in list(lb):
+            if r.get_child().get_label() == "beta": lb.remove(r)
+        lb.append(Gtk.Label(label="beta")); lb.invalidate_sort()
+    def inc(_):
+        n[0] += 1; cl.set_text("count %d" % n[0])
+    rs = Gtk.Button(label="Resort"); rs.connect("clicked", resort)
+    ap = Gtk.Button(label="Approve"); ap.connect("clicked", inc)
+    for x in (lb, rs, ap, cl): b.append(x)
+    w.set_child(b); w.present()
+app = Gtk.Application(application_id="org.omabox.MoreSort"); app.connect("activate", build); app.run(None)
+PY
+    ob run -b "$B" -d -- python3 /home/sbx/moresort.py >/dev/null 2>&1
+    ob wait -b "$B" --timeout 20s window "$WS" >/dev/null
+    j=$(ob controls -b "$B" --window "$WS" --json 2>&1)
+    a=$(pn "$j" alpha "list item"); b1=$(pn "$j" beta "list item"); c=$(pn "$j" gamma "list item")
+    rc=0; out=$(ob press -b "$B" Resort --window "$WS" 2>&1) || rc=$?
+    j2=$(ob controls -b "$B" --window "$WS" --json 2>&1)
+    b2=$(pn "$j2" beta "list item")
+    check_eq "a re-sort (GTK 4): the rows it moved keep their numbers" "$a $c" "$(pn "$j2" alpha "list item") $(pn "$j2" gamma "list item")"
+    check_eq "...in the new order" "gamma beta alpha" "$(jq -r '[.[] | select(.role == "list item") | .name] | join(" ")' <<<"$j2" 2>&1)"
+    check "...the row it rebuilt (same name, a new path): a new number" test "${b2:-0}" -gt "${b1:-0}"
+    check_match "...said as gone and new" "gone: $b1 list item \"beta\".*new: $b2 list item \"beta\"|new: $b2 list item \"beta\".*gone: $b1 list item \"beta\"" "$rc $(one "$out")"
+
+    if [ -x "$fx" ]; then
+      # The fixture beside it, the pointer resting on it: its log says what pointer events it got.
+      ob run -b "$B" -d -q -- "$fx" --windows 1 --log /tmp/fx.log >/dev/null 2>&1
+      ob wait -b "$B" --timeout 10s window 'class:^omabox-fixture$' >/dev/null 2>&1
+      fx_n() { ob run -b "$B" -- wc -l /tmp/fx.log 2>/dev/null | awk '{print $1}'; }
+      fx_ptr() { ob run -b "$B" -- tail -n "+$(($1 + 1))" /tmp/fx.log 2>/dev/null |
+        jq -sc 'map(select(.device == "pointer" or .ev == "motion" or .ev == "button") | .ev) | join(",")' 2>&1; }
+      ob pointer -b "$B" --window 'class:^omabox-fixture$' -- move 60 60 >/dev/null 2>&1
+      sleep 0.3
+      n=$(fx_n)
+      rc=0; out=$(ob press -b "$B" Approve --window "$WS" --no-changes 2>&1) || rc=$?
+      check_match "the fixture beside a GTK 4 window: Approve pressed by action" '^0 pressed by action click: [0-9]+ button "Approve"' "$rc $out"
+      check "...counted" lab "More Sort" "count 1"
+      sleep 0.3
+      check_eq "...and the fixture, under the pointer, got no pointer event: the pointer never moved" '""' "$(fx_ptr "$n")"
+      n=$(fx_n)
+      rc=0; out=$(ob press -b "$B" Approve --window "$WS" --pointer --no-changes 2>&1) || rc=$?
+      check_match "...--pointer: clicked at X,Y" '^0 clicked at [0-9]+,[0-9]+: [0-9]+ button "Approve"' "$rc $out"
+      check "...counted" lab "More Sort" "count 2"
+      check "...the real pointer left the fixture for it (its log)" until_ok 5 bash -c \
+        "'$CLI' run -b '$B' -- tail -n '+$((n + 1))' /tmp/fx.log 2>/dev/null | jq -se 'any(.[]; .ev == \"leave\" and .device == \"pointer\")' >/dev/null"
+      rc=0; out=$(ob press -b "$B" Anything --window 'class:^omabox-fixture$' 2>&1) || rc=$?
+      check_match "a window that publishes nothing, pressed by name: refused, shot and click named" \
+        "^[13] .*no accessibility tree.*omabox shot --window SEL.*omabox click X Y" "$rc $(one "$out")"
+      ob run -b "$B" -- pkill -f omabox-fixture >/dev/null 2>&1 || true
+    else
+      no "the fixture's proof of a press's input" "the fixture is not built ($fx)"
+    fi
+    ob run -b "$B" -- pkill -f /home/sbx/moresort.py >/dev/null 2>&1 || true
+  else
+    skip "press: a re-sort and the fixture's proof" "no python3-gobject with GTK 4 here"
+  fi
+
+  if omarchy_here; then
+    j=$(ob controls -b "$B" --layer "$BAR_NS" --json 2>&1)
+    n=$(jq -r '[.[] | select(.in_view)][0].n' <<<"$j" 2>&1)
+    rc=0; out=$(ob press -b "$B" "$n" --no-changes 2>&1) || rc=$?
+    check_match "a text item of Omarchy's bar (it publishes no control): clicked by the pointer, said so" \
+      "^0 clicked at [0-9]+,[0-9]+: $n text item " "$rc $out"
+    # (a workspace's number switches to it, and the bar's items with it: listed again)
+    n=$(ob controls -b "$B" --layer "$BAR_NS" --json 2>&1 | jq -r '[.[] | select(.in_view)][0].n' 2>&1)
+    rc=0; out=$(ob press -b "$B" "$n" --layer "$BAR_NS" --no-changes 2>&1) || rc=$?
+    check_match "...with --layer naming its layer: the same" "^0 clicked at [0-9]+,[0-9]+: $n text item " "$rc $out"
+    rc=0; out=$(ob press -b "$B" "$n" --layer "$BAR_NS" --text x 2>&1) || rc=$?
+    check_match "...--text on a layer: usage, exit 2, keys named" "^2 .*on a layer, click it and type \\(omabox keys\\)" "$rc $(one "$out")"
+  else
+    skip "press --layer on Omarchy's bar" "$NO_OMARCHY"
   fi
   check "down" ob down "$B"
 }
@@ -29307,7 +29483,7 @@ t_gpu_shared_nvidia() {
 UNIT=(t_unit_json t_unit_frames t_unit_fd_exposed t_unit_flag_forms t_unit_exit_codes t_unit_cli_contract t_unit_tree_layer t_unit_tree_controls t_unit_ns_fds t_unit_rec_ff t_unit_gdb_crashes t_unit_home_secrets t_unit_down_jail_race t_unit_calibrate t_unit_git_dirs t_unit_on_box_kill t_unit_monitors t_unit_agent_session t_unit_orphan t_unit_clip t_unit_keys_to_box t_unit_shot_hidden t_unit_config t_unit_shot_fit t_unit_bar_seed_note t_unit_bar_filter t_unit_wait t_unit_wait_facts t_unit_pixel t_unit_gpu t_unit_cpu t_unit_pointer t_unit_window_select t_unit_guard_exec_host t_unit_guard_omarchy_shell t_unit_guard_theme_set t_unit_guard_dispatcher t_unit_layout t_unit_parse_mode t_unit_record t_unit_scene t_unit_duration t_unit_deprecated t_unit_mount_rules t_unit_refusals t_unit_run_named_dead t_unit_cli t_unit_uwsm_guard t_unit_install t_unit_host_session t_unit_guard_settings t_unit_guard_codex_merge t_unit_theme_dir t_unit_plugin_cmd t_unit_plugin_link t_unit_shell_warnings t_unit_xwayland t_unit_desk_shell t_unit_no_seed t_unit_desk_fonts t_unit_version t_unit_skill_tools t_unit_bash_changes t_unit_omarchy_contract t_unit_omarchy45 t_unit_inotifywait t_unit_monitor_add_window t_unit_signal_cleanup t_unit_capture_errors t_unit_jailed_caller t_unit_broker_side t_unit_cli_opts t_unit_skill_opts t_unit_rust_ignored t_unit_saves t_unit_host_dispatch t_unit_bench_checks t_unit_mutants
   t_unit_aquamarine t_unit_aq_runpath t_unit_theme_check t_unit_aq_worktree t_unit_setup t_unit_no_theme t_unit_hyprland t_unit_quickshell t_unit_registry t_unit_leak_scan t_unit_evidence t_unit_jail_policy t_unit_jail_covers t_unit_jail_paths t_unit_relay t_unit_broker_units t_unit_inspect t_unit_parallel t_unit_which t_unit_brief t_unit_run_job t_unit_replace_others t_unit_link_out t_unit_user_unit t_unit_run_cwd_note t_unit_check t_unit_standin_mounts t_unit_doctor t_unit_session_scan t_unit_desk_copy t_unit_autostart t_unit_desk_shell_lua t_unit_missing_hook t_unit_inbox_refusals)
 BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_dms t_desk_waybar t_up_pkg t_aur_build t_pkg_caches t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_input t_record_hold t_record_frames_log t_frames t_gpu_shared t_record_shared t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_stock_bar t_saves t_save_killed t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
-  t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_password t_controls t_controls_cmd t_act t_press t_press_text t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
+  t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_password t_controls t_controls_cmd t_act t_press t_press_text t_press_more t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
 
 # The tests of what only Omarchy has (#247): its shell, bar and widget, plugins, themes, the desk's
 # look, its Hyprland modules. Where Omarchy is not (omarchy_here) every box is plain and refuses what
