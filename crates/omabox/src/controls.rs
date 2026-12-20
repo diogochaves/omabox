@@ -140,12 +140,39 @@ pub fn text_items(out: &[u8]) -> Vec<Control> {
     }
 }
 
-/// Whether the helper read the window whole, by its words on stderr: a walk stopped at its deadline,
-/// at its node budget, or by an app that stopped answering says so (tools/tree's walk_cut_note and
-/// its `stopped at N nodes`).
+/// The helper's one line for a walk cut short (#597 step 3), as `omabox-tree: controls: cut` with
+/// its prefix (tree::read takes it off) or without.
+const CUT_LINE: &[u8] = b"controls: cut";
+fn is_cut_line(l: &[u8]) -> bool {
+    l.strip_prefix(b"omabox-tree: ")
+        .unwrap_or(l)
+        .trim_ascii_end()
+        == CUT_LINE
+}
+
+/// Whether the helper read the window whole: a walk stopped at its deadline, at its node budget, or
+/// by an app that stopped answering adds its machine line (`omabox-tree: controls: cut`, matched
+/// whole); the words for people before it (tools/tree's walk_cut_note, `stopped at N nodes`) count
+/// too, for a helper from before that line.
 pub fn walk_whole(why: &[u8]) -> bool {
+    if why.split(|&c| c == b'\n').any(is_cut_line) {
+        return false;
+    }
     let w = String::from_utf8_lossy(why);
     !(w.contains("stopped at ") || w.contains("stopped answering"))
+}
+
+/// The helper's words for people: its machine line (walk_whole's) left out.
+pub fn why_words(why: &[u8]) -> Vec<u8> {
+    let kept: Vec<&[u8]> = why
+        .split(|&c| c == b'\n')
+        .filter(|l| !is_cut_line(l))
+        .collect();
+    let mut out = kept.join(&b'\n');
+    while out.last() == Some(&b'\n') {
+        out.pop();
+    }
+    out
 }
 
 /// One number of the box's file: whose it is, the control's identity, and what was last printed.
@@ -1074,6 +1101,16 @@ mod tests {
             b"stopped at 20000 nodes (or 2000 children of one)"
         ));
         assert!(!walk_whole(b"the app stopped answering mid-read (a call got no reply in 2000 ms): what it read before that (3 nodes)"));
+        // (#597 step 3: the helper's machine line, whole, with or without its prefix)
+        assert!(!walk_whole(b"some words\ncontrols: cut"));
+        assert!(!walk_whole(b"omabox-tree: controls: cut\n"));
+        assert!(walk_whole(b"a page about controls: cutting boards"));
+        assert_eq!(
+            why_words(b"stopped at 4000 nodes\ncontrols: cut"),
+            b"stopped at 4000 nodes"
+        );
+        assert_eq!(why_words(b"controls: cut"), b"");
+        assert_eq!(why_words(b"no cut here"), b"no cut here");
     }
 
     #[test]

@@ -124,8 +124,9 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         }
     };
     let whole = controls::walk_whole(&r.why);
-    if !r.why.is_empty() {
-        say(cat!("controls: ", r.why));
+    let words = controls::why_words(&r.why);
+    if !words.is_empty() {
+        say(cat!("controls: ", words));
     }
     let w = win_of(&r);
     let live = live(ctx)?;
@@ -246,8 +247,9 @@ fn listing(ctx: &mut Ctx, o: &Opts) -> Res<(Reading, Vec<Control>)> {
         return text_listing(ctx, o, r);
     }
     say(cat!("controls: ", r.what, ": publishes no controls"));
-    if !r.why.is_empty() {
-        say(cat!("controls: ", r.why));
+    let words = controls::why_words(&r.why);
+    if !words.is_empty() {
+        say(cat!("controls: ", words));
     }
     say(cat!("controls: ", NOTHING_HINT));
     Err(Exit(1))
