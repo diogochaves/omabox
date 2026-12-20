@@ -36,6 +36,11 @@ fn keys_send(ctx: &mut Ctx, kb: &[Vec<u8>], pass: &[Vec<u8>], held: bool) -> Res
         data.extend(caller_env(v).unwrap_or_default());
         data.push(0);
     }
+    send_data(ctx, kb, data)
+}
+
+/// The keyboard tool KB, DATA on its stdin (each -T's value, NUL-terminated).
+fn send_data(ctx: &mut Ctx, kb: &[Vec<u8>], data: Vec<u8>) -> Res<i32> {
     let Ok((r, w)) = pipe() else {
         return Err(ctx.die("could not make a pipe for the keyboard tool"));
     };
@@ -43,6 +48,51 @@ fn keys_send(ctx: &mut Ctx, kb: &[Vec<u8>], pass: &[Vec<u8>], held: bool) -> Res
     let ran = on_box_io(ctx, kb, In::Fd(r), Out::Inherit, ErrTo::Inherit, None);
     let _ = f.join();
     Ok(ran.or_exit()?.rc)
+}
+
+/// The window SELS picks, made the one the keyboard goes to as `keys --window` makes it (finding
+/// 81): raised when it is not active, focused again when it is. Refused (CMD says whose words) when
+/// it is stopped or a layer holds the keyboard (#201, finding 276), before anything is sent. The
+/// window's box_windows object.
+pub fn window_for_keys(ctx: &Ctx, cmd: &str, sels: &[Vec<u8>]) -> Res<Vec<u8>> {
+    let wins = box_windows(ctx, None)?;
+    let w = win_select(ctx, &wins, sels)?;
+    crate::win::win_not_stopped(ctx, cmd, &w)?;
+    let kl = crate::desk::kb_layers(ctx);
+    if !kl.is_empty() {
+        return Err(ctx.die(cat!(
+            cmd,
+            ": a layer (",
+            kl,
+            ") has the keyboard: the keys would go to it, not to ",
+            win_desc(&w),
+            "; nothing sent (close it first, e.g. keys Escape: twice in a launcher with text in its field)"
+        )));
+    }
+    if jq_r(".active", &w) == b"true" {
+        win_refocus(ctx, &w)?;
+    } else {
+        win_raise(ctx, &w)?;
+    }
+    Ok(w)
+}
+
+/// TOKS (the keyboard tool's words: combos, and `-T` for each value of VALUES) typed through the box's
+/// keyboard to whatever has its focus, as `keys` types them: a value on the tool's stdin, never on
+/// a command line, as `--pass` sends one. MARKS: the peek's marks for them (a secret as its length).
+pub fn type_keys(ctx: &mut Ctx, toks: &[&[u8]], values: &[&[u8]], marks: &[Vec<u8>]) -> Res<()> {
+    let mut kb = kb_tool(ctx)?;
+    kb.extend(toks.iter().map(|t| t.to_vec()));
+    let mut data = Vec::new();
+    for v in values {
+        data.extend_from_slice(v);
+        data.push(0);
+    }
+    crate::exit::input_sent();
+    let t0 = epoch_us();
+    sh_e(send_data(ctx, &kb, data)?)?;
+    mark(ctx, &t0, false, marks);
+    Ok(())
 }
 
 pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
@@ -152,24 +202,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     // the keyboard against any window is refused before anything is sent or focused (#201, finding
     // 276). The active window is focused again: being active does not say it has the keyboard.
     if !sels.is_empty() {
-        let wins = box_windows(ctx, None)?;
-        let w = win_select(ctx, &wins, &sels)?;
-        crate::win::win_not_stopped(ctx, "keys --window", &w)?;
-        let kl = crate::desk::kb_layers(ctx);
-        if !kl.is_empty() {
-            return Err(ctx.die(cat!(
-                "keys --window: a layer (",
-                kl,
-                ") has the keyboard: the keys would go to it, not to ",
-                win_desc(&w),
-                "; nothing sent (close it first, e.g. keys Escape: twice in a launcher with text in its field)"
-            )));
-        }
-        if jq_r(".active", &w) == b"true" {
-            win_refocus(ctx, &w)?;
-        } else {
-            win_raise(ctx, &w)?;
-        }
+        let w = window_for_keys(ctx, "keys --window", &sels)?;
         // --wait's -g and --ignore: the window's own coordinates, where it is once focused (F8).
         if st.wait {
             // (`$(box_windows)` as an argument: its failure said, then an empty list)

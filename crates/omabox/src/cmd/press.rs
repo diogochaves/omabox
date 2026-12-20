@@ -10,9 +10,14 @@
 //! - The press goes by the control's action or its list's Selection (omabox-tree --act press, rules
 //!   2-5), else by the pointer at its middle as `click --window` sends it (a check box with no action,
 //!   a layer's text item, or --pointer); a disabled control, a slider and a spin button are refused.
+//! - --text TEXT (or `-`: omabox's stdin) fills a field or chooses a combo box's option, --enter types
+//!   Return into a field once it says it is focused (#597 step 5, rules 6-8): `text`.
 //! - Then (rule 11) the screen is let settle as --wait does, the window read again, and the
-//!   difference said by number: new, changed, gone, how many unchanged; `focus moved to` a window of
-//!   the box that took the focus, with its whole listing; `closed` when the window is gone.
+//!   difference said by number: new, changed, gone, how many unchanged (a change of focus alone is
+//!   none); `focus moved to` a window of the box that took the focus, with its whole listing;
+//!   `closed` when the window is gone, and `focus now on` the window that has it then.
+
+mod text;
 
 use crate::args::{optarg, unexpected, unknown_opt};
 use crate::boxes::need_box;
@@ -40,6 +45,32 @@ struct Opts {
     no_changes: bool,
     json: bool,
     word: String,
+    /// --text: what to fill or choose; read from omabox's stdin for `-` (`stdin`).
+    text: Option<Vec<u8>>,
+    stdin: bool,
+    enter: bool,
+}
+
+/// The most --text - reads from stdin, as the helper takes (1 MiB).
+const TEXT_MAX: usize = 1 << 20;
+
+/// A --text value as it is used: UTF-8 with no NUL (the keyboard tool's values end at one); from
+/// stdin, one final newline dropped (`echo`'s, a heredoc's). Err: why not.
+fn text_value(v: &[u8], from_stdin: bool) -> Result<Vec<u8>, &'static str> {
+    let mut v = v.to_vec();
+    if from_stdin && v.last() == Some(&b'\n') {
+        v.pop();
+        if v.last() == Some(&b'\r') {
+            v.pop();
+        }
+    }
+    if v.len() > TEXT_MAX {
+        return Err("is over 1 MiB");
+    }
+    if v.contains(&0) || std::str::from_utf8(&v).is_err() {
+        return Err("is not UTF-8 text (or holds a NUL)");
+    }
+    Ok(v)
 }
 
 /// The command line read; None for `--help` (said).
@@ -53,6 +84,9 @@ fn parse(ctx: &Ctx, args: &[Vec<u8>]) -> Res<Option<Opts>> {
         no_changes: false,
         json: false,
         word: String::new(),
+        text: None,
+        stdin: false,
+        enter: false,
     };
     let mut word: Option<Vec<u8>> = None;
     let mut i = 0;
@@ -82,6 +116,13 @@ fn parse(ctx: &Ctx, args: &[Vec<u8>]) -> Res<Option<Opts>> {
                 i += 1;
             }
             b"--pointer" => o.pointer = true,
+            b"--text" => {
+                optarg(ctx, a, v)?;
+                o.stdin = args[i + 1] == b"-";
+                o.text = Some(args[i + 1].clone());
+                i += 1;
+            }
+            b"--enter" => o.enter = true,
             b"--no-changes" => o.no_changes = true,
             b"--json" => o.json = true,
             b"-h" | b"--help" => {
@@ -109,6 +150,39 @@ fn parse(ctx: &Ctx, args: &[Vec<u8>]) -> Res<Option<Opts>> {
     o.word = String::from_utf8_lossy(&w).into_owned();
     if !o.layer.is_empty() && !o.sels.is_empty() {
         return Err(ctx.usage_die("press: --window or --layer, not both"));
+    }
+    if o.text.is_some() || o.enter {
+        if o.pointer {
+            return Err(ctx.usage_die(
+                "press: --pointer presses; --text and --enter focus a field by the pointer themselves where they must",
+            ));
+        }
+        if !o.layer.is_empty() {
+            return Err(ctx.usage_die(
+                "press: --text and --enter are for a window's field: on a layer, click it and type (omabox keys)",
+            ));
+        }
+    }
+    if o.stdin {
+        use std::io::Read;
+        let mut b = Vec::new();
+        let _ = std::io::stdin()
+            .take(TEXT_MAX as u64 + 3)
+            .read_to_end(&mut b);
+        o.text = Some(b);
+    }
+    if let Some(t) = o.text.take() {
+        match text_value(&t, o.stdin) {
+            Ok(t) => o.text = Some(t),
+            Err(why) => {
+                let w = if o.stdin {
+                    "--text - (stdin)"
+                } else {
+                    "--text"
+                };
+                return Err(ctx.usage_die(format!("press: {w} {why}")));
+            }
+        }
     }
     Ok(Some(o))
 }
@@ -219,19 +293,34 @@ fn none_words(
 }
 
 /// How the press went: by an action (DID as the helper says it: `action click`), by a list's
-/// Selection, or by the pointer at AT (the window's coordinates; the screen's for a layer).
-#[derive(Debug, Clone, PartialEq)]
+/// Selection, or by the pointer at AT (the window's coordinates; the screen's for a layer). --text
+/// and --enter (`text`): way `fill`, `keys`, `choose` or `enter`, HEAD the first line's words, ENTER
+/// when Return was typed after.
+#[derive(Debug, Clone, PartialEq, Default)]
 struct How {
     way: &'static str,
     did: String,
     answered: bool,
     at: Option<(i64, i64)>,
+    head: Option<String>,
+    enter: bool,
 }
 
+/// What the first line says of Return typed (the real keyboard, its window raised: a visible effect).
+const ENTER_WORDS: &str = "Enter typed by the box's keyboard (its window raised)";
+
 /// The answer's first line: `pressed by action click: 12 button "Approve"`, `selected: …`, `clicked
-/// at X,Y: …`; an action the app did not answer in time says `(sent, not answered)`.
+/// at X,Y: …`; an action the app did not answer in time says `(sent, not answered)`. --text and
+/// --enter: `filled: …`, `filled by keys: …`, `chose "Green" by selection: …`, `…, then Enter typed
+/// by the box's keyboard (its window raised): …`.
 fn first_line(h: &How, t: &Numbered) -> String {
     let l = controls::line(t);
+    match (&h.head, h.enter) {
+        (Some(hd), true) => return format!("{hd}, then {ENTER_WORDS}: {l}"),
+        (Some(hd), false) => return format!("{hd}: {l}"),
+        (None, true) => return format!("{ENTER_WORDS}: {l}"),
+        (None, false) => {}
+    }
     match (h.way, h.at) {
         ("pointer", Some((x, y))) => format!("clicked at {x},{y}: {l}"),
         ("select", _) => format!("selected: {l}"),
@@ -378,6 +467,7 @@ impl Answer<'_> {
                 "did": self.how.did,
                 "answered": self.how.answered,
                 "at": self.how.at.map(|(x, y)| json!([x, y])),
+                "enter": self.how.enter,
             },
             "control": controls::json_of(self.control),
             "new": new,
@@ -704,24 +794,49 @@ fn by_pointer(
     t: &Numbered,
     b: Option<(i64, i64, i64, i64)>,
 ) -> Res<How> {
+    let (mx, my) = pointer_click(ctx, place, t, b)?;
+    Ok(How {
+        way: "pointer",
+        did: "pointer click".into(),
+        answered: true,
+        at: Some((mx, my)),
+        ..How::default()
+    })
+}
+
+/// A real click at the middle of B (T's bounds, as `by_pointer` takes them): the point clicked. One
+/// out of view is refused (exit 1) as `click` refuses a point it cannot reach.
+fn pointer_click(
+    ctx: &mut Ctx,
+    place: &Place,
+    t: &Numbered,
+    b: Option<(i64, i64, i64, i64)>,
+) -> Res<(i64, i64)> {
+    if !t.c.in_view {
+        say(format!(
+            "press: {}: out of view, where the pointer cannot reach it: scroll it in first (omabox controls --find TEXT --scroll, or omabox scroll), or press it by its action",
+            controls::line(t)
+        ));
+        return Err(Exit(1));
+    }
     let Some((x, y, w, h)) = b.filter(|b| b.2 > 0 && b.3 > 0) else {
         return Err(ctx.die(format!(
             "press: {}: it has no place on the screen to click",
             controls::line(t)
         )));
     };
-    let (mx, my) = (x + w / 2, y + h / 2);
+    click_point(ctx, place, x + w / 2, y + h / 2)
+}
+
+/// A real click at X,Y of PLACE (the window's coordinates; the screen's for a layer), as `click`
+/// sends it.
+fn click_point(ctx: &mut Ctx, place: &Place, x: i64, y: i64) -> Res<(i64, i64)> {
     let sels = match place.kind {
         Kind::Window => vec![place.address.clone().into_bytes()],
         Kind::Layer => Vec::new(),
     };
-    click::click_at(ctx, &sels, mx, my)?;
-    Ok(How {
-        way: "pointer",
-        did: "pointer click".into(),
-        answered: true,
-        at: Some((mx, my)),
-    })
+    click::click_at(ctx, &sels, x, y)?;
+    Ok((x, y))
 }
 
 /// The press itself (rules 2-5): by the helper's --act press, or by the pointer.
@@ -765,7 +880,7 @@ fn act(ctx: &mut Ctx, o: &Opts, place: &Place, t: &Numbered) -> Res<How> {
             },
             did: s("did"),
             answered: ans.get("answered").and_then(Value::as_bool).unwrap_or(true),
-            at: None,
+            ..How::default()
         }),
         1 => {
             say(format!("press: {}: {}", controls::line(t), why()));
@@ -820,7 +935,12 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         s.ready(ctx, false)?;
         st = Some(s);
     }
-    let how = match act(ctx, &o, &place, &t) {
+    let acted = if o.text.is_some() || o.enter {
+        text::act(ctx, &o, &place, &t)
+    } else {
+        act(ctx, &o, &place, &t)
+    };
+    let how = match acted {
         Ok(h) => h,
         Err(e) => {
             if let Some(s) = st.as_mut() {
@@ -1064,6 +1184,7 @@ mod tests {
             did: did.into(),
             answered,
             at,
+            ..How::default()
         };
         assert_eq!(
             first_line(&h("action", "action click", true, None), &t),
@@ -1133,7 +1254,7 @@ mod tests {
                 way: "action",
                 did: "action click".into(),
                 answered: true,
-                at: None,
+                ..How::default()
             },
             control: &before[0],
             diff: Some(controls::diff(&before, &after)),
@@ -1200,7 +1321,7 @@ mod tests {
             way: "action",
             did: "action click".into(),
             answered: true,
-            at: None,
+            ..How::default()
         };
         let a = Answer {
             how: how.clone(),
