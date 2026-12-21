@@ -1,6 +1,6 @@
 pkgbase = omabox
 	pkgdesc = Contained, invisible Hyprland desktops where agents run, drive and screenshot apps
-	pkgver = 1.15.0
+	pkgver = 1.16.0
 	pkgrel = 1
 	url = https://github.com/diogochaves/omabox
 	install = omabox.install
@@ -60,7 +60,7 @@ pkgbase = omabox
 	optdepends = base-devel: omabox setup --aquamarine
 	optdepends = github-cli: the opt-in omabox-feedback skill (setup --feedback-skill) files issues with gh
 	optdepends = nftables: protect-ports (host ports no connected box reaches)
-	source = https://github.com/diogochaves/omabox/releases/download/v1.15.0/omabox-1.15.0.tar.gz
-	sha256sums = 5856a37a443faa2eceb97c9393f3b893270f0b94ed54ba0d671b33ab9863ae05
+	source = https://github.com/diogochaves/omabox/releases/download/v1.16.0/omabox-1.16.0.tar.gz
+	sha256sums = ef9d7058154e71477f0cb3bde824261036f10954e68d772f2dba503f1b922ab3
 
 pkgname = omabox
