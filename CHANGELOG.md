@@ -3,6 +3,61 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
+## 1.16.0 — 2026-12-21
+
+Work a window's controls by name: `omabox controls` lists what can be pressed, numbered, and `omabox
+press` presses, fills and chooses through the accessibility bus, then prints what changed. `omabox
+ask` tells you a box needs you, with one button that lends it. The guard refuses Omarchy's `agent
+computer` and `agent browser` from an agent's shell, where an Omarchy has them, and the skill says
+how to work a web page in a box with a DevTools driver. All of it works on any Hyprland a box runs,
+with or without Omarchy.
+
+### Added
+- **`omabox controls` and `omabox press`** (#597): `controls [--window SEL | --layer SEL] [--find
+  TEXT] [--role ROLE] [--limit N] [--json]` lists a window's interactive controls only, each with a
+  number that stays with it while it is there and is never reused in the box. `press N|NAME` presses
+  one through its own accessibility action, with no pointer event, so the window need not be
+  visible, uncovered or at the right scale; a control with no action gets a real click at its
+  middle, and `--pointer` forces one. `--text TEXT|-` replaces a field's whole text and reads it
+  back (it fails when the field then says something else; `-` reads the text from stdin, for a
+  secret), or on a combo box chooses the option of that name; `--enter` then types Enter in the
+  field. After the action `press` waits for the window to settle and prints only the difference:
+  controls new, changed and gone by number, the listing of a dialog that took focus, `closed` when
+  the window closed. `controls --find TEXT --scroll` brings one control into view where the toolkit
+  can. A number whose control was replaced or renamed is refused (exit 3) with the command that
+  lists again; a disabled control, a slider and a spin button are refused. Every answer says which
+  way it went (`pressed by action`, `clicked at X,Y`, `filled`, `chose`): a press by action lands on
+  a covered or hidden window and under a modal dialog, so it does not prove a person could press it;
+  `--pointer` or `click` does. Checked with GTK 3, GTK 4, Qt Widgets, Qt Quick and Chromium pages
+  (`--force-renderer-accessibility`); a shell's layers that publish no controls are pressed by their
+  text, with the pointer.
+- **`omabox ask`** (#598): `omabox ask "Please sign in to the test server" [--wait] [--timeout
+  DURATION]` puts one notification on your desktop, titled after the box, with one button, "Open the
+  box", that lends it to you (`peek --take`, with its rules: the agent's input refused while you
+  have it, only you end it, the clipboard cleared on return). The agent's message is the body only,
+  as plain text, cut at 300 bytes; the title, the button and everything else are omabox's. Nothing
+  opens until you press the button; a second ask for a box replaces the first; the notification is
+  closed at its timeout (10 minutes by default) or when the box goes down. `--wait` returns when the
+  lend that followed has ended, or 124 at the timeout; neither says you did what was asked. Refused
+  inside a box, from ai-jail, and where no notification server with buttons runs. It needs only a
+  notification server, on any desktop. SECURITY.md has its rule (S13).
+- **Working a web page in a box, in the skill** (#599): for a task in a page (fill a form, follow
+  links, read results) the skill now says to run a DevTools driver inside the box, against a
+  Chromium started there, with its endpoint on a pipe; `look page` is for looking.
+  `skill/ref/page-driver.py` is a small example (Python's standard library only) that opens a page,
+  fills, clicks and reads, and the suite runs it as documented. omabox ships no page driver of its
+  own.
+
+### Changed
+- **The guard refuses `omarchy agent computer` and `omarchy agent browser`** (#595) from an agent's
+  shell: where an Omarchy has those commands they drive apps as you, in your real session, while the
+  omabox skill sends GUI work to a box. The refusal says which is for what: building and testing go
+  in a box; a task in your own apps that you asked for goes through `omabox host -- omarchy agent
+  computer …`. It goes by those words alone, so it changes nothing where an Omarchy has no such
+  command, and it never redirects into a box. The skill says the same.
+- **Exit code 3** now also means, for `press`, a control that matched nothing or several, or a
+  number gone stale (`omabox help exit-codes`).
+
 ## 1.15.0 — 2026-12-16
 
 Lend a running box to the user with `peek --take`: a password, a 2FA code or a sign-in is typed
