@@ -632,7 +632,12 @@ fn sha256_of(stdin: std::process::Stdio) -> Vec<u8> {
         .unwrap_or_default()
 }
 
-/// `bsdtar ARGS`: its stdout, or Err with its stderr's last line.
+/// The most bsdtar may say, a list or a .PKGINFO: over twice the list of the largest packages, and
+/// what a hostile one has omabox hold in memory.
+const SAID_MAX: u64 = 64 << 20;
+
+/// `bsdtar ARGS`: its stdout, SAID_MAX at most, or Err with its stderr's last line. Both are read at
+/// once: an archive can have it say more on either than a pipe holds (finding 935).
 pub fn bsdtar(args: &[&[u8]]) -> Result<Vec<u8>, Vec<u8>> {
     bsdtar_in(args, std::process::Stdio::null())
 }
@@ -652,19 +657,29 @@ fn bsdtar_in(args: &[&[u8]], stdin: std::process::Stdio) -> Result<Vec<u8>, Vec<
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
     let r = crate::sig::run_child(c, false, |ch| {
-        let mut out = Vec::new();
-        let mut err = Vec::new();
-        if let Some(mut o) = ch.stdout.take() {
-            let _ = std::io::Read::read_to_end(&mut o, &mut out);
-        }
-        if let Some(mut e) = ch.stderr.take() {
-            let _ = std::io::Read::read_to_end(&mut e, &mut err);
-        }
-        (out, err)
+        use std::io::Read;
+        let (o, e) = (ch.stdout.take(), ch.stderr.take());
+        std::thread::scope(|sc| {
+            let err = sc.spawn(|| e.map(last_said).unwrap_or_default());
+            let mut out = Vec::new();
+            if let Some(o) = o {
+                let _ = o.take(SAID_MAX + 1).read_to_end(&mut out);
+            }
+            let over = out.len() as u64 > SAID_MAX;
+            if over {
+                let _ = ch.kill();
+            }
+            (out, over, err.join().unwrap_or_default())
+        })
     });
     match r {
-        Ok(((out, _), (0, _))) => Ok(out),
-        Ok(((_, err), _)) => Err(String::from_utf8_lossy(&err)
+        Ok(((_, true, _), _)) => Err(cat!(
+            "its list or .PKGINFO is over ",
+            (SAID_MAX >> 20).to_string(),
+            " MiB"
+        )),
+        Ok(((out, ..), (0, _))) => Ok(out),
+        Ok(((.., err), _)) => Err(String::from_utf8_lossy(&err)
             .lines()
             .rfind(|l| !l.trim().is_empty())
             .unwrap_or("bsdtar failed")
@@ -672,6 +687,19 @@ fn bsdtar_in(args: &[&[u8]], stdin: std::process::Stdio) -> Result<Vec<u8>, Vec<
             .to_vec()),
         Err(e) => Err(cat!("cannot run bsdtar: ", e.to_string())),
     }
+}
+
+/// E read to its end, its last 4 to 8 KiB kept.
+fn last_said(mut e: impl std::io::Read) -> Vec<u8> {
+    const KEEP: usize = 4096;
+    let (mut v, mut b) = (Vec::new(), [0u8; KEEP]);
+    while let Ok(n @ 1..) = e.read(&mut b) {
+        if v.len() > KEEP {
+            v.drain(..v.len() - KEEP);
+        }
+        v.extend_from_slice(&b[..n]);
+    }
+    v
 }
 
 /// An archive's member names, refused when one leaves its tree (absolute, or a `..` part).
@@ -1644,6 +1672,64 @@ local 1-1 mine file:///srv/repo/local-1-1-any.pkg.tar.xz\n";
         let log = std::fs::read(shell::path(&cat!(d, "/log"))).unwrap();
         let n = log.split(|&c| c == b'\n').filter(|l| !l.is_empty()).count();
         assert_eq!(n, 2, "the signature and the package, once each");
+        rm_tree(&d);
+    }
+
+    /// A tar of N hard links to nothing: bsdtar complains of each on stderr, more than a pipe holds.
+    fn complaints(n: usize) -> Vec<u8> {
+        let mut tar = Vec::new();
+        for i in 0..n {
+            let mut h = [0u8; 512];
+            let name = format!("usr/link-{i}");
+            h[..name.len()].copy_from_slice(name.as_bytes());
+            h[100..108].copy_from_slice(b"0000644\0");
+            h[108..116].copy_from_slice(b"0000000\0");
+            h[116..124].copy_from_slice(b"0000000\0");
+            h[124..136].copy_from_slice(b"00000000000\0");
+            h[136..148].copy_from_slice(b"00000000000\0");
+            h[148..156].copy_from_slice(b"        ");
+            h[156] = b'1';
+            let to = format!("usr/none-{i}");
+            h[157..157 + to.len()].copy_from_slice(to.as_bytes());
+            h[257..265].copy_from_slice(b"ustar\x0000");
+            let sum: u32 = h.iter().map(|&b| u32::from(b)).sum();
+            h[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+            tar.extend_from_slice(&h);
+        }
+        tar.extend_from_slice(&[0u8; 1024]);
+        tar
+    }
+
+    /// What bsdtar says of a hostile package (finding 935): more on stderr than a pipe holds hangs
+    /// nothing, and a .PKGINFO of any size is not taken whole.
+    #[test]
+    fn bsdtar_drained_and_capped() {
+        if !crate::exec::executable_on_path(b"bsdtar") {
+            return;
+        }
+        let d = scratch("said");
+        let tar = cat!(d, "/links.tar");
+        std::fs::write(shell::path(&tar), complaints(4000)).unwrap();
+        let to = cat!(d, "/to");
+        std::fs::create_dir(shell::path(&to)).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(bsdtar(&[b"-xf", &tar, b"-C", &to])));
+        let r = rx.recv_timeout(std::time::Duration::from_secs(30));
+        let e = r.expect("bsdtar hangs on its stderr").unwrap_err();
+        assert!(e.len() < 500, "its last line alone");
+        // (a sparse file: 64 MiB of zeros and more, small once packed)
+        let src = shell::path(&cat!(d, "/src")).to_path_buf();
+        std::fs::create_dir(&src).unwrap();
+        let info = std::fs::File::create(src.join(".PKGINFO")).unwrap();
+        info.set_len(SAID_MAX + 1).unwrap();
+        let big = cat!(d, "/big.tar.gz");
+        bsdtar(&[b"-czf", &big, b"-C", shell::bytes(&src), b".PKGINFO"]).unwrap();
+        let r = bsdtar(&[b"-xOf", &big, b".PKGINFO"]).map(|o| o.len());
+        let e = r.unwrap_err();
+        assert!(e.contains_str(b"over 64 MiB"));
+        info.set_len(SAID_MAX).unwrap();
+        bsdtar(&[b"-czf", &big, b"-C", shell::bytes(&src), b".PKGINFO"]).unwrap();
+        assert!(bsdtar(&[b"-xOf", &big, b".PKGINFO"]).is_ok());
         rm_tree(&d);
     }
 
