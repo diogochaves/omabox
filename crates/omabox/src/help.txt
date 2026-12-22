@@ -992,8 +992,9 @@ TEXT typed through the box's keyboard as `keys --window` types (its window raise
 keys: ...`. A field that reads otherwise after (the app rewrote it): exit 1, `the field now says
 "ABC"`. The text goes to the box on stdin, never on a command line; --text - reads it from your
 stdin (one final newline dropped): give a secret that way, as `keys --pass` types one: kept out of
-the command log, and said nowhere but by its length (a password field's text is never read back,
-only its length). --text OPTION on a combo box chooses that option, each way read back from the
+the command log, and said nowhere but by its length, `(hidden: N characters)`, wherever the answer
+would show it (a password field's text is never read back, only its length). In a plain field it is
+on the screen all the same: `controls`, `tree` and `shot` show it. --text OPTION on a combo box chooses that option, each way read back from the
 choice it shows, the first that takes: its own selection, the option's own action, then opened
 (its action, else a click on it) and the option clicked with the pointer: `chose "Green" by
 selection: ...`, `by its action`, `, opened and clicked at X,Y`. An option not among those it

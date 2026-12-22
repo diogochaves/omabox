@@ -34,6 +34,7 @@ mod grid;
 mod guard;
 mod help;
 mod helpers;
+mod hide;
 mod homelinks;
 mod homeram;
 mod homesnap;

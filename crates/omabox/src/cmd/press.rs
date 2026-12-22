@@ -30,6 +30,7 @@ use crate::cmd::controls as cc;
 use crate::cmd::tree::{self, Reading};
 use crate::controls::{self, Changed, Diff, Entry, Kind, Lookup, Numbered};
 use crate::exit::{Ctx, Exit, Res, out, say};
+use crate::hide::Hide;
 use crate::hypr::hypr_json;
 use crate::select::select_box;
 use crate::settle::Settle;
@@ -52,6 +53,27 @@ struct Opts {
     text: Option<Vec<u8>>,
     stdin: bool,
     enter: bool,
+    /// The text given on stdin, never said (#604); None for one on the command line.
+    hide: Option<Hide>,
+}
+
+impl Opts {
+    /// X as it may be printed: INTO, the control the text goes into (a field's value is then hidden
+    /// whatever it is; a combo box's is one of its options).
+    fn seen(&self, x: &Numbered, into: bool) -> Numbered {
+        match &self.hide {
+            Some(h) => h.control(x, into && controls::is_field(&x.c.role)),
+            None => x.clone(),
+        }
+    }
+
+    /// A window in words, as they may be printed (its title may hold the text).
+    fn title(&self, w: String) -> String {
+        match &self.hide {
+            Some(h) => h.line(&w),
+            None => w,
+        }
+    }
 }
 
 /// The most --text - reads from stdin, as the helper takes (1 MiB).
@@ -90,6 +112,7 @@ fn parse(ctx: &Ctx, args: &[Vec<u8>]) -> Res<Option<Opts>> {
         text: None,
         stdin: false,
         enter: false,
+        hide: None,
     };
     let mut word: Option<Vec<u8>> = None;
     let mut i = 0;
@@ -176,7 +199,14 @@ fn parse(ctx: &Ctx, args: &[Vec<u8>]) -> Res<Option<Opts>> {
     }
     if let Some(t) = o.text.take() {
         match text_value(&t, o.stdin) {
-            Ok(t) => o.text = Some(t),
+            Ok(t) => {
+                if o.stdin {
+                    let s = String::from_utf8_lossy(&t);
+                    crate::hide::in_messages(&s);
+                    o.hide = Some(Hide::new(&s));
+                }
+                o.text = Some(t);
+            }
             Err(why) => {
                 let w = if o.stdin {
                     "--text - (stdin)"
@@ -644,8 +674,8 @@ struct Listed {
 
 /// The controls of the window SELS picks (none: the active one) or of LAYER, read now and numbered
 /// (the box's file written); what the helper says of the read, said.
-fn list_numbered(ctx: &mut Ctx, sels: &[Vec<u8>], layer: &[u8]) -> Res<Listed> {
-    let l = list_quiet(ctx, sels, layer)?;
+fn list_numbered(ctx: &mut Ctx, o: &Opts, sels: &[Vec<u8>], layer: &[u8]) -> Res<Listed> {
+    let l = list_quiet(ctx, o, sels, layer)?;
     if !l.r.why.is_empty() {
         say(cat!("press: ", l.r.why));
     }
@@ -653,13 +683,22 @@ fn list_numbered(ctx: &mut Ctx, sels: &[Vec<u8>], layer: &[u8]) -> Res<Listed> {
 }
 
 /// list_numbered, the helper's words left in the Reading (press's answer says a cut read itself).
-fn list_quiet(ctx: &mut Ctx, sels: &[Vec<u8>], layer: &[u8]) -> Res<Listed> {
+fn list_quiet(ctx: &mut Ctx, o: &Opts, sels: &[Vec<u8>], layer: &[u8]) -> Res<Listed> {
     let (r, listed) = cc::listing(ctx, "press", sels, layer)?;
     let w = cc::win_of(&r);
-    let all = cc::with_numbers(ctx, "press", |nb| {
-        controls::renumber(nb, &w, listed, r.whole)
-    })?;
+    let all = with_numbers(ctx, o, |nb| controls::renumber(nb, &w, listed, r.whole))?;
     Ok(Listed { r, all })
+}
+
+/// cc::with_numbers, the text given on stdin kept out of the file.
+fn with_numbers<T>(ctx: &Ctx, o: &Opts, f: impl FnOnce(&mut controls::Numbers) -> T) -> Res<T> {
+    cc::with_numbers(ctx, "press", |nb| {
+        let t = f(nb);
+        if let Some(h) = &o.hide {
+            nb.hide(h);
+        }
+        t
+    })
 }
 
 /// Why R was cut short, when it was: the helper's words, on one line.
@@ -710,8 +749,8 @@ fn err_lines(lines: &[String]) {
 }
 
 /// Records SHOWN as printed (under the file's lock): a later `press N` holds them to it.
-fn printed(ctx: &Ctx, shown: &[&Numbered]) -> Res<()> {
-    cc::with_numbers(ctx, "press", |nb| nb.printed(shown))
+fn printed(ctx: &Ctx, o: &Opts, shown: &[&Numbered]) -> Res<()> {
+    with_numbers(ctx, o, |nb| nb.printed(shown))
 }
 
 /// A --window or --layer given with number E: it must name E's window (else exit 2).
@@ -781,7 +820,7 @@ fn resolve(ctx: &mut Ctx, o: &Opts) -> Res<(Numbered, Listed, Place)> {
             address: e.address.clone(),
         };
         let (sels, layer) = place.args();
-        let l = list_numbered(ctx, &sels, &layer)?;
+        let l = list_numbered(ctx, o, &sels, &layer)?;
         let cs: Vec<controls::Control> = l.all.iter().map(|x| x.c.clone()).collect();
         let i = match controls::stale_check(&e, &cs, l.r.whole) {
             Ok(i) => i,
@@ -811,7 +850,7 @@ fn resolve(ctx: &mut Ctx, o: &Opts) -> Res<(Numbered, Listed, Place)> {
                 .collect()
         } else {
             let mut c = ctx.clone();
-            crate::exit::muted(|| list_numbered(&mut c, &[active.clone().into_bytes()], &[]))
+            crate::exit::muted(|| list_numbered(&mut c, o, &[active.clone().into_bytes()], &[]))
                 .map(|a| {
                     named_besides(&a.all, &o.word, role, e.n)
                         .into_iter()
@@ -831,8 +870,13 @@ fn resolve(ctx: &mut Ctx, o: &Opts) -> Res<(Numbered, Listed, Place)> {
             ));
             let mut shown: Vec<&Numbered> = vec![&t];
             shown.extend(others.iter());
-            err_lines(&shown.iter().map(|x| controls::line(x)).collect::<Vec<_>>());
-            printed(ctx, &shown)?;
+            err_lines(
+                &shown
+                    .iter()
+                    .map(|x| controls::line(&o.seen(x, false)))
+                    .collect::<Vec<_>>(),
+            );
+            printed(ctx, o, &shown)?;
             return Err(Exit(3));
         }
         return Ok((t, l, place));
@@ -842,7 +886,7 @@ fn resolve(ctx: &mut Ctx, o: &Opts) -> Res<(Numbered, Listed, Place)> {
     let why = none_why(number, entry.as_ref(), nb.next, up, role);
     let l = if number.is_some() {
         let mut c = ctx.clone();
-        match crate::exit::muted(|| list_numbered(&mut c, &o.sels, &o.layer)) {
+        match crate::exit::muted(|| list_numbered(&mut c, o, &o.sels, &o.layer)) {
             Ok(l) => l,
             Err(_) => {
                 say(none_words(
@@ -857,7 +901,7 @@ fn resolve(ctx: &mut Ctx, o: &Opts) -> Res<(Numbered, Listed, Place)> {
             }
         }
     } else {
-        list_numbered(ctx, &o.sels, &o.layer)?
+        list_numbered(ctx, o, &o.sels, &o.layer)?
     };
     let place = place_of(&l.r);
     let what = String::from_utf8_lossy(&l.r.what).into_owned();
@@ -883,7 +927,7 @@ fn resolve(ctx: &mut Ctx, o: &Opts) -> Res<(Numbered, Listed, Place)> {
     };
     match found {
         Ok(t) => {
-            printed(ctx, &[&t])?;
+            printed(ctx, o, &[&t])?;
             Ok((t, l, place))
         }
         Err(v) => {
@@ -892,8 +936,12 @@ fn resolve(ctx: &mut Ctx, o: &Opts) -> Res<(Numbered, Listed, Place)> {
                 controls::quote(o.word.trim()),
                 v.len()
             ));
-            err_lines(&v.iter().map(controls::line).collect::<Vec<_>>());
-            printed(ctx, &v.iter().collect::<Vec<_>>())?;
+            err_lines(
+                &v.iter()
+                    .map(|x| controls::line(&o.seen(x, false)))
+                    .collect::<Vec<_>>(),
+            );
+            printed(ctx, o, &v.iter().collect::<Vec<_>>())?;
             Err(Exit(3))
         }
     }
@@ -1071,7 +1119,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     let Some(mut st) = st else {
         let a = Answer {
             how,
-            control: &t,
+            control: &o.seen(&t, true),
             diff: None,
             after: &[],
             cut: (None, None),
@@ -1118,7 +1166,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     let mut read = match &up {
         Ok(true) => {
             let (sels, layer) = place.args();
-            Some(tried(|| list_quiet(ctx, &sels, &layer)))
+            Some(tried(|| list_quiet(ctx, &o, &sels, &layer)))
         }
         Ok(false) => None,
         Err(why) => Some(Err(why.clone())),
@@ -1143,28 +1191,50 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     let focus = if closed && focus_moved(&place.address, &active_before, &active_after) {
         // The window acted on is gone (a dialog answered): where focus went, not its listing.
         Some(Focus {
-            what: window_words(ctx, &active_after),
+            what: o.title(window_words(ctx, &active_after)),
             address: active_after.clone(),
             controls: None,
             cut: None,
         })
     } else if focus_moved(&place.address, &active_before, &active_after) {
         let sels = [active_after.clone().into_bytes()];
-        let f = list_numbered(ctx, &sels, &[]);
+        let f = list_numbered(ctx, &o, &sels, &[]);
         let what = match &f {
             Ok(l) => String::from_utf8_lossy(&l.r.what).into_owned(),
             Err(_) => active_after.clone(),
         };
         Some(Focus {
-            what,
+            what: o.title(what),
             address: active_after.clone(),
             cut: f.as_ref().ok().and_then(|l| cut_of(&l.r)),
-            controls: f.ok().map(|l| l.all),
+            controls: f
+                .ok()
+                .map(|l| l.all.iter().map(|x| o.seen(x, false)).collect()),
         })
     } else {
         None
     };
-    let diff = (!closed && unread.is_none()).then(|| controls::diff(&before.all, &after));
+    // (compared as read, then said as it may be printed: two hidden values may look the same)
+    let as_said =
+        |v: &[Numbered]| -> Vec<Numbered> { v.iter().map(|x| o.seen(x, x.n == t.n)).collect() };
+    let (said_before, said_after) = (as_said(&before.all), as_said(&after));
+    let diff = (!closed && unread.is_none()).then(|| {
+        let mut d = controls::diff(&before.all, &after);
+        if let Some(h) = &o.hide {
+            for c in &mut d.changed {
+                h.changed(c, c.n == t.n && controls::is_field(&t.c.role));
+            }
+        }
+        let of = |v: Vec<&Numbered>, all| -> Vec<&Numbered> {
+            v.iter().filter_map(|x| by_n(all, x.n)).collect()
+        };
+        Diff {
+            new: of(d.new, &said_after),
+            changed: d.changed,
+            gone: of(d.gone, &said_before),
+            unchanged: d.unchanged,
+        }
+    });
     // What is printed now is what a later `press N` holds a number to.
     {
         let mut shown: Vec<&Numbered> = Vec::new();
@@ -1172,25 +1242,21 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             if before.r.whole {
                 shown.extend(d.new.iter().copied());
             }
-            shown.extend(
-                d.changed
-                    .iter()
-                    .filter_map(|c| after.iter().find(|a| a.n == c.n)),
-            );
+            shown.extend(d.changed.iter().filter_map(|c| by_n(&said_after, c.n)));
         }
         if let Some(cs) = focus.as_ref().and_then(|f| f.controls.as_ref()) {
             shown.extend(cs.iter());
         }
         if !shown.is_empty() {
             // (not recorded: said, and the answer goes out all the same)
-            let _ = printed(ctx, &shown);
+            let _ = printed(ctx, &o, &shown);
         }
     }
     let a = Answer {
         how,
-        control: &t,
+        control: &o.seen(&t, true),
         diff,
-        after: &after,
+        after: &said_after,
         cut: (cut_of(&before.r), cut_after),
         unread,
         closed: up.ok().map(|u| !u),
@@ -1210,6 +1276,11 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         return Err(Exit(124));
     }
     Ok(())
+}
+
+/// Number N in ALL.
+fn by_n(all: &[Numbered], n: u64) -> Option<&Numbered> {
+    all.iter().find(|x| x.n == n)
 }
 
 /// The answer on stdout, as text or --json.

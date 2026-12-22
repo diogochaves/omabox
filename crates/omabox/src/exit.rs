@@ -197,12 +197,13 @@ pub fn say(m: impl AsRef<[u8]>) {
     if MUTE.with(std::cell::Cell::get) {
         return;
     }
-    let kept = KEPT.with(|k| k.borrow_mut().as_mut().map(|v| v.push(m.as_ref().to_vec())));
+    let m = crate::hide::message(m.as_ref());
+    let kept = KEPT.with(|k| k.borrow_mut().as_mut().map(|v| v.push(m.clone())));
     if kept.is_some() {
         return;
     }
     let mut line = b"omabox: ".to_vec();
-    line.extend_from_slice(m.as_ref());
+    line.extend_from_slice(&m);
     line.push(b'\n');
     if let Ok(mut l) = LAST_SAID.lock() {
         l.clone_from(&line);

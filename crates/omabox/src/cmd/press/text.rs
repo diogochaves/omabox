@@ -19,6 +19,7 @@ use crate::cmd::{keys, tree};
 use crate::controls::{self, Control, Kind, Numbered};
 use crate::exec::{Redir, feed, pipe};
 use crate::exit::{Ctx, Exit, Res, say};
+use crate::hide::Hide;
 use serde_json::Value;
 use std::os::fd::AsRawFd;
 use std::time::Duration;
@@ -328,19 +329,34 @@ fn escape(ctx: &mut Ctx, place: &Place) -> Res<()> {
     keys::type_keys(ctx, &[b"Escape"], &[], &[b"combo Escape".to_vec()])
 }
 
+/// An option's name as it may be printed: quoted, or by its length when it is the text HIDE holds.
+fn option_word(name: &str, hide: Option<&Hide>) -> String {
+    match hide.map(|h| h.words(name)) {
+        Some(m) if m != name => m,
+        _ => controls::quote(name),
+    }
+}
+
 /// The options as a list for a refusal: `"Red", "Green"`, or `none seen`.
-fn options_words(seen: &[String]) -> String {
+fn options_words(seen: &[String], hide: Option<&Hide>) -> String {
     if seen.is_empty() {
         return "none seen".into();
     }
     seen.iter()
-        .map(|o| controls::quote(o))
+        .map(|o| option_word(o, hide))
         .collect::<Vec<_>>()
         .join(", ")
 }
 
 /// Rule 7: the option WANT chosen in the combo box T.
-fn choose(ctx: &mut Ctx, place: &Place, id: &mut Ident, t: &Numbered, want: &str) -> Res<How> {
+fn choose(
+    ctx: &mut Ctx,
+    place: &Place,
+    id: &mut Ident,
+    t: &Numbered,
+    want: &str,
+    hide: Option<&Hide>,
+) -> Res<How> {
     let mut seen: Vec<String> = Vec::new();
     let mut did: Vec<String> = Vec::new();
     let mut at: Option<(i64, i64)> = None;
@@ -392,7 +408,7 @@ fn choose(ctx: &mut Ctx, place: &Place, id: &mut Ident, t: &Numbered, want: &str
                         let (x, y) = at.unwrap_or_default();
                         let head = format!(
                             "chose {}, opened and clicked at {x},{y} (not read back: {why})",
-                            controls::quote(name)
+                            option_word(name, hide)
                         );
                         return Ok(How {
                             way: "choose",
@@ -430,7 +446,7 @@ fn choose(ctx: &mut Ctx, place: &Place, id: &mut Ident, t: &Numbered, want: &str
                     did: did.join("; "),
                     answered: true,
                     at,
-                    head: Some(format!("chose {}{way}", controls::quote(&shown_name))),
+                    head: Some(format!("chose {}{way}", option_word(&shown_name, hide))),
                     enter: false,
                 });
             }
@@ -465,7 +481,7 @@ fn choose(ctx: &mut Ctx, place: &Place, id: &mut Ident, t: &Numbered, want: &str
                     say(format!(
                         "press: {}: could not choose {}: a click on it showed no options the box can read",
                         controls::line(t),
-                        controls::quote(want)
+                        option_word(want, hide)
                     ));
                     return Err(Exit(1));
                 }
@@ -475,8 +491,8 @@ fn choose(ctx: &mut Ctx, place: &Place, id: &mut Ident, t: &Numbered, want: &str
                     say(format!(
                         "press: {}: no option named {} among those it shows: {}",
                         controls::line(t),
-                        controls::quote(want),
-                        options_words(&seen)
+                        option_word(want, hide),
+                        options_words(&seen, hide)
                     ));
                     return Err(Exit(3));
                 };
@@ -485,7 +501,7 @@ fn choose(ctx: &mut Ctx, place: &Place, id: &mut Ident, t: &Numbered, want: &str
                     say(format!(
                         "press: {}: the option {} has no place to click",
                         controls::line(t),
-                        controls::quote(want)
+                        option_word(want, hide)
                     ));
                     return Err(Exit(1));
                 };
@@ -500,8 +516,8 @@ fn choose(ctx: &mut Ctx, place: &Place, id: &mut Ident, t: &Numbered, want: &str
                 say(format!(
                     "press: {}: no option named {} among those it shows: {}",
                     controls::line(t),
-                    controls::quote(want),
-                    options_words(&seen)
+                    option_word(want, hide),
+                    options_words(&seen, hide)
                 ));
                 return Err(Exit(3));
             }
@@ -513,14 +529,14 @@ fn choose(ctx: &mut Ctx, place: &Place, id: &mut Ident, t: &Numbered, want: &str
                 say(format!(
                     "press: {}: could not choose {}: neither its selection, the option's action nor a click on it took{}{}; the options seen: {}",
                     controls::line(t),
-                    controls::quote(want),
+                    option_word(want, hide),
                     if why.is_empty() { "" } else { " (" },
                     if why.is_empty() {
                         String::new()
                     } else {
                         format!("{why})")
                     },
-                    options_words(&seen)
+                    options_words(&seen, hide)
                 ));
                 return Err(Exit(1));
             }
@@ -662,6 +678,9 @@ fn fill(
 /// `press --text` and `--enter` on T: a field filled, a combo box's option chosen, Return typed.
 pub(super) fn act(ctx: &mut Ctx, o: &Opts, place: &Place, t: &Numbered) -> Res<How> {
     crate::lend::refuse_input(ctx)?;
+    let mut id = Ident::of(t);
+    // (named to the helper as it is; said as it may be printed, #604)
+    let t = &o.seen(t, true);
     let role = t.c.role.as_str();
     let field = controls::is_field(role);
     let line = controls::line(t);
@@ -683,7 +702,6 @@ pub(super) fn act(ctx: &mut Ctx, o: &Opts, place: &Place, t: &Numbered) -> Res<H
         ));
         return Err(Exit(1));
     }
-    let mut id = Ident::of(t);
     let text = o
         .text
         .as_ref()
@@ -692,7 +710,7 @@ pub(super) fn act(ctx: &mut Ctx, o: &Opts, place: &Place, t: &Numbered) -> Res<H
     let secret = role == "password text" || o.stdin;
     let mut how = match &text {
         Some(x) if field => fill(ctx, place, &mut id, t, x, secret)?,
-        Some(x) => choose(ctx, place, &mut id, t, x)?,
+        Some(x) => choose(ctx, place, &mut id, t, x, o.hide.as_ref())?,
         None => How {
             way: "enter",
             did: String::new(),
@@ -942,6 +960,17 @@ mod tests {
             .map(|c| c.name.as_str())
             .collect();
         assert_eq!(names, ["Red", "Green"], "new rows in view only");
+    }
+
+    #[test]
+    fn an_option_given_on_stdin_is_not_named() {
+        let h = Hide::new("green");
+        let o: Vec<String> = ["Red", "Green"].map(String::from).to_vec();
+        assert_eq!(options_words(&o, None), r#""Red", "Green""#);
+        assert_eq!(
+            options_words(&o, Some(&h)),
+            r#""Red", (hidden: 5 characters)"#
+        );
     }
 
     #[test]

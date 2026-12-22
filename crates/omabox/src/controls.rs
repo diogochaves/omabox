@@ -8,7 +8,7 @@
 //! - A control keeps its number while its window lists it with that role ([`renumber`]); anything
 //!   else new gets the next number; no number is ever given twice ([`Numbers::next`] only grows).
 //! - A listing is numbered whole, then filtered for printing ([`shown`]); only what was printed has
-//!   its name, value and states recorded as last printed ([`Numbers::printed`]), which the stale check
+//!   its name and states recorded as last printed ([`Numbers::printed`]), which the stale check
 //!   ([`stale_check`]) compares with: a press must name what the agent saw.
 //! - A walk cut short retires nothing; a whole one retires the window's numbers it no longer lists; a
 //!   window gone has its numbers retired when noticed ([`Numbers::retire_gone`]).
@@ -190,9 +190,9 @@ pub struct Entry {
     pub bus: String,
     pub path: String,
     pub role: String,
-    /// The name, value and states as last printed (as first listed, until printed).
+    /// The name and states as last printed (as first listed, until printed). Never the value: nothing
+    /// compares it, and it is what a field holds (#604).
     pub name: String,
-    pub value: Option<String>,
     pub states: Vec<String>,
     /// No longer listed (a whole walk without it, or its window gone): never given again.
     #[serde(default)]
@@ -246,15 +246,23 @@ impl Numbers {
         self.entries.iter().find(|e| e.n == n)
     }
 
-    /// Records what was printed of SHOWN (as [`shown`] picked it): the name, value and states the
+    /// Records what was printed of SHOWN (as [`shown`] picked it): the name and states the
     /// stale check holds a press to.
     pub fn printed(&mut self, shown: &[&Numbered]) {
         for s in shown {
             if let Some(e) = self.entries.iter_mut().find(|e| e.n == s.n) {
                 e.name.clone_from(&s.c.name);
-                e.value.clone_from(&s.c.value);
                 e.states.clone_from(&s.c.states);
             }
+        }
+    }
+
+    /// The names and window titles that hold H's text, by their length (#604). A control named so
+    /// is then stale for a later `press N` until it is listed again.
+    pub fn hide(&mut self, h: &crate::hide::Hide) {
+        for e in &mut self.entries {
+            e.name = h.words(&e.name);
+            e.label = h.line(&e.label);
         }
     }
 
@@ -321,7 +329,6 @@ pub fn renumber(
                 path: c.path.clone(),
                 role: c.role.clone(),
                 name: c.name.clone(),
-                value: c.value.clone(),
                 states: c.states.clone(),
                 retired: false,
             });

@@ -115,8 +115,8 @@ Sections:
   box's keyboard: `filled by keys: ...`); one that reads otherwise (the app rewrote it) exits 1
   with what it says. On a combo box it chooses that option (`chose "Green" by selection`, `by its
   action`, `opened and clicked at X,Y`); one it does not show: exit 3, listed. A secret goes
-  through `--text -` (stdin): no command line or log holds it, and nothing prints more than its
-  length. `--enter` (alone or after `--text`) types Return once the field says it is focused (its
+  through `--text -` (stdin): no command line or log holds it, and `press` prints no more than its
+  length (in a plain field, `controls`, `tree` and `shot` still show it). `--enter` (alone or after `--text`) types Return once the field says it is focused (its
   window raised; not focused: exit 1, nothing typed).
 - A press by action lands on a covered window, one on a workspace not shown, and under a modal
   dialog: it does not prove a person could press it. When a test must prove that, `--pointer` or

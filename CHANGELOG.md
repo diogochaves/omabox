@@ -45,6 +45,11 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
 ### Fixed
 
+- `omabox press N --text -` printed the text it was given on stdin, meant for secrets, when the field
+  was not a password field: in the list of changes, in `--json`, in a refusal that named it, and it
+  kept it in the box's numbers file. It is now said by its length only, `(hidden: N characters)`,
+  also where the app copies it (another field, the window's title). `controls`, `tree` and `shot`
+  still show what a plain field holds ([#604](https://github.com/diogochaves/omabox/issues/604)).
 - `omabox press` ended with an error, exit 1, and no word of the press when the window could not be
   read after it: a wizard's next page with only text, an app busy with what was pressed, a window
   that closed at that moment. An agent then pressed twice. The answer now always says first what was
