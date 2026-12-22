@@ -97,9 +97,9 @@ static inline enum ctl_how ctl_how_of(const char *role, int disabled, int parent
 
 // --act (#597 step 3, NOTES finding 929): the one thing the helper does to a control.
 enum ctl_verb { VERB_NONE = -1, VERB_PRESS, VERB_SELECT, VERB_FILL, VERB_READ, VERB_CHOOSE_SELECTION, VERB_CHOOSE_OPTION,
-                VERB_OPEN, VERB_FOCUS, VERB_SCROLL };
+                VERB_OPEN, VERB_PLACE, VERB_FOCUS, VERB_SCROLL };
 static const char *const VERB_WORD[] = {"press", "select", "fill", "read", "choose-selection", "choose-option", "open",
-    "focus", "scroll", NULL};
+    "place", "focus", "scroll", NULL};
 static inline enum ctl_verb ctl_verb_of(const char *s) {
     for (int i = 0; s && VERB_WORD[i]; i++)
         if (!strcmp(s, VERB_WORD[i])) return (enum ctl_verb)i;

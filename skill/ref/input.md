@@ -113,8 +113,10 @@ Sections:
   refused (exit 3): list again. Several matching a name: exit 3, listed; say it by number.
 - `press N --text TEXT` fills a field and reads it back (`filled: ...`; a web page's field by the
   box's keyboard: `filled by keys: ...`); one that reads otherwise (the app rewrote it) exits 1
-  with what it says. On a combo box it chooses that option (`chose "Green" by selection`, `by its
-  action`, `opened and clicked at X,Y`); one it does not show: exit 3, listed. A secret goes
+  with what it says; a tab, or a newline outside a text area, is refused where the text goes by keys.
+  On a combo box it chooses that option (`chose "Green" by selection`, `by its
+  action`, `opened and clicked at X,Y`, a long list scrolled to it); one it does not have: exit 3, listed;
+  exit 1 says what it shows now. A secret goes
   through `--text -` (stdin): no command line or log holds it, and `press` prints no more than its
   length (in a plain field, `controls`, `tree` and `shot` still show it). `--enter` (alone or after `--text`) types Return once the field says it is focused (its
   window raised; not focused: exit 1, nothing typed).

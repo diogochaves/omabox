@@ -57,6 +57,16 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 - `press N` refuses a number whose row holds other data now (exit 3): a list that keeps a row's "Delete" and
   changes the row under it had the new row deleted. A row that changes is in the answer's `changed:` too
   ([#609](https://github.com/diogochaves/omabox/issues/609)).
+- `press --text OPTION`: an option past the 200th of a page's list, or below what an open list shows, was
+  "no option named ...". The list is read whole, and scrolled to the option
+  ([#610](https://github.com/diogochaves/omabox/issues/610)).
+- `press --text`: a field the app makes read-only once it is full ended in "reading the tree failed (status
+  139)"; it is read back, and `--enter` works after it. A tab, or a newline in a one-line field, is refused
+  where the text goes by keys: they were typed as Tab and Return, which left the field or submitted it
+  ([#610](https://github.com/diogochaves/omabox/issues/610)).
+- `press --text OPTION` on a Qt Widgets combo box could take the option above the one asked for on a busy
+  machine. It waits until the compositor has placed the list; a choice that fails says what the combo box
+  shows now ([#617](https://github.com/diogochaves/omabox/issues/617)).
 - An icon, schema or module cache that failed to build once for `up --pkg` stayed "not built": the next `up`
   tries it again ([#612](https://github.com/diogochaves/omabox/issues/612)).
 

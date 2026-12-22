@@ -18878,6 +18878,26 @@ from them.
     **pacman and its cache:** `pacman -Sp` lists a package its cache has as `file://`, signature or not. Asked
     with `--cachedir` an empty folder (it must exist), it lists the server's URL.
     Tests: `failed_tried_again`, `unsigned_in_pacmans_cache`.
+946. **When an open list is where it says it is** (2026-12-22, #617). Qt shows a popup at the place it asked
+    for and moves it once the compositor has answered, a row lower in the test window; the option's bounds
+    read in between are the option above's. Only a first opening moves. Measured with the box's Hyprland
+    stopped by SIGSTOP most of the time: 1.16.0 took the wrong option in 24 of 24 first openings with 40 ms
+    stops; bounds held to the same place for 150 ms failed in 2 of 8 with 150 ms ones. **Now:** the bounds
+    count when they read the same before and after two `hyprctl` calls. The compositor answers those after
+    what the app asked before them, however slow it is: 24 of 24 right, with stops of 40, 100, 150 and 400
+    ms. **Rejected:** a longer hold (a guess at the machine, and slower for everyone); choosing again after a
+    wrong choice (the app has acted on the first, and one that changes a choice back would be asked twice).
+    Test: `t_press_text`'s stopped Hyprland.
+947. **A row's button outlives its row, and what each toolkit shows of a long list** (2026-12-22, #609, #610).
+    A page whose list is keyed by index, and a GTK 4 `ListBox` whose label is set again, keep the button's
+    path and name while the row changes: the old number deleted the new row in both. A GTK 4 `ListView` whose
+    model item is replaced makes a new row and button. So a number holds `in` as well.
+    **300 options, the list open:** Chromium publishes all 300, open or not; GTK 3 too; Qt Widgets 300, those
+    in view SHOWING; GTK 4 only the 12 in view; Qt Quick 44 (34 in view), in no order, under the window and
+    not the combo. So for GTK 4 and Qt Quick an option's absence is known only by turning the list to both
+    ends. A notch moves 1.5 rows (GTK 4) to 3 (Qt), so each turn is sized by what the one before moved. Qt
+    Quick goes past its end and comes back, and shows no row for a moment in a long turn. An option that is
+    not there costs 11 s in GTK 4, 10 s in Qt Quick, 0.2 s in the others.
 948. **A combo box's option was on a command line, and so was its name** (2026-12-22). `press --text -`
     gave `--option TEXT` to `omabox-tree`. Moving that alone to stdin is not enough: a GTK 4 drop-down is
     named by its choice, so the read back after a choice passed the option again as `--name`. The name, the

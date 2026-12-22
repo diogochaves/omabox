@@ -567,6 +567,32 @@ pub fn click_at(ctx: &mut Ctx, sels: &[Vec<u8>], x: i64, y: i64) -> Res<(i64, i6
     Ok((x, y))
 }
 
+/// The wheel turned NOTCHES (down where positive) at X,Y of the window SELS picks, sent as `scroll
+/// --window SEL X Y` sends it: `press` (#610) goes through a combo box's open list with it.
+pub fn scroll_at(ctx: &mut Ctx, sels: &[Vec<u8>], x: i64, y: i64, notches: i64) -> Res<()> {
+    let mut st = Settle::default();
+    let mut sels = sels.to_vec();
+    let (x, y) = to_screen(ctx, &mut st, true, &[], &mut sels, x, y)?;
+    let ext = extent(ctx)?;
+    on_screen(ctx, "scroll", &num(x), &num(y), &ext)?;
+    let seq = [
+        b"move".to_vec(),
+        num(x),
+        num(y),
+        b"scroll".to_vec(),
+        num(notches * 15),
+    ];
+    let t0 = epoch_us();
+    sh_e(pointer_tool(ctx, &ext, &seq)?)?;
+    mark(
+        ctx,
+        &t0,
+        false,
+        &[cat!("ptr ", ext, " ", pointer_marks(&seq))],
+    );
+    Ok(())
+}
+
 /// `awk -v a=V 'BEGIN { exit a == 0 }'` and the like: a number awk reads from a word.
 fn zero(v: &[u8]) -> bool {
     awk_num(v) == 0.0

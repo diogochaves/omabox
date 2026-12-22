@@ -992,16 +992,19 @@ screen did not settle (the difference as it stood then).
 --text TEXT on a field (text, entry, password text) sets its text and reads it back: `filled: 7
 text "Name"`. A field that takes no text that way (a web page's) is focused, its text selected and
 TEXT typed through the box's keyboard as `keys --window` types (its window raised): `filled by
-keys: ...`. A field that reads otherwise after (the app rewrote it): exit 1, `the field now says
+keys: ...`; there a tab is the Tab key, and a newline Return, so a tab is refused, and a newline but in
+a text area (exit 1, nothing typed). A field that reads otherwise after (the app rewrote it): exit 1, `the field now says
 "ABC"`. The text goes to the box on stdin, never on a command line; --text - reads it from your
 stdin (one final newline dropped): give a secret that way, as `keys --pass` types one: kept out of
 the command log, and said nowhere but by its length, `(hidden: N characters)`, wherever the answer
 would show it (a password field's text is never read back, only its length). In a plain field it is
 on the screen all the same: `controls`, `tree` and `shot` show it. --text OPTION on a combo box chooses that option, each way read back from the
 choice it shows, the first that takes: its own selection, the option's own action, then opened
-(its action, else a click on it) and the option clicked with the pointer: `chose "Green" by
-selection: ...`, `by its action`, `, opened and clicked at X,Y`. An option not among those it
-shows: exit 3, listed; none took: what it left open closed (Escape), exit 1. --enter (alone, or
+(its action, else a click on it) and the option clicked with the pointer, the list turned with the
+wheel while the option is not in view (a list of 300 takes some 10 s to go through): `chose "Green"
+by selection: ...`, `by its action`, `, opened and clicked at X,Y`. An option not in the list: exit 3,
+listed; none took: what it left open closed (Escape), exit 1 with what the combo box shows now, which
+may be another option than before. --enter (alone, or
 after --text on a field): the field focused (its own way, else a click on it) with its window the
 active one, and only once it says it is focused, Return typed through the box's keyboard: `...,
 then Enter typed by the box's keyboard (its window raised)`; not focused: exit 1, nothing typed.

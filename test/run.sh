@@ -24134,7 +24134,11 @@ PY
       "0 open: its toggle button's action click 3 Red,Green,Blue" \
       "$rc $(did "$out") $(jq -r '"\(.showing) \(.options | join(","))"' <<<"$out" 2>&1)"
     local ox oy
-    read -r ox oy < <(jq -r '"\(.option.x + (.option.w / 2 | floor)) \(.option.y + (.option.h / 2 | floor))"' <<<"$out" 2>/dev/null)
+    sleep 0.5
+    rc=0; out=$(act "Act GTK4" place "combo box" Red 2>&1) || rc=$?
+    check_eq "...place: the same options, nothing done" "0 place: nothing 3 3 false" \
+      "$rc $(did "$out") $(jq -r '"\(.showing) \(.places | length) \(.cut)"' <<<"$out" 2>&1)"
+    read -r ox oy < <(jq -r '.places[.options | index("Blue")] | "\(.x + (.w / 2 | floor)) \(.y + (.h / 2 | floor))"' <<<"$out" 2>/dev/null)
     check_match "...the option's bounds, below the combo box" '^[0-9]+ [0-9]+$' "$ox $oy"
     ob click -b "$B" --window "$W4" "${ox:-0}" "${oy:-0}" >/dev/null 2>&1
     check "...a click there chooses it (the app's label)" ob wait -b "$B" --timeout 5s tree 'colour Blue' --window "$W4"
@@ -24460,7 +24464,7 @@ QML
 # Step 6: a combo box's own parts are no controls (GTK 4's toggle button, Qt Quick's shown choice),
 # GTK 3's entry in a combo is, and a combo's options are listed once a plain press opened it.
 t_press_text() {
-  local B=$P-prt H out rc j n cb secret=Sw0rdfish7 W4='title:^Text GTK4$' WQ='title:^Text Qt$' W3='title:^Text GTK3$' WW='title:^Text QtW$' WC='title:^Text Web$'
+  local B=$P-prt H out rc j n cb hp slow secret=Sw0rdfish7 W4='title:^Text GTK4$' WQ='title:^Text Qt$' W3='title:^Text GTK3$' WW='title:^Text QtW$' WC='title:^Text Web$'
   up_ok "$B" --no-shell --net isolated || { no "up" "$UP_OUT"; return; }
   H=$(ob path -b "$B" --home)
   # lab TITLE TEXT: the app's label says TEXT (read by tree).
@@ -24669,6 +24673,19 @@ PY
     rc=0; out=$(ob press -b "$B" "$cb" --text Green 2>&1) || rc=$?
     check_match "...a combo box (its item's Toggle does nothing): opened and clicked" "^0 chose \"Green\", opened and clicked at [0-9]+,[0-9]+: $cb combo box" "$rc $out"
     check "...the app's choice" lab "Text QtW" "colour Green"
+    # #617: a slow compositor (the box's own Hyprland, stopped 150 ms in 160): the open list says a place
+    # it is not at yet, and a click there takes the option above. A new app: only a first opening moves.
+    ob run -b "$B" -- pkill -f /home/sbx/textw.py >/dev/null 2>&1 || true
+    ob wait -b "$B" --timeout 10s --gone window "$WW" >/dev/null 2>&1
+    ob run -b "$B" -d -- python3 /home/sbx/textw.py >/dev/null 2>&1
+    ob wait -b "$B" --timeout 20s window "$WW" >/dev/null
+    cb=$(combo "Text QtW"); hp=$(ob pid -b "$B")
+    (trap 'kill -CONT "$hp" 2>/dev/null; exit' TERM
+     while kill -STOP "$hp" 2>/dev/null; do sleep 0.15; kill -CONT "$hp" 2>/dev/null || break; sleep 0.01; done) & slow=$!
+    rc=0; out=$(ob press -b "$B" "$cb" --text Blue --no-changes 2>&1) || rc=$?
+    kill "$slow" 2>/dev/null; wait "$slow" 2>/dev/null || true; kill -CONT "$hp" 2>/dev/null || true
+    check_match "...its list placed late (a slow compositor): the option asked for, not the one above" '^0 chose "Blue", opened and clicked at ' "$rc $out"
+    check "...the app's choice" lab "Text QtW" "colour Blue"
     ob run -b "$B" -- pkill -f /home/sbx/textw.py >/dev/null 2>&1 || true
   else
     skip "press --text: a Qt Widgets window" "no PySide6 here"
@@ -24873,11 +24890,13 @@ PY
   check "down" ob down "$B"
 }
 
-# Where a press lands (#609): the visible part of a control cut by its scrolled list, never the footer
-# under it; a number whose row holds other data now refused (a page and a GTK 4 list that keep the row's
-# button).
+# Where a press lands and what it goes through (#609, #610): the visible part of a control cut by its
+# scrolled list, never the footer under it; a number whose row holds other data now refused (a page and
+# a GTK 4 list that keep the row's button); a combo box of 300 options, one far below what its open list
+# shows, or none of them; a choice the app changes back said with what it holds; a field made read-only
+# once full, filled and entered; a newline and a tab refused where they would be keys.
 t_press_reach() {
-  local B=$P-prr H out rc n W4='title:^Reach GTK4$' WC='title:^Reach Web$'
+  local B=$P-prr H out rc n W4='title:^Reach GTK4$' WQ='title:^Reach Qt$' WC='title:^Reach Web$'
   up_ok "$B" --no-shell --net isolated || { no "up" "$UP_OUT"; return; }
   H=$(ob path -b "$B" --home)
   one() { tr '\n' ' ' <<<"$1" | sed 's/ $//'; }
@@ -24934,9 +24953,40 @@ PY
     check_match "GTK 4: a check box with its top alone in view: clicked there, checked" '^0 clicked at .*changed: [0-9]+ check box "Agree": states .*checked' "$rc $(one "$out")"
     check_fails "...not the button below the list" ob wait -b "$B" --timeout 1s tree "footer hit" --window "$W4"
     row_test "$W4"
+    n=$(num "$W4" "combo box" "")
+    rc=0; out=$(ob press -b "$B" "$n" --text "Option 60" --no-changes 2>&1) || rc=$?
+    check_match "...a drop-down's option below what its list shows: the wheel turned to it, clicked" '^0 chose "Option 60", opened and clicked at ' "$rc $out"
+    check "...the app's choice" lab "$W4" "chose Option 60"
+    n=$(num "$W4" "combo box" "")
+    rc=0; out=$(ob press -b "$B" "$n" --text "Option 3" --no-changes 2>&1) || rc=$?
+    check_match "...an option the app changes back: exit 1, and what it shows now" '^1 .*could not choose "Option 3": .*; it shows "Option 1" now;' "$rc $(one "$out" | cut -c1-400)"
+    rc=0; out=$(ob press -b "$B" Code --window "$W4" --text 123456 --enter --no-changes 2>&1) || rc=$?
+    check_match "...a field made read-only once full, --enter after: filled and entered" "^0 filled, then Enter typed" "$rc $(one "$out")"
+    check "...the app says so" lab "$W4" "entered 123456"
     ob run -b "$B" -- pkill -f /home/sbx/reach4.py >/dev/null 2>&1 || true
   else
     skip "press, where it lands: a GTK 4 window" "no python3-gobject with GTK 4 here"
+  fi
+
+  if ob run -b "$B" -- sh -c 'command -v qml6' >/dev/null 2>&1; then
+    cat > "$H/reachq.qml" <<'QML'
+import QtQuick
+import QtQuick.Controls
+ApplicationWindow { width: 420; height: 420; visible: true; title: "Reach Qt"
+  Column {
+    ComboBox { id: cb; currentIndex: 70; model: Array.from({length: 120}, (_, i) => "Option " + i); Accessible.name: "Pick" }
+    Label { text: "chose " + cb.currentText } } }
+QML
+    ob run -b "$B" -d -- qml6 /home/sbx/reachq.qml >/dev/null 2>&1
+    ob wait -b "$B" --timeout 20s window "$WQ" >/dev/null
+    rc=0; out=$(ob press -b "$B" Pick --window "$WQ" --text Nope --no-changes 2>&1) || rc=$?
+    check_match "Qt Quick: an option not in a long list: exit 3, once all of it was seen" '^3 .*no option named "Nope".* and 80 more$' "$rc $(one "$out")"
+    rc=0; out=$(ob press -b "$B" Pick --window "$WQ" --text "Option 2" --no-changes 2>&1) || rc=$?
+    check_match "...one above where its list opens: chosen" '^0 chose "Option 2", opened and clicked at ' "$rc $out"
+    check "...the app's choice" lab "$WQ" "chose Option 2"
+    ob run -b "$B" -- pkill -f /home/sbx/reachq.qml >/dev/null 2>&1 || true
+  else
+    skip "press, where it lands: a Qt Quick window" "no qml6 (qt6-declarative)"
   fi
 
   if command -v chromium >/dev/null; then
@@ -24960,6 +25010,18 @@ HTML
     row_test "$WC"
     rc=0; out=$(ob press -b "$B" Agree --window "$WC" --pointer 2>&1) || rc=$?
     check "a page: --pointer on a box cut by its scrolled list: its visible part" lab "$WC" "agreed"
+    rc=0; out=$(ob press -b "$B" Pick --window "$WC" --text "Option 250" --no-changes 2>&1) || rc=$?
+    check_match "...a select's option past the 200th: chosen by its action" '^0 chose "Option 250" by its action' "$rc $out"
+    check_match "...and read as its choice" '="Option 250"' "$(ob controls -b "$B" --window "$WC" --find Pick 2>&1)"
+    rc=0; out=$(ob press -b "$B" Chat --window "$WC" --text $'one\ntwo' --no-changes 2>&1) || rc=$?
+    check_match "...two lines for a one-line field filled by keys: refused, exit 1, nothing typed" '^1 .*newline in it is Return.*nothing typed' "$rc $(one "$out")"
+    rc=0; out=$(ob press -b "$B" Notes --window "$WC" --text $'one\ttwo' --no-changes 2>&1) || rc=$?
+    check_match "...a tab, in a text area too: the same" '^1 .*Tab key.*nothing typed' "$rc $(one "$out")"
+    check_fails "...nothing sent" ob wait -b "$B" --timeout 1s tree "sent " --window "$WC"
+    rc=0; out=$(ob press -b "$B" Notes --window "$WC" --text $'one\ntwo' --no-changes 2>&1) || rc=$?
+    check_match "...two lines in a text area: typed" '^0 filled by keys: ' "$rc $(one "$out")"
+    rc=0; out=$(ob press -b "$B" Code --window "$WC" --text 123456 --no-changes 2>&1) || rc=$?
+    check_match "...a field made read-only once full: filled, read back" '^0 filled by keys: [0-9]+ entry "Code"' "$rc $(one "$out")"
     ob run -b "$B" -- pkill -f prr-chromium >/dev/null 2>&1 || true
   else
     skip "press, where it lands: a Chromium page" "no chromium"

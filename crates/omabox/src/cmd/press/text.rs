@@ -8,22 +8,24 @@
 //!   says (a secret's only by its length: a password field, or a text given on stdin with `-`).
 //! - A combo box: the option chosen by the first way that takes, each read back from the combo's
 //!   shown choice (rule 7): its own Selection, the option's own action, then opened (its action, else
-//!   a real click on it) and the option clicked with the pointer. An option that is not among those
-//!   seen: exit 3 with them; none took: Escape where something was left open, exit 1.
+//!   a real click on it) and the option clicked with the pointer, once its place held still while the
+//!   compositor answered (#617), the open list turned with the wheel where the option is not in view
+//!   (#610). An option not in the whole list: exit 3 with those seen; none took: Escape where
+//!   something was left open, exit 1 with what the combo shows now.
 //! - --enter (rule 8): the field focused (as above), FOCUSED read back with its window the active one
 //!   (made so as `keys --window` makes it: GTK 3 says FOCUSED only then), and only then Return typed
 //!   through the box's keyboard. Not focused: exit 1, nothing typed. Never the field's `activate`.
 
-use super::{How, Opts, Place, bounds, click_point, placed, pointer_click, tried};
+use super::{How, Opts, Place, bounds, click_point, placed, pointer_click, reach, tried};
 use crate::cat;
-use crate::cmd::{keys, tree};
+use crate::cmd::{click, keys, tree};
 use crate::controls::{self, Control, Kind, Numbered};
 use crate::exec::{Redir, feed, pipe};
 use crate::exit::{Ctx, Exit, Res, say};
 use crate::hide::Hide;
 use serde_json::Value;
 use std::os::fd::AsRawFd;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The control as the helper is asked for it. Its name follows the app's: a GTK 4 drop-down is named
 /// by its choice, a field by its placeholder until it holds text, so a call refused as stale by name
@@ -210,19 +212,13 @@ fn option_pick(names: &[String], want: &str) -> Option<usize> {
         .or_else(|| names.iter().position(|n| n.eq_ignore_ascii_case(want)))
 }
 
-/// The steps of a choice (rule 7), in their order.
+/// The two ways a choice is made without the pointer (rule 7), in their order.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Step {
     /// `--act choose-selection`: the combo's own Selection.
     Selection,
     /// `--act choose-option`: the option's own select or click action.
     Option,
-    /// `--act open --option`: opened by an action, the option's place read.
-    Open,
-    /// `--act open --option` again, after the pointer opened it.
-    Reopen,
-    /// `--act read` after the option was clicked: the combo's shown choice.
-    Confirm,
 }
 
 /// What follows a step's answer.
@@ -230,16 +226,10 @@ enum Step {
 enum Next {
     /// The combo shows the option.
     Took,
-    /// That step next.
-    Try(Step),
-    /// The option shows at X,Y (the window's coordinates): click it, then Confirm.
-    ClickOption(i64, i64),
-    /// Nothing opens it but the pointer: click it, then Reopen.
-    ClickCombo,
-    /// The option is not among the options seen (exit 3); ESCAPE: something was left open.
-    NoSuch { escape: bool },
-    /// None took (exit 1).
-    Failed { escape: bool },
+    /// The next way.
+    On,
+    /// The option is not among those the combo publishes (exit 3).
+    NoSuch,
 }
 
 /// Whether ANS says something is left open: the combo (or its toggle) EXPANDED, options showing.
@@ -249,54 +239,160 @@ fn left_open(ans: &Value) -> bool {
         || names(ans, "states").iter().any(|s| s == "expanded")
 }
 
-/// The choice's state machine: after STEP answered (RC, ANS) for the option WANT, what next.
-fn choose_next(step: Step, rc: i32, ans: &Value, want: &str) -> Next {
+/// Whether ANS's options are not all there are (the helper stopped short, or lost a call): what they
+/// lack is not known to be no option.
+fn options_cut(ans: &Value) -> bool {
+    ans.get("cut") == Some(&Value::Bool(true))
+}
+
+/// After a way answered (RC, ANS) for the option WANT, what next.
+fn choose_next(rc: i32, ans: &Value, want: &str) -> Next {
     let opts = names(ans, "options");
-    let absent = !opts.is_empty() && option_pick(&opts, want).is_none();
-    match step {
-        Step::Selection | Step::Option => {
-            if rc == 0 && ans.get("chose") == Some(&Value::Bool(true)) {
-                Next::Took
-            } else if absent {
-                Next::NoSuch { escape: false }
-            } else if step == Step::Selection {
-                Next::Try(Step::Option)
-            } else {
-                Next::Try(Step::Open)
+    if rc == 0 && ans.get("chose") == Some(&Value::Bool(true)) {
+        Next::Took
+    } else if !opts.is_empty() && !options_cut(ans) && option_pick(&opts, want).is_none() {
+        Next::NoSuch
+    } else {
+        Next::On
+    }
+}
+
+/// Whether a `--act read` answer shows the choice WANT.
+fn shows(a: &Act, want: &str) -> bool {
+    a.rc == 0 && s(&a.ans, "reads").eq_ignore_ascii_case(want)
+}
+
+type Bounds = (i64, i64, i64, i64);
+
+/// The options an open list shows: each one's name and the part of it that shows.
+#[derive(Debug, Default)]
+struct Shown {
+    list: Vec<(String, Bounds)>,
+    cut: bool,
+    open: bool,
+}
+
+impl Shown {
+    /// From `--act open` or `place`.
+    fn of(ans: &Value) -> Shown {
+        let places = ans
+            .get("places")
+            .and_then(Value::as_array)
+            .map(|v| v.iter().filter_map(bounds).collect::<Vec<_>>())
+            .unwrap_or_default();
+        Shown {
+            list: names(ans, "options").into_iter().zip(places).collect(),
+            cut: options_cut(ans),
+            open: left_open(ans),
+        }
+        .sorted()
+    }
+
+    /// From the top down: an app that reuses its rows lists them in another order (Qt Quick).
+    fn sorted(mut self) -> Shown {
+        self.list.sort_by_key(|(_, b)| (b.1, b.0));
+        self
+    }
+
+    fn names(&self) -> Vec<String> {
+        self.list.iter().map(|o| o.0.clone()).collect()
+    }
+}
+
+/// Where the open list's options are read.
+enum List {
+    /// Under the combo box (`--act place`).
+    Combo,
+    /// Qt Quick puts the open list in the window's overlay, not under the combo: the rows the click
+    /// brought into the window's listing, which had these before.
+    Window(Vec<Control>),
+}
+
+/// Which part of an open list is being gone through.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Part {
+    /// From where it opened (at the choice it has) down to its end.
+    #[default]
+    Below,
+    /// Back to its start, in one turn.
+    ToStart,
+    /// From its start down to what was seen already.
+    Above,
+}
+
+/// What an open list shows, by turns of the wheel until the option is in view or there is no more.
+#[derive(Default)]
+struct Search {
+    seen: Vec<String>,
+    last: Vec<String>,
+    part: Part,
+    /// The notches of the turn before.
+    turned: i64,
+    /// Looks in a row at which the list stood where the turn before left it.
+    stuck: u32,
+    /// How many of `seen` were seen from where the list opened down.
+    below: usize,
+    /// A turn went past rows it never showed: what was not seen is not known to be no option.
+    skipped: bool,
+}
+
+impl Search {
+    /// The list shows NAMES (from the top down) and not the option: the notches to turn (down where
+    /// positive), or None once all of it was seen. A list counts as at its end when two turns in a row
+    /// moved nothing: one turn's answer may come from before the app drew it.
+    fn turn(&mut self, names: Vec<String>) -> Option<i64> {
+        const TO_START: i64 = -600;
+        for n in &names {
+            if !self.seen.contains(n) {
+                self.seen.push(n.clone());
             }
         }
-        Step::Open | Step::Reopen => {
-            if rc == 0 && s(ans, "need") == "pointer" {
-                return if step == Step::Open {
-                    Next::ClickCombo
-                } else {
-                    Next::Failed { escape: false }
-                };
+        self.stuck = if names == self.last {
+            self.stuck + 1
+        } else {
+            0
+        };
+        let mut last = std::mem::replace(&mut self.last, names.clone());
+        match self.part {
+            Part::Below if self.stuck >= 2 => {
+                self.part = Part::ToStart;
+                self.below = self.seen.len();
+                self.stuck = 0;
+                return Some(TO_START);
             }
-            if rc == 0
-                && let Some((x, y, w, h)) = ans.get("option").and_then(bounds)
-                && w > 0
-                && h > 0
-            {
-                return Next::ClickOption(x + w / 2, y + h / 2);
+            Part::ToStart if self.stuck == 0 => return Some(TO_START),
+            Part::ToStart => {
+                self.part = Part::Above;
+                self.stuck = 0;
+                last.clear();
             }
-            let escape = left_open(ans);
-            if absent {
-                Next::NoSuch { escape }
-            } else {
-                Next::Failed { escape }
-            }
+            _ => {}
         }
-        Step::Confirm => {
-            let reads = s(ans, "reads");
-            if rc == 0 && (reads == want || reads.eq_ignore_ascii_case(want)) {
-                Next::Took
-            } else {
-                Next::Failed {
-                    escape: left_open(ans),
-                }
-            }
+        if self.part == Part::Above
+            && (self.stuck >= 2 || names.iter().all(|n| self.seen[..self.below].contains(n)))
+        {
+            return None;
         }
+        // The rows the turn before moved, by where the first row is in the look before: 1 to 3 a
+        // notch, by toolkit. The next turn aims at over half of what shows, twice the last at most.
+        let rows = names.len() as i64;
+        let moved = last
+            .iter()
+            .position(|n| Some(n) == names.first())
+            .map(|m| m as i64);
+        let n = match moved {
+            _ if last.is_empty() => rows / 4,
+            Some(0) => self.turned,
+            Some(m) => (rows * 6 / 10 * self.turned / m).min(self.turned * 2),
+            // (Qt Quick goes past its end and comes back up a little)
+            None if last.iter().any(|n| names.contains(n)) => self.turned,
+            None => {
+                self.skipped = true;
+                self.turned / 2
+            }
+        };
+        self.turned = n.clamp(1, 20);
+        Some(self.turned)
     }
 }
 
@@ -341,15 +437,223 @@ fn option_word(name: &str, hide: Option<&Hide>) -> String {
     }
 }
 
-/// The options as a list for a refusal: `"Red", "Green"`, or `none seen`.
+/// The options as a list for a refusal: `"Red", "Green"`, or `none seen`; the first OPTIONS_SAID.
 fn options_words(seen: &[String], hide: Option<&Hide>) -> String {
+    const OPTIONS_SAID: usize = 40;
     if seen.is_empty() {
         return "none seen".into();
     }
-    seen.iter()
+    let mut l = seen
+        .iter()
+        .take(OPTIONS_SAID)
         .map(|o| option_word(o, hide))
         .collect::<Vec<_>>()
-        .join(", ")
+        .join(", ");
+    if seen.len() > OPTIONS_SAID {
+        l += &format!(" and {} more", seen.len() - OPTIONS_SAID);
+    }
+    l
+}
+
+/// Waits until the compositor has answered twice: what an app asked of it before (a popup's place) is
+/// decided by then, however slow it is, and on its way to the app.
+fn compositor_answered(ctx: &Ctx) -> Res<()> {
+    for _ in 0..2 {
+        crate::hypr::hypr_json(ctx, &["cursorpos"])?;
+    }
+    Ok(())
+}
+
+/// A choice being made (rule 7): the option WANT in the combo box T.
+struct Choice<'a> {
+    place: &'a Place,
+    t: &'a Numbered,
+    want: &'a str,
+    hide: Option<&'a Hide>,
+    /// What was done, in order.
+    did: Vec<String>,
+    /// The options seen so far.
+    seen: Vec<String>,
+}
+
+impl Choice<'_> {
+    fn call(&self, ctx: &mut Ctx, id: &mut Ident, verb: &str, want: &str) -> Res<Act> {
+        call(ctx, self.place, id, self.t, verb, want, b"")
+    }
+
+    /// The answer of a choice made: HOW it went, after its name as the list has it.
+    fn made(&self, how: &str, at: Option<(i64, i64)>) -> How {
+        let name = option_pick(&self.seen, self.want).map_or(self.want, |i| self.seen[i].as_str());
+        How {
+            way: "choose",
+            did: self.did.join("; "),
+            answered: true,
+            at,
+            head: Some(format!("chose {}{how}", option_word(name, self.hide))),
+            enter: false,
+        }
+    }
+
+    /// Exit 3: the option is not in the list (closed again where OPEN).
+    fn no_such(&self, ctx: &mut Ctx, open: bool) -> Exit {
+        if open && let Err(e) = escape(ctx, self.place) {
+            return e;
+        }
+        say(format!(
+            "press: {}: no option named {} among those it shows: {}",
+            controls::line(self.t),
+            option_word(self.want, self.hide),
+            options_words(&self.seen, self.hide)
+        ));
+        Exit(3)
+    }
+
+    /// Exit 1: not chosen, WHY; what was left open closed, and what the combo box shows now said: a
+    /// click may have taken another option, and the app then holds that one (#617).
+    fn failed(&self, ctx: &mut Ctx, id: &mut Ident, open: bool, why: &str) -> Exit {
+        if open && let Err(e) = escape(ctx, self.place) {
+            return e;
+        }
+        let now = tried(|| self.call(ctx, id, "read", ""))
+            .map(|a| s(&a.ans, "reads"))
+            .unwrap_or_default();
+        let now = if now.is_empty() {
+            "what it shows now could not be read".into()
+        } else {
+            format!("it shows {} now", option_word(&now, self.hide))
+        };
+        say(format!(
+            "press: {}: could not choose {}: {why}; {now}; the options seen: {}",
+            controls::line(self.t),
+            option_word(self.want, self.hide),
+            options_words(&self.seen, self.hide)
+        ));
+        Exit(1)
+    }
+
+    /// What LIST shows now.
+    fn look(&self, ctx: &mut Ctx, id: &mut Ident, list: &List) -> Res<Shown> {
+        match list {
+            List::Combo => Ok(Shown::of(&self.call(ctx, id, "place", "")?.ans)),
+            List::Window(before) => {
+                let after = window_controls(ctx, self.place);
+                let list: Vec<(String, Bounds)> = popup_options(before, &after)
+                    .iter()
+                    .filter_map(|c| Some((c.name.clone(), reach(&c.raw)?)))
+                    .collect();
+                Ok(Shown {
+                    open: !list.is_empty(),
+                    cut: false,
+                    list,
+                }
+                .sorted())
+            }
+        }
+    }
+
+    /// The combo box opened, by its action or else a click on it: where its options are read, and what
+    /// they were first.
+    fn open(&mut self, ctx: &mut Ctx, id: &mut Ident) -> Res<(List, Shown)> {
+        let a = self.call(ctx, id, "open", self.want)?;
+        let clicked = s(&a.ans, "need") == "pointer";
+        if a.rc != 0 {
+            let why = s(&a.ans, "why");
+            return Err(self.failed(ctx, id, left_open(&a.ans), &why));
+        }
+        let mut before = Vec::new();
+        let mut shown = Shown::default();
+        if clicked {
+            before = window_controls(ctx, self.place);
+            pointer_click(ctx, self.place, self.t, placed(&a.ans, self.t))?;
+            self.did.push("pointer click on the combo box".into());
+        } else {
+            self.did.push(s(&a.ans, "did"));
+            shown = Shown::of(&a.ans);
+        }
+        // (the list can take a moment to show; each look waits half a second for one)
+        for _ in 0..3 {
+            if !shown.list.is_empty() {
+                return Ok((List::Combo, shown));
+            }
+            shown = self.look(ctx, id, &List::Combo)?;
+        }
+        if !shown.list.is_empty() {
+            return Ok((List::Combo, shown));
+        }
+        if clicked {
+            let list = List::Window(before);
+            let first = self.look(ctx, id, &list)?;
+            if !first.list.is_empty() {
+                return Ok((list, first));
+            }
+        }
+        let why = if clicked {
+            "a click on it showed no options the box can read"
+        } else {
+            "opened, it showed no options the box can read"
+        };
+        Err(self.failed(ctx, id, shown.open, why))
+    }
+
+    /// The place of the option in LIST, which showed FIRST: the same twice with the compositor heard in
+    /// between (#617), the wheel turned while it is not in view (#610).
+    fn find(&mut self, ctx: &mut Ctx, id: &mut Ident, list: &List, first: Shown) -> Res<Bounds> {
+        let end = Instant::now() + Duration::from_secs(30);
+        let mut search = Search::default();
+        let (mut shown, mut last, mut cut, mut blank) = (first, None, false, 0);
+        loop {
+            cut |= shown.cut;
+            let names = shown.names();
+            let found = option_pick(&names, self.want).map(|i| shown.list[i].1);
+            let late = Instant::now() > end;
+            if !names.is_empty() {
+                blank = 0;
+            }
+            let turn = match found {
+                Some(b) if last == found => {
+                    self.seen = names;
+                    return Ok(b);
+                }
+                Some(_) => None,
+                // (Qt Quick shows no row for a moment while a long turn is under way)
+                None if names.is_empty() && blank < 4 && !late => {
+                    blank += 1;
+                    crate::sig::sleep(Duration::from_millis(250));
+                    shown = self.look(ctx, id, list)?;
+                    continue;
+                }
+                None if names.is_empty() => {
+                    return Err(self.failed(ctx, id, false, "its list closed by itself"));
+                }
+                None => {
+                    let turn = search.turn(names);
+                    self.seen.clone_from(&search.seen);
+                    if turn.is_none() && !cut && !search.skipped {
+                        return Err(self.no_such(ctx, true));
+                    }
+                    if turn.is_none() || late {
+                        let why = "not among the options read, and its list was read in part";
+                        return Err(self.failed(ctx, id, true, why));
+                    }
+                    turn
+                }
+            };
+            if late {
+                return Err(self.failed(ctx, id, true, "its list does not hold still"));
+            }
+            last = found;
+            if let Some(n) = turn {
+                let (x, y, w, h) = shown.list[shown.list.len() / 2].1;
+                let sels = [self.place.address.clone().into_bytes()];
+                click::scroll_at(ctx, &sels, x + w / 2, y + h / 2, n)?;
+            }
+            compositor_answered(ctx)?;
+            if turn.is_some() {
+                crate::sig::sleep(Duration::from_millis(60));
+            }
+            shown = self.look(ctx, id, list)?;
+        }
+    }
 }
 
 /// Rule 7: the option WANT chosen in the combo box T.
@@ -361,173 +665,58 @@ fn choose(
     want: &str,
     hide: Option<&Hide>,
 ) -> Res<How> {
-    let mut seen: Vec<String> = Vec::new();
-    let mut did: Vec<String> = Vec::new();
-    let mut at: Option<(i64, i64)> = None;
-    let mut step = Step::Selection;
-    let mut reopen_tries = 0;
-    let mut before: Vec<Control> = Vec::new();
+    let mut c = Choice {
+        place,
+        t,
+        want,
+        hide,
+        did: Vec::new(),
+        seen: Vec::new(),
+    };
     crate::exit::input_sent();
-    loop {
-        let a = match step {
-            Step::Selection => call(ctx, place, id, t, "choose-selection", want, b"")?,
-            Step::Option => call(ctx, place, id, t, "choose-option", want, b"")?,
-            Step::Open | Step::Reopen => call(ctx, place, id, t, "open", want, b"")?,
-            Step::Confirm => {
-                // (the app applies a click a moment later: read again for a second at most)
-                let mut look = || tried(|| call(ctx, place, id, t, "read", "", b""));
-                let mut a = look();
-                for _ in 0..4 {
-                    match &a {
-                        Ok(x) if choose_next(step, x.rc, &x.ans, want) != Next::Took => {}
-                        _ => break,
-                    }
-                    crate::sig::sleep(Duration::from_millis(250));
-                    a = look();
-                }
-                match a {
-                    Ok(a) => a,
-                    // (the option clicked already: a choice that closed the window or led to another
-                    // page is said as made, not read back, #602)
-                    Err(why) => {
-                        let name = option_pick(&seen, want).map_or(want, |i| seen[i].as_str());
-                        let (x, y) = at.unwrap_or_default();
-                        let head = format!(
-                            "chose {}, opened and clicked at {x},{y} (not read back: {why})",
-                            option_word(name, hide)
-                        );
-                        return Ok(How {
-                            way: "choose",
-                            did: did.join("; "),
-                            answered: true,
-                            at,
-                            head: Some(head),
-                            enter: false,
-                        });
-                    }
-                }
-            }
+    for step in [Step::Selection, Step::Option] {
+        let (verb, way) = match step {
+            Step::Selection => ("choose-selection", " by selection"),
+            Step::Option => ("choose-option", " by its action"),
         };
+        let a = c.call(ctx, id, verb, want)?;
         let opts = names(&a.ans, "options");
         if !opts.is_empty() {
-            seen = opts;
+            c.seen = opts;
         }
         let d = s(&a.ans, "did");
-        if !d.is_empty() && !d.starts_with("nothing") && step != Step::Confirm {
-            did.push(d);
+        if !d.is_empty() && d != "nothing" {
+            c.did.push(d);
         }
-        let shown_name = option_pick(&seen, want).map_or(want.to_string(), |i| seen[i].clone());
-        match choose_next(step, a.rc, &a.ans, want) {
-            Next::Took => {
-                let way = match step {
-                    Step::Selection => " by selection".to_string(),
-                    Step::Option => " by its action".to_string(),
-                    _ => match at {
-                        Some((x, y)) => format!(", opened and clicked at {x},{y}"),
-                        None => ", opened and clicked".to_string(),
-                    },
-                };
-                return Ok(How {
-                    way: "choose",
-                    did: did.join("; "),
-                    answered: true,
-                    at,
-                    head: Some(format!("chose {}{way}", option_word(&shown_name, hide))),
-                    enter: false,
-                });
-            }
-            Next::Try(n) => step = n,
-            Next::ClickOption(x, y) => {
-                at = Some(click_point(ctx, place, x, y)?);
-                did.push("pointer click on the option".into());
-                step = Step::Confirm;
-            }
-            Next::ClickCombo => {
-                before = window_controls(ctx, place);
-                pointer_click(ctx, place, t, placed(&a.ans, t))?;
-                did.push("pointer click on the combo box".into());
-                step = Step::Reopen;
-                crate::sig::sleep(Duration::from_millis(250));
-            }
-            Next::Failed { escape: false }
-                if step == Step::Reopen && s(&a.ans, "need") == "pointer" && reopen_tries < 3 =>
-            {
-                // (the popup the click opens can take a moment to show)
-                reopen_tries += 1;
-                crate::sig::sleep(Duration::from_millis(250));
-            }
-            Next::Failed { escape: false }
-                if step == Step::Reopen && s(&a.ans, "need") == "pointer" =>
-            {
-                // Qt Quick puts the open list in the window's overlay, not under the combo: the
-                // options are the rows the click brought into the window's listing.
-                let after = window_controls(ctx, place);
-                let new = popup_options(&before, &after);
-                if new.is_empty() {
-                    say(format!(
-                        "press: {}: could not choose {}: a click on it showed no options the box can read",
-                        controls::line(t),
-                        option_word(want, hide)
-                    ));
-                    return Err(Exit(1));
-                }
-                seen = new.iter().map(|c| c.name.clone()).collect();
-                let Some(i) = option_pick(&seen, want) else {
-                    escape(ctx, place)?;
-                    say(format!(
-                        "press: {}: no option named {} among those it shows: {}",
-                        controls::line(t),
-                        option_word(want, hide),
-                        options_words(&seen, hide)
-                    ));
-                    return Err(Exit(3));
-                };
-                let Some((x, y, w, h)) = bounds(&new[i].raw).filter(|b| b.2 > 0 && b.3 > 0) else {
-                    escape(ctx, place)?;
-                    say(format!(
-                        "press: {}: the option {} has no place to click",
-                        controls::line(t),
-                        option_word(want, hide)
-                    ));
-                    return Err(Exit(1));
-                };
-                at = Some(click_point(ctx, place, x + w / 2, y + h / 2)?);
-                did.push("pointer click on the option".into());
-                step = Step::Confirm;
-            }
-            Next::NoSuch { escape: esc } => {
-                if esc {
-                    escape(ctx, place)?;
-                }
-                say(format!(
-                    "press: {}: no option named {} among those it shows: {}",
-                    controls::line(t),
-                    option_word(want, hide),
-                    options_words(&seen, hide)
-                ));
-                return Err(Exit(3));
-            }
-            Next::Failed { escape: esc } => {
-                if esc {
-                    escape(ctx, place)?;
-                }
-                let why = s(&a.ans, "why");
-                say(format!(
-                    "press: {}: could not choose {}: neither its selection, the option's action nor a click on it took{}{}; the options seen: {}",
-                    controls::line(t),
-                    option_word(want, hide),
-                    if why.is_empty() { "" } else { " (" },
-                    if why.is_empty() {
-                        String::new()
-                    } else {
-                        format!("{why})")
-                    },
-                    options_words(&seen, hide)
-                ));
-                return Err(Exit(1));
+        match choose_next(a.rc, &a.ans, want) {
+            Next::Took => return Ok(c.made(way, None)),
+            Next::NoSuch => return Err(c.no_such(ctx, false)),
+            Next::On => {}
+        }
+    }
+    let (list, first) = c.open(ctx, id)?;
+    let (x, y, w, h) = c.find(ctx, id, &list, first)?;
+    let at = click_point(ctx, place, x + w / 2, y + h / 2)?;
+    c.did.push("pointer click on the option".into());
+    let how = format!(", opened and clicked at {},{}", at.0, at.1);
+    // (the app applies a click a moment later: read again for a second at most)
+    let mut open = false;
+    for i in 0..5 {
+        if i > 0 {
+            crate::sig::sleep(Duration::from_millis(250));
+        }
+        match tried(|| c.call(ctx, id, "read", "")) {
+            Ok(a) if shows(&a, want) => return Ok(c.made(&how, Some(at))),
+            Ok(a) => open = left_open(&a.ans),
+            // (the option clicked already: a choice that closed the window or led to another page is
+            // said as made, not read back, #602)
+            Err(why) => {
+                return Ok(c.made(&format!("{how} (not read back: {why})"), Some(at)));
             }
         }
     }
+    let why = "neither its selection, the option's action nor a click on it took";
+    Err(c.failed(ctx, id, open, why))
 }
 
 /// Whether a read answer says FOCUSED.
@@ -583,6 +772,20 @@ fn text_mark(text: &str, secret: bool) -> Vec<u8> {
     format!("text {t}").into_bytes()
 }
 
+/// Why TEXT cannot be typed into a field that takes it only by keys (#610), where a newline is Return
+/// and a tab the Tab key: Return submits a one-line field before the rest is in, and Tab sends the
+/// rest to the next field, MULTI_LINE or not.
+fn typed_refusal(text: &str, multi_line: bool) -> Option<&'static str> {
+    if text.contains('\t') {
+        return Some(
+            "it takes its text by keys only, and a tab in it is the Tab key, which would send the rest to the next field (leave the tab out)",
+        );
+    }
+    (text.contains('\n') && !multi_line).then_some(
+        "it takes its text by keys only, on one line, and a newline in it is Return, which would submit what is before it (fill it line by line, --enter after each)",
+    )
+}
+
 /// Rule 6: TEXT into the field T.
 fn fill(
     ctx: &mut Ctx,
@@ -616,6 +819,12 @@ fn fill(
             Err(Exit(1))
         }
         Fill::Keys => {
+            if let Some(w) =
+                typed_refusal(text, a.ans.get("multi_line") == Some(&Value::Bool(true)))
+            {
+                say(format!("press: {}: {w}: nothing typed", controls::line(t)));
+                return Err(Exit(1));
+            }
             let at = focus_field(ctx, place, id, t)?;
             keys::type_keys(
                 ctx,
@@ -820,98 +1029,83 @@ mod tests {
     }
 
     #[test]
-    fn the_choice_steps_in_order() {
-        let n = |step, rc, v: Value| choose_next(step, rc, &v, "Green");
+    fn the_ways_without_the_pointer_in_order() {
+        let n = |rc, v: Value| choose_next(rc, &v, "Green");
         let opts = json!(["Red", "Green", "Blue"]);
-        // GTK 3: its own Selection takes.
         assert_eq!(
-            n(
-                Step::Selection,
-                0,
-                json!({"chose": true, "reads": "Green", "options": opts})
-            ),
+            n(0, json!({"chose": true, "reads": "Green", "options": opts})),
             Next::Took
         );
-        // Chromium: the Selection refused, the option's action takes.
-        assert_eq!(
-            n(Step::Selection, 1, json!({"chose": false, "options": opts})),
-            Next::Try(Step::Option)
-        );
-        assert_eq!(
-            n(Step::Option, 0, json!({"chose": true, "options": opts})),
-            Next::Took
-        );
-        // Qt Quick, GTK 4: no options while closed: on to open it.
-        assert_eq!(
-            n(Step::Selection, 1, json!({"chose": false, "options": []})),
-            Next::Try(Step::Option)
-        );
-        assert_eq!(
-            n(Step::Option, 1, json!({"chose": false, "options": []})),
-            Next::Try(Step::Open)
-        );
+        // Chromium: the Selection refused: on to the option's action.
+        assert_eq!(n(1, json!({"chose": false, "options": opts})), Next::On);
+        // Qt Quick, GTK 4: no options while closed: on, to open it.
+        assert_eq!(n(1, json!({"chose": false, "options": []})), Next::On);
         // An option the combo publishes none of: exit 3 at once, nothing opened.
+        let lacks = |cut: bool| json!({"chose": false, "options": ["Red", "Blue"], "cut": cut});
+        assert_eq!(n(1, lacks(false)), Next::NoSuch);
         assert_eq!(
-            n(
-                Step::Selection,
-                1,
-                json!({"chose": false, "options": ["Red", "Blue"]})
-            ),
-            Next::NoSuch { escape: false }
+            n(1, lacks(true)),
+            Next::On,
+            "a list read in part proves no absence (#610)"
         );
-        // Opened: the option's place, its middle clicked.
+    }
+
+    #[test]
+    fn an_open_list_read() {
+        let s = Shown::of(
+            &json!({"expanded": false, "showing": 2, "options": ["Red", "Green"], "cut": false,
+            "places": [{"x": 1, "y": 2, "w": 3, "h": 4}, {"x": 1, "y": 6, "w": 3, "h": 4}]}),
+        );
+        assert!(s.open && !s.cut);
+        assert_eq!(s.list[1], ("Green".into(), (1, 6, 3, 4)));
+        assert!(
+            Shown::of(&json!({"options": [], "places": []}))
+                .list
+                .is_empty()
+        );
+    }
+
+    // #610: a list that shows part of its options is gone through from where it opened down, then from
+    // its start to there.
+    #[test]
+    fn a_list_gone_through_whole() {
+        let all: Vec<String> = (0..90).map(|i| format!("o{i}")).collect();
+        for (from, rows_a_notch) in [(0, 1), (40, 1), (82, 3), (30, 3)] {
+            let (mut top, mut s, mut turns) = (from, Search::default(), 0);
+            while let Some(n) = s.turn(all[top as usize..top as usize + 8].to_vec()) {
+                top = (top + rows_a_notch * n).clamp(0, 82);
+                turns += 1;
+                assert!(
+                    turns < 40,
+                    "from {from}, {rows_a_notch} rows a notch: {turns}"
+                );
+            }
+            let mut seen = s.seen.clone();
+            seen.sort_by_key(|o| o[1..].parse::<u32>().unwrap());
+            assert_eq!(seen, all, "each option seen, from {from}");
+            assert!(!s.skipped);
+        }
+        // One that shows whole: a few turns that move nothing.
+        let mut s = Search::default();
+        let turns = std::iter::from_fn(|| s.turn(vec!["Red".into(), "Blue".into()])).count();
+        assert_eq!(turns, 3);
+        // A notch that jumps past a page: said to be skipped, not to be all.
+        let mut s = Search::default();
+        s.turn(all[0..4].to_vec());
+        s.turn(all[9..13].to_vec());
+        assert!(s.skipped);
+    }
+
+    #[test]
+    fn a_text_typed_by_keys_holds_no_key_that_leaves_the_field() {
+        assert_eq!(typed_refusal("one two", false), None);
+        assert!(typed_refusal("one\ntwo", false).unwrap().contains("submit"));
         assert_eq!(
-            n(
-                Step::Open,
-                0,
-                json!({"expanded": true, "showing": 3, "options": opts,
-                "option": {"x": 10, "y": 100, "w": 80, "h": 20}})
-            ),
-            Next::ClickOption(50, 110)
+            typed_refusal("one\ntwo", true),
+            None,
+            "a text area's new line"
         );
-        // No action opens it: the pointer, then read again; still nothing: it failed.
-        assert_eq!(
-            n(Step::Open, 0, json!({"did": "nothing", "need": "pointer"})),
-            Next::ClickCombo
-        );
-        assert_eq!(
-            n(
-                Step::Reopen,
-                0,
-                json!({"did": "nothing", "need": "pointer"})
-            ),
-            Next::Failed { escape: false }
-        );
-        // Opened, the option not among those showing: closed again, exit 3.
-        assert_eq!(
-            n(
-                Step::Open,
-                1,
-                json!({"expanded": true, "showing": 2, "options": ["Red", "Blue"], "option": null})
-            ),
-            Next::NoSuch { escape: true }
-        );
-        assert_eq!(
-            n(
-                Step::Reopen,
-                1,
-                json!({"expanded": false, "showing": 0, "options": []})
-            ),
-            Next::Failed { escape: false }
-        );
-        // The click read back.
-        assert_eq!(
-            n(Step::Confirm, 0, json!({"reads": "Green", "states": []})),
-            Next::Took
-        );
-        assert_eq!(
-            n(
-                Step::Confirm,
-                0,
-                json!({"reads": "Red", "states": ["expanded"]})
-            ),
-            Next::Failed { escape: true }
-        );
+        assert!(typed_refusal("one\ttwo", true).unwrap().contains("Tab key"));
     }
 
     #[test]

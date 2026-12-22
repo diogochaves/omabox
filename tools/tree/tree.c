@@ -390,6 +390,8 @@ static char *value_of(AtspiAccessible *a) {
     return r;
 }
 
+// The most options of a combo box looked at, within the deadline (#610: a list of countries has 249).
+#define OPTIONS_MAX 5000
 // A closed combo box's choice: its (hidden) menu's selected item, as Chromium has it.
 static char *combo_choice(AtspiAccessible *a) {
     gint n = child_count(a);
@@ -397,7 +399,7 @@ static char *combo_choice(AtspiAccessible *a) {
         AtspiAccessible *menu = child_at(a, i);
         if (!menu) continue;
         gint m = child_count(menu);
-        for (int j = 0; j < MIN(m, 200); j++) {
+        for (int j = 0; j < MIN(m, OPTIONS_MAX) && !(deadline_at && now() > deadline_at); j++) {
             AtspiAccessible *it = child_at(menu, j);
             if (!it) continue;
             AtspiStateSet *ss = atspi_accessible_get_state_set(it);
@@ -1779,10 +1781,19 @@ static char *choice_now(AtspiAccessible *x) {
 }
 
 // A combo box's options: the items under it (menu, list and the like in between), each named by its
-// name, else its first texts (GTK 4's rows are nameless). Bounded (5 levels, 400 nodes).
+// name, else its first texts (GTK 4's rows are nameless). Bounded (5 levels, OPTIONS_MAX nodes, the
+// deadline); one that stopped short, or lost a call, says so in options_cut: what it lacks is not known
+// to be no option (#610).
+static int options_cut;
 static void options_scan(AtspiAccessible *x, int depth, GPtrArray *opts, GPtrArray *names, int *left) {
+    int lost = noreply;
+    noreply = 0;
     gint n = child_count(x);
-    for (int i = 0; i < MIN(n, 200) && *left > 0; i++) {
+    for (int i = 0; i < n; i++) {
+        if (*left <= 0 || (deadline_at && now() > deadline_at)) {
+            options_cut = 1;
+            break;
+        }
         AtspiAccessible *c = child_at(x, i);
         if (!c) continue;
         (*left)--;
@@ -1805,6 +1816,8 @@ static void options_scan(AtspiAccessible *x, int depth, GPtrArray *opts, GPtrArr
         g_free(r);
         g_object_unref(c);
     }
+    if (noreply) options_cut = 1;
+    noreply |= lost;
 }
 static void ans_names(const char *k, GPtrArray *names) {
     ans_key(k), g_string_append_c(ans, '[');
@@ -1897,6 +1910,7 @@ static int act_fill(void) {
     if (!ed) {
         ans_s("did", "nothing");
         ans_s("need", "keys");
+        ans_b("multi_line", state_now(tgt.a, ATSPI_STATE_MULTI_LINE));
         ans_target();
         return answer(0, "the field has no EditableText interface: focus it and type");
     }
@@ -1910,7 +1924,7 @@ static int act_fill(void) {
                     : e ? g_strdup_printf("the set was refused (%s): focus it and type", e->message)
                         : g_strdup("the set was refused (it returned false): focus it and type");
         g_clear_error(&e);
-        if (!late_answer) ans_s("need", "keys");
+        if (!late_answer) ans_s("need", "keys"), ans_b("multi_line", state_now(tgt.a, ATSPI_STATE_MULTI_LINE));
         ans_target();
         int r = answer(late_answer ? 1 : 0, why);
         g_free(why);
@@ -1983,7 +1997,7 @@ static int act_read(void) {
 static int act_choose(int by_selection) {
     if (strcmp(tgt.role, "combo box")) return answer(1, "not a combo box");
     GPtrArray *opts = g_ptr_array_new_with_free_func(g_object_unref), *names = g_ptr_array_new_with_free_func(g_free);
-    int left = 400;
+    int left = OPTIONS_MAX;
     options_scan(tgt.a, 0, opts, names, &left);
     int i = ctl_option_pick((const char *const *)names->pdata, (int)names->len, act_option, act_index);
     char *did = NULL, *why = NULL;
@@ -2013,6 +2027,7 @@ static int act_choose(int by_selection) {
     ans_b("chose", chose);
     ans_s("reads", reads);
     ans_names("options", names);
+    ans_b("cut", options_cut);
     int r = answer(chose ? 0 : 1, chose ? NULL : why);
     g_free(reads);
     g_free(did);
@@ -2042,12 +2057,23 @@ static int showing_now(AtspiAccessible *x) {
     return state_now(x, ATSPI_STATE_SHOWING) && state_now(x, ATSPI_STATE_VISIBLE);
 }
 
-// open: the combo opened for the CLI's pointer, and with --option the showing option's bounds.
-static int act_open(void) {
+// The part of option O its list shows: a long list's first and last row are cut by its edges (#610).
+static int option_place(AtspiAccessible *o, int b[4]) {
+    if (!bounds_now(o, b)) return 0;
+    AtspiAccessible *list = atspi_accessible_get_parent(o, NULL);
+    int lb[4], r = !list || !bounds_now(list, lb) || meet(b, lb, b);
+    if (list) g_object_unref(list);
+    return r;
+}
+
+// open: the combo opened for the CLI's pointer, and the options that show, each with its place (`options`
+// and `places`, one for one); --option waits for that one among them. place (OPENS 0): the same of what
+// is open now, nothing done: a list's first place is not always its last (#617), so the CLI asks again.
+static int act_open(int opens) {
     if (strcmp(tgt.role, "combo box")) return answer(1, "not a combo box");
     char *did = NULL, *why = NULL;
-    int rc = do_named(tgt.a, OPEN_ACTIONS, &did, &why);
-    AtspiAccessible *tb = NULL;
+    int rc = opens ? do_named(tgt.a, OPEN_ACTIONS, &did, &why) : DONE;
+    AtspiAccessible *tb = opens ? NULL : toggle_child(tgt.a, 0);
     if (rc == 1 && (tb = toggle_child(tgt.a, 0))) {
         rc = do_named(tb, OPEN_ACTIONS, &did, &why);
         if (rc != 1) {
@@ -2063,7 +2089,7 @@ static int act_open(void) {
         already = state_now(tgt.a, ATSPI_STATE_EXPANDED) || (tb && state_now(tb, ATSPI_STATE_EXPANDED));
         if (!already) {
             GPtrArray *opts = g_ptr_array_new_with_free_func(g_object_unref), *all = g_ptr_array_new_with_free_func(g_free);
-            int left = 400;
+            int left = OPTIONS_MAX;
             atspi_accessible_clear_cache(tgt.a);
             options_scan(tgt.a, 0, opts, all, &left);
             for (guint i = 0; i < opts->len && !already; i++) already = showing_now(opts->pdata[i]);
@@ -2078,7 +2104,7 @@ static int act_open(void) {
         ans_target();
         return answer(0, "it has no action that opens it: click it");
     }
-    ans_s("did", already ? "nothing (open already)" : did);
+    ans_s("did", already ? "nothing (open already)" : opens ? did : "nothing");
     if (rc == FAILED) {
         if (tb) g_object_unref(tb);
         int r = answer(1, why);
@@ -2086,44 +2112,43 @@ static int act_open(void) {
         return r;
     }
     // Wait (SETTLE_MS) for it to say EXPANDED or for options to show, the one asked for among them.
-    int expanded = 0, shown = 0, ob[4], have_ob = 0;
+    int expanded = 0, shown = 0, have = 0;
     GPtrArray *names = NULL;
+    GString *places = g_string_new(NULL);
     for (double end = now() + SETTLE_MS / 1000.0;; pause_ms(50)) {
         expanded = state_now(tgt.a, ATSPI_STATE_EXPANDED) || (tb && state_now(tb, ATSPI_STATE_EXPANDED));
         GPtrArray *opts = g_ptr_array_new_with_free_func(g_object_unref);
         if (names) g_ptr_array_unref(names);
         names = g_ptr_array_new_with_free_func(g_free);
         GPtrArray *all = g_ptr_array_new_with_free_func(g_free);
-        int left = 400;
+        int left = OPTIONS_MAX;
         atspi_accessible_clear_cache(tgt.a);
         options_scan(tgt.a, 0, opts, all, &left);
-        GPtrArray *vis = g_ptr_array_new();
-        for (guint i = 0; i < opts->len; i++)
-            if (showing_now(opts->pdata[i])) g_ptr_array_add(vis, opts->pdata[i]), g_ptr_array_add(names, g_strdup(all->pdata[i]));
-        shown = (int)vis->len;
-        if (act_option) {
-            int i = ctl_option_pick((const char *const *)names->pdata, (int)names->len, act_option, act_index);
-            have_ob = i >= 0 && bounds_now(vis->pdata[i], ob);
+        g_string_truncate(places, 0);
+        for (guint i = 0; i < opts->len; i++) {
+            int ob[4];
+            if (!showing_now(opts->pdata[i]) || !option_place(opts->pdata[i], ob)) continue;
+            g_ptr_array_add(names, g_strdup(all->pdata[i]));
+            g_string_append(places, places->len ? ", {" : "{"), box_json(places, ob), g_string_append_c(places, '}');
         }
-        g_ptr_array_free(vis, TRUE);
+        shown = (int)names->len;
+        have = act_option && ctl_option_pick((const char *const *)names->pdata, shown, act_option, act_index) >= 0;
         g_ptr_array_unref(opts);
         g_ptr_array_unref(all);
-        if ((act_option ? have_ob : expanded || shown) || now() > end) break;
+        if ((act_option ? have : shown || (opens && expanded)) || now() > end) break;
     }
     if (tb) g_object_unref(tb);
     ans_b("answered", rc != NO_ANSWER);
     ans_b("expanded", expanded);
     ans_i("showing", shown);
-    if (names) ans_names("options", names);
-    if (act_option) {
-        if (have_ob) ans_box("option", ob);
-        else ans_s("option", NULL);
-    }
+    ans_names("options", names);
+    ans_key("places"), g_string_append_printf(ans, "[%s]", places->str);
+    ans_b("cut", options_cut);
     ans_target();
-    if (names) g_ptr_array_unref(names);
+    g_ptr_array_unref(names);
+    g_string_free(places, TRUE);
     g_free(did);
     g_free(why);
-    if (act_option && !have_ob) return answer(1, "no showing option of that name after opening it");
     return answer(0, NULL);
 }
 
@@ -2195,14 +2220,17 @@ static int act_run(void) {
     const char *stale = NULL;
     if (!tgt.found) stale = cut_short() ? "not reached" : "gone";
     else if (strcmp(tgt.role, act_role)) stale = "role";
+    // (a field the app made read-only, a code's once it is full, still reads and takes the focus)
+    else if (tgt.found == 2 && !(ctl_is_field(tgt.role) && (act_verb == VERB_READ || act_verb == VERB_FOCUS))) stale = "control";
     else if (strcmp(tgt.name, act_name)) stale = "name";
     if (stale) {
         ans_s("stale", stale);
         if (tgt.found) ans_s("role", tgt.role);
-        if (tgt.found == 1) ans_s("name", tgt.name);
+        if (tgt.found) ans_s("name", tgt.name);
         char *why = !strcmp(stale, "gone")
                         ? g_strdup_printf("stale: gone (no control at %s %s in the window's listing)", act_bus, act_path)
                     : !strcmp(stale, "not reached") ? g_strdup("stale: not reached (the read of the window was cut short)")
+                    : !strcmp(stale, "control") ? g_strdup(ctl_is_field(tgt.role) ? "stale: no longer editable" : "stale: no longer a control")
                     : !strcmp(stale, "role") ? g_strdup_printf("stale: role (it is a %s now, not a %s)", tgt.role, act_role)
                                              : g_strdup_printf("stale: name (it is \"%s\" now, not \"%s\")", tgt.name, act_name);
         int r = answer(3, why);
@@ -2224,7 +2252,8 @@ static int act_run(void) {
     case VERB_READ: return act_read();
     case VERB_CHOOSE_SELECTION: return act_choose(1);
     case VERB_CHOOSE_OPTION: return act_choose(0);
-    case VERB_OPEN: return act_open();
+    case VERB_OPEN: return act_open(1);
+    case VERB_PLACE: return act_open(0);
     case VERB_FOCUS: return act_focus();
     case VERB_SCROLL: return act_scroll();
     default: return answer(2, "no such verb");
@@ -2276,7 +2305,7 @@ static int tree_main(int argc, char **argv) {
         else if (!strcmp(a, "--index") && v) click_index = atoi(argv[++i]);
         else if (!strcmp(a, "--act") && v) {
             if ((act_verb = ctl_verb_of(argv[++i])) == VERB_NONE) {
-                fprintf(stderr, "omabox-tree: --act takes press, select, fill, read, choose-selection, choose-option, open, focus or scroll, not %s\n", argv[i]);
+                fprintf(stderr, "omabox-tree: --act takes press, select, fill, read, choose-selection, choose-option, open, place, focus or scroll, not %s\n", argv[i]);
                 return 2;
             }
         } else if (!strcmp(a, "--bus") && v) act_bus = argv[++i];
