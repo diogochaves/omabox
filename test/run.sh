@@ -9920,7 +9920,7 @@ t_reaper_kept() {
   r=$(reaper_of_box "$B")
   check "its reaper killed" rk_kill "$r"
   until_ok 5 reaper_gone "$B" >/dev/null
-  c=(); for p in 1 2 3 4; do ob windows -b "$B" >/dev/null 2>&1 & c+=($!); done; wait "${c[@]}"
+  pids=(); for p in 1 2 3 4; do ob windows -b "$B" >/dev/null 2>&1 & pids+=($!); done; wait "${pids[@]}"
   check "...the next command starts one again" until_ok 5 reaper_of_box "$B"
   check_eq "...one, though four came at once" 1 "$(pgrep -fc "omabox _reap $B ")"
   check_match "...said in reap.log" "its reaper was gone: started again" "$(cat "$XDG_RUNTIME_DIR/omabox/$B/reap.log")"
