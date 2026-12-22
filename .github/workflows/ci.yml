@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, port-rust]
+    branches: [main]
   pull_request:
 
 permissions:
@@ -16,7 +16,9 @@ jobs:
       # The version the scripts are kept clean with; Ubuntu's package is older.
       - name: Install shellcheck 0.12.0
         run: |
-          curl -fsSL https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.xz | tar -xJ
+          curl -fsSL -o shellcheck.tar.xz https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.xz
+          echo "28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754  shellcheck.tar.xz" | sha256sum -c
+          tar -xJf shellcheck.tar.xz
           sudo install shellcheck-v0.12.0/shellcheck /usr/local/bin/shellcheck
           shellcheck --version
       # Every shell script but spike/ (the original record, superseded by the CLI).

@@ -41,7 +41,7 @@ shellcheck install.sh release.sh docs/demo.sh test/run.sh test/mutants.sh share/
 cargo fmt --all --check && cargo clippy --all-targets -- -D warnings && cargo test   # omabox itself (crates/omabox)
 ```
 
-CI runs that shellcheck (version 0.11.0), the cargo checks and the release build on every pull request. It cannot run the suite: that needs
+CI runs that shellcheck (version 0.12.0), the cargo checks and the release build on every pull request. It cannot run the suite: that needs
 a Hyprland session, so run it yourself and say in the pull request what passed.
 
 Read [AGENTS.md](AGENTS.md) first, whether you are a person or an agent: it has the rules the code

@@ -1,0 +1,30 @@
+name: Something went wrong
+description: A box that failed, a command that did the wrong thing, or docs that misled you
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The command you ran, what it printed, and what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: versions
+    attributes:
+      label: Versions
+      description: "`omabox --version`, `Hyprland --version`, and `omarchy version` or your distribution."
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: GPU
+      description: "`ls -l /sys/class/drm/renderD*/device/driver` says which drivers you run."
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: >-
+        For a box that failed or died: `omabox path -b NAME` is where `box.log`, `home/*.log` and
+        `run/hypr/*/hyprland.log` are. Look them over first: they can hold paths and names from your machine.

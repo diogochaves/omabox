@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: A safety problem (a box reaching your desktop, files or session)
+    url: https://github.com/diogochaves/omabox/security/advisories/new
+    about: Report it privately, not in an issue. SECURITY.md lists the rules a box must keep.
