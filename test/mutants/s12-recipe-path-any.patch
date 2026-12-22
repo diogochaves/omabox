@@ -1,0 +1,13 @@
+diff --git i/crates/omabox/src/aur.rs w/crates/omabox/src/aur.rs
+index 05ec3e9..63e0161 100644
+--- i/crates/omabox/src/aur.rs
++++ w/crates/omabox/src/aur.rs
+@@ -720,7 +720,7 @@ fn tree_files(ls_tree: &[u8]) -> Result<Vec<TreeFile>, Vec<u8>> {
+         };
+         if path
+             .split(|&c| c == b'/')
+-            .any(|p| p.is_empty() || p == b"." || p == b".." || p.eq_ignore_ascii_case(b".git"))
++            .any(|p| p.is_empty())
+         {
+             return no("a file at a path omabox cannot take");
+         }

@@ -1,0 +1,14 @@
+diff --git i/crates/omabox/src/pkgcache.rs w/crates/omabox/src/pkgcache.rs
+index f5ba779..169a4d2 100644
+--- i/crates/omabox/src/pkgcache.rs
++++ w/crates/omabox/src/pkgcache.rs
+@@ -357,7 +357,8 @@ fn copy_files(from: &[u8], to: &[u8]) -> std::io::Result<()> {
+         }
+         // (one an earlier job wrote too: the later one's)
+         let _ = std::fs::remove_file(&dest);
+-        left -= crate::boxes::copy_beneath(&base, &rel, &dest, left)?.unwrap_or(0);
++        left -= std::fs::copy(shell::path(&cat!(from, "/", rel)), &dest)?;
++        let _ = &base;
+     }
+     Ok(())
+ }

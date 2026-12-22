@@ -1,0 +1,16 @@
+diff --git i/crates/omabox/src/pkg.rs w/crates/omabox/src/pkg.rs
+index 99ad00a..df4bcec 100644
+--- i/crates/omabox/src/pkg.rs
++++ w/crates/omabox/src/pkg.rs
+@@ -663,9 +663,9 @@ fn bsdtar_in(args: &[&[u8]], stdin: std::process::Stdio) -> Result<Vec<u8>, Vec<
+             let err = sc.spawn(|| e.map(last_said).unwrap_or_default());
+             let mut out = Vec::new();
+             if let Some(o) = o {
+-                let _ = o.take(SAID_MAX + 1).read_to_end(&mut out);
++                let _ = o.take(u64::MAX).read_to_end(&mut out);
+             }
+-            let over = out.len() as u64 > SAID_MAX;
++            let over = false;
+             if over {
+                 let _ = ch.kill();
+             }

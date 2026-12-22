@@ -1,0 +1,13 @@
+diff --git i/crates/omabox/src/pkg.rs w/crates/omabox/src/pkg.rs
+index 99ad00a..506e15e 100644
+--- i/crates/omabox/src/pkg.rs
++++ w/crates/omabox/src/pkg.rs
+@@ -424,7 +424,7 @@ impl Held {
+     fn stdin(&self) -> std::io::Result<std::process::Stdio> {
+         use std::io::Seek;
+         (&self.f).rewind()?;
+-        Ok(self.f.try_clone()?.into())
++        Ok(std::fs::File::open(shell::path(&self.path))?.into())
+     }
+ 
+     /// Its sha256, or empty.

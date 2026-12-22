@@ -18610,14 +18610,16 @@ from them.
     **Now** the stamp is `root/.stamp~TREE`, beside the tree (a dot name: no tree has one, `aur~` and
     `cache~` included). It is written to a temporary name and renamed, last, once the tree is whole and
     in place; it is removed before its tree is, so a stop in between leaves a tree with no stamp, which
-    is unpacked again. It also names the folder it is for (device and inode): an older omabox run on the
+    is unpacked again (with two ups at once neither held, until 935's lock). It also names the folder it is for (device and inode): an older omabox run on the
     same cache replaces a tree and knows no stamp beside it, and two ups of two builds of one version
     could leave one's stamp by the other's tree. A cache restored from a copy is unpacked again for the
-    same reason. Trees from before have no stamp beside them, so each is unpacked again once, at its
+    same reason. (The folder was read after the rename, so the very case of two ups could still happen:
+    935.) Trees from before have no stamp beside them, so each is unpacked again once, at its
     next `up --pkg`; what is inside them is never asked. The caches' key (finding 904) takes the hash from
     `unpack`, not from a file.
     **The caches' own stamp** (`cache~HASH/.omabox-pkg`) stays in its tree: omabox makes that tree, and
-    what the tools wrote is copied only under its `usr`, regular files alone, no link followed.
+    what the tools wrote is copied only under its `usr`, regular files alone. "No link followed", said
+    here at first, was not true of a tool a package brings: 935.
     **Rejected:** refusing a member of that name, or opening it with O_NOFOLLOW and O_EXCL: each keeps
     a name of omabox's in a namespace the package fills. The stamp and the tree in one folder of
     omabox's (`TREE/stamp`, `TREE/tree`): a tree unpacked by an older omabox has that name and could
@@ -18642,10 +18644,17 @@ from them.
     **`.gitattributes`, the second way**: `git archive` honours the recipe's own. `PKGBUILD
     export-subst` with `$Format:%B$` in a comment put the commit message's second paragraph into the
     built PKGBUILD as code, while the checkout omabox shows had the comment alone; run, it built what
-    the message said. `export-ignore` drops a file. The clone's `info/attributes`, which wins over the
-    tree's, now turns both off. `git --attr-source=EMPTY_TREE` does not: archive reads the tree's still.
-    Tests: `source_never_over_the_recipe`, `recipe_archived_as_it_is`, `t_aur_recipe`; mutants
-    `s12-source-over-recipe`, `s12-archive-attributes`.
+    the message said. `export-ignore` drops a file. The first fix, turning those two off in the clone's
+    `info/attributes`, was not enough: archive also converts as a checkout does (`working-tree-encoding`,
+    `ident`, `eol`). With `PKGBUILD working-tree-encoding=ASCII//TRANSLIT`, `“` inside a string became
+    `"`, and what followed ran. The checkout shown kept the old text, since git does not rewrite a file
+    whose blob did not change; in a fresh clone it was converted too. **Now** neither git's checkout nor
+    its archive is used: `write_files` writes each blob (`ls-tree -z`, `cat-file blob`) into the folder
+    shown and into the one built, and checks the paths itself (`..`, `.git`), as git no longer does.
+    **Rejected:** a list of attributes to turn off (the next git may have one more);
+    `git --attr-source=EMPTY_TREE` (archive reads the tree's still).
+    Tests: `source_never_over_the_recipe`, `recipe_files_are_its_blobs`, `recipe_paths_held`,
+    `t_aur_recipe`; mutants `s12-source-over-recipe`, `s12-archive-attributes`, `s12-recipe-path-any`.
 934. **`aur build`'s files cross into the box, and the packages out, by no path the box controls**
     (2026-12-22, SECURITY.md S7, S12). **In:** the host made `~/build` in the running box's HOME and ran
     bsdtar, curl and git there by path. An AUR package laid over the build box's /usr as a dependency
@@ -18669,10 +18678,43 @@ from them.
     once with no link followed, its names read from that fd, and each file copied by
     `boxes::copy_beneath`: openat2 beneath the fd, O_NONBLOCK, fstat, read from the same fd, and what
     is left of 16 GiB for all of them as the cap, held by the size and again as the bytes come.
-    Not bounded: what bsdtar then prints of a kept package (its list, its .PKGINFO), and the time a
-    recipe takes; a build that never ends is ended with Ctrl-C, which takes the box down.
+    What bsdtar then prints of a kept package was neither bounded nor drained (a package could still hang
+    the build there): 935. Not bounded: the time a recipe takes; a build that never ends is ended with
+    Ctrl-C, which takes the box down.
     Tests: `t_aur_home`, `t_aur_out`, `copy_beneath_regular_and_capped`; mutants `s7-aur-files-by-path`,
     `s12-aur-out-link`, `s12-copy-any-size`.
+935. **`up --pkg` against itself and against a package's own tool: what is checked is what is used**
+    (2026-12-22, SECURITY.md S11).
+    **A package's tool.** The caches' tools (finding 904) run from the packages' `/usr`, so a package can
+    bring one. bwrap ends when its first child does, a little before the rest of its pid namespace is
+    dead, and `copy_files` looked at each file and then opened it by path, on the host. A stand-in
+    package whose `gio-querymodules` left processes swapping files for links got the text of a mode 600
+    file outside the cache into the box in the first `up` (1 or 2 of 496 files). Waiting for bwrap's stderr
+    does not cover it: its init closes that before the kernel kills the others. **Now** the tool is pid 1
+    itself (`--as-pid-1`): bwrap then waits for that pid, which the kernel gives back only once the whole
+    namespace is dead. The walk opens each folder from its parent's fd and each file goes through
+    `copy_beneath`, 1 GiB a tool (the tool's modes not kept).
+    **Two ups of two builds of one version.** The stamp's folder was read after the rename: with a sleep
+    injected there, A's stamp named B's tree, and a later up of A ran B. By reading: a stamp could also
+    land beside a tree half deleted by another up. **Now** a lock per tree (`.lock~TREE`, flock) covers
+    looking at the stamp, replacing the tree and writing the stamp, for the caches' tree too, and the
+    folder's id is taken before the rename. The second up of a package now finds the first's tree and
+    keeps it. (The empty lock files stay: removing one would let two ups each hold "the" lock.)
+    **The file checked and the file unpacked.** gpg, sha256sum and each bsdtar opened the file by path:
+    with a stand-in gpg that replaces it once it has said good, an unsigned figlet ran in
+    the box, said as signed. **Now** the file is held open and is each tool's stdin. An open fd alone would not do: two ups also shared
+    `FILE.part`, so one could go on writing into the inode the other had renamed and checked. A fetch
+    is under a lock of the file's, into a new `.part` (a killed up's curl may still write the old one).
+    **bsdtar.** Its stdout was read to the end, then its stderr: 3000 hard links to nothing (over a
+    pipe's 64 KiB of complaints) hung `up --pkg`, and 6000 bad pax paths `aur build`, for good; a
+    .PKGINFO of 3 GiB took 3 GiB of memory. Both are drained at once; over 64 MiB is refused.
+    **Rejected:** one lock for the whole cache (a mirror that stalls would hold every `--pkg` up);
+    renaming the old tree aside with no lock (two ups' renames then fail each other, and the second
+    still replaces a tree the first's box may have mounted, #577).
+    Tests: `no_swapped_link_followed`, `tool_left_nothing_running`, `one_unpacks_at_a_time`,
+    `one_fetches_at_a_time`, `unpacks_what_was_checked`, `bsdtar_drained_and_capped`; mutants
+    `s11-cache-by-path`, `s11-cache-tool-alive`, `s11-cache-unlocked`, `s11-file-reopened`,
+    `s11-bsdtar-uncapped`.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

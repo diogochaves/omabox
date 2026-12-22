@@ -46,9 +46,15 @@ s10-protect-tcp-only	S10	cargo:net::tests::rules t_protect_ports_ns	net.rs prote
 s10-pasta-forwards-protected	S10	cargo:pasta_opens_what_it_should t_protect_ports	net.rs pasta_args: protected ports no longer left out of pasta's forwards
 s11-marginal-trust	S11	cargo:pkg::tests::verdicts cargo:signatures_with_gpg	pkg.rs: a signature by a key trusted marginally, or not at all, taken as good
 s11-stamp-in-tree	S11	cargo:pkg::tests::stamp_never_in_the_tree t_pkg_stamp	pkg.rs: omabox's stamp written by path into the tree the package filled, through a link it holds
+s11-cache-by-path	S11	cargo:no_swapped_link_followed	pkgcache.rs copy_files: a file a package's tool wrote opened by its path, through a link swapped in
+s11-cache-tool-alive	S11	cargo:tool_left_nothing_running	pkgcache.rs bwrap_args: bwrap's own pid 1, so what the tool left runs on while its files are copied
+s11-cache-unlocked	S11	cargo:one_unpacks_at_a_time cargo:one_fetches_at_a_time	pkg.rs lock: two ups unpack one tree, or fetch one file, at the same time
+s11-file-reopened	S11	cargo:unpacks_what_was_checked	pkg.rs Held: the package file opened again by its path after its signature was checked
+s11-bsdtar-uncapped	S11	cargo:bsdtar_drained_and_capped	pkg.rs bsdtar: a list or .PKGINFO of any size taken into memory
 s12-lan-address-global	S12	cargo:addresses_classified cargo:sources_pinned	aur.rs v4_global: 10/8 taken as a global address
 s12-source-over-recipe	S12	cargo:source_never_over_the_recipe t_aur_recipe	aur.rs plan_sources: a fetched source takes the name of a file of the recipe that was read
-s12-archive-attributes	S12	cargo:recipe_archived_as_it_is	aur.rs archive: the recipe's own .gitattributes changes its files in the archive
+s12-archive-attributes	S12	cargo:recipe_files_are_its_blobs	aur.rs write_files: the recipe got with git archive, which changes files as its own .gitattributes asks
+s12-recipe-path-any	S12	cargo:recipe_paths_held	aur.rs tree_files: a recipe file written at any path its tree names (.., the clone's .git)
 s12-aur-out-link	S12	t_aur_out	cmd/aur.rs collect: the box's ~/out opened by its path, through a link the box put there
 s12-copy-any-size	S12	cargo:copy_beneath_regular_and_capped	boxes.rs copy_beneath: a file over the cap is copied whole
 s13-ask-body-raw	S13	cargo:ask::tests::body_is_data t_ask	ask.rs body: the agent's text sent as given (no control characters taken out, no cut, no escape for a server that reads markup)

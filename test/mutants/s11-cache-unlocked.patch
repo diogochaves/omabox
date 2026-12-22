@@ -1,0 +1,13 @@
+diff --git i/crates/omabox/src/pkg.rs w/crates/omabox/src/pkg.rs
+index 99ad00a..fcc9c6c 100644
+--- i/crates/omabox/src/pkg.rs
++++ w/crates/omabox/src/pkg.rs
+@@ -750,7 +750,7 @@ pub fn lock(dir: &[u8], name: &[u8]) -> Result<std::fs::File, Vec<u8>> {
+         .open(shell::path(&p))
+         .map_err(no)?;
+     // SAFETY: flock on a descriptor this function owns.
+-    while unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
++    while unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } != 0 {
+         let e = std::io::Error::last_os_error();
+         if !matches!(e.raw_os_error(), Some(libc::EWOULDBLOCK | libc::EINTR)) {
+             return Err(no(e));

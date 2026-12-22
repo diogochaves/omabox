@@ -7,6 +7,15 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
 ### Security
 
+- `up --pkg` could take a file of yours into the box: a hostile package bringing one of the tools that
+  build the icon, schema and module caches could leave a process swapping what it had written for a
+  link, which omabox then followed. The tool and all it started are now dead first, and no link is followed.
+- `up --pkg` could lay in another package than the one whose signature it had checked, when a second
+  `up` fetched the same package at that moment from a mirror serving a different file. The file checked is
+  now the one unpacked. Two `up`s of one package no longer mix up or replace each other's files: the
+  second waits, then uses the first's.
+- `up --pkg` and `aur build` could hang for good, or use any amount of memory, on a hostile package's
+  file list, errors or `.PKGINFO`.
 - `aur build` could take its package from a folder of yours, stop for good, or copy a file of any
   size, when the box left a link, a pipe or a huge file in place of what it had built. It reads only
   regular files in the box's own folder, 16 GiB in all at most.
@@ -15,7 +24,8 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   have a link followed to a folder of yours. They now go in through a pipe, unpacked by the box.
 - `aur build` could build another recipe than the one you read: a source named `PKGBUILD`, or as any
   other file of the recipe, was downloaded over it. Such a source is refused. A recipe's
-  `.gitattributes` can no longer change its files on their way into the build either.
+  `.gitattributes` can no longer change its files on their way into the build, or into the folder you
+  read them in, either; and `.gitignore` is now among the files it names for you to read.
 - `up --pkg` could write over a file of yours: a hostile package (an AUR build, most likely) holding a
   link named as the record omabox kept in the package's unpacked tree had that record written through
   the link. The record is now kept beside the tree, and nothing in the tree is trusted. Packages

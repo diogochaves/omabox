@@ -1,12 +1,16 @@
 diff --git i/crates/omabox/src/aur.rs w/crates/omabox/src/aur.rs
+index 05ec3e9..6ccb82f 100644
 --- i/crates/omabox/src/aur.rs
 +++ w/crates/omabox/src/aur.rs
-@@ -704,7 +704,7 @@
-         .and_then(|()| {
-             std::fs::write(
-                 shell::path(&cat!(info, "/attributes")),
--                "* -export-subst -export-ignore\n",
-+                "",
-             )
-         })
-         .map_err(|e| cat!("cannot write the clone's attributes: ", e.to_string()))?;
+@@ -734,6 +734,11 @@ fn tree_files(ls_tree: &[u8]) -> Result<Vec<TreeFile>, Vec<u8>> {
+ /// asks (finding 933), so neither is used. What is shown and what is built are both written here.
+ pub fn write_files(dir: &[u8], commit: &[u8], to: &[u8]) -> Result<(), Vec<u8>> {
+     use std::os::unix::fs::OpenOptionsExt;
++    let tar = cat!(to, ".tar");
++    git_out(dir, &[b"archive", b"--format=tar", b"-o", &tar, commit])?;
++    if !tar.is_empty() {
++        return crate::pkg::bsdtar(&[b"-xf", &tar, b"-C", to]).map(|_| ());
++    }
+     let l = git_out(dir, &[b"ls-tree", b"-r", b"-z", commit])?;
+     for (exec, id, path) in tree_files(&l)? {
+         let dest = shell::path(&cat!(to, "/", path)).to_path_buf();

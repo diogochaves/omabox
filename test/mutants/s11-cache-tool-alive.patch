@@ -1,0 +1,12 @@
+diff --git i/crates/omabox/src/pkgcache.rs w/crates/omabox/src/pkgcache.rs
+index f5ba779..e24858c 100644
+--- i/crates/omabox/src/pkgcache.rs
++++ w/crates/omabox/src/pkgcache.rs
+@@ -267,7 +267,6 @@ pub fn bwrap_args(layers: &[Vec<u8>], up: &[u8], work: &[u8], tool: &str, j: &Jo
+     let w = |s: &str| s.as_bytes().to_vec();
+     let mut a: Vec<Vec<u8>> = [
+         "--unshare-all",
+-        "--as-pid-1",
+         "--die-with-parent",
+         "--new-session",
+         "--clearenv",

@@ -1,8 +1,8 @@
 diff --git i/crates/omabox/src/pkg.rs w/crates/omabox/src/pkg.rs
-index 6a889e3..d947ed5 100644
+index 99ad00a..ad85438 100644
 --- i/crates/omabox/src/pkg.rs
 +++ w/crates/omabox/src/pkg.rs
-@@ -634,7 +634,7 @@ pub fn rm_tree(d: &[u8]) {
+@@ -730,7 +730,7 @@ pub fn rm_tree(d: &[u8]) {
  /// Where the stamp of ROOTS' tree TREE is: beside it. Nothing of omabox's is written or read by name
  /// inside a tree, which holds what its package chose.
  fn stamp_path(roots: &[u8], tree: &[u8]) -> Vec<u8> {
@@ -10,8 +10,8 @@ index 6a889e3..d947ed5 100644
 +    cat!(roots, "/", tree, "/.omabox-pkg")
  }
  
- /// Which folder D is (its device and inode; a link is none), so that a stamp vouches only for the one
-@@ -716,8 +716,7 @@ pub fn unpack(t: &Target, file: &[u8], roots: &[u8], signer: &[u8]) -> Result<La
+ /// The lock on NAME in the cache's folder DIR (`.lock~NAME`, flock), waited for as long as another
+@@ -843,8 +843,7 @@ pub fn unpack(t: &Target, file: &Held, roots: &[u8], signer: &[u8]) -> Result<La
              "\n"
          );
          let part = cat!(tmp, ".stamp");
