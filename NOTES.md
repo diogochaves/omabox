@@ -18903,6 +18903,22 @@ from them.
     named by its choice, so the read back after a choice passed the option again as `--name`. The name, the
     option and a field's text all go on stdin (`--stdin`); a helper from before it is refused, never asked
     the old way. Test: `t_press_answers` reads every command line of the machine while it chooses.
+952. **A stale `disconnected` has no fix proven yet; what was weighed** (2026-12-22, #582; follows 910).
+    Why it goes stale, read in nvidia-drm 620.85.02's source: it probes every connector once at load; a
+    hotplug then only marks the connector dirty and sends a uevent, and the re-probe hangs on
+    `output_poll_changed`, which kernel 7.3.6's headers no longer have. So `status` waits for a client to
+    probe. No code changed; each candidate fails without a cable to pull:
+    - **The uevent as the mark of a stale status** (the best one: udev rewrites `/run/udev/data/c226:N` on
+      it, readable by all, no card node opened; later than the driver's load: no node). The driver asks for
+      hotplug events at load, whoever drives the card, but whether one arrives while nothing does is not
+      measured. It also cannot tell a probe since, or a `udevadm trigger`, from a cable, so a machine would
+      lose the node until its driver loads again.
+    - **NVML's `display_attached`**: `No` with the cable in (#582's measurement), `Yes` with it in today
+      (sysfs `connected` both times): what it follows is unknown.
+    - **The node only while a process holds the card** (a compositor re-probes on a hotplug): any GL client
+      may hold it too, and DRM master, or another user's process, cannot be read without root. It would
+      also take the node from a headless machine with no compositor, which 909 gives it to.
+    - **A probe of our own** opens the card node or writes sysfs as root: never.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
