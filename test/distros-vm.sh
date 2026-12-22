@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# test/distros-vm.sh [--keep] [--suite] [DISTRO...]: install.sh, doctor and real boxes on another
+# test/distros-vm.sh [--keep | --bare] [--suite] [DISTRO...]: install.sh, doctor and real boxes on another
 # distribution in a throwaway libvirt VM (#247), where test/distros.sh's containers fall short: the
 # guest's own kernel and security module (SELinux on Fedora and Tumbleweed), a real login session
 # (systemd --user, logind's runtime dir) and a real sudo. DISTRO: arch (Arch without Omarchy, the
@@ -14,7 +14,9 @@
 # and with --suite the whole of test/run.sh (OMABOX_VM_SUITE_ARGS: its arguments, e.g. "-j 1 t_race"
 # for some tests one at a time), from a Hyprland session autologged in on tty1. The VM
 # is destroyed afterwards unless --keep (then `ssh -i DIR/<distro>/key user@IP`, printed), and when
-# the run is stopped (Ctrl-C, TERM). A setup or doctor that fails, or a doctor --json that is no JSON,
+# the run is stopped (Ctrl-C, TERM). --bare stops before omabox: the guest with its Hyprland session,
+# nothing of omabox's in it, kept and its ssh line printed, for someone else's setup to be installed
+# first (#561). OMABOX_VM_DISK is the disk's size (40G; it grows as it fills). A setup or doctor that fails, or a doctor --json that is no JSON,
 # fails the distribution even when install.sh passed.
 #
 # Boxes in a guest need GPU acceleration: virgl, rendered by QEMU's egl-headless on a host render
@@ -38,10 +40,11 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 VMDIR=${OMABOX_VM_DIR:-/var/lib/libvirt/images/omabox}
 LOGS=${XDG_STATE_HOME:-$HOME/.local/state}/omabox/distros-vm
 CONNECT=qemu:///system
-keep=0 suite=0
+keep=0 suite=0 bare=0
 while [ $# -gt 0 ]; do
   case $1 in
     --keep) keep=1 ;;
+    --bare) bare=1 keep=1 ;;
     --suite) suite=1 ;;
     -h | --help) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
     -*) echo "distros-vm.sh: unknown option $1" >&2; exit 2 ;;
@@ -50,6 +53,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ $# -gt 0 ] || set -- arch
+[ $bare$suite != 11 ] || { echo "distros-vm.sh: --bare stops before omabox, so there is no --suite" >&2; exit 2; }
 for c in virsh virt-install qemu-img ssh ssh-keygen curl git xorriso; do
   command -v "$c" >/dev/null || { echo "distros-vm.sh: needs $c" >&2; exit 2; }
 done
@@ -140,7 +144,7 @@ run_one() {
   base=$(fetch) || { echo "$base"; return 1; }
   gone_vm "$name"
   rm -rf "$dir" && mkdir -p "$dir"
-  qemu-img create -q -f qcow2 -b "$base" -F qcow2 "$dir/disk.qcow2" 40G
+  qemu-img create -q -f qcow2 -b "$base" -F qcow2 "$dir/disk.qcow2" "${OMABOX_VM_DISK:-40G}"
   ssh-keygen -q -t ed25519 -N '' -C "$name" -f "$dir/key"
   cat > "$dir/user-data" <<EOF
 #cloud-config
@@ -224,6 +228,10 @@ EOF
   g 'for i in $(seq 1 30); do ls "$XDG_RUNTIME_DIR"/hypr/*/.socket.sock >/dev/null 2>&1 && exit 0; sleep 1; done; exit 1' ||
     { echo "no Hyprland session on tty1 (~/hyprland-session.log in the guest)"; return 1; }
   g 'Hyprland --version 2>&1 | head -n 1; qs --version 2>&1 | head -n 1 || true'
+  if [ $bare = 1 ]; then
+    echo "   bare, kept: ssh -i $dir/key user@$ip (virsh -c $CONNECT undefine --nvram --remove-all-storage $name when done, once it is off)"
+    return 0
+  fi
 
   echo "==> HEAD, as a release tarball has it"
   git -C "$ROOT" archive --format=tar --prefix=omabox/ HEAD | g 'tar -xf -'
@@ -293,7 +301,7 @@ for d in "$@"; do
   rm -rf "${LOGS:?}/$t" && mkdir -p "$LOGS/$t"
   echo "== $t (log: $LOGS/$t.log)"
   if run_one "$d" > "$LOGS/$t.log" 2>&1; then
-    echo "   passed: $(grep -E '^all [0-9]+ checks|^boxes: ' "$LOGS/$t.log" | tr '\n' ' ')"
+    echo "   passed: $(grep -E '^all [0-9]+ checks|^boxes: |^   bare, kept: ' "$LOGS/$t.log" | tr '\n' ' ')"
   else
     rc=1
     echo "   FAILED: $(grep -E 'install.sh: |FAIL|^boxes: |^no |mismatch' "$LOGS/$t.log" | tail -n 2 | tr '\n' ' ')"

@@ -182,7 +182,7 @@ takes the system from what Omarchy's stable channel has.
 test/distros.sh --boxes --package dist/omabox-1.17.0-1-x86_64.pkg.tar.zst
 ```
 
-`test/distros-vm.sh [--suite] [--keep] [arch|fedora|tumbleweed|debian]` does the same in a throwaway
+`test/distros-vm.sh [--suite] [--keep | --bare] [arch|fedora|tumbleweed|debian]` does the same in a throwaway
 libvirt VM made from the distribution's official cloud image, where a container falls short: the
 guest's own kernel and security module (SELinux on Fedora), a real sudo, and a user logged in on the
 VM's screen (autologin into Hyprland on tty1), as a desktop user is. It installs HEAD as a release
