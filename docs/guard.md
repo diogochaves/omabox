@@ -161,7 +161,8 @@ It stops accidents. It does not stop:
   once; the skill sends those writes to the box's HOME;
 - anything over the session bus or the user manager (a notification sent over D-Bus itself, by
   `gdbus`, `busctl` or an app's libnotify, past the `notify-send` stand-ins; the keyring, apps started over
-  D-Bus, `uwsm-app` and `systemd-run --user`, which run in your session's environment);
+  D-Bus, `uwsm-app` and `systemd-run --user`, which run in your session's environment; not `systemd-run --user
+  --scope`, which starts the program itself, with the guard's);
 - links opened by other routes: a browser started directly with a URL (it hands the URL to the one
   already running), `gio open` (it starts your URL handler itself), npm's `open` (it runs its own
   copy of xdg-open), or, under Codex, a plain `xdg-open` (Codex gets `BROWSER` and `GH_BROWSER` but
