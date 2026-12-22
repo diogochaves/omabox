@@ -22,6 +22,7 @@ PKGS_arch=(
   quickshell gtk3 xdg-terminal-exec dbus                                 # in a box (Omarchy has them)
   passt                                                                  # every box's network (pasta)
   python                                                                 # the agent guard's Codex check, a jailed box's covers
+  perl                                                                   # record's clock
   wayland libxkbcommon base-devel pkgconf libpng at-spi2-core glib2                    # tools/ (pixman below)
   git cmake ninja hyprwayland-scanner hyprutils seatd libdisplay-info hwdata libinput   # aquamarine
   libdrm mesa pixman
@@ -31,6 +32,7 @@ PKGS_debian=(
   quickshell libgtk-3-0t64 xdg-terminal-exec dbus dbus-daemon dbus-bin dbus-user-session
   passt
   python3
+  perl
   build-essential pkg-config libwayland-dev libxkbcommon-dev libpng-dev libpixman-1-dev libatspi2.0-dev libglib2.0-dev
   git cmake ninja-build hyprwayland-scanner libhyprutils-dev libseat-dev libdisplay-info-dev hwdata libinput-dev
   libdrm-dev libgbm-dev libegl-dev libgles-dev libgl-dev libopengl-dev libudev-dev wayland-protocols
@@ -40,6 +42,7 @@ PKGS_fedora=(
   gtk3 xdg-terminal-exec dbus-daemon dbus-tools                          # (no quickshell but COPR's)
   passt
   python3
+  perl-interpreter perl-Time-HiRes
   gcc make pkgconf-pkg-config wayland-devel libxkbcommon-devel libpng-devel pixman-devel at-spi2-core-devel glib2-devel
   git cmake ninja-build hyprwayland-scanner-devel gcc-c++ hyprutils-devel libseat-devel libdisplay-info-devel hwdata-devel libinput-devel
   libdrm-devel mesa-libgbm-devel mesa-libEGL-devel mesa-libGL-devel libglvnd-devel systemd-devel wayland-protocols-devel
@@ -49,6 +52,7 @@ PKGS_suse=(
   libgtk-3-0 xdg-terminal-exec dbus-1 dbus-1-daemon dbus-1-tools         # (no quickshell)
   passt
   python3
+  perl
   gcc make pkgconf wayland-devel libxkbcommon-devel libpng16-compat-devel libpixman-1-0-devel at-spi2-core-devel glib2-devel
   git cmake ninja hyprwayland-scanner gcc-c++ hyprutils-devel seatd-devel libdisplay-info-devel hwdata libinput-devel
   libdrm-devel libgbm-devel Mesa-libEGL-devel Mesa-libGL-devel Mesa-libGLESv2-devel Mesa-libGLESv3-devel systemd-devel wayland-protocols-devel
@@ -58,6 +62,7 @@ PKGS_nix=(
   quickshell gtk3 xdg-terminal-exec dbus
   passt
   python3
+  perl
   gcc gnumake pkg-config wayland wayland-scanner libxkbcommon libpng pixman at-spi2-core glib
   git cmake ninja hyprwayland-scanner
 )

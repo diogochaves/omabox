@@ -1837,11 +1837,20 @@ mod tests {
                     "note: /dev/nvidia-modeset is not in box 'B': a box on an NVIDIA GPU gets it only when it starts with no screen connected to any NVIDIA card"
                 )
             );
-            assert_eq!(
-                t(how, "/run/dbus", false, true).as_deref(),
-                Some(
-                    "note: /run/dbus is not in box 'B', and no box may have it: it is inside /run/ (secrets or live sockets); a box has a session bus of its own (up --polkit gives it a polkit agent)"
-                )
+            // (a clean chroot, where a package's check() runs this, has no /run/dbus: then it is its
+            // parent /run that is refused, for the first thing the list has in it)
+            let r = t(how, "/run/dbus", false, true).unwrap_or_default();
+            let bus = "note: /run/dbus is not in box 'B', and no box may have it: it is inside /run/ (secrets or live sockets)";
+            assert!(
+                r.starts_with(bus) || !std::path::Path::new("/run/dbus").is_dir(),
+                "{r}"
+            );
+            assert!(
+                r.starts_with("note: /run/dbus is not in box 'B', and no box may have it: it ")
+                    && r.ends_with(
+                        "; a box has a session bus of its own (up --polkit gives it a polkit agent)"
+                    ),
+                "{r}"
             );
         }
     }

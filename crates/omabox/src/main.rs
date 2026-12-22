@@ -59,6 +59,7 @@ mod marks;
 mod missing;
 mod mon;
 mod net;
+mod newer;
 mod notices;
 mod num;
 mod omshell;
