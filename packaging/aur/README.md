@@ -19,6 +19,12 @@ the maintainer reviews the recipe and pushes it to `ssh://aur@aur.archlinux.org/
 Each user still runs `omabox setup` after installing (and `omabox setup --remove` before removing):
 a package cannot link into anyone's HOME.
 
+## The package on each release
+
+`release.sh` builds this recipe too, as it is at the release's tag, into the package it attaches to the
+GitHub release (#605): `packaging/package.sh`, in a container with Arch's packages of a fixed day (its
+header says which, and when to move it). So a change here is in the next release's package.
+
 ## Which version
 
 Plain boxes (`up --desktop plain`, chosen by themselves where Omarchy is not installed), install and

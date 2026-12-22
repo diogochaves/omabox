@@ -1,7 +1,25 @@
 # Changelog
 
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
-share one version (`omabox --version`). Update with `git pull && ./install.sh`.
+share one version (`omabox --version`). Update: [docs/install.md](docs/install.md).
+
+## Unreleased
+
+### Added
+
+- A ready package for Arch and Omarchy on each release, `omabox-X.Y.Z-1-x86_64.pkg.tar.zst`: download it,
+  check its sum against `SHA256SUMS`, `sudo pacman -U ./FILE`, `omabox setup`. Nothing to compile and no
+  Rust ([docs/install.md](docs/install.md), [#605](https://github.com/diogochaves/omabox/issues/605)).
+- `omabox doctor` says when a newer omabox is out, with the way to update the one you have: no system
+  update brings a package installed by hand. It asks GitHub's releases page at most once a day and says
+  nothing when it cannot; `omabox config update-check off` ends it
+  ([#605](https://github.com/diogochaves/omabox/issues/605)).
+
+### Fixed
+
+- `omabox record` lost its timing (`--cut-idle` exit 1, `--monitor all` no video) on a system without
+  `perl`, which nothing named: `doctor`, `install.sh` and the packages now do.
+- `omabox setup` and `doctor` say what `setup --aquamarine` needs installed first, before you run it.
 
 ## Unreleased
 

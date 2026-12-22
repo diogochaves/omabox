@@ -2,12 +2,13 @@
 # release.sh: the files a GitHub release carries (issue #52), so a package can track omabox by a
 # release asset and its checksum instead of GitHub's generated archives.
 #
-#   ./release.sh            dist/omabox-X.Y.Z.tar.gz from the tag vX.Y.Z (X.Y.Z is VERSION) and
-#                           dist/SHA256SUMS
-#   ./release.sh --upload   the same, then attach both to that tag's GitHub release (origin's
+#   ./release.sh            dist/omabox-X.Y.Z.tar.gz from the tag vX.Y.Z (X.Y.Z is VERSION),
+#                           dist/omabox-X.Y.Z-1-x86_64.pkg.tar.zst, the ready package for Arch and
+#                           Omarchy built from it (#605), and dist/SHA256SUMS with both
+#   ./release.sh --upload   the same, then attach them to that tag's GitHub release (origin's
 #                           repository, wherever it is run from), once the tag is checked to be the
-#                           one pushed there; a release that already has another sum for the tarball
-#                           is refused (a package pins it)
+#                           one pushed there; a release that already has another sum for one of them
+#                           is refused (a package pins the tarball's)
 #   ./release.sh --upload --force   replace them anyway
 #
 # The tarball is `git archive` of the tag, so it holds exactly what the tag does, minus what
@@ -16,6 +17,9 @@
 # A tarball with crates/ in it is built first as a package builds it (#324 wave 6-flip, proposal D3):
 # fresh, its crates fetched (--locked) into a CARGO_HOME of its own, then built with no network
 # (--frozen); one that cannot is never uploaded.
+#
+# The package is built by packaging/package.sh in a container (rootless podman), with the tag's recipe
+# (packaging/aur/omabox) and the tag's commit time, so it can be built again to the same sum too.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
@@ -32,6 +36,8 @@ v=$(cat "$ROOT/VERSION")
 tag=v$v
 # An annotated tag, as every release has: a lightweight one is a local mistake more often than not.
 [ "$(git -C "$ROOT" cat-file -t "$tag" 2>/dev/null)" = tag ] || die "no annotated tag $tag (git tag -a $tag -m 'omabox $v')"
+
+command -v podman >/dev/null || die "podman is needed: the package is built in a container"
 
 # gh_repo URL: OWNER/NAME of a GitHub remote's URL (ssh, scp-like or https), for gh -R: gh run from
 # the caller's directory would ask another repository, or none (#527). The URL as configured, not as
@@ -85,26 +91,45 @@ offline_build() {
   return $rc
 }
 offline_build "$out/$name" || { rm -f "$out/$name"; die "the tarball does not build offline (as a package builds it): not released"; }
-(cd "$out" && sha256sum "$name" > SHA256SUMS)
-echo "$out/$name ($(du -h "$out/$name" | cut -f1))"
+pkg=omabox-$v-1-x86_64.pkg.tar.zst
+recipe=$(mktemp -d)
+trap 'rm -rf "$recipe"' EXIT
+# (git show, not git archive: .gitattributes leaves packaging/ out of archives)
+for f in PKGBUILD omabox.install; do
+  git -C "$ROOT" show "$tag:packaging/aur/omabox/$f" > "$recipe/$f" || die "$tag has no packaging/aur/omabox/$f"
+done
+at=$(git -C "$ROOT" log -1 --format=%ct "$tag")
+rm -f "$out/$pkg"
+SOURCE_DATE_EPOCH=$at "$ROOT/packaging/package.sh" "$out/$name" "$recipe" "$out" || die "no package: not released"
+(cd "$out" && sha256sum "$name" "$pkg" > SHA256SUMS)
+echo "$out/$name ($(du -h "$out/$name" | cut -f1)), $pkg ($(du -h "$out/$pkg" | cut -f1))"
 cat "$out/SHA256SUMS"
 
 [ $upload = 1 ] || exit 0
 gh release view "$tag" -R "$repo" >/dev/null 2>&1 || die "no GitHub release $tag in $repo yet (gh release create $tag -R $repo ...)"
 # What the release has already: a package pins the tarball's sum, so other bytes under the same name
-# (another git's gzip, another tree) would break every build of it (#527). The same sum: nothing to do.
-sum=$(cut -d' ' -f1 "$out/SHA256SUMS")
+# (another git's gzip, another tree) would break every build of it (#527), and someone may have
+# checked the ready package's. The same sums: nothing to do.
 assets=$(gh release view "$tag" -R "$repo" --json assets --jq '.assets[].name') || die "cannot list the assets of release $tag in $repo"
+old=
 if grep -qxF SHA256SUMS <<<"$assets"; then
   old=$(gh release download "$tag" -R "$repo" -p SHA256SUMS -O -) || die "cannot read the SHA256SUMS of release $tag in $repo"
-  had=$(awk -v n="$name" '$2 == n || $2 == "*" n { print $1 }' <<<"$old")
-  if [ "$had" = "$sum" ] && grep -qxF "$name" <<<"$assets"; then
-    echo "release $tag already has $name with this sum: nothing to upload"; exit 0
-  fi
-  [ -z "$had" ] || [ $force = 1 ] ||
-    die "release $tag already has $name with another sum ($had, this one $sum): a package pins it; --force to replace it"
-elif grep -qxF "$name" <<<"$assets"; then
-  [ $force = 1 ] || die "release $tag already has $name and no SHA256SUMS to compare it with; --force to replace it"
 fi
-gh release upload "$tag" -R "$repo" "$out/$name" "$out/SHA256SUMS" --clobber
+same=1
+for f in "$name" "$pkg"; do
+  sum=$(awk -v n="$f" '$2 == n { print $1 }' "$out/SHA256SUMS")
+  had=$(awk -v n="$f" '$2 == n || $2 == "*" n { print $1 }' <<<"$old")
+  there=0; ! grep -qxF "$f" <<<"$assets" || there=1
+  if [ "$had" = "$sum" ] && [ $there = 1 ]; then continue; fi
+  same=0
+  [ $force = 0 ] || continue
+  [ -z "$had" ] || [ "$had" = "$sum" ] ||
+    die "release $tag already has $f with another sum ($had, this one $sum): a package may pin it; --force to replace it"
+  [ -n "$had" ] || [ $there = 0 ] ||
+    die "release $tag already has $f and no sum of it in SHA256SUMS to compare it with; --force to replace it"
+done
+if [ $same = 1 ]; then
+  echo "release $tag already has $name and $pkg with these sums: nothing to upload"; exit 0
+fi
+gh release upload "$tag" -R "$repo" "$out/$name" "$out/$pkg" "$out/SHA256SUMS" --clobber
 echo "attached to release $tag ($repo)"
