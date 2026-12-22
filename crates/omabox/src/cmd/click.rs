@@ -552,10 +552,8 @@ fn click_marks(ext: &[u8], seq: &[Vec<u8>], mods: &[u8]) -> Vec<Vec<u8>> {
 /// screen's X,Y: sent as `click --window SEL X Y` (or `click X Y`) sends it, the window raised, a
 /// covered point or one outside the window refused as click refuses them, a recording's glide taken.
 /// `press` (#597) presses a control with no action through it. The screen point it went to.
-pub fn click_at(ctx: &mut Ctx, sels: &[Vec<u8>], x: i64, y: i64) -> Res<(i64, i64)> {
-    let mut st = Settle::default();
-    let mut sels = sels.to_vec();
-    let (x, y) = to_screen(ctx, &mut st, true, &[], &mut sels, x, y)?;
+pub fn click_at(ctx: &mut Ctx, sels: &[Vec<u8>], x: i64, y: i64, popup: bool) -> Res<(i64, i64)> {
+    let (x, y) = press_point(ctx, sels, x, y, popup)?;
     let glide = rec_glide(ctx).and_then(|g| shell::dec(&g));
     let seq = click_seq(x, y, b"left", false);
     let ext = extent(ctx)?;
@@ -567,12 +565,24 @@ pub fn click_at(ctx: &mut Ctx, sels: &[Vec<u8>], x: i64, y: i64) -> Res<(i64, i6
     Ok((x, y))
 }
 
+/// X,Y of the window SELS picks (none: the screen's) on the screen; POPUP: in a list it has open, which
+/// may go on past its edges (#622).
+fn press_point(ctx: &Ctx, sels: &[Vec<u8>], x: i64, y: i64, popup: bool) -> Res<(i64, i64)> {
+    if popup && !sels.is_empty() {
+        let (px, py) = xy(&crate::win::popup_point(ctx, &num(x), &num(y), sels)?);
+        return Ok((
+            crate::num::read(ctx, "the list's point", &px)?,
+            crate::num::read(ctx, "the list's point", &py)?,
+        ));
+    }
+    let mut sels = sels.to_vec();
+    to_screen(ctx, &mut Settle::default(), true, &[], &mut sels, x, y)
+}
+
 /// The wheel turned NOTCHES (down where positive) at X,Y of the window SELS picks, sent as `scroll
 /// --window SEL X Y` sends it: `press` (#610) goes through a combo box's open list with it.
 pub fn scroll_at(ctx: &mut Ctx, sels: &[Vec<u8>], x: i64, y: i64, notches: i64) -> Res<()> {
-    let mut st = Settle::default();
-    let mut sels = sels.to_vec();
-    let (x, y) = to_screen(ctx, &mut st, true, &[], &mut sels, x, y)?;
+    let (x, y) = press_point(ctx, sels, x, y, true)?;
     let ext = extent(ctx)?;
     on_screen(ctx, "scroll", &num(x), &num(y), &ext)?;
     let seq = [

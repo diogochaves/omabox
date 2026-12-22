@@ -696,7 +696,7 @@ fn choose(
     }
     let (list, first) = c.open(ctx, id)?;
     let (x, y, w, h) = c.find(ctx, id, &list, first)?;
-    let at = click_point(ctx, place, x + w / 2, y + h / 2)?;
+    let at = click_point(ctx, place, x + w / 2, y + h / 2, true)?;
     c.did.push("pointer click on the option".into());
     let how = format!(", opened and clicked at {},{}", at.0, at.1);
     // (the app applies a click a moment later: read again for a second at most)

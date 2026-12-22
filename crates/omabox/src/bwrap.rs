@@ -197,6 +197,8 @@ pub struct Bwrap {
     /// desk box's at the user's HOME path), once set_home has them. A bind's destination is checked
     /// against the inside one (refuse_dest), and against links in the host folder (link_in_way).
     home: Option<(Vec<u8>, Vec<u8>)>,
+    /// $HOME's path in the box when it is a link to the HOME's (set_home_linked).
+    home_link: Option<Vec<u8>>,
     /// The destinations of the binds made so far inside the box's HOME (not omabox's own box-dir
     /// files), each with whether it is a same-path bind (finding 710: nested_in_home).
     home_dests: Vec<(Vec<u8>, bool)>,
@@ -231,6 +233,7 @@ impl Bwrap {
             own_roots: own_roots.iter().map(|p| lexical(p)).collect(),
             user_home,
             home: None,
+            home_link: None,
             home_dests: Vec::new(),
             mounted: Vec::new(),
         })
@@ -242,6 +245,38 @@ impl Bwrap {
     pub fn set_home(&mut self, host: &[u8], inside: &[u8]) -> Result<(), Refused> {
         self.home = Some((lexical(host), lexical(inside)));
         self.own_rw(host, inside)
+    }
+
+    /// set_home for a user's HOME that is reached through a link (#623: /home a link to /var/home):
+    /// HOST at REAL, where the link leads, and LINK, $HOME as written, a link to it, as on the host.
+    /// What is mounted under LINK goes under REAL (place), so no mount is made through the link. A
+    /// relative link: an absolute one followed from the host (/proc/PID/root/LINK/...) would lead to
+    /// the user's own HOME.
+    pub fn set_home_linked(
+        &mut self,
+        host: &[u8],
+        link: &[u8],
+        real: &[u8],
+    ) -> Result<(), Refused> {
+        self.set_home(host, real)?;
+        let l = lexical(link);
+        let up = l.iter().filter(|&&c| c == b'/').count().saturating_sub(1);
+        let to = cat!("../".repeat(up), lexical(real)[1..].to_vec());
+        self.words(&[b"--symlink", &to, &l]);
+        self.home_link = Some(l);
+        Ok(())
+    }
+
+    /// Where DEST is mounted: under the HOME's own path when it is under the link to it.
+    fn place(&self, dest: &[u8]) -> Vec<u8> {
+        let (Some(link), Some((_, real))) = (&self.home_link, &self.home) else {
+            return dest.to_vec();
+        };
+        let d = lexical(dest);
+        match d.strip_prefix(link.as_slice()) {
+            Some(rest) if rest.is_empty() || rest.starts_with(b"/") => cat!(real, rest),
+            _ => dest.to_vec(),
+        }
     }
 
     /// The box's HOME inside it: set_home's, else /home/sbx.
@@ -471,12 +506,13 @@ impl Bwrap {
         if !ok {
             return Err(Refused(cat!(src, " is not one of omabox's own files")));
         }
-        self.push_bind(b"--ro-bind", src, dest)
+        self.push_bind(b"--ro-bind", src, &self.place(dest))
     }
 
     /// What a user, a repo or a desk names (S3): refused by refuse_src or refuse_dest, else
     /// read-only (S4).
     pub fn user_ro(&mut self, src: &[u8], dest: &[u8]) -> Result<(), Refused> {
+        let dest = &self.place(dest)[..];
         if let Some(why) = crate::repo::refuse_src(src) {
             return Err(Refused(cat!(
                 "refusing to mount ",
@@ -514,7 +550,7 @@ impl Bwrap {
                 why
             )));
         }
-        self.push_bind(b"--ro-bind", src, dest)
+        self.push_bind(b"--ro-bind", src, &self.place(dest))
     }
 
     /// The box's own runtime dir or HOME, writable (S4: the only writable host folders). Never the
@@ -590,16 +626,17 @@ impl Bwrap {
 
     /// A folder at its own path whose writes are thrown away (`--overlay`, S4).
     pub fn tmp_overlay(&mut self, p: &[u8]) -> Result<(), Refused> {
+        let at = &self.place(p)[..];
         if let Some(why) =
-            crate::repo::refuse_src(p).or_else(|| crate::upspec::refuse_dest(p, self.box_home()))
+            crate::repo::refuse_src(p).or_else(|| crate::upspec::refuse_dest(at, self.box_home()))
         {
             return Err(Refused(cat!("refusing to overlay ", p, " in a box: ", why)));
         }
-        self.check_bind(p, p)?;
-        self.check_user_dest(p, p)?;
-        self.note_home_dest(p, p);
-        self.note_mounted(p, p);
-        for w in [b"--overlay-src".as_slice(), p, b"--tmp-overlay", p] {
+        self.check_bind(p, at)?;
+        self.check_user_dest(p, at)?;
+        self.note_home_dest(p, at);
+        self.note_mounted(p, at);
+        for w in [b"--overlay-src".as_slice(), p, b"--tmp-overlay", at] {
             self.args.push(w.to_vec());
         }
         Ok(())
@@ -985,6 +1022,49 @@ mod tests {
             "the box's own HOME at the HOME's path"
         );
         assert!(b.set_home(&own, &home).is_ok());
+    }
+
+    // #623: a HOME reached through a link: the box's at the real path, the link to it relative, and
+    // everything named under the link mounted (and refused) under the real path.
+    #[test]
+    fn a_linked_home_is_mounted_where_it_leads() {
+        let base = std::env::temp_dir().join(format!("omabox-bwrap-hl-{}", std::process::id()));
+        let host = base.join("home");
+        std::fs::create_dir_all(&host).unwrap();
+        let hb = crate::shell::bytes(&host).to_vec();
+        let mut b = Bwrap::new(
+            b"/run/user/1",
+            b"/run/user/1/omabox/b",
+            vec![hb.clone()],
+            vec![],
+        )
+        .unwrap();
+        b.set_home_linked(&hb, b"/home/u", b"/var/home/u").unwrap();
+        b.user_ro(b"/usr/share", b"/home/u/a/b").unwrap();
+        b.user_ro(b"/usr/share", b"/var/home/u/c").unwrap();
+        b.user_ro(b"/usr/share", b"/home/uu/x").unwrap();
+        for d in [
+            &b"/home/u"[..],
+            b"/home/u/",
+            b"/var/home/u",
+            b"/var/home",
+            b"/home/u/.config/omabox",
+        ] {
+            assert!(b.user_ro(b"/usr/share", d).is_err(), "{d:?}");
+        }
+        let a: Vec<String> = b
+            .into_args()
+            .iter()
+            .map(|w| String::from_utf8_lossy(w).into_owned())
+            .collect();
+        let h = host.to_string_lossy();
+        assert_eq!(
+            a.join(" "),
+            format!(
+                "--bind {h} /var/home/u --symlink ../var/home/u /home/u --ro-bind /usr/share /var/home/u/a/b --ro-bind /usr/share /var/home/u/c --ro-bind /usr/share /home/uu/x"
+            )
+        );
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     // #321: a box with a HOME set checks binds under it: refuse_dest against that HOME (a desk box's

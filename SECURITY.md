@@ -204,7 +204,8 @@ says only that such a field's text changed (#586).
   `hostname_by_identity`, `t_desk_home` (at your real HOME's path: the box's HOME is its own folder
   by device and inode, no entry of your HOME is in it, launch.sh mounts nothing from at or above
   your HOME and only the box HOME's folder at it), `t_desk_home_standin` (a stand-in HOME's marker
-  and `.ssh` not in the box, what `--seed` named there in it), `t_desk_dms` (DankMaterialShell's
+  and `.ssh` not in the box, what `--seed` named there in it), `t_desk_home_linked` (a HOME reached
+  through a link: the box's own at both paths, and from the host through `/proc/PID/root`), `t_desk_dms` (DankMaterialShell's
   wallpaper found at the HOME's path), `t_desk_copy` (a stand-in desk's config through a stow link,
   its shell's state and wallpaper copied, none a link; a link to `.ssh`, a 2 MiB file and one whose
   `hl.env` sets a key left out, said; the host's files unchanged by a write in the box),

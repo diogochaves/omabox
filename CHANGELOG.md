@@ -5,6 +5,11 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 
 ## Unreleased
 
+### Changed
+- `up --pkg` removes package files it downloaded that no `up` asked for in 30 days, or in a day once a
+  newer version is there, and says what it freed
+  ([#621](https://github.com/diogochaves/omabox/issues/621)).
+
 ### Fixed
 - **`up --hyprland FOLDER` ignored the folder's libraries unless one was an aquamarine**: an unpacked
   Hyprland package with the one library your system lacks beside it was refused. The folder's
@@ -20,6 +25,11 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
   in the box (an app's sandbox) was not paused, nor was a command that entered during the copy. The first
   is paused now, and the second waits until the save ends
   ([#620](https://github.com/diogochaves/omabox/issues/620)).
+- **A desk box had no HOME at its real path when yours is reached through a link** (`/home` leading to
+  `/var/home`, as on Fedora's atomic desktops): it is at both paths now, as on your machine
+  ([#623](https://github.com/diogochaves/omabox/issues/623)).
+- **`press --text` could not choose an option past the edge of a small window**: the open list goes on
+  past it, and so does the click now ([#622](https://github.com/diogochaves/omabox/issues/622)).
 - `omabox doctor` and `setup` called an aquamarine built with all of omabox's patches "older" when it
   was made for a Hyprland patched further than Omarchy's. They take it as current now
   ([#625](https://github.com/diogochaves/omabox/issues/625)).

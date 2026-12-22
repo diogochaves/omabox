@@ -108,6 +108,11 @@ pub fn roots() -> Vec<u8> {
     cat!(cache(), "/root")
 }
 
+/// The package files `up --pkg` downloaded, and their signatures.
+pub fn files() -> Vec<u8> {
+    cat!(cache(), "/files")
+}
+
 /// A package name as pacman takes one, optionally `REPO/NAME`.
 pub fn name_ok(n: &[u8]) -> bool {
     let part = |p: &[u8]| {
@@ -672,6 +677,8 @@ pub fn fetch(
     let f = cat!(files, "/", t.file());
     let s = cat!(f, ".sig");
     if shell::path(&f).is_file() && shell::path(&s).is_file() {
+        // (its time is when an up last asked for it: pkgprune's)
+        touch(&f);
         return Ok((held(&f)?, s));
     }
     let pc = cat!(PACMAN_CACHE, "/", t.file());
@@ -1110,7 +1117,7 @@ pub fn lay(names: &[Vec<u8>]) -> Result<(Vec<Laid>, crate::pkgprune::Hold), Vec<
         );
     }
     let cache = cache();
-    let files = cat!(cache, "/files");
+    let files = files();
     let roots = roots();
     for d in [&cache, &files, &roots] {
         own_dir(d)?;

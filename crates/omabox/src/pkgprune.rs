@@ -305,7 +305,84 @@ pub fn prune(roots: &[u8]) -> Option<Vec<u8>> {
             all &= delete(&e.path(), end, &mut freed);
         }
     }
-    line(&gone, freed, all)
+    let trees = line(&gone, freed, all);
+    let (n, bytes) = old_files(roots, &crate::pkg::files());
+    if n == 0 {
+        return trees;
+    }
+    let f = cat!(
+        crate::homeram::human(bytes),
+        " freed, ",
+        n.to_string(),
+        if n == 1 {
+            " downloaded package no up asked for lately"
+        } else {
+            " downloaded packages no up asked for lately"
+        }
+    );
+    Some(match trees {
+        Some(t) => cat!(t, "; ", f),
+        None => cat!("--pkg: omabox's package cache: ", f),
+    })
+}
+
+/// The package files of FILES to remove, of ALL (each a name and how long since an up asked for it):
+/// after IDLE, or after a day once another version of the same package was asked for since.
+fn old_downloads(all: &[(Vec<u8>, Duration)]) -> Vec<Vec<u8>> {
+    // (NAME-VERSION-RELEASE-ARCH.pkg.tar.zst: a name may have dashes, the rest has none)
+    let of = |n: &[u8]| n.rsplitn(4, |&c| c == b'-').nth(3).map(<[u8]>::to_vec);
+    all.iter()
+        .filter(|(n, idle)| {
+            let newer = || {
+                all.iter()
+                    .any(|(o, i)| o != n && i < idle && of(o).is_some() && of(o) == of(n))
+            };
+            *idle > IDLE || (*idle > DAY && newer())
+        })
+        .map(|(n, _)| n.clone())
+        .collect()
+}
+
+/// Package files no up asked for lately removed from FILES (#621), with their signatures and locks: how
+/// many, and their bytes. ROOTS held alone, as every up holds it while it fetches and unpacks, so none is
+/// reading or downloading one; an older omabox fetches under the file's own lock, which is taken too.
+fn old_files(roots: &[u8], files: &[u8]) -> (usize, u64) {
+    let Ok(_alone) = try_lock(roots, USE_LOCK.as_bytes(), libc::LOCK_EX) else {
+        return (0, 0);
+    };
+    let all: Vec<(Vec<u8>, Duration)> = std::fs::read_dir(shell::path(files))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .map(|e| e.file_name().as_encoded_bytes().to_vec())
+        .filter(|n| {
+            !n.starts_with(b".")
+                && !n.ends_with(b".sig")
+                && !n.ends_with(b".part")
+                && crate::exit::contains(n, b".pkg.tar")
+        })
+        .map(|n| {
+            let i = idle(&cat!(files, "/", n));
+            (n, i)
+        })
+        .collect();
+    let (mut n, mut bytes) = (0, 0);
+    for f in old_downloads(&all) {
+        let name = cat!(LOCK_PREFIX, f);
+        let Ok(_its) = try_lock(files, &name, libc::LOCK_EX) else {
+            continue;
+        };
+        let p = cat!(files, "/", f);
+        let size = std::fs::symlink_metadata(shell::path(&p)).map_or(0, |m| m.len());
+        if std::fs::remove_file(shell::path(&p)).is_ok() {
+            n += 1;
+            bytes += size;
+            let _ = std::fs::remove_file(shell::path(&cat!(p, ".sig")));
+            let _ = std::fs::remove_file(shell::path(&cat!(files, "/", name)));
+        }
+    }
+    (n, bytes)
 }
 
 /// Under the lock: each tree no box uses renamed aside, its stamp and lock with it, and the folders
@@ -470,6 +547,54 @@ mod tests {
         ] {
             assert_eq!(p(&o), None, "{o}");
         }
+    }
+
+    // #621: a package file goes 30 days after the last up that asked for it, or a day after when
+    // another version was asked for since; never one held, nor what is no package file.
+    #[test]
+    fn old_downloads_go() {
+        let d = scratch("files");
+        let (roots, files) = (cat!(d, "/root"), cat!(d, "/files"));
+        for x in [&roots, &files] {
+            std::fs::create_dir_all(shell::path(x)).unwrap();
+        }
+        let mk = |n: &str, days: u64| {
+            for n in [n.to_string(), format!("{n}.sig")] {
+                let p = shell::path(&cat!(files, "/", n));
+                std::fs::write(&p, "12345").unwrap();
+                let t = SystemTime::now() - DAY * u32::try_from(days).unwrap();
+                let f = std::fs::File::options().append(true).open(&p).unwrap();
+                f.set_modified(t).unwrap();
+            }
+        };
+        let v = |s: &str| format!("{s}-x86_64.pkg.tar.zst");
+        mk(&v("a-b-1.0-1"), 2); // (a newer one since)
+        mk(&v("a-b-1.1-1"), 0);
+        mk(&v("a-1.0-1"), 29); // (another package: no newer)
+        mk(&v("old-1-1"), 31);
+        mk(&v("held-1-1"), 31);
+        std::fs::write(shell::path(&cat!(files, "/notes")), "x").unwrap();
+        let lock = cat!(LOCK_PREFIX, v("held-1-1"));
+        let its = try_lock(&files, &lock, libc::LOCK_EX).unwrap();
+        // (an up at work: nothing goes)
+        let up = try_lock(&roots, USE_LOCK.as_bytes(), libc::LOCK_SH).unwrap();
+        assert_eq!(old_files(&roots, &files), (0, 0));
+        drop(up);
+        assert_eq!(old_files(&roots, &files), (2, 10));
+        for (n, there) in [
+            ("a-b-1.0-1", false),
+            ("a-b-1.1-1", true),
+            ("a-1.0-1", true),
+            ("old-1-1", false),
+            ("held-1-1", true),
+        ] {
+            assert_eq!(has(&files, &v(n)), there, "{n}");
+            assert_eq!(has(&files, &format!("{}.sig", v(n))), there, "{n}.sig");
+        }
+        assert!(has(&files, "notes") && !has(&files, &format!("{LOCK_PREFIX}{}", v("old-1-1"))));
+        drop(its);
+        assert_eq!(old_files(&roots, &files), (1, 5));
+        std::fs::remove_dir_all(shell::path(&d)).unwrap();
     }
 
     #[test]

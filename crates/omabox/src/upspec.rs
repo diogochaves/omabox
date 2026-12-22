@@ -199,6 +199,21 @@ pub fn desk_home(home: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
     }
 }
 
+/// Where a desk box's HOME (desk_home's) leads on the host when a link is on its way (#623), for the box
+/// to have it there too. None: no link, or a place a box's HOME cannot be, or one path inside the other:
+/// the HOME is then at its path as written alone.
+pub fn desk_home_real(home: &[u8]) -> Option<Vec<u8>> {
+    if home.is_empty() {
+        return None;
+    }
+    let real = crate::repo::readlink_f(home).filter(|r| r != home)?;
+    let within = |a: &[u8], b: &[u8]| crate::paths::at_or_under(a, b);
+    if within(&real, home) || within(home, &real) {
+        return None;
+    }
+    desk_home(&real).ok()
+}
+
 /// The desktop a box gets, and how it was chosen: --desktop's; an Omarchy box for `--omarchy DIR`;
 /// the config's (`omabox config desktop`); else by what the machine has: Omarchy's where Omarchy is
 /// installed (OMARCHY_HERE: install::omarchy_at), plain where it is not. The one place the default

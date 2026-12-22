@@ -1025,17 +1025,17 @@ fn pointer_click(ctx: &mut Ctx, place: &Place, t: &Numbered, v: &Value) -> Res<(
             controls::line(t)
         )));
     };
-    click_point(ctx, place, x + w / 2, y + h / 2)
+    click_point(ctx, place, x + w / 2, y + h / 2, false)
 }
 
 /// A real click at X,Y of PLACE (the window's coordinates; the screen's for a layer), as `click`
-/// sends it.
-fn click_point(ctx: &mut Ctx, place: &Place, x: i64, y: i64) -> Res<(i64, i64)> {
+/// sends it; POPUP: in a list it has open.
+fn click_point(ctx: &mut Ctx, place: &Place, x: i64, y: i64, popup: bool) -> Res<(i64, i64)> {
     let sels = match place.kind {
         Kind::Window => vec![place.address.clone().into_bytes()],
         Kind::Layer => Vec::new(),
     };
-    click::click_at(ctx, &sels, x, y)?;
+    click::click_at(ctx, &sels, x, y, popup)?;
     Ok((x, y))
 }
 

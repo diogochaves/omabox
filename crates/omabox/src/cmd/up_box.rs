@@ -1633,7 +1633,11 @@ fn bwrap_args(
         b"/run/user",
     ]);
     b.own_rw(&cat!(d, "/run"), &run).map_err(refused)?;
-    b.set_home(&home_dir, u.box_home()).map_err(refused)?;
+    match crate::upspec::desk_home_real(&u.home) {
+        Some(real) => b.set_home_linked(&home_dir, u.box_home(), &real),
+        None => b.set_home(&home_dir, u.box_home()),
+    }
+    .map_err(refused)?;
     b.own_ro(&cat!(root, "/share"), b"/opt/omabox/share")
         .map_err(refused)?;
     // The desk shells' profiles (#559): OMABOX_DESK_SHELL_DIR's (a test's or a user's own folder of

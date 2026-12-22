@@ -320,6 +320,23 @@ pub enum Raise {
 /// it draws (#283, finding 618): on one of its items as certain, nowhere near one not at all, and
 /// where the pixels cannot tell as a may, never refused (findings 398, 421).
 pub fn win_point(ctx: &Ctx, raise: Raise, x: &[u8], y: &[u8], sels: &[Vec<u8>]) -> Res<Vec<u8>> {
+    point(ctx, raise, x, y, sels, false)
+}
+
+/// win_point for a place in a list the window has open (#622): a popup, which goes on past the window's
+/// edges.
+pub fn popup_point(ctx: &Ctx, x: &[u8], y: &[u8], sels: &[Vec<u8>]) -> Res<Vec<u8>> {
+    point(ctx, Raise::Yes, x, y, sels, true)
+}
+
+fn point(
+    ctx: &Ctx,
+    raise: Raise,
+    x: &[u8],
+    y: &[u8],
+    sels: &[Vec<u8>],
+    popup: bool,
+) -> Res<Vec<u8>> {
     // The layers read once: raising a window changes none of them.
     // (a dock hidden on its workspace taken out: it takes no input there, #309)
     let lys = crate::omshell::input_layers(ctx)?;
@@ -331,7 +348,7 @@ pub fn win_point(ctx: &Ctx, raise: Raise, x: &[u8], y: &[u8], sels: &[Vec<u8>]) 
         .kv("--argjson", "y", y)
         .arg(crate::jqprog::WIN_INSIDE_JQ)
         .run(Some(&w), jq::Err::Inherit);
-    if !inside.ok() {
+    if !popup && !inside.ok() {
         crate::exit::code("out_of_view");
         return Err(ctx.die(cat!(
             x,

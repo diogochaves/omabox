@@ -14276,6 +14276,38 @@ t_desk_home_standin() {
   check_fails "no box process left" pgrep -f "$rt/omabox/"
 }
 
+# #623: a desk box for a HOME reached through a link (/home a link to /var/home, as on Fedora's atomic
+# desktops), a stand-in's: the box's own HOME at both paths, a mount named under either seen at both, and
+# the way back from the host through /proc/PID/root the box's HOME too (an absolute link in the box would
+# lead from there to the real one).
+t_desk_home_linked() {
+  local B=$P-dhl base=$TMP/$P-dhl D out pid bid
+  local fh=$base/home/u real=$base/var/home/u rt=$base/rt c=$base/cache st=$base/state
+  mkdir -p "$real/.config/omabox" "$rt" "$c" "$st" "$base/data" "$base/src"; chmod 700 "$rt"
+  ln -s var/home "$base/home"
+  real=$(readlink -f "$fh")
+  echo omabox-623-real > "$real/marker"; : > "$real/.config/omabox/config"; echo src > "$base/src/f"; desk_lua "$real/.config"
+  dhl() { HOME=$fh XDG_RUNTIME_DIR=$rt XDG_CACHE_HOME=$c XDG_STATE_HOME=$st XDG_CONFIG_HOME=$fh/.config XDG_DATA_HOME=$base/data "$CLI" "$@"; }
+  out=$(cd "$base" && dhl up "$B" --desktop desk --net isolated --no-shell --ro-bind "$base/src:$fh/by-link" --ro-bind "$base/src:$real/by-real" 2>&1) ||
+    { no "up --desktop desk, HOME through a link" "$out"; dhl down "$B" >/dev/null 2>&1; return; }
+  ok "up --desktop desk, HOME through a link"
+  D=$(dhl path -b "$B")
+  desk_guard "$B" "$D" "$real" "$c" dhl || { dhl down "$B" >/dev/null 2>&1; return; }
+  bid=$(stat -L -c %d:%i "$c/omabox/$B/home")
+  check_eq "HOME as written in the box, both paths the box's own HOME" "$fh $bid $bid" \
+    "$(dhl run -b "$B" -- sh -c 'echo "$HOME $(stat -L -c %d:%i "$HOME") $(stat -L -c %d:%i "$1")"' sh "$real" 2>/dev/null)"
+  check_eq "...what is in the real one at neither" "" "$(dhl run -b "$B" -- sh -c 'ls -d "$1/marker" "$2/marker" 2>/dev/null' sh "$fh" "$real" 2>/dev/null)"
+  check_eq "...a mount named under either path, at both" "src src src src" \
+    "$(dhl run -b "$B" -- cat "$fh/by-link/f" "$real/by-link/f" "$fh/by-real/f" "$real/by-real/f" 2>&1 | xargs)"
+  dhl run -b "$B" -- sh -c 'echo boxed > "$1/written"' sh "$real" >/dev/null 2>&1
+  check_eq "...a write at the real path: in the box's HOME" boxed "$(cat "$D/home/written" 2>&1)"
+  check_fails "...not in yours" test -e "$real/written"
+  pid=$(cat "$D/pid" 2>/dev/null)
+  check_eq "...from the host, /proc/PID/root/HOME: the box's HOME, not yours" "$bid" "$(stat -L -c %d:%i "/proc/${pid:-0}/root$fh" 2>&1)"
+  check "down" dhl down "$B"
+  check_eq "...your HOME as it was" ".config marker" "$(command ls -A "$real" | xargs)"
+}
+
 # #321 step 1 (finding 700): the spike's case. DankMaterialShell keeps its wallpaper by absolute path
 # (session.json's wallpaperPath, $HOME/Pictures/w.png): a desk box, whose HOME is at that path, draws
 # it; a plain box (HOME /home/sbx) given the same files draws DMS's own art. On a stand-in HOME (and
@@ -14544,6 +14576,14 @@ t_pkg_prune() {
   check "down, all" w down "$B-1" "$B-3"
   out=$(upb 3) || { no "up --pkg again" "$out"; return; }
   check_match "named by none: gone at the next" "unpacked packages no box uses: named-1-1-any$" "$out"
+  check "...down" w down "$B-3"
+  # (#621: the files up --pkg downloaded)
+  local fd=$base/cache/omabox/.pkg/files old=gone-1-1-any.pkg.tar.zst new=kept-1-1-any.pkg.tar.zst
+  mkdir -p "$fd"; head -c 2000000 /dev/zero | tee "$fd/$old" > "$fd/$new"; : > "$fd/$old.sig"; touch -d '40 days ago' "$fd/$old"
+  out=$(upb 3) || { no "up --pkg, an old download there" "$out"; return; }
+  check_match "a downloaded package no up asked for in 30 days: gone, said" \
+    "--pkg: omabox's package cache: [0-9.]+M freed, 1 downloaded package no up asked for lately$" "$out"
+  check_eq "...its signature too, a recent one kept" "$new" "$(command ls "$fd" | grep pkg.tar)"
   check "...down" w down "$B-3"
   rm -rf "$base"
 }
@@ -24814,6 +24854,15 @@ PY
     kill "$slow" 2>/dev/null; wait "$slow" 2>/dev/null || true; kill -CONT "$hp" 2>/dev/null || true
     check_match "...its list placed late (a slow compositor): the option asked for, not the one above" '^0 chose "Blue", opened and clicked at ' "$rc $out"
     check "...the app's choice" lab "Text QtW" "colour Blue"
+    # (#622: the window made too small for its list, which goes on past its bottom edge)
+    ob window -b "$B" --window "$WW" --size 320x107 >/dev/null 2>&1
+    cb=$(combo "Text QtW")
+    rc=0; out=$(ob press -b "$B" "$cb" --text Green --no-changes 2>&1) || rc=$?
+    check_match "...an option past the edge of a small window: chosen" '^0 chose "Green", opened and clicked at ' "$rc $out"
+    check "...past it, in the window's coordinates" test "$(sed -nE 's/.*clicked at [0-9]+,([0-9]+).*/\1/p' <<<"$out" | head -1)" -gt 107
+    check "...the app's choice" lab "Text QtW" "colour Green"
+    out=$(ob click -b "$B" --window "$WW" 100 200 2>&1) && no "...a click there with no list: refused" "$out"
+    check_match "...a plain click past the edge is refused as before" "100,200 is outside window" "$out"
     ob run -b "$B" -- pkill -f /home/sbx/textw.py >/dev/null 2>&1 || true
   else
     skip "press --text: a Qt Widgets window" "no PySide6 here"
@@ -30741,7 +30790,7 @@ t_gpu_shared_nvidia() {
 
 UNIT=(t_unit_json t_unit_frames t_unit_fd_exposed t_unit_flag_forms t_unit_exit_codes t_unit_cli_contract t_unit_tree_layer t_unit_tree_controls t_unit_ns_fds t_unit_rec_ff t_unit_gdb_crashes t_unit_home_secrets t_unit_down_jail_race t_unit_calibrate t_unit_git_dirs t_unit_on_box_kill t_unit_monitors t_unit_agent_session t_unit_orphan t_unit_clip t_unit_keys_to_box t_unit_shot_hidden t_unit_config t_unit_shot_fit t_unit_bar_seed_note t_unit_bar_filter t_unit_wait t_unit_wait_facts t_unit_pixel t_unit_gpu t_unit_cpu t_unit_pointer t_unit_window_select t_unit_guard_exec_host t_unit_guard_omarchy_shell t_unit_guard_theme_set t_unit_guard_dispatcher t_unit_layout t_unit_parse_mode t_unit_record t_unit_scene t_unit_duration t_unit_deprecated t_unit_mount_rules t_unit_refusals t_unit_run_named_dead t_unit_cli t_unit_uwsm_guard t_unit_install t_unit_host_session t_unit_guard_settings t_unit_guard_codex_merge t_unit_theme_dir t_unit_plugin_cmd t_unit_plugin_link t_unit_shell_warnings t_unit_xwayland t_unit_desk_shell t_unit_no_seed t_unit_desk_fonts t_unit_version t_unit_skill_tools t_unit_bash_changes t_unit_omarchy_contract t_unit_omarchy45 t_unit_inotifywait t_unit_monitor_add_window t_unit_signal_cleanup t_unit_capture_errors t_unit_jailed_caller t_unit_broker_side t_unit_cli_opts t_unit_skill_opts t_unit_rust_ignored t_unit_saves t_unit_host_dispatch t_unit_bench_checks t_unit_mutants
   t_unit_aquamarine t_unit_aq_runpath t_unit_theme_check t_unit_aq_worktree t_unit_setup t_unit_docs t_unit_release t_unit_package_retries t_unit_no_theme t_unit_hyprland t_unit_quickshell t_unit_registry t_unit_leak_scan t_unit_evidence t_unit_jail_policy t_unit_jail_covers t_unit_jail_paths t_unit_relay t_unit_broker_units t_unit_inspect t_unit_parallel t_unit_which t_unit_brief t_unit_run_job t_unit_replace_others t_unit_link_out t_unit_user_unit t_unit_run_cwd_note t_unit_check t_unit_standin_mounts t_unit_doctor t_unit_session_scan t_unit_desk_copy t_unit_autostart t_unit_desk_shell_lua t_unit_missing_hook t_unit_inbox_refusals)
-BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_dms t_desk_waybar t_up_pkg t_pkg_stamp t_pkg_prune t_aur_build t_aur_recipe t_aur_home t_aur_out t_pkg_caches t_pkg_tools t_tools_ns t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_ask t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_input t_record_hold t_record_frames_log t_frames t_gpu_shared t_record_shared t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_reaper_kept t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_stock_bar t_saves t_save_killed t_save_paused t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
+BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_home_linked t_desk_dms t_desk_waybar t_up_pkg t_pkg_stamp t_pkg_prune t_aur_build t_aur_recipe t_aur_home t_aur_out t_pkg_caches t_pkg_tools t_tools_ns t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_ask t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_input t_record_hold t_record_frames_log t_frames t_gpu_shared t_record_shared t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_reaper_kept t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_stock_bar t_saves t_save_killed t_save_paused t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
   t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_password t_controls t_controls_cmd t_act t_press t_press_text t_press_more t_press_answers t_press_reach t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_hyprland_folder_libs t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
 
 # The tests of what only Omarchy has (#247): its shell, bar and widget, plugins, themes, the desk's
