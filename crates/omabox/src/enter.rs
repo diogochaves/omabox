@@ -21,15 +21,20 @@ use std::os::unix::process::CommandExt;
 use std::process::{Command, ExitCode};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
-/// on_box's namespaces: the box's user and mount ones only (finding 307).
-pub const TOOL: libc::c_int = libc::CLONE_NEWUSER | libc::CLONE_NEWNS;
-/// restart-shell's kill: TOOL and the box's pid namespace, where its pids are its own.
-pub const PIDS: libc::c_int = TOOL | libc::CLONE_NEWPID;
+/// on_box's namespaces: every one of the box's but its pid one (finding 307), its network too
+/// (finding 936).
+pub fn tool(pid: &[u8]) -> libc::c_int {
+    all(pid) & !libc::CLONE_NEWPID
+}
 
-/// Every namespace of the box (box_exec, gdb), its network too when it has one of its own (since
-/// finding 89; one started before shares the host's, which is not ours to join).
+/// Every namespace of the box (box_exec, gdb, restart-shell's kill), its network too when it has one
+/// of its own (`--net host` shares the host's, which is not ours to join).
 pub fn all(pid: &[u8]) -> libc::c_int {
-    let ns = PIDS | libc::CLONE_NEWUTS | libc::CLONE_NEWIPC;
+    let ns = libc::CLONE_NEWUSER
+        | libc::CLONE_NEWNS
+        | libc::CLONE_NEWPID
+        | libc::CLONE_NEWUTS
+        | libc::CLONE_NEWIPC;
     let net = |p: &[u8]| std::fs::read_link(crate::shell::path(&cat!("/proc/", p, "/ns/net"))).ok();
     if net(pid) != net(b"self") {
         ns | libc::CLONE_NEWNET
@@ -45,9 +50,30 @@ pub const FAIL: &str = "omabox: cannot enter the box: ";
 pub struct Entry {
     pidfd: OwnedFd,
     ns: libc::c_int,
+    /// Two fds held for the host's /usr and /etc (see `host_view`); None: the box's are the host's.
+    view: Option<[OwnedFd; 2]>,
 }
 
 impl Entry {
+    /// The box in D for one of omabox's own tools (on_box), which stays among the host's processes:
+    /// `tool`'s namespaces, and when `up --pkg` laid packages over the box's /usr and /etc, the
+    /// host's own in their place, for that tool alone (finding 936). A box.json that cannot be read
+    /// counts as one with packages.
+    pub fn tool(d: &[u8], pid: &[u8]) -> Result<Entry, Vec<u8>> {
+        let mut e = Entry::open(d, pid, tool(pid))?;
+        let m = crate::boxmeta::BoxMeta::load(d);
+        if !m.read || m.other.contains_key("pkgs") {
+            let slot = || {
+                let n = crate::exec::dev_null(false)?;
+                crate::exec::dup_hi(n.as_raw_fd())
+            };
+            let no =
+                |e: std::io::Error| cat!(FAIL, errno_text(e.raw_os_error().unwrap_or(0)), "\n");
+            e.view = Some([slot().map_err(no)?, slot().map_err(no)?]);
+        }
+        Ok(e)
+    }
+
     /// The box in D whose PID 1 box_pid gave as PID, pinned. Err: the words a failed entry holds
     /// (the box went as it was entered), for ns_said.
     pub fn open(d: &[u8], pid: &[u8], ns: libc::c_int) -> Result<Entry, Vec<u8>> {
@@ -73,7 +99,11 @@ impl Entry {
         if !matches!(box_pid(d), BoxPid::Pid(p) if p == pid) {
             return Err(gone(std::io::Error::from_raw_os_error(libc::ESRCH)));
         }
-        Ok(Entry { pidfd, ns })
+        Ok(Entry {
+            pidfd,
+            ns,
+            view: None,
+        })
     }
 
     /// The namespaces pasta made for the box in D (its user and network ones: root there, the
@@ -115,6 +145,7 @@ impl Entry {
         Ok(Entry {
             pidfd,
             ns: libc::CLONE_NEWUSER | libc::CLONE_NEWNET,
+            view: None,
         })
     }
 
@@ -133,6 +164,10 @@ impl Entry {
         Plan {
             pidfd: self.pidfd.as_raw_fd(),
             ns: self.ns,
+            view: self
+                .view
+                .as_ref()
+                .map(|[u, e]| [u.as_raw_fd(), e.as_raw_fd()]),
             session,
             keep_caps,
             efd: efd.unwrap_or(-1),
@@ -168,6 +203,7 @@ fn argv_span() -> (usize, usize) {
 pub struct Plan {
     pidfd: RawFd,
     ns: libc::c_int,
+    view: Option<[RawFd; 2]>,
     session: bool,
     keep_caps: bool,
     efd: RawFd,
@@ -242,16 +278,153 @@ fn errno() -> i32 {
     unsafe { *libc::__errno_location() }
 }
 
+/// The host's /usr and /etc, each a detached read-only copy of its mounts, in the two fds of VIEW
+/// (finding 936). Only a process in a mount namespace that is a copy of the host's can take them, and
+/// this one cannot come back from there, so a child that shares its fd table does, and ends.
+///
+/// # Safety
+/// Between fork and exec: plain syscalls on numbers and static strings. PIDFD is an Entry's.
+unsafe fn host_view(pidfd: RawFd, view: [RawFd; 2]) {
+    // SAFETY: the caller's word; a clone with no stack and no shared memory is a fork.
+    unsafe {
+        // (no exit signal: a SIGCHLD the caller came with ignored would reap it unseen)
+        let kid = libc::syscall(libc::SYS_clone, libc::CLONE_FILES, 0, 0, 0, 0);
+        if kid < 0 {
+            die(errno());
+        }
+        if kid == 0 {
+            // (the box's user namespace, where it has the capability to make a mount namespace)
+            if libc::setns(pidfd, libc::CLONE_NEWUSER) != 0 || libc::unshare(libc::CLONE_NEWNS) != 0
+            {
+                die(errno());
+            }
+            for (path, slot) in [c"/usr", c"/etc"].into_iter().zip(view) {
+                let t = clone_tree(path, libc::AT_RECURSIVE);
+                if t < 0 || libc::dup3(t, slot, libc::O_CLOEXEC) < 0 {
+                    die(errno());
+                }
+                libc::close(t);
+            }
+            libc::_exit(0);
+        }
+        let mut st = 0;
+        loop {
+            // (__WALL: a child with no exit signal is waited for only so)
+            let r = libc::waitpid(kid as libc::pid_t, &mut st, libc::__WALL);
+            if r >= 0 {
+                break;
+            }
+            if errno() != libc::EINTR {
+                die(errno());
+            }
+        }
+        if !libc::WIFEXITED(st) || libc::WEXITSTATUS(st) != 0 {
+            // (it said why)
+            libc::_exit(1);
+        }
+    }
+}
+
+/// A detached copy of the mounts at PATH, read-only, nosuid and nodev (as bwrap's --ro-bind, S4); -1
+/// with errno.
+///
+/// # Safety
+/// As host_view.
+unsafe fn clone_tree(path: &std::ffi::CStr, recursive: libc::c_int) -> RawFd {
+    // SAFETY: syscalls on a static string and a struct of ours.
+    unsafe {
+        let t = libc::syscall(
+            libc::SYS_open_tree,
+            libc::AT_FDCWD,
+            path.as_ptr(),
+            libc::OPEN_TREE_CLONE | libc::OPEN_TREE_CLOEXEC | recursive as libc::c_uint,
+        ) as RawFd;
+        let attr = libc::mount_attr {
+            attr_set: libc::MOUNT_ATTR_RDONLY | libc::MOUNT_ATTR_NOSUID | libc::MOUNT_ATTR_NODEV,
+            attr_clr: 0,
+            propagation: 0,
+            userns_fd: 0,
+        };
+        if t >= 0
+            && libc::syscall(
+                libc::SYS_mount_setattr,
+                t,
+                c"".as_ptr(),
+                libc::AT_EMPTY_PATH | recursive,
+                &attr as *const libc::mount_attr,
+                std::mem::size_of::<libc::mount_attr>(),
+            ) != 0
+        {
+            return -1;
+        }
+        t
+    }
+}
+
+/// In the box: a mount namespace of this process's own, the host's /usr and /etc (host_view's) over
+/// the box's there. A `--hyprland` folder's hyprctl, mounted by up at /usr/bin/hyprctl, stays.
+///
+/// # Safety
+/// As host_view.
+unsafe fn cover(view: [RawFd; 2]) {
+    const CTL: &std::ffi::CStr = c"/usr/bin/hyprctl";
+    // SAFETY: syscalls on numbers, static strings and a struct of ours.
+    unsafe {
+        let none = std::ptr::null();
+        if libc::unshare(libc::CLONE_NEWNS) != 0
+            || libc::mount(
+                none,
+                c"/".as_ptr(),
+                none,
+                libc::MS_REC | libc::MS_PRIVATE,
+                std::ptr::null(),
+            ) != 0
+        {
+            die(errno());
+        }
+        let mut sx: libc::statx = std::mem::zeroed();
+        let mounted = libc::statx(libc::AT_FDCWD, CTL.as_ptr(), 0, 0, &mut sx) == 0
+            && sx.stx_attributes & libc::STATX_ATTR_MOUNT_ROOT as u64 != 0;
+        let ctl = if mounted { clone_tree(CTL, 0) } else { -1 };
+        if mounted && ctl < 0 {
+            die(errno());
+        }
+        for (tree, at) in [(view[0], c"/usr"), (view[1], c"/etc"), (ctl, CTL)] {
+            if tree < 0 {
+                continue;
+            }
+            if libc::syscall(
+                libc::SYS_move_mount,
+                tree,
+                c"".as_ptr(),
+                libc::AT_FDCWD,
+                at.as_ptr(),
+                libc::MOVE_MOUNT_F_EMPTY_PATH,
+            ) != 0
+            {
+                die(errno());
+            }
+            libc::close(tree);
+        }
+    }
+}
+
 /// The entry itself, between fork and exec. Returns in the process that goes on to exec.
 fn enter(p: &Plan) {
     // SAFETY: setns, close, fork, setsid, setpgid, prctl, getpid, getppid, dup2 are
     // async-signal-safe syscalls on numbers of ours; a pidfd's setns joins every namespace in NS at
     // once.
     unsafe {
+        if let Some(v) = p.view {
+            host_view(p.pidfd, v);
+        }
         if libc::setns(p.pidfd, p.ns) != 0 {
             die(errno());
         }
         libc::close(p.pidfd);
+        if let Some(v) = p.view {
+            cover(v);
+        }
         if p.ns & libc::CLONE_NEWPID != 0 {
             // (a SIGCHLD the caller came with ignored would reap the command unseen: nsenter's reset)
             libc::signal(libc::SIGCHLD, libc::SIG_DFL);
@@ -621,6 +794,7 @@ pub fn main(args: &[OsString]) -> ExitCode {
     Plan {
         pidfd,
         ns,
+        view: None,
         session: false,
         keep_caps: false,
         efd,
@@ -668,15 +842,16 @@ mod tests {
     fn namespaces() {
         // This process's own network: never joined.
         assert_eq!(all(b"self") & libc::CLONE_NEWNET, 0);
-        assert_eq!(all(b"self") & PIDS, PIDS);
-        assert_eq!(TOOL & libc::CLONE_NEWPID, 0);
+        assert_ne!(all(b"self") & libc::CLONE_NEWPID, 0);
+        assert_eq!(tool(b"self") | libc::CLONE_NEWPID, all(b"self"));
+        assert_eq!(tool(b"self") & libc::CLONE_NEWPID, 0);
     }
 
     #[test]
     fn a_pid_that_is_no_box_is_not_entered() {
         let d = std::env::temp_dir().join(format!("omabox-enter-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&d);
-        let r = Entry::open(crate::shell::bytes(&d), b"1", TOOL);
+        let r = Entry::open(crate::shell::bytes(&d), b"1", tool(b"self"));
         let _ = std::fs::remove_dir_all(&d);
         let Err(w) = r else {
             panic!("entered pid 1 for a dir that is no box")

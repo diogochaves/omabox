@@ -1,5 +1,6 @@
-//! Entering a box: on_box (a tool against the box's compositor, in its user and mount namespaces,
-//! finding 63) and box_exec (a command in all of its namespaces, with the session's environment).
+//! Entering a box: on_box (a tool against the box's compositor, in all of its namespaces but the
+//! pid one, findings 63 and 936) and box_exec (a command in all of its namespaces, with the
+//! session's environment).
 //! Both natively, through enter.rs (setns where bash ran nsenter: #324, finding 490). What the entry
 //! says when it fails is held apart from the command's own stderr and said after it (ns_held,
 //! ns_said: #166); the command's stderr is the caller's from the exec on, so no box process ever
@@ -550,9 +551,10 @@ impl Ran {
 }
 
 /// on_box ARGS: a tool against the box's compositor (hyprctl, cat, tail, stat), inside the box's
-/// user and mount namespaces with a clean environment, where every path resolves as the box sees it
-/// (finding 63). Not its pid namespace (finding 307). stdin as the caller's (or /dev/null with
-/// STDIN_NULL); stdout and stderr where OUT and ERR say.
+/// namespaces with a clean environment, where every path resolves as the box sees it (finding 63).
+/// Not its pid namespace (finding 307), so nothing the box can change is run there: a box's
+/// `up --pkg` packages are left out of the tool's /usr and /etc (finding 936). stdin as the
+/// caller's (or /dev/null with STDIN_NULL); stdout and stderr where OUT and ERR say.
 pub fn on_box(ctx: &Ctx, args: &[Vec<u8>], stdin_null: bool, out: Out, err: ErrTo) -> Ran {
     let stdin = if stdin_null { In::Null } else { In::Inherit };
     on_box_io(ctx, args, stdin, out, err, None)
@@ -602,6 +604,19 @@ fn gone_words(name: &[u8]) -> Vec<u8> {
         name,
         ")"
     )
+}
+
+/// Whether ARGS run (themselves, or after `timeout N`) a program by a path outside /usr and
+/// /opt/omabox, the folders of the box only the host fills (finding 936).
+fn user_program(args: &[Vec<u8>]) -> bool {
+    let timed = args
+        .first()
+        .is_some_and(|a| a == b"timeout" || a == b"/usr/bin/timeout");
+    args.get(if timed { 2 } else { 0 }).is_some_and(|p| {
+        p.contains(&b'/')
+            && (crate::exit::contains(p, b"/../")
+                || !(p.starts_with(b"/usr/") || p.starts_with(b"/opt/omabox/")))
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -688,7 +703,15 @@ fn on_box_with(
         nocore: true,
         ..Fds::default()
     };
-    let r = match crate::enter::Entry::open(&ctx.d, &pid, crate::enter::TOOL) {
+    // A program of the user's own (`up --quickshell`'s build, at its path, which may lie in a folder
+    // the box can write) runs as the box's processes do: in every namespace, off this terminal.
+    let (entry, stdin) = if user_program(args) {
+        let ns = crate::enter::all(&pid);
+        (crate::enter::Entry::open(&ctx.d, &pid, ns), In::Null)
+    } else {
+        (crate::enter::Entry::tool(&ctx.d, &pid), stdin)
+    };
+    let r = match entry {
         Err(words) => Ok(HeldRun {
             rc: 1,
             sig: None,
@@ -793,8 +816,10 @@ fn held_run(
         (ErrTo::Fd(fd), _) => dup_hi(fd)?,
         _ => dup_hi(2)?,
     };
-    // (on_box's tools stay on the caller's terminal: not in the box's pid namespace, finding 307)
-    fds.enter = Some(entry.plan(false, false, Some(efd.as_raw_fd())));
+    // (on_box's tools stay on the caller's terminal: not in the box's pid namespace, finding 307;
+    // what is in it gets a session of its own)
+    let session = entry.ns() & libc::CLONE_NEWPID != 0;
+    fds.enter = Some(entry.plan(session, false, Some(efd.as_raw_fd())));
     let pid_to = fds.pid.take();
     let bg = fds.bg;
     let mut c = command(argv, fds);
@@ -1697,6 +1722,30 @@ fn drain(outs: Vec<Child>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Finding 936: only a program in a folder the host fills runs among the host's processes.
+    #[test]
+    fn a_program_of_the_users_is_contained() {
+        let w = |a: &[&str]| -> Vec<Vec<u8>> { a.iter().map(|x| x.as_bytes().to_vec()).collect() };
+        for a in [
+            &["hyprctl", "-j", "clients"][..],
+            &["timeout", "3", "hyprctl", "/home/me/x"],
+            &["/usr/bin/quickshell", "list"],
+            &["/opt/omabox/bin/omabox-pointer", "1"],
+            &["cat", "/home/sbx/x"],
+            &[],
+        ] {
+            assert!(!user_program(&w(a)), "{a:?}");
+        }
+        for a in [
+            &["/home/me/qs/build/quickshell", "list"][..],
+            &["timeout", "2", "/home/me/qs/quickshell", "ipc"],
+            &["/usr/../home/me/x"],
+            &["./x"],
+        ] {
+            assert!(user_program(&w(a)), "{a:?}");
+        }
+    }
 
     /// Finding 754: a program that would not start, in exec_failed's words, never Rust's
     /// "(os error N)"; and on_box's refusal for a box gone says how to start it.

@@ -50,7 +50,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     // and would wait 5 s on it, then 5 s more. (Its process that runs: a plain box's launcher may
     // have left, its shell running on, #438.)
     if let Some(live) = shell_live_pid(ctx).filter(|p| shell_hung(ctx, p)) {
-        // In the box's pid namespace, never on_box's (user and mount only): there /proc is the box's,
+        // In the box's pid namespace too, never through on_box: there /proc is the box's,
         // but a kill takes the pid as the host's, and would signal whatever host process has that
         // number.
         let bp = match box_pid(&ctx.d) {
@@ -59,7 +59,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         };
         covers_held(ctx)?;
         // (entered natively, finding 490; the box gone meanwhile: nothing to kill)
-        let entry = crate::enter::Entry::open(&ctx.d, &bp, crate::enter::PIDS).ok();
+        let entry = crate::enter::Entry::open(&ctx.d, &bp, crate::enter::all(&bp)).ok();
         if let Some(e) = entry {
             let argv: Vec<Vec<u8>> = [
                 b"/usr/bin/sh".as_slice(),
