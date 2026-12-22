@@ -26,6 +26,9 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 
 ### Changed
 
+- `omabox doctor` names a missing `eglinfo` with its package (Arch's `mesa-utils`), and `install.sh`
+  installs it: without it `up` and `ls` cannot say that a box's apps render in software
+  ([#605](https://github.com/diogochaves/omabox/issues/605)).
 - `up --pkg` clears omabox's cache of unpacked packages no box uses, and says what it freed: those not used
   for 30 days, a day for a build with a newer one, and everything unpacked by omabox 1.16.1 or older, once.
   Nothing was ever removed before ([#577](https://github.com/diogochaves/omabox/issues/577)).

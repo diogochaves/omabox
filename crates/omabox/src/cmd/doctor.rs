@@ -225,6 +225,16 @@ const PKGS: &[(&str, [&str; 5])] = &[
             "perl",
         ],
     ),
+    (
+        "eglinfo",
+        [
+            "mesa-utils",
+            "mesa-utils",
+            "egl-utils",
+            "Mesa-demo-egl",
+            "mesa-demos",
+        ],
+    ),
     // tools/ (C; wayland-scanner, pkg-config's modules: the Makefiles')
     (
         "tools-build",
@@ -589,6 +599,10 @@ const SOME_PROGS: &[(&str, &str)] = &[
     ("wf-recorder", "record"),
     ("ffmpeg", "record"),
     ("perl", "record's clock"),
+    (
+        "eglinfo",
+        "up and ls say when a box's apps render in software",
+    ),
 ];
 
 fn box_progs_check(root: &[u8], fam: Option<Family>) -> Check {
@@ -1978,6 +1992,27 @@ mod tests {
             "{}",
             c.found
         );
+        // eglinfo is what up asks for an app's renderer: said with its package, whose name differs
+        assert!(
+            c.found
+                .contains("no eglinfo (up and ls say when a box's apps render in software)"),
+            "{}",
+            c.found
+        );
+        for (f, p) in [
+            (Family::Arch, "mesa-utils"),
+            (Family::Debian, "mesa-utils"),
+            (Family::Fedora, "egl-utils"),
+            (Family::Suse, "Mesa-demo-egl"),
+            (Family::Nix, "mesa-demos"),
+        ] {
+            let fix = some_progs_check(&r, Some(f)).fix;
+            assert!(
+                fix[0].split(' ').any(|w| w == p),
+                "{}: {p} in {fix:?}",
+                f.name()
+            );
+        }
         // #439: nft in /usr/sbin (Debian, openSUSE) is found there, the rest in /usr/bin
         for p in [
             "wlr-randr",
@@ -1988,6 +2023,7 @@ mod tests {
             "wf-recorder",
             "ffmpeg",
             "perl",
+            "eglinfo",
         ] {
             prog(&d, p, "true");
         }
@@ -2000,7 +2036,7 @@ mod tests {
             assert_eq!(c.st, St::Ok, "{}", c.found);
             assert_eq!(
                 c.found,
-                "wlr-randr, ip, python3, magick, wl-copy, wf-recorder, ffmpeg, perl in /usr/bin; nft in /usr/sbin"
+                "wlr-randr, ip, python3, magick, wl-copy, wf-recorder, ffmpeg, perl, eglinfo in /usr/bin; nft in /usr/sbin"
             );
             std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o777)).unwrap();
             let c = some_progs_check(&r, arch);
@@ -2020,7 +2056,7 @@ mod tests {
         let c = some_progs_check(&r, arch);
         assert_eq!(
             c.found,
-            "wlr-randr, ip, nft, python3, magick, wl-copy, wf-recorder, ffmpeg, perl in /usr/bin"
+            "wlr-randr, ip, nft, python3, magick, wl-copy, wf-recorder, ffmpeg, perl, eglinfo in /usr/bin"
         );
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -2126,6 +2162,7 @@ mod tests {
             "wf-recorder",
             "ffmpeg",
             "perl",
+            "eglinfo",
             "tools-build",
             "aquamarine-build",
         ];
