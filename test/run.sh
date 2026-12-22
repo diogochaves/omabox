@@ -2324,7 +2324,7 @@ t_unit_config() {
   local -x XDG_RUNTIME_DIR=$TMP/conf-rt; mkdir -m 700 "$XDG_RUNTIME_DIR"
   cfg() { HOME=$h "$CLI" config "$@" 2>&1; }
   # (protect-ports: the Rust half's key, finding 480; bash's half lists the first five)
-  local dflt="workspace=9 confirm-close=off bar-icon=always gpu=auto shot-fit=off protect-ports= desktop=auto update-check=on"
+  local dflt="workspace=9 confirm-close=off bar-icon=always gpu=auto shot-fit=off protect-ports= desktop=auto update-check=off"
   check_eq "defaults" "$dflt" "$(cfg | tr '\n' ' ' | sed 's/ $//')"
   check_eq "set a workspace" workspace=4 "$(cfg workspace 4)"
   # Omarchy 4.5's scratchpad is its Quake console (#292, finding 423): `special` still works (#312
@@ -18244,7 +18244,7 @@ t_unit_doctor() {
     "$(jq '(.ok | type == "boolean") and (.os | has("id") and has("id_like") and has("family")) and (.checks | length > 0)
       and all(.checks[]; (.id | type == "string") and (.status | IN("ok", "info", "warn", "fail")) and (.found | type == "string")
       and (.fix | type == "array" and all(.[]; type == "string"))) and .smoke == null' <<<"$j")"
-  ids="omarchy theme hyprland aquamarine labwc quickshell bwrap pasta unshare grim box-programs some-programs tools userns no-new-privs tun render socket-path path session-path"
+  ids="omarchy theme hyprland aquamarine labwc quickshell bwrap pasta unshare grim box-programs some-programs tools userns no-new-privs tun render socket-path path session-path release"
   # (crash-watch only where Omarchy's crash watcher is, #441: after socket-path)
   local u; for u in /etc/systemd/user /usr/local/lib/systemd/user /usr/lib/systemd/user; do
     [ -f "$u/omarchy-crash-watch.service" ] && { ids=${ids/socket-path path/socket-path crash-watch path}; break; }
@@ -18264,8 +18264,8 @@ t_unit_doctor() {
     check_eq "...a HOME with no Omarchy theme, on a machine without Omarchy: information, no fix" "info 0" \
       "$(jq -r '.checks[] | select(.id == "theme") | "\(.status) \(.fix | length)"' <<<"$j")"
   fi
-  check_eq "...and it wrote nothing (HOME, XDG dirs, TMPDIR, runtime dir) but when to ask for a newer release again (#605)" \
-    "$h/home/.state/omabox/latest-release" "$(command find "$h/home" "$h/rt" -mindepth 1 -not -type d)"
+  check_eq "...and it wrote nothing (HOME, XDG dirs, TMPDIR, runtime dir), and asked nobody (#605)" "|no" \
+    "$(command find "$h/home" "$h/rt" -mindepth 1 -not -type d)|$(test -e "$h/asked" && echo asked || echo no)"
   _doctor_release
   # #247 (finding 646): a machine without Omarchy (its tree hidden here under a tmpfs, bwrap's): the
   # Omarchy and theme checks are information, plain boxes only, not failures; quickshell would be
@@ -18330,13 +18330,20 @@ t_unit_doctor() {
 }
 
 # doctor's release line (#605; t_unit_doctor's $h, its stand-in curl and _doctor_env): a newer release,
-# the same one, no network, an answer that is no release's, asked once a day, and turned off.
+# the same one, no network, an answer that is no release's, asked once a day; and off, the default, with
+# no request, no file and one plain line.
 _doctor_release() {
   local st=$h/home/.state/omabox/latest-release mine at=https://github.com/diogochaves/omabox/releases/tag o
-  mine=$("$CLI" --version | sed -n '1s/^omabox //p')
   _rel() { _doctor_env XDG_RUNTIME_DIR="$h/rt" "$CLI" doctor --json 2>&1 | jq -r '.checks[] | select(.id == "release") | "\(.status) \(.found)"'; }
   _asked() { wc -l < "$h/asked"; }
-  check_eq "doctor with no network: no release line, asked once" "|1" "$(_rel)|$(_asked)"
+  mine=$("$CLI" --version | sed -n '1s/^omabox //p')
+  printf %s "$at/v99.1.2" > "$h/latest"
+  check_eq "doctor by default: a newer release is not asked for, nothing kept; this version and where they are" \
+    "info omabox $mine; newer ones are listed at https://github.com/diogochaves/omabox/releases (not looked up: omabox config update-check)|no|" \
+    "$(_rel)|$(test -e "$h/asked" && echo asked || echo no)|$(command find "$h/home" -name latest-release)"
+  rm "$h/latest"
+  mkdir -p "$h/home/.config/omabox"; echo update-check=on > "$h/home/.config/omabox/config"
+  check_eq "update-check on, no network: no release line, asked once" "|1" "$(_rel)|$(_asked)"
   check_eq "...the request: to the releases page, curl's config unread, a User-Agent of omabox's, no version" \
     "-qsI --proto =https --connect-timeout 2 --max-time 3 -A omabox -o /dev/null -w %{redirect_url} -- https://github.com/diogochaves/omabox/releases/latest" "$(head -n 1 "$h/asked")"
   rm "$st"; printf %s "$at/v99.1.2" > "$h/latest"
@@ -18355,8 +18362,8 @@ _doctor_release() {
   rm "$st"; printf %s "https://portal.example/login" > "$h/latest"
   check_eq "...a captive portal's answer is none" "" "$(_rel)"
   rm "$st"; printf %s "$at/v99.1.2" > "$h/latest"; : > "$h/asked"
-  mkdir -p "$h/home/.config/omabox"; echo update-check=off > "$h/home/.config/omabox/config"
-  check_eq "...update-check off: not asked, nothing kept, no line" "|0|" "$(_rel)|$(_asked)|$(ls "${st%/*}")"
+  echo update-check=off > "$h/home/.config/omabox/config"
+  check_match "...turned off again: not asked, nothing kept" "^info omabox .*\|0\|$" "$(_rel)|$(_asked)|$(ls "${st%/*}")"
   rm -rf "$h/home/.config" "$h/home/.state" "$h/latest"
 }
 

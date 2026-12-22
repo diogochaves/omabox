@@ -1340,8 +1340,8 @@ needs nft).
 `omabox config desktop plain` (or omarchy) is the desktop of a box up gets without --desktop; auto,
 the default, is Omarchy's where Omarchy is installed and plain where it is not.
 @ config doctor
-`omabox config update-check off` keeps `doctor` from asking GitHub whether a newer omabox is out (on
-by default: one request to its releases page, at most once a day; the answer is kept in
+`omabox config update-check on` lets `doctor` ask GitHub whether a newer omabox is out (off by
+default, nothing asked: one request to its releases page, at most once a day; the answer is kept in
 ~/.local/state/omabox/latest-release).
 @ up setup --version
 aquamarine's fix for nested Wayland outputs (hyprwm/aquamarine#415, until the system's has it: a

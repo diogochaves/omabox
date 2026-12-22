@@ -94,10 +94,15 @@ you into `~/.local/share/omabox` in a minute or two. It is the one thing that ne
 `sudo pacman -S --needed git cmake ninja hyprwayland-scanner base-devel` first (no Rust).
 
 **Update.** No repository has the package, so neither `pacman -Syu` nor `omarchy update` brings the next
-one: `omabox doctor` says when a newer release is out, with these commands for it. Install it over the
-old one, and start your boxes again. To ask, `doctor` makes one request to omabox's releases page on
-GitHub, at most once a day, which says nothing of you or your machine (as any request, it comes from
-your address); with no network it says nothing. `omabox config update-check off` ends it.
+one, and omabox does not look for it by itself: look at the
+[releases page](https://github.com/diogochaves/omabox/releases) now and then (on GitHub, Watch >
+Custom > Releases tells you of each), security fixes included. Install the new package over the old
+one with the commands above, and start your boxes again.
+
+`omabox config update-check on` has `omabox doctor` say when a newer release is out, with these
+commands for it. It is off until you turn it on: `doctor` then makes one request to omabox's releases
+page on GitHub, at most once a day, which says nothing of you or your machine (as any request, it
+comes from your address); with no network it says nothing.
 
 **From a checkout to the package:** `omabox setup --remove` in the checkout, install the package, then
 `omabox setup` (and `omabox setup --aquamarine` for the build above). If you forget the first, the package's `setup` points the skill and the widget at

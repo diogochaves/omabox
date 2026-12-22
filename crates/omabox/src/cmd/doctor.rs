@@ -6,8 +6,9 @@
 //! for, no sudo, nothing reaches the desktop; what it runs is a program's --version, `ldd`, `unshare
 //! -U true` and a bwrap that runs `true` (both in namespaces of their own, as `up` does to see the
 //! same), pkg-config --exists, `systemctl --user show-environment`, and pacman -Q for Omarchy's
-//! version. One thing leaves the machine and one file is written: whether a newer omabox is out,
-//! asked of GitHub at most once a day (newer.rs, #605; `omabox config update-check off`). --smoke starts a headless box, takes a shot (kept, its path said) and takes the box down.
+//! version. Nothing leaves the machine, unless the user turned on `omabox config update-check` (off by
+//! default): then GitHub is asked, at most once a day, whether a newer omabox is out, and when to ask
+//! again is written in the state dir (newer.rs, #605). --smoke starts a headless box, takes a shot (kept, its path said) and takes the box down.
 //! The checks reuse up's and setup's own (aq_resolve, render_node, unshare_ok, aq_note_text). Exit
 //! 1 when a check (or the smoke box) fails, else 0, warnings included.
 
@@ -1312,14 +1313,27 @@ fn session_path() -> Option<Vec<u8>> {
     }
 }
 
-/// Whether a newer omabox is out (#605): LATEST as newer::latest has it, none when it is not known
-/// (no network, or turned off), which is no line. FIX: how this one is updated, and how loud that is:
+/// Whether a newer omabox is out (#605): with the check not ON, this version and where the releases
+/// are, as information. LATEST as newer::latest has it, none when it is not known (no network), which
+/// is no line. FIX: how this one is updated, and how loud that is:
 /// a warning, or information where the system's own update brings it.
 fn release_check(
     mine: &str,
+    on: bool,
     latest: Option<&str>,
     fix: impl FnOnce(&str) -> (St, Vec<String>),
 ) -> Option<Check> {
+    if !on {
+        return Some(check(
+            "release",
+            St::Info,
+            format!(
+                "omabox {mine}; newer ones are listed at {} (not looked up: omabox config update-check)",
+                crate::newer::PAGE
+            ),
+            Vec::new(),
+        ));
+    }
     let v = latest?;
     let order = crate::install::version_cmp(mine.as_bytes(), v.as_bytes());
     Some(match order {
@@ -1435,6 +1449,7 @@ fn gather(ctx: &Ctx, os: &OsRelease) -> Vec<Check> {
     ));
     v.extend(release_check(
         &s(&crate::cmd::version::version_text()),
+        crate::newer::on(),
         crate::newer::latest().as_deref(),
         |v| {
             use crate::newer::{How, how, update_lines};
@@ -1693,8 +1708,14 @@ mod tests {
     #[test]
     fn a_newer_release_is_a_warning() {
         let fix = |v: &str| (St::Warn, vec![format!("get {v}")]);
-        assert!(release_check("1.16.0", None, fix).is_none());
-        let c = release_check("1.9.0", Some("1.16.0"), fix).unwrap();
+        assert!(release_check("1.16.0", true, None, fix).is_none());
+        let c = release_check("1.16.0", false, None, fix).unwrap();
+        assert_eq!((c.st, c.fix.len()), (St::Info, 0), "off: no warning");
+        assert_eq!(
+            c.found,
+            "omabox 1.16.0; newer ones are listed at https://github.com/diogochaves/omabox/releases (not looked up: omabox config update-check)"
+        );
+        let c = release_check("1.9.0", true, Some("1.16.0"), fix).unwrap();
         assert_eq!((c.st, c.fix), (St::Warn, vec!["get 1.16.0".to_string()]));
         assert!(c.found.starts_with("omabox 1.16.0 is out, this is 1.9.0"));
         for (mine, said) in [
@@ -1704,7 +1725,7 @@ mod tests {
                 "omabox 1.17.0, later than the latest release (1.16.0)",
             ),
         ] {
-            let c = release_check(mine, Some("1.16.0"), fix).unwrap();
+            let c = release_check(mine, true, Some("1.16.0"), fix).unwrap();
             assert_eq!((c.st, c.found.as_str(), c.fix.len()), (St::Ok, said, 0));
         }
     }

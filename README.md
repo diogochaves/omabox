@@ -31,7 +31,7 @@ omabox setup                                  # links the agent skill and the ba
 On **Fedora, Debian sid and openSUSE Tumbleweed**, build it:
 `git clone https://github.com/diogochaves/omabox && cd omabox && ./install.sh`.
 
-Supported systems, updating (no system update brings a new omabox) and removing:
+Supported systems, updating (no system update brings a new omabox, and it does not look for one unless you turn that on) and removing:
 [docs/install.md](docs/install.md). If a box will not start, `omabox doctor` says what is missing.
 
 ## Try it

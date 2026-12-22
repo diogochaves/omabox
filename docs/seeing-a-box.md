@@ -59,7 +59,8 @@ them, and `omabox config KEY default` puts one back.
 
   On a workspace in floating mode (Omarchy 4.5: SUPER+L cycles to it), a box's window floats with a
   titlebar, like any window there.
-- `update-check off`: `omabox doctor` does not ask GitHub whether a newer omabox is out
+- `update-check on`: `omabox doctor` asks GitHub, at most once a day, whether a newer omabox is out;
+  off by default
   ([installing](install.md#on-arch-and-omarchy-the-package)).
 - `confirm-close on`: closing an interactive box's window asks first. The box opens a new window
   where you are, with Omarchy's menu ("Shut down" / "Keep it running"); closing that window too is a

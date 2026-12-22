@@ -1,17 +1,17 @@
-//! Whether a newer omabox is out (#605), for `omabox doctor`: a package installed by hand is in no
-//! repository, so no system update ever brings it, and its user would miss a security fix without a
-//! word. One HEAD request to the releases page of omabox's repository on GitHub, which answers with
+//! Whether a newer omabox is out (#605), for `omabox doctor`, asked only once the user turned it on
+//! (`omabox config update-check on`): omabox contacts nothing they did not ask it to. Off, doctor
+//! says where the releases are, since a package installed by hand is in no repository and no system
+//! update ever brings the next one. On: one HEAD request to the releases page of omabox's repository on GitHub, which answers with
 //! where the latest release is: no API (its limit is per address), nothing sent but the request
 //! (curl's own config unread, a User-Agent that says `omabox` and no version). Asked at most once a
 //! day (an hour after one that failed), the answer kept in the state dir; no network, no curl or an
-//! answer that is not a release's address is no answer, and nothing is said. `omabox config
-//! update-check off`: never asked.
+//! answer that is not a release's address is no answer, and nothing is said.
 
 use crate::cat;
 use crate::shell;
 use std::process::Stdio;
 
-const PAGE: &str = "https://github.com/diogochaves/omabox/releases";
+pub const PAGE: &str = "https://github.com/diogochaves/omabox/releases";
 const DAY: u64 = 86400;
 const HOUR: u64 = 3600;
 
@@ -101,9 +101,14 @@ fn keep(file: &[u8], text: &str) {
     }
 }
 
-/// The latest release of omabox; None when it is not known, or the user turned the check off.
+/// Whether the user turned the check on.
+pub fn on() -> bool {
+    crate::conf::get(b"update-check") == b"on"
+}
+
+/// The latest release of omabox; None when it is not known, or the check is not on.
 pub fn latest() -> Option<String> {
-    if crate::conf::get(b"update-check") == b"off" {
+    if !on() {
         return None;
     }
     let state = shell::env("XDG_STATE_HOME")

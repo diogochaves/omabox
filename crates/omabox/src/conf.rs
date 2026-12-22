@@ -103,7 +103,7 @@ pub fn default(key: &[u8]) -> Option<&'static [u8]> {
         b"shot-fit" => b"off",
         b"protect-ports" => b"",
         b"desktop" => b"auto",
-        b"update-check" => b"on",
+        b"update-check" => b"off",
         _ => return None,
     })
 }
@@ -144,7 +144,7 @@ pub fn help(key: &[u8]) -> &'static str {
             "auto (the default: Omarchy's where Omarchy is installed, plain where it is not), omarchy or plain; up --desktop wins"
         }
         b"update-check" => {
-            "on (the default: doctor asks GitHub, at most once a day, whether a newer omabox is out) or off"
+            "off (the default: omabox asks nobody anything) or on (doctor asks GitHub, at most once a day, whether a newer omabox is out)"
         }
         _ => "",
     }
