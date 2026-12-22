@@ -1289,6 +1289,7 @@ fn box_pty(
         keep.push(e.as_raw_fd());
     }
     keep.push(entry.pidfd());
+    keep.extend(entry.gate());
     // (this process's own binary while it runs, whatever has become of the file since)
     let mut words: Vec<Vec<u8>> = vec![
         format!("/proc/{}/exe", std::process::id()).into_bytes(),
@@ -1297,6 +1298,10 @@ fn box_pty(
         entry.ns().to_string().into_bytes(),
         efd.as_ref()
             .map_or("-".to_string(), |e| e.as_raw_fd().to_string())
+            .into_bytes(),
+        entry
+            .gate()
+            .map_or("-".to_string(), |g| g.to_string())
             .into_bytes(),
         b"--".to_vec(),
     ];

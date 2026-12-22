@@ -135,6 +135,39 @@ pub fn pidns(pid: &[u8]) -> Option<Vec<u8>> {
         .map(|p| shell::bytes(&p).to_vec())
 }
 
+/// Whether PID is in the pid namespace NS (pidns's words) or in one below it, as an app's own sandbox
+/// makes (#620): its namespace's parents asked of the kernel, one after another.
+pub fn pidns_within(pid: &[u8], ns: &[u8]) -> bool {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    // _IO(0xb7, 0x2), linux/nsfs.h
+    const NS_GET_PARENT: libc::Ioctl = 0xb702;
+    match pidns(pid) {
+        None => return false,
+        Some(n) if n == ns => return true,
+        Some(_) => {}
+    }
+    let Ok(f) = std::fs::File::open(proc(pid, "ns/pid")) else {
+        return false;
+    };
+    let mut fd = OwnedFd::from(f);
+    // (the kernel nests them 32 deep at most)
+    for _ in 0..33 {
+        // SAFETY: an ioctl with no argument on a namespace fd of ours; the answer is a new fd (close-on-
+        // exec) or -1: EPERM past the caller's own namespace.
+        let up = unsafe { libc::ioctl(fd.as_raw_fd(), NS_GET_PARENT) };
+        if up < 0 {
+            return false;
+        }
+        // SAFETY: just made, ours alone.
+        fd = unsafe { OwnedFd::from_raw_fd(up) };
+        let is = std::fs::read_link(format!("/proc/self/fd/{}", fd.as_raw_fd()));
+        if is.is_ok_and(|p| shell::bytes(&p) == ns) {
+            return true;
+        }
+    }
+    false
+}
+
 /// The pid this pid namespace (the caller's) made last: /proc/loadavg's last field, which the kernel
 /// reads from the caller's own namespace whatever /proc is mounted. Pids are made in order (until
 /// they wrap at pid_max): one at or below it was made before it was read (finding 513).

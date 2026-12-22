@@ -10763,10 +10763,16 @@ svp_running() { # NS: the processes in that pid namespace neither stopped nor en
   done | sort | uniq -c | xargs
 }
 t_save_paused() {
-  local B=$P-svp S=$P-svp fk=$TMP/svp-bin ns r r2 rc
+  local B=$P-svp S=$P-svp fk=$TMP/svp-bin ns r r2 rc hd
   check "up" ob up "$B" --no-shell || return
+  hd=$(ob path -b "$B" --home)
   ns=$(jq -r .pidns "$(ob path "$B")/box.json")
   ob run -b "$B" -d -q -- sh -c 'for i in 1 2 3 4; do (while :; do sleep 3 & sleep 0.005; done) & done; wait' >/dev/null 2>&1
+  # (#620: a program with a pid namespace of its own in the box, as an app's sandbox makes, writing on)
+  ob run -b "$B" -d -q -- unshare -Urpf sh -c 'while :; do date +%s%N > ~/.nested; sleep 0.02; done' >/dev/null 2>&1
+  # (and one at a terminal, which goes in by _enter: the save below would refuse if it kept the gate)
+  (sleep 15) | script -qec "'$CLI' run -b '$B' -- sh -c 'test -t 0 && echo tty > ~/.tty; exec sleep 60'" /dev/null >/dev/null 2>&1 &
+  check_eq "a command at a terminal is in the box" tty "$(until_ok 10 test -s "$hd/.tty" >/dev/null; cat "$hd/.tty" 2>&1)"
   sleep 1
   rm -rf "$fk"; mkdir -p "$fk"
   printf '#!/bin/sh\n[ -e "%s/begun" ] || { : > "%s/begun"; while [ ! -e "%s/go" ]; do sleep 0.1; done; }\nexec /usr/bin/cp "$@"\n' \
@@ -10774,6 +10780,13 @@ t_save_paused() {
   (PATH=$fk:$PATH exec env XDG_DATA_HOME="$TMP/data" "$CLI" save "$S" -b "$B") >"$TMP/svp1" 2>&1 & r=$!
   check "a save's copy begins, its box starting processes all the time" until_ok 20 test -e "$fk/begun"
   check_eq "...every process of the box paused" "" "$(svp_running "$ns")"
+  local nested=$hd/.nested was rt=$TMP/svp-ran
+  was=$(cat "$nested" 2>&1); sleep 0.5
+  check_match "a program in a pid namespace of its own in the box had been writing (#620)" "^[0-9]{19}$" "$was"
+  check_eq "...paused too: it writes nothing" "$was" "$(cat "$nested" 2>&1)"
+  rm -f "$rt"; (ob run -b "$B" -- sh -c 'echo in > ~/.entered' >/dev/null 2>"$rt.err"; echo "$?" > "$rt") & local rr=$!
+  check "a run that comes during the copy: waits (#620)" holds 1 test ! -e "$rt" -a ! -e "$hd/.entered"
+  check_match "...saying for what" "box '$B': waiting for a save of it to end" "$(cat "$rt.err" 2>&1)"
   sv save "$S-b" -b "$B" >"$TMP/svp2" 2>&1 & r2=$!
   check "a second save of the box, under another name: waits for the first" holds 3 kill -0 "$r2"
   check_eq "...the box still paused" "" "$(svp_running "$ns")"
@@ -10782,6 +10795,11 @@ t_save_paused() {
   check_match "...the first saved" "saved box '$B' as '$S' .*\|0$" "$(tr '\n' ' ' <"$TMP/svp1")|$rc"
   rc=0; wait "$r2" || rc=$?
   check_match "...then the second" "saved box '$B' as '$S-b' .*\|0$" "$(tr '\n' ' ' <"$TMP/svp2")|$rc"
+  wait "$rr"
+  check_eq "...the run then went in" "0 in" "$(cat "$rt" "$hd/.entered" 2>&1 | xargs)"
+  check_fails "...and is not in the first save" test -e "$TMP/data/omabox/saves/$S/home/.entered"
+  was=$(cat "$nested" 2>&1)
+  check "...the nested program writes again" until_ok 5 bash -c '[ "$(cat "$0")" != "$1" ]' "$nested" "$was"
   check_eq "...nothing in the box left stopped" 0 "$(svk_stopped "$ns")"
   check "down" ob down "$B"
   sv saves rm "$S" "$S-b" >/dev/null 2>&1

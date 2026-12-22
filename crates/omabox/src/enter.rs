@@ -46,12 +46,71 @@ pub fn all(pid: &[u8]) -> libc::c_int {
 /// The words before a failure's reason: what ns_said says of it (exec.rs's own_line keeps them).
 pub const FAIL: &str = "omabox: cannot enter the box: ";
 
+/// The box dir's file each entry holds a shared lock on from before it looks at the box until its
+/// process is in it, and a save an exclusive one while the box is paused (#620).
+pub const GATE: &str = "enter.lock";
+/// How long an entry waits for a save to end.
+const GATE_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The gate of the box in D held (shared), after a save of it that is under way; said once it waits.
+/// Read-only: a box process could open the child's fds for a moment. Ok(None): no such file to be had
+/// (the box dir gone, which the entry itself then says). Err: still being saved.
+fn gate(d: &[u8]) -> Result<Option<OwnedFd>, Vec<u8>> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let p = crate::shell::path(&cat!(d, "/", GATE));
+    let open = || {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&p)
+    };
+    let f = open().or_else(|_| {
+        // (made by whoever comes first; never truncated, never through a link)
+        let _ = std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&p);
+        open()
+    });
+    let Ok(fd) = f.and_then(|f| crate::exec::dup_hi(f.as_raw_fd())) else {
+        return Ok(None);
+    };
+    let end = std::time::Instant::now() + GATE_WAIT;
+    let mut said = false;
+    loop {
+        // SAFETY: flock on a descriptor we own, which stays open for the call.
+        if unsafe { libc::flock(fd.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } == 0 {
+            return Ok(Some(fd));
+        }
+        if std::io::Error::last_os_error().raw_os_error() != Some(libc::EWOULDBLOCK) {
+            return Ok(None);
+        }
+        let name = d.rsplit(|&c| c == b'/').next().unwrap_or(d);
+        if std::time::Instant::now() >= end {
+            return Err(cat!(
+                FAIL,
+                "box '",
+                name,
+                "' is still being saved (omabox save); try again\n"
+            ));
+        }
+        if !said {
+            crate::exit::say(cat!("box '", name, "': waiting for a save of it to end"));
+            said = true;
+        }
+        crate::sig::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 /// A box to enter: a pidfd of its PID 1 and which of its namespaces.
 pub struct Entry {
     pidfd: OwnedFd,
     ns: libc::c_int,
     /// Two fds held for the host's /usr and /etc (see `host_view`); None: the box's are the host's.
     view: Option<[OwnedFd; 2]>,
+    /// The box's gate, held until the command is in the box.
+    gate: Option<OwnedFd>,
 }
 
 impl Entry {
@@ -82,6 +141,7 @@ impl Entry {
             .ok()
             .and_then(|p| p.parse().ok())
             .ok_or_else(|| gone(std::io::Error::from_raw_os_error(libc::ESRCH)))?;
+        let gate = gate(d)?;
         // SAFETY: pidfd_open takes a pid and flags; the result is a new fd of ours (close-on-exec),
         // or -1.
         let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, n, 0) };
@@ -103,6 +163,7 @@ impl Entry {
             pidfd,
             ns,
             view: None,
+            gate,
         })
     }
 
@@ -146,6 +207,7 @@ impl Entry {
             pidfd,
             ns: libc::CLONE_NEWUSER | libc::CLONE_NEWNET,
             view: None,
+            gate: None,
         })
     }
 
@@ -158,6 +220,11 @@ impl Entry {
         self.ns
     }
 
+    /// The gate's fd, for the same command line.
+    pub fn gate(&self) -> Option<RawFd> {
+        self.gate.as_ref().map(AsRawFd::as_raw_fd)
+    }
+
     /// What the child does: enter, then (with a session) leave the caller's terminal, (keep_caps)
     /// keep its capabilities in the box for the next exec, and (EFD) make EFD its stderr.
     pub fn plan(&self, session: bool, keep_caps: bool, efd: Option<RawFd>) -> Plan {
@@ -168,6 +235,7 @@ impl Entry {
                 .view
                 .as_ref()
                 .map(|[u, e]| [u.as_raw_fd(), e.as_raw_fd()]),
+            gate: self.gate().unwrap_or(-1),
             session,
             keep_caps,
             efd: efd.unwrap_or(-1),
@@ -204,6 +272,7 @@ pub struct Plan {
     pidfd: RawFd,
     ns: libc::c_int,
     view: Option<[RawFd; 2]>,
+    gate: RawFd,
     session: bool,
     keep_caps: bool,
     efd: RawFd,
@@ -433,6 +502,7 @@ fn enter(p: &Plan) {
             match libc::fork() {
                 -1 => die(errno()),
                 0 => {
+                    libc::close(p.gate);
                     // In the box, its parent (the waiter) outside its pid namespace, so getppid
                     // says 0; anything else means the waiter went before the prctl.
                     let pdeath = if p.session { p.pdeath } else { libc::SIGKILL };
@@ -462,10 +532,17 @@ fn enter(p: &Plan) {
                         }
                     }
                 }
-                child => wait_as(child, caller, p),
+                child => {
+                    // (the command's process is there, for a save's pause to find)
+                    open_gate(p.gate);
+                    wait_as(child, caller, p)
+                }
             }
-        } else if p.session {
-            libc::setsid();
+        } else {
+            open_gate(p.gate);
+            if p.session {
+                libc::setsid();
+            }
         }
         if p.keep_caps {
             keep_caps();
@@ -475,6 +552,15 @@ fn enter(p: &Plan) {
             libc::dup2(p.efd, 2);
             libc::close(p.efd);
         }
+    }
+}
+
+/// The gate let go: for every process that has the fd from the same open, the caller's too.
+unsafe fn open_gate(fd: RawFd) {
+    // SAFETY: flock and close are async-signal-safe, on a number of ours (-1: they fail, no matter).
+    unsafe {
+        libc::flock(fd, libc::LOCK_UN);
+        libc::close(fd);
     }
 }
 
@@ -770,31 +856,33 @@ fn reap_and_end(child: libc::pid_t) -> ! {
     }
 }
 
-/// `_enter PIDFD NS EFD -- ARGV...`: the entry for a command line another program runs (box_pty's
+/// `_enter PIDFD NS EFD GATE -- ARGV...`: the entry for a command line another program runs (box_pty's
 /// script holds the caller's terminal on the host and runs this on its pseudo-terminal). PIDFD is
-/// an Entry's, passed on open; EFD the caller's stderr's fd, or `-` to keep this one's.
+/// an Entry's, passed on open; EFD the caller's stderr's fd, or `-` to keep this one's; GATE the
+/// Entry's gate, or `-`.
 pub fn main(args: &[OsString]) -> ExitCode {
     let num = |a: Option<&OsString>| -> Option<i32> { a?.to_str()?.parse().ok() };
     let (Some(pidfd), Some(ns)) = (num(args.first()), num(args.get(1))) else {
         return usage();
     };
-    let efd = match args.get(2).and_then(|a| a.to_str()) {
-        Some("-") => -1,
-        _ => match num(args.get(2)) {
-            Some(n) => n,
-            None => return usage(),
-        },
+    let fd_or = |a: Option<&OsString>| match a.and_then(|a| a.to_str()) {
+        Some("-") => Some(-1),
+        _ => num(a),
     };
-    if args.get(3).is_none_or(|a| a != "--") || args.len() < 5 {
+    let (Some(efd), Some(gate)) = (fd_or(args.get(2)), fd_or(args.get(3))) else {
+        return usage();
+    };
+    if args.get(4).is_none_or(|a| a != "--") || args.len() < 6 {
         return usage();
     }
-    let argv = &args[4..];
+    let argv = &args[5..];
     let mut c = Command::new(&argv[0]);
     c.args(&argv[1..]);
     Plan {
         pidfd,
         ns,
         view: None,
+        gate,
         session: false,
         keep_caps: false,
         efd,
@@ -813,7 +901,7 @@ pub fn main(args: &[OsString]) -> ExitCode {
 }
 
 fn usage() -> ExitCode {
-    eprintln!("omabox: _enter PIDFD NS EFD|- -- ARGV... (omabox's own, for box_pty)");
+    eprintln!("omabox: _enter PIDFD NS EFD|- GATE|- -- ARGV... (omabox's own, for box_pty)");
     ExitCode::from(2)
 }
 

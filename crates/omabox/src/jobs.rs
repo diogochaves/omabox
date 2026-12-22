@@ -422,17 +422,23 @@ pub fn box_ns(ctx: &Ctx) -> Option<Vec<u8>> {
 }
 
 /// Host pid PID pinned by a pidfd while it is a process of the box whose pid namespace is NS
-/// (box_ns): a signal through it never reaches a process of the user's that took the pid of one
-/// of the box's that ended since it was listed (#377).
+/// (box_ns), or of one below it (#620): a signal through it never reaches a process of the user's that
+/// took the pid of one of the box's that ended since it was listed (#377).
 pub fn pin_in_box(ns: &[u8], pid: &[u8]) -> Option<crate::pidfd::Pidfd> {
-    crate::pidfd::Pidfd::pin(pid, || procfs::pidns(pid).is_some_and(|n| n == ns))
+    crate::pidfd::Pidfd::pin(pid, || procfs::pidns_within(pid, ns))
 }
 
-/// box_pids_try, each process pinned (pin_in_box).
+/// Every process of the box pinned (pin_in_box), those in pid namespaces below the box's too: what a
+/// save pauses. None when the box's namespace cannot be read.
 pub fn box_pins_try(ctx: &Ctx) -> Option<Vec<crate::pidfd::Pidfd>> {
     let ns = box_ns(ctx)?;
-    let pids = box_pids_try(ctx)?;
-    Some(pids.iter().filter_map(|p| pin_in_box(&ns, p)).collect())
+    Some(
+        shell::glob(std::path::Path::new("/proc"), false)
+            .into_iter()
+            .filter(|p| p.iter().all(u8::is_ascii_digit) && procfs::pidns_within(p, &ns))
+            .filter_map(|p| pin_in_box(&ns, &p))
+            .collect(),
+    )
 }
 
 /// Each live process of the box: "HOST_PID BOX_PID BOX_SID START".
