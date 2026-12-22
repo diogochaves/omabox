@@ -145,6 +145,9 @@ ROOT/tools/notices/omabox-notices
 ROOT/tools/qtext/omabox-qtext
 /opt/omabox/bin/omabox-qtext
 --ro-bind
+ROOT/tools/idlehold/omabox-idlehold
+/opt/omabox/bin/omabox-idlehold
+--ro-bind
 TMP.bar/plain-bar
 TMP.bar/plain-bar
 --tmpfs

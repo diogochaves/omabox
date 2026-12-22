@@ -18713,7 +18713,10 @@ t_cli_up() {
       "$ROOT" ROOT "$HOME" HOME "$resolv" RESOLV "${eph:+$eph,}" EPHEMERAL, "${pp:-}" PP > "$got" 2>&1
     # (an NVIDIA box's monitors are its labwc's Wayland outputs, WAYLAND-1 on, where a headless
     # box's are HEADLESS-2 on: the goldens' names, finding 77)
+    # (pasta's own rule for the ephemeral range, which only a pasta older than 2026_12_04 gets, #548:
+    # left out, net.rs's tests check it)
     python3 -c 'import re, sys; p = sys.argv[1]; t = open(p).read()
+t = re.sub(r"(?m)^-[tuTU]\n\S*EPHEMERAL,auto\n", "", t)
 open(p, "w").write(re.sub(r"\"name\": \"WAYLAND-(\d+)\"", lambda m: "\"name\": \"HEADLESS-%d\"" % (int(m[1]) + 1), t))' "$got"
     if [ "${OMABOX_GOLDEN:-}" = write ]; then
       mkdir -p "${g%/*}"; cp "$got" "$g"; ok "$1: golden written ($slug)"
