@@ -340,6 +340,8 @@ struct Focus {
     what: String,
     address: String,
     controls: Option<Vec<Numbered>>,
+    /// Why that listing was cut short, when it was.
+    cut: Option<String>,
 }
 
 /// What a press answers (rule 11).
@@ -349,6 +351,9 @@ struct Answer<'a> {
     /// None: --no-changes, or the window closed.
     diff: Option<Diff<'a>>,
     after: &'a [Numbered],
+    /// Why a read was cut short, the one before the press and the one after it (#603): what the
+    /// first lacks is not known to be new, what the second lacks not known to be gone.
+    cut: (Option<String>, Option<String>),
     closed: bool,
     focus: Option<Focus>,
 }
@@ -403,10 +408,16 @@ impl Answer<'_> {
             v.push("closed".into());
         }
         if let Some(d) = &self.diff {
-            v.extend(d.new.iter().map(|x| format!("new: {}", controls::line(x))));
+            let (before, after) = &self.cut;
+            if before.is_none() {
+                v.extend(d.new.iter().map(|x| format!("new: {}", controls::line(x))));
+            }
             v.extend(d.changed.iter().map(|c| changed_line(c, self.after)));
-            v.extend(d.gone.iter().map(|g| gone_line(g)));
+            if after.is_none() {
+                v.extend(d.gone.iter().map(|g| gone_line(g)));
+            }
             v.push(format!("{} unchanged", d.unchanged));
+            v.extend(self.cut_lines());
         }
         if let Some(f) = &self.focus {
             match &f.controls {
@@ -415,6 +426,9 @@ impl Answer<'_> {
                 Some(cs) => {
                     v.push(format!("focus moved to {}:", f.what));
                     v.extend(cs.iter().map(controls::line));
+                    if let Some(w) = &f.cut {
+                        v.push(format!("read in part: that listing was cut short ({w})"));
+                    }
                 }
                 None => v.push(format!("focus moved to {} (its controls not read)", f.what)),
             }
@@ -422,8 +436,42 @@ impl Answer<'_> {
         v.join("\n") + "\n"
     }
 
-    /// The --json object: `how, control, new, changed, gone, unchanged, focus_moved, closed` (the
-    /// difference's keys null with --no-changes or once the window closed).
+    /// What a read cut short leaves unknown, a line for each of the two (none: both whole).
+    fn cut_lines(&self) -> Vec<String> {
+        let Some(d) = &self.diff else {
+            return Vec::new();
+        };
+        let mut v = Vec::new();
+        if let Some(w) = &self.cut.0 {
+            v.push(format!(
+                "read in part before the press: {} listed now, not known to be new ({w})",
+                d.new.len()
+            ));
+        }
+        if let Some(w) = &self.cut.1 {
+            v.push(format!(
+                "read in part after the press: {} listed before not reached, not known gone ({w})",
+                d.gone.len()
+            ));
+        }
+        v
+    }
+
+    /// `read` and `read_why` of the --json object: whether the window was read `whole` or in `part`
+    /// for the difference (null: no difference asked for, or the window closed), and what that
+    /// leaves unknown.
+    fn read(&self) -> (Value, Value) {
+        let l = self.cut_lines();
+        match (&self.diff, l.is_empty()) {
+            (None, _) => (Value::Null, Value::Null),
+            (Some(_), true) => ("whole".into(), Value::Null),
+            (Some(_), false) => ("part".into(), l.join("; ").into()),
+        }
+    }
+
+    /// The --json object: `how, control, new, changed, gone, unchanged, read, read_why, focus_moved,
+    /// closed` (the difference's keys null with --no-changes or once the window closed; `new` null
+    /// too when the read before the press was cut short, `gone` when the one after was).
     fn json(&self) -> Value {
         let pair = |o: Value, n: Value| json!([o, n]);
         let (new, changed, gone, unchanged) = match &self.diff {
@@ -454,11 +502,23 @@ impl Answer<'_> {
                 Value::from(d.unchanged),
             ),
         };
+        let new = if self.cut.0.is_some() {
+            Value::Null
+        } else {
+            new
+        };
+        let gone = if self.cut.1.is_some() {
+            Value::Null
+        } else {
+            gone
+        };
+        let (read, read_why) = self.read();
         let focus = self.focus.as_ref().map(|f| {
             json!({
                 "window": f.what,
                 "address": f.address,
                 "controls": f.controls.as_ref().map(|cs| cs.iter().map(controls::json_of).collect::<Vec<_>>()),
+                "whole": f.controls.as_ref().map(|_| f.cut.is_none()),
             })
         });
         json!({
@@ -474,6 +534,8 @@ impl Answer<'_> {
             "changed": changed,
             "gone": gone,
             "unchanged": unchanged,
+            "read": read,
+            "read_why": read_why,
             "focus_moved": focus,
             "closed": if self.diff.is_none() && !self.closed { Value::Null } else { Value::Bool(self.closed) },
         })
@@ -535,26 +597,35 @@ fn shell_word(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 
-/// A window or layer read and numbered: the read, the listing numbered whole, and whether the walk
-/// was whole.
+/// A window or layer read and numbered: the read (its `whole`: whether the walk was) and the listing
+/// numbered whole.
 struct Listed {
     r: Reading,
     all: Vec<Numbered>,
-    whole: bool,
 }
 
 /// The controls of the window SELS picks (none: the active one) or of LAYER, read now and numbered
 /// (the box's file written).
 fn list_numbered(ctx: &mut Ctx, sels: &[Vec<u8>], layer: &[u8]) -> Res<Listed> {
     let (r, listed) = cc::listing(ctx, "press", sels, layer)?;
-    let whole = controls::walk_whole(&r.why);
-    let words = controls::why_words(&r.why);
-    if !words.is_empty() {
-        say(cat!("press: ", words));
+    if !r.why.is_empty() {
+        say(cat!("press: ", r.why));
     }
     let w = cc::win_of(&r);
-    let all = cc::with_numbers(ctx, "press", |nb| controls::renumber(nb, &w, listed, whole))?;
-    Ok(Listed { r, all, whole })
+    let all = cc::with_numbers(ctx, "press", |nb| {
+        controls::renumber(nb, &w, listed, r.whole)
+    })?;
+    Ok(Listed { r, all })
+}
+
+/// Why R was cut short, when it was: the helper's words, on one line.
+fn cut_of(r: &Reading) -> Option<String> {
+    (!r.whole).then(|| {
+        String::from_utf8_lossy(&r.why)
+            .lines()
+            .collect::<Vec<_>>()
+            .join("; ")
+    })
 }
 
 /// The place a Reading is of.
@@ -668,7 +739,7 @@ fn resolve(ctx: &mut Ctx, o: &Opts) -> Res<(Numbered, Listed, Place)> {
         let (sels, layer) = place.args();
         let l = list_numbered(ctx, &sels, &layer)?;
         let cs: Vec<controls::Control> = l.all.iter().map(|x| x.c.clone()).collect();
-        let i = match controls::stale_check(&e, &cs, l.whole) {
+        let i = match controls::stale_check(&e, &cs, l.r.whole) {
             Ok(i) => i,
             Err(s) => {
                 say(format!(
@@ -750,7 +821,11 @@ fn resolve(ctx: &mut Ctx, o: &Opts) -> Res<(Numbered, Listed, Place)> {
         Lookup::One(x) => Ok(x.clone()),
         Lookup::Several(v) => Err(v.into_iter().cloned().collect::<Vec<_>>()),
         Lookup::None => {
-            let what = format!("{what} ({} controls)", l.all.len());
+            let what = format!(
+                "{what} ({} controls{})",
+                l.all.len(),
+                cc::part_words(l.r.whole)
+            );
             say(none_words(
                 &why,
                 &o.word,
@@ -955,6 +1030,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             control: &t,
             diff: None,
             after: &[],
+            cut: (None, None),
             closed: false,
             focus: None,
         };
@@ -982,11 +1058,12 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         .iter()
         .any(|(k, a)| *k == place.kind && *a == place.address);
     let active_after = active_address(ctx)?;
-    let after = if closed {
-        Vec::new()
+    let (after, cut_after) = if closed {
+        (Vec::new(), None)
     } else {
         let (sels, layer) = place.args();
-        list_numbered(ctx, &sels, &layer)?.all
+        let l = list_numbered(ctx, &sels, &layer)?;
+        (l.all, cut_of(&l.r))
     };
     let focus = if closed && focus_moved(&place.address, &active_before, &active_after) {
         // The window acted on is gone (a dialog answered): where focus went, not its listing.
@@ -994,6 +1071,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             what: window_words(ctx, &active_after),
             address: active_after.clone(),
             controls: None,
+            cut: None,
         })
     } else if focus_moved(&place.address, &active_before, &active_after) {
         let sels = [active_after.clone().into_bytes()];
@@ -1005,6 +1083,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         Some(Focus {
             what,
             address: active_after.clone(),
+            cut: f.as_ref().ok().and_then(|l| cut_of(&l.r)),
             controls: f.ok().map(|l| l.all),
         })
     } else {
@@ -1015,7 +1094,9 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     {
         let mut shown: Vec<&Numbered> = Vec::new();
         if let Some(d) = &diff {
-            shown.extend(d.new.iter().copied());
+            if before.r.whole {
+                shown.extend(d.new.iter().copied());
+            }
             shown.extend(
                 d.changed
                     .iter()
@@ -1034,6 +1115,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         control: &t,
         diff,
         after: &after,
+        cut: (cut_of(&before.r), cut_after),
         closed,
         focus,
     };
@@ -1259,6 +1341,7 @@ mod tests {
             control: &before[0],
             diff: Some(controls::diff(&before, &after)),
             after: &after,
+            cut: (None, None),
             closed: false,
             focus: Some(Focus {
                 what: "0xd app \"Sure?\"".into(),
@@ -1267,6 +1350,7 @@ mod tests {
                     n: 9,
                     c: ctl("/9", "button", "OK"),
                 }]),
+                cut: None,
             }),
         };
         assert_eq!(
@@ -1290,6 +1374,8 @@ mod tests {
             "gone",
             "how",
             "new",
+            "read",
+            "read_why",
             "unchanged",
         ];
         want.sort_unstable();
@@ -1309,6 +1395,34 @@ mod tests {
         assert_eq!(j["unchanged"], 1);
         assert_eq!(j["focus_moved"]["controls"][0]["n"], 9);
         assert_eq!(j["closed"], false);
+        assert_eq!(
+            (&j["read"], &j["read_why"]),
+            (&json!("whole"), &Value::Null)
+        );
+        assert_eq!(j["focus_moved"]["whole"], true);
+
+        // #603: the same difference from reads cut short says nothing as new, nothing as gone.
+        let a = Answer {
+            cut: (
+                Some("stopped at 4000 nodes".into()),
+                Some("its deadline".into()),
+            ),
+            focus: None,
+            ..a
+        };
+        assert_eq!(
+            a.text(),
+            "pressed by action click: 1 button \"Add\"\n\
+             changed: 2 combo box \"Blue\": name \"Red\" → \"Blue\"; value \"Red\" → \"Blue\"\n\
+             changed: 4 check box \"Remember\": states [] → [checked]\n\
+             1 unchanged\n\
+             read in part before the press: 1 listed now, not known to be new (stopped at 4000 nodes)\n\
+             read in part after the press: 1 listed before not reached, not known gone (its deadline)\n"
+        );
+        let j = a.json();
+        assert_eq!((&j["new"], &j["gone"]), (&Value::Null, &Value::Null));
+        assert_eq!((&j["read"], &j["unchanged"]), (&json!("part"), &json!(1)));
+        assert!(j["read_why"].as_str().unwrap().contains("not known gone"));
     }
 
     #[test]
@@ -1328,6 +1442,7 @@ mod tests {
             control: &t,
             diff: None,
             after: &[],
+            cut: (None, None),
             closed: true,
             focus: None,
         };
@@ -1340,6 +1455,7 @@ mod tests {
             control: &t,
             diff: None,
             after: &[],
+            cut: (None, None),
             closed: true,
             focus: Some(Focus {
                 what: "0xa app \"Calc\"".into(),
@@ -1348,6 +1464,7 @@ mod tests {
                     n: 9,
                     c: ctl("/9", "button", "OK"),
                 }]),
+                cut: None,
             }),
         };
         assert_eq!(
@@ -1362,6 +1479,7 @@ mod tests {
             control: &t,
             diff: None,
             after: &[],
+            cut: (None, None),
             closed: false,
             focus: None,
         };

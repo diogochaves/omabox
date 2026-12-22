@@ -315,6 +315,36 @@ pub fn summary(n: usize, what: &str) -> String {
     }
 }
 
+/// D without what a cut read cannot tell (#603): no "vanished" when the read AFTER was cut short, no
+/// "appeared" when the one BEFORE was (each its tool's words).
+pub fn known(
+    d: Vec<(String, Value)>,
+    before: Option<&[u8]>,
+    after: Option<&[u8]>,
+) -> Vec<(String, Value)> {
+    d.into_iter()
+        .filter(|(_, v)| match v["kind"].as_str() {
+            Some("vanished") => after.is_none(),
+            Some("appeared") => before.is_none(),
+            _ => true,
+        })
+        .collect()
+}
+
+/// What is said of a diff between reads of which one was cut short; None when both were whole.
+pub fn part_words(before: Option<&[u8]>, after: Option<&[u8]>) -> Option<String> {
+    let w = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    let (which, hid, why) = match (before, after) {
+        (None, None) => return None,
+        (Some(b), None) => ("the read before", "appeared", w(b)),
+        (None, Some(a)) => ("the read after", "vanished", w(a)),
+        (Some(_), Some(a)) => ("both reads", "appeared or vanished", w(a)),
+    };
+    Some(format!(
+        "read in part: {which} cut short, so nothing is said to have {hid} ({why})"
+    ))
+}
+
 /// The lines under the --wait line: CAP at most, two spaces in, then "and N more".
 pub fn shown(lines: &[String]) -> Vec<u8> {
     let mut out = String::new();
@@ -336,6 +366,32 @@ mod tests {
 
     fn tree(js: &str) -> Vec<Node> {
         nodes(js.as_bytes()).expect("a tree")
+    }
+
+    // #603: a cut read's missing nodes are not said as vanished, nor a cut first read's as appeared.
+    #[test]
+    fn a_cut_read_tells_no_absence() {
+        let b = tree(
+            r#"[{"depth":0,"role":"frame","name":"w","states":[]},{"depth":1,"role":"button","name":"A","states":[]},{"depth":1,"role":"label","name":"L","states":[]}]"#,
+        );
+        let n = tree(
+            r#"[{"depth":0,"role":"frame","name":"w","states":[]},{"depth":1,"role":"button","name":"A","states":["focused"]},{"depth":1,"role":"check box","name":"C","states":[]}]"#,
+        );
+        let kinds = |before, after| -> Vec<String> {
+            known(diff(&b, &n, false), before, after)
+                .iter()
+                .map(|c| c.1["kind"].as_str().unwrap().to_string())
+                .collect()
+        };
+        let cut = Some(&b"its deadline"[..]);
+        assert_eq!(kinds(None, None), ["changed", "appeared", "vanished"]);
+        assert_eq!(kinds(None, cut), ["changed", "appeared"]);
+        assert_eq!(kinds(cut, None), ["changed", "vanished"]);
+        assert_eq!(part_words(None, None), None);
+        assert_eq!(
+            part_words(None, cut).unwrap(),
+            "read in part: the read after cut short, so nothing is said to have vanished (its deadline)"
+        );
     }
 
     // What an app names its nodes is the box's: said plain on the terminal (term::plain, S7).

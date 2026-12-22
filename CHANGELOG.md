@@ -43,6 +43,16 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   the link. The record is now kept beside the tree, and nothing in the tree is trusted. Packages
   unpacked by an older omabox are unpacked again at their next `up --pkg`.
 
+### Fixed
+
+- `omabox wait tree TEXT --gone` could answer "gone" while TEXT was still there: a read of the
+  window that stopped early (the wait's time running out, a busy app, a window of more than 4000
+  nodes) counted as one without it. Such a read never counts as gone now: the wait goes on, and its
+  124 says "not known gone" and why. The 4000-node limit is always said; it was reached in silence,
+  and `controls` then forgot the numbers of what lay past it. `press` no longer lists as `gone:` (or
+  `new:`) what a cut read did not reach: a line `read in part ...` says so, `--json` has `read` and
+  `read_why`, and an action's `--wait --tree` says it too ([#603](https://github.com/diogochaves/omabox/issues/603)).
+
 ## 1.16.0 — 2026-12-21
 
 Work a window's controls by name: `omabox controls` lists what can be pressed, numbered, and `omabox

@@ -23862,7 +23862,7 @@ QML
     local pid size
     read -r pid size < <("$CLI" hyprctl -b "$B" -j clients | jq -r '.[] | select(.title == "Act Qt") | "\(.pid) \(.size[0])x\(.size[1])"')
     out=$(ob run -b "$B" -- /opt/omabox/bin/omabox-tree --pid "${pid:-0}" --title "Act Qt" --size "${size:-0x0}" --controls --deadline-ms 1 2>&1 >/dev/null)
-    check "--controls cut short: its one line, whole, on stderr" grep -qx 'omabox-tree: controls: cut' <<<"$out"
+    check "--controls cut short: its one line, whole, on stderr" grep -qx 'omabox-tree: read: cut' <<<"$out"
   else
     skip "act: a Qt Quick window" "no qml6 (qt6-declarative)"
   fi
@@ -23960,7 +23960,7 @@ PY
     check_match "...a name's start (any case), --no-changes: the first line alone" "^0 pressed by action click: $n button \"Approve\"( \\[[a-z ]+\\])?\$" "$rc $out"
     check "...counted" count "Press GTK4" 3
     rc=0; out=$(ob press -b "$B" "$n" --json 2>/dev/null) || rc=$?
-    check_eq "...--json: one object, its keys" '0 ["changed","closed","control","focus_moved","gone","how","new","unchanged"] action true' \
+    check_eq "...--json: one object, its keys" '0 ["changed","closed","control","focus_moved","gone","how","new","read","read_why","unchanged"] action true' \
       "$rc $(jq -c 'keys' <<<"$out" 2>&1) $(jq -r '"\(.how.way) \(.control.n == '"$n"')"' <<<"$out" 2>&1)"
     check "...counted" count "Press GTK4" 4
     rc=0; out=$(ob press -b "$B" "$n" --pointer 2>&1) || rc=$?

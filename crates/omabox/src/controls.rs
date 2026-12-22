@@ -140,26 +140,30 @@ pub fn text_items(out: &[u8]) -> Vec<Control> {
     }
 }
 
-/// The helper's one line for a walk cut short (#597 step 3), as `omabox-tree: controls: cut` with
-/// its prefix (tree::read takes it off) or without.
-const CUT_LINE: &[u8] = b"controls: cut";
+/// The helper's one line for a walk cut short (#597 step 3), as `omabox-tree: read: cut` with its
+/// prefix (tree::read takes it off) or without; `controls: cut` from a helper of 1.16 or before, in
+/// a box started by it.
+const CUT_LINES: [&[u8]; 2] = [b"read: cut", b"controls: cut"];
 fn is_cut_line(l: &[u8]) -> bool {
-    l.strip_prefix(b"omabox-tree: ")
+    let l = l
+        .strip_prefix(b"omabox-tree: ")
         .unwrap_or(l)
-        .trim_ascii_end()
-        == CUT_LINE
+        .trim_ascii_end();
+    CUT_LINES.contains(&l)
 }
 
 /// Whether the helper read the window whole: a walk stopped at its deadline, at its node budget, or
-/// by an app that stopped answering adds its machine line (`omabox-tree: controls: cut`, matched
-/// whole); the words for people before it (tools/tree's walk_cut_note, `stopped at N nodes`) count
-/// too, for a helper from before that line.
+/// by an app that stopped answering adds its machine line (`omabox-tree: read: cut`, matched whole);
+/// the words for people before it (tools/tree's walk_cut_note, `stopped at N nodes`) count too, for a
+/// helper from before that line, at a line's start only: `nothing in the window holds "stopped at"`
+/// quotes what the caller looked for. The one reader is tree::read (Reading.whole).
 pub fn walk_whole(why: &[u8]) -> bool {
-    if why.split(|&c| c == b'\n').any(is_cut_line) {
-        return false;
-    }
-    let w = String::from_utf8_lossy(why);
-    !(w.contains("stopped at ") || w.contains("stopped answering"))
+    !why.split(|&c| c == b'\n').any(|l| {
+        let w = l.strip_prefix(b"omabox-tree: ").unwrap_or(l);
+        is_cut_line(l)
+            || w.starts_with(b"stopped at ")
+            || w.starts_with(b"the app stopped answering")
+    })
 }
 
 /// The helper's words for people: its machine line (walk_whole's) left out.
@@ -1137,6 +1141,15 @@ mod tests {
         assert!(!walk_whole(b"some words\ncontrols: cut"));
         assert!(!walk_whole(b"omabox-tree: controls: cut\n"));
         assert!(walk_whole(b"a page about controls: cutting boards"));
+        // (#603: the same line in every mode; the text looked for is no word of the helper's)
+        assert!(!walk_whole(b"read: cut"));
+        assert!(walk_whole(
+            b"nothing in the window holds \"stopped at 4000 nodes\" (5 lines)"
+        ));
+        assert_eq!(
+            why_words(b"stopped at 4000 nodes\nread: cut"),
+            b"stopped at 4000 nodes"
+        );
         assert_eq!(
             why_words(b"stopped at 4000 nodes\ncontrols: cut"),
             b"stopped at 4000 nodes"

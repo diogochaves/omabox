@@ -75,8 +75,9 @@
 // roles are controls and which action a press takes: controls.h. With --layer, what the layer
 // publishes on AT-SPI (its text read by tools/qtext is not a control): often nothing, `[]`. A walk cut
 // short (its deadline, its node budget, an app that stopped answering) adds the line
-// `omabox-tree: controls: cut` on stderr, alone and always in those words, after the words for people:
-// the CLI matches it whole, and retires no number on such a read.
+// `omabox-tree: read: cut` on stderr, alone and always in those words, after the words for people, in
+// every mode but --click and --act (whose answers say it): the CLI matches it whole (Reading.whole),
+// and takes nothing that such a read does not hold as gone (#603).
 //
 // --act VERB --bus BUS --path PATH --role ROLE --name NAME [--option TEXT [--index N]] (#597 step 3,
 // NOTES finding 929): walks as --controls does, finds the control whose bus name and object path are
@@ -162,6 +163,7 @@ static int cut_lists, cut_rows;  // lists the text view capped at LIST_CAP, and 
 // seconds would otherwise cost the call's timeout on every node after it).
 static double deadline_at;
 static int deadline_ms, late, stalled, call_ms = 2000;
+static int cut_short(void);
 static double now(void);
 // Whether E is a call the app did not answer in time (D-Bus's no-reply or timeout).
 static int noreply;   // a call some app did not answer in time, seen anywhere (an error, a log line)
@@ -924,6 +926,7 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
     // turns defunct about 0.1 s later as the page's own document takes its place (#544; an empty
     // iframe's document has bounds). Waited for, PLACEHOLDER_WAIT in all and within the deadline.
     if (chromium && n == 0 && !hasb && depth > 0 && !strcmp(role, "document web")) {
+        // (past the deadline already or in the wait: the page's own document was not read)
         while (placeholder_wait < PLACEHOLDER_WAIT && !stalled && !(deadline_at && now() > deadline_at)) {
             double t = now();
             g_usleep(50000);
@@ -942,6 +945,7 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
             }
         }
         if (n < 0) n = 0;
+        if (n == 0 && deadline_at && now() > deadline_at) late = 1;
     }
     if (!strcmp(role, "document web")) saw_document = 1;
 
@@ -1042,7 +1046,8 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
     }
     int cap = MIN(n, MAX_CHILDREN);
     if (!opt_all && !opt_json && !find && !click && !opt_controls && cap > LIST_CAP) cap = LIST_CAP;
-    for (int i = 0; i < cap && nodes < BUDGET && !stalled && !late && !tgt.found; i++) {
+    int i = 0;
+    for (; i < cap && nodes < BUDGET && !stalled && !late && !tgt.found; i++) {
         GError *e = NULL;
         AtspiAccessible *ch = atspi_accessible_get_child_at_index(a, i, &e);
         if (no_answer(e)) stalled = 1;
@@ -1056,6 +1061,8 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
         if (ch) g_object_unref(ch);
     }
     if (n > MAX_CHILDREN && cap == MAX_CHILDREN) truncated = 1;
+    // The budget spent with children left: walk is never entered for them, so it is said here (#603).
+    if (nodes >= BUDGET && i < MIN(n, MAX_CHILDREN) && !tgt.found) truncated = 1;
     if (cap < MIN(n, MAX_CHILDREN) && !stalled && !late && nodes < BUDGET) {
         for (int i = 0; i < path_n; i++) g_string_append(out, "  ");
         g_string_append_printf(out, "[+%d more: tree --find TEXT, or --all, reads them]\n", n - cap);
@@ -1569,7 +1576,7 @@ static int pick(void) {
     struct hit *t = NULL;
     if (m->len == 0) {
         fprintf(stderr, "nothing in the %s is named \"%s\"%s\n", in_what, click,
-                truncated || late || stalled ? " (in the nodes read: it stopped at its limit)" : "");
+                cut_short() ? " (in the nodes read: it stopped at its limit)" : "");
         rc = 1;
     } else if (click_index > 0 && (guint)click_index > v->len) {
         fprintf(stderr, "--index %d: %u in view %s named \"%s\"\n", click_index, v->len, v->len == 1 ? "is" : "are", click);
@@ -2164,7 +2171,7 @@ static int act_run(void) {
     ans = g_string_new(NULL);
     g_string_append_printf(ans, "{\"verb\": \"%s\"", VERB_WORD[act_verb]);
     const char *stale = NULL;
-    if (!tgt.found) stale = truncated || late || stalled ? "not reached" : "gone";
+    if (!tgt.found) stale = cut_short() ? "not reached" : "gone";
     else if (strcmp(tgt.role, act_role)) stale = "role";
     else if (strcmp(tgt.name, act_name)) stale = "name";
     if (stale) {
@@ -2442,6 +2449,7 @@ static int tree_main(int argc, char **argv) {
         g_clear_error(&e);
         if (h) g_hash_table_unref(h);
     }
+    noreply = 0; // (what another app or the search for the window left unanswered is not this read's)
     if (click) {
         if (win_w > 0) clip[0] = clip[1] = 0, clip[2] = win_w, clip[3] = win_h, have_clip = 1;
         walk(win, 0, "", NULL);
@@ -2469,10 +2477,15 @@ static int tree_main(int argc, char **argv) {
         fprintf(stderr, "omabox-tree: %d list%s cut at %d rows (+%d not read): --find TEXT, or --all, reads them\n",
                 cut_lists, cut_lists == 1 ? "" : "s", LIST_CAP, cut_rows);
     walk_cut_note();
+    int rf = found_or_not();
     // (#597 step 3: one stable line the CLI matches whole, its words above for people)
-    if (opt_controls && (truncated || late || stalled)) fputs("omabox-tree: controls: cut\n", stderr);
-    return found_or_not();
+    if (cut_short()) fputs("omabox-tree: read: cut\n", stderr);
+    return rf;
 }
+
+// Whether the walk did not read all there is: what it does not hold is then not known to be gone. A
+// call left without a reply counts even where the walk went on (#603): that node's name was lost.
+static int cut_short(void) { return truncated || late || stalled || noreply; }
 
 // An app's open menus that are top-levels of their own (#543): GTK 3's context and menu-bar menus,
 // a nameless showing `window` beside the frame, holding a menu. Walked after the frame as its own
@@ -2525,12 +2538,16 @@ static void walk_cut_note(void) {
     else if (late)
         fprintf(stderr, "omabox-tree: stopped at its deadline (%d ms): what it read in time (%d nodes)\n",
                 deadline_ms, nodes);
+    else if (noreply)
+        fprintf(stderr, "omabox-tree: a call got no reply in %d ms: a name or a text may be missing from what it read "
+                        "(%d nodes)\n", call_ms, nodes);
 }
 
 // What a read ends with: exit 1 when --find matched nothing.
 static int found_or_not(void) {
     if (find && !matched) {
-        fprintf(stderr, "omabox-tree: nothing in the %s holds \"%s\" (%d lines)\n", opt_layer ? "layer" : "window", find, lines);
+        fprintf(stderr, "omabox-tree: nothing in the %s%s holds \"%s\" (%d lines)\n", cut_short() ? "part of the " : "",
+                cut_short() ? (opt_layer ? "layer read" : "window read") : opt_layer ? "layer" : "window", find, lines);
         return 1;
     }
     return 0;

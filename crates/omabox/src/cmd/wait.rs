@@ -534,7 +534,20 @@ fn poll_until(
             // (a window there whose app answers no ping, #487: said as that, not as none there)
             let anr =
                 matches!(probe, Probe::Win(..)) && crate::exit::contains(&detail, crate::anr::MARK);
-            msg = if anr {
+            // (a --gone whose last read was cut short: not seen, which is not "still there", #603)
+            let part = matches!(probe, Probe::Tree(_))
+                .then(|| detail.strip_prefix(crate::treewait::NOT_KNOWN))
+                .flatten();
+            msg = if let Some(why) = part {
+                cat!(
+                    yes_text.strip_suffix(b" gone").unwrap_or(yes_text),
+                    " not known gone after ",
+                    ms_s(now.to_string()),
+                    " (",
+                    why,
+                    ")"
+                )
+            } else if anr {
                 cat!(
                     yes_text,
                     " but not responding after ",

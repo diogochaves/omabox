@@ -593,11 +593,12 @@ impl Settle {
                     b"the app's".to_vec()
                 };
                 let after = crate::treewait::snap_again(&mut c, &s, deadline.max(mono_ms() + 2000));
-                let got =
-                    after.and_then(|a| match (treediff::nodes(&s.json), treediff::nodes(&a)) {
-                        (Some(b), Some(n)) => Ok((s.what.clone(), b, n)),
+                let got = after.and_then(|a| {
+                    match (treediff::nodes(&s.json), treediff::nodes(&a.json)) {
+                        (Some(b), Some(n)) => Ok((s.what.clone(), b, n, s.cut.clone(), a.cut)),
                         _ => Err(b"omabox-tree's answer was not a tree".to_vec()),
-                    });
+                    }
+                });
                 (what, got)
             }
         };
@@ -613,16 +614,22 @@ impl Settle {
                 let why = crate::term::plain(&why);
                 (cat!("no tree to compare (", why, ")"), Vec::new(), js)
             }
-            Ok((win, b, n)) => {
+            Ok((win, b, n, cut_b, cut_a)) => {
                 let d = treediff::diff(&b, &n, self.tree_secret);
+                let d = treediff::known(d, cut_b.as_deref(), cut_a.as_deref());
+                let part = treediff::part_words(cut_b.as_deref(), cut_a.as_deref());
                 let lines: Vec<String> = d.iter().map(|c| c.0.clone()).collect();
                 let js = serde_json::json!({
                     "window": String::from_utf8_lossy(&win),
                     "changes": d.into_iter().map(|c| c.1).collect::<Vec<_>>(),
-                    "why": null,
+                    "why": part,
                 });
+                let part = part.map(|p| format!(", {}", crate::term::plain_str(&p)));
                 (
-                    treediff::summary(lines.len(), &what_s).into_bytes(),
+                    cat!(
+                        treediff::summary(lines.len(), &what_s),
+                        part.unwrap_or_default()
+                    ),
                     treediff::shown(&lines),
                     crate::json::compact(&js).into_bytes(),
                 )

@@ -107,7 +107,8 @@ Sections:
   which way it went: `pressed by action click: 12 button "Approve"`, `selected: ...` (a row),
   `clicked at X,Y: ...` (no action to take, or `--pointer`). Then what changed, by number: `new:`,
   `changed:` (old -> new), `gone:`, `N unchanged`, `focus moved to WINDOW:` with its listing (a
-  dialog of its own), or `closed`. A number whose control is gone or no longer what was printed is
+  dialog of its own), or `closed`. `read in part ...` (over 4000 nodes, a busy app): what was not
+  reached is not said as new or gone, and may still be there. A number whose control is gone or no longer what was printed is
   refused (exit 3): list again. Several matching a name: exit 3, listed; say it by number.
 - `press N --text TEXT` fills a field and reads it back (`filled: ...`; a web page's field by the
   box's keyboard: `filled by keys: ...`); one that reads otherwise (the app rewrote it) exits 1
@@ -146,7 +147,8 @@ Sections:
   checked]`, never `[unchecked]`), read about every 100 ms (each read given the time left: a hung
   app keeps `--timeout`): satisfied at the first read
   holding it (a toast or a sheet that lasts a second is caught), the line giving that line. `--gone`:
-  two reads in a row without it, or its window gone. A 124 says what the tree had instead (the lines
+  two whole reads in a row without it, or its window gone (a read cut short proves nothing: 124,
+  "not known gone": wait for something that appears instead). A 124 says what the tree had instead (the lines
   holding TEXT's name, else why). `--shot FILE` takes a shot the moment it holds. No hand-rolled
   `tree --find` loops.
 - `keys`, `click`, `scroll` and `drag` `--wait` take `--expect tree TEXT`: once the screen settled, the

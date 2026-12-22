@@ -133,10 +133,9 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             return Err(e);
         }
     };
-    let whole = controls::walk_whole(&r.why);
-    let words = controls::why_words(&r.why);
-    if !words.is_empty() {
-        say(cat!("controls: ", words));
+    let whole = r.whole;
+    if !r.why.is_empty() {
+        say(cat!("controls: ", r.why));
     }
     let w = win_of(&r);
     let (all, shown, more) = with_numbers(ctx, "controls", |nb| {
@@ -159,7 +158,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             r.what,
             " ",
             what.join(" and "),
-            format!(" ({} controls)", all.len())
+            format!(" ({} controls{})", all.len(), part_words(whole))
         ));
         return Err(Exit(1));
     }
@@ -254,7 +253,7 @@ fn scroll(ctx: &mut Ctx, o: &Opts, r: &Reading, shown: &[controls::Numbered]) ->
     }
     // Listed again: its line now (its number kept: the same path and role).
     let (r2, listed) = listing(ctx, "controls", &sels, &layer)?;
-    let whole = controls::walk_whole(&r2.why);
+    let whole = r2.whole;
     let w2 = win_of(&r2);
     let now = with_numbers(ctx, "controls", |nb| {
         let all = controls::renumber(nb, &w2, listed, whole);
@@ -372,10 +371,15 @@ pub fn listing(
     if layered {
         return text_listing(ctx, cmd, sels, layer, r);
     }
-    say(cat!(cmd, ": ", r.what, ": publishes no controls"));
-    let words = controls::why_words(&r.why);
-    if !words.is_empty() {
-        say(cat!(cmd, ": ", words));
+    say(cat!(
+        cmd,
+        ": ",
+        r.what,
+        ": publishes no controls",
+        part_words(r.whole)
+    ));
+    if !r.why.is_empty() {
+        say(cat!(cmd, ": ", r.why));
     }
     say(cat!(cmd, ": ", NOTHING_HINT));
     Err(Exit(1))
@@ -409,6 +413,15 @@ fn text_listing(
         return Err(Exit(1));
     }
     Ok((r, items))
+}
+
+/// What a count or an absence is said of when the read was not WHOLE (#603).
+pub fn part_words(whole: bool) -> &'static str {
+    if whole {
+        ""
+    } else {
+        " in the part read: the read was cut short"
+    }
 }
 
 /// The window or layer R read, as its numbers are kept.

@@ -103,6 +103,10 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
 /// box_windows object; empty for a layer).
 pub struct Reading {
     pub rc: i32,
+    /// Whether the window or layer was read to its end (#603). A read cut short (its deadline, the
+    /// node limit, an app that stopped answering) does not hold everything: what it lacks is not
+    /// known to be gone. `why` says it in words, for people.
+    pub whole: bool,
     pub why: Vec<u8>,
     pub out: Vec<u8>,
     pub what: Vec<u8>,
@@ -237,10 +241,13 @@ pub fn read_within(
     let mut text = Vec::new();
     let _ = err.rewind();
     let _ = err.read_to_end(&mut text);
-    let why = tool_words(&text);
+    let words = tool_words(&text);
+    let whole = crate::controls::walk_whole(&words);
+    let why = crate::controls::why_words(&words);
     let _ = std::fs::remove_file(shell::path(&path));
     Ok(Reading {
         rc,
+        whole,
         why,
         out,
         what,

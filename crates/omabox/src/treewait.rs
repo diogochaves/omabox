@@ -24,12 +24,19 @@ pub struct TreeWant {
     pub layer: Vec<u8>,
 }
 
+/// What a --gone try that proves nothing starts with (Try::Part): the 124's line says that, not
+/// "still there".
+pub const NOT_KNOWN: &[u8] = b"not known gone: ";
+
 /// One read's answer.
 pub enum Try {
     /// TEXT is there: the lines holding it (as `tree --find` prints them).
     Held(Vec<u8>),
-    /// The tree was read and holds no TEXT: omabox-tree's words.
+    /// The tree was read whole and holds no TEXT: omabox-tree's words.
     Not(Vec<u8>),
+    /// The read was cut short (its deadline, the node limit, an app that stopped answering) and what
+    /// it read holds no TEXT: not known gone (#603). Omabox-tree's words.
+    Part(Vec<u8>),
     /// No tree to read for the window or layer (not on the bus yet, a terminal): why.
     NoTree(Vec<u8>),
     /// No such window or layer now: why.
@@ -168,6 +175,7 @@ pub fn try_once(ctx: &mut Ctx, w: &TreeWant, find: &[u8], deadline: i64) -> Res<
     let first = |v: &[u8]| v.split(|&c| c == b'\n').next().unwrap_or_default().to_vec();
     Ok(match r.rc {
         0 => Try::Held(r.out),
+        1 if !r.whole => Try::Part(first(&r.why)),
         1 => Try::Not(first(&r.why)),
         3 | 5 | 6 | 7 => Try::NoTree(cat!(r.what, ": ", first(&r.why))),
         // (killed at the deadline: the app busy or hung, said at the 124)
@@ -188,6 +196,8 @@ pub struct Snap {
     pub what: Vec<u8>,
     /// omabox-tree --json's array.
     pub json: Vec<u8>,
+    /// Why the read was cut short, when it was (#603): what it lacks is not known to be absent.
+    pub cut: Option<Vec<u8>>,
 }
 
 /// One whole read of what W names (none: the active window), given until DEADLINE: Ok(the snap), or
@@ -225,12 +235,13 @@ pub fn snap(ctx: &mut Ctx, w: &TreeWant, deadline: i64) -> Result<Snap, Vec<u8>>
         layer,
         what: r.what,
         json: r.out,
+        cut: (!r.whole).then(|| first(&r.why)),
     })
 }
 
 /// S's window or layer read again, given until DEADLINE: its tree now, or why there is none ("it
 /// closed" when it is gone).
-pub fn snap_again(ctx: &mut Ctx, s: &Snap, deadline: i64) -> Result<Vec<u8>, Vec<u8>> {
+pub fn snap_again(ctx: &mut Ctx, s: &Snap, deadline: i64) -> Result<Snap, Vec<u8>> {
     let w = TreeWant {
         text: Vec::new(),
         sels: if s.layer {
@@ -241,7 +252,7 @@ pub fn snap_again(ctx: &mut Ctx, s: &Snap, deadline: i64) -> Result<Vec<u8>, Vec
         layer: if s.layer { s.sel.clone() } else { Vec::new() },
     };
     match snap(ctx, &w, deadline) {
-        Ok(n) => Ok(n.json),
+        Ok(n) => Ok(n),
         Err(why) if why.starts_with(b"no window matches") || why.starts_with(b"no layer") => {
             Err(b"it closed".to_vec())
         }
@@ -298,7 +309,8 @@ pub fn answer(ctx: &mut Ctx, p: &TreeProbe, t0: i64, tmo: i64) -> (i32, Vec<u8>)
         }
         (Try::Not(_), true) => (true, Vec::new()),
         (Try::Absent(why), true) => (true, why),
-        (Try::Not(why) | Try::NoTree(why) | Try::Absent(why), false) => {
+        (Try::Part(why), true) => (false, cat!(NOT_KNOWN, "the read was cut short: ", why)),
+        (Try::Not(why) | Try::Part(why) | Try::NoTree(why) | Try::Absent(why), false) => {
             // (the last try: what the tree has instead, said)
             let why = if mono_ms() - t0 >= tmo {
                 instead(ctx, w, &why)
@@ -400,7 +412,7 @@ pub fn expect(ctx: &Ctx, w: &TreeWant, left_ms: i64) -> Res<(bool, Vec<u8>)> {
         };
         let why = match got {
             Try::Held(l) => return Ok((true, first_and_more(&l))),
-            Try::Not(why) | Try::NoTree(why) | Try::Absent(why) => why,
+            Try::Not(why) | Try::Part(why) | Try::NoTree(why) | Try::Absent(why) => why,
         };
         if mono_ms() - t0 >= left_ms {
             return Ok((false, instead(&mut c, w, &why)));
