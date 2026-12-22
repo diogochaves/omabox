@@ -99,12 +99,18 @@ pub fn parse_srcinfo(text: &[u8], arch: &[u8]) -> Result<SrcInfo, Vec<u8>> {
             continue;
         }
         let Some(eq) = l.iter().position(|&c| c == b'=') else {
-            return Err(cat!(".SRCINFO has a line omabox cannot read: ", l));
+            return Err(cat!(
+                ".SRCINFO has a line omabox cannot read: ",
+                no_control(l)
+            ));
         };
         let key = l[..eq].trim_ascii();
         let val = l[eq + 1..].trim_ascii();
-        if val.iter().any(|&c| c < 0x20) {
-            return Err(cat!(".SRCINFO has a control character in ", key));
+        if String::from_utf8_lossy(val).chars().any(char::is_control) {
+            return Err(cat!(
+                ".SRCINFO has a control character in ",
+                no_control(key)
+            ));
         }
         // (an arch-specific key counts for this machine's arch only)
         let base_key = match key.iter().position(|&c| c == b'_') {
@@ -696,19 +702,94 @@ pub fn top_names(dir: &[u8], commit: &[u8]) -> Result<Vec<Vec<u8>>, Vec<u8>> {
         .collect())
 }
 
-/// The recipe at COMMIT written to TAR as its files are there: a `.gitattributes` of its own
-/// (export-subst, export-ignore) changes or drops none of them.
-pub fn archive(dir: &[u8], commit: &[u8], tar: &[u8]) -> Result<(), Vec<u8>> {
-    let info = cat!(dir, "/.git/info");
-    std::fs::create_dir_all(shell::path(&info))
-        .and_then(|()| {
-            std::fs::write(
-                shell::path(&cat!(info, "/attributes")),
-                "* -export-subst -export-ignore\n",
-            )
-        })
-        .map_err(|e| cat!("cannot write the clone's attributes: ", e.to_string()))?;
-    git_out(dir, &[b"archive", b"--format=tar", b"-o", tar, commit]).map(|_| ())
+/// One file of a recipe's tree: executable or not, its blob, its path.
+type TreeFile = (bool, Vec<u8>, Vec<u8>);
+
+/// `git ls-tree -r -z`'s files. Refused: anything but a regular file (as tree_ok), and a path that
+/// leaves the folder it is written in or goes into its `.git` (git's own checkout refuses these;
+/// nothing but omabox does here).
+fn tree_files(ls_tree: &[u8]) -> Result<Vec<TreeFile>, Vec<u8>> {
+    let mut v = Vec::new();
+    for l in ls_tree.split(|&c| c == 0).filter(|l| !l.is_empty()) {
+        let tab = l.iter().position(|&c| c == b'\t').unwrap_or(l.len());
+        let path = l.get(tab + 1..).unwrap_or_default();
+        let w: Vec<&[u8]> = l[..tab].split(|&c| c == b' ').collect();
+        let no = |why: &str| Err(cat!("the recipe has ", why, ": ", no_control(path)));
+        let [mode @ (b"100644" | b"100755" | b"100664"), b"blob", id] = w[..] else {
+            return no("something that is no file");
+        };
+        if path
+            .split(|&c| c == b'/')
+            .any(|p| p.is_empty() || p == b"." || p == b".." || p.eq_ignore_ascii_case(b".git"))
+        {
+            return no("a file at a path omabox cannot take");
+        }
+        v.push((mode == b"100755", id.to_vec(), path.to_vec()));
+    }
+    Ok(v)
+}
+
+/// The recipe's files at COMMIT of the clone DIR written into the folder TO, each its blob's bytes as
+/// they are: git's own ways (a checkout, an archive) change files as the recipe's `.gitattributes`
+/// asks (finding 933), so neither is used. What is shown and what is built are both written here.
+pub fn write_files(dir: &[u8], commit: &[u8], to: &[u8]) -> Result<(), Vec<u8>> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let l = git_out(dir, &[b"ls-tree", b"-r", b"-z", commit])?;
+    for (exec, id, path) in tree_files(&l)? {
+        let dest = shell::path(&cat!(to, "/", path)).to_path_buf();
+        let no = |e: std::io::Error| {
+            let e = e.to_string();
+            cat!("cannot write the recipe's ", no_control(&path), ": ", e)
+        };
+        if let Some(d) = dest.parent() {
+            std::fs::create_dir_all(d).map_err(no)?;
+        }
+        let f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(if exec { 0o755 } else { 0o644 })
+            .open(&dest)
+            .map_err(no)?;
+        let mut c = git();
+        c.arg("-C").arg(shell::path(dir));
+        c.args(["cat-file", "blob"])
+            .arg(shell::path(&id))
+            .stdout(f)
+            .stderr(std::process::Stdio::null());
+        if !matches!(crate::sig::run_status(c), Ok(0)) {
+            return Err(cat!("git cannot read the recipe's ", no_control(&path)));
+        }
+    }
+    Ok(())
+}
+
+/// The clone DIR's folder made the recipe at COMMIT, and nothing else, for its reader (write_files);
+/// its HEAD and index there too, for a `git log` or `git show` in it.
+pub fn show_files(dir: &[u8], commit: &[u8]) -> Result<(), Vec<u8>> {
+    git_out(dir, &[b"update-ref", b"--no-deref", b"HEAD", commit])?;
+    git_out(dir, &[b"read-tree", commit])?;
+    let no = |e: std::io::Error| cat!("cannot clear ", dir, ": ", e.to_string());
+    for e in std::fs::read_dir(shell::path(dir)).map_err(no)? {
+        let e = e.map_err(no)?;
+        if e.file_name() == ".git" {
+            continue;
+        }
+        if e.file_type().map_err(no)?.is_dir() {
+            crate::pkg::rm_tree(shell::bytes(&e.path()));
+        } else {
+            std::fs::remove_file(e.path()).map_err(no)?;
+        }
+    }
+    write_files(dir, commit, dir)
+}
+
+/// V with each control character a `?`: a recipe's text shown on a terminal.
+fn no_control(v: &[u8]) -> Vec<u8> {
+    String::from_utf8_lossy(v)
+        .chars()
+        .map(|c| if c.is_control() { '?' } else { c })
+        .collect::<String>()
+        .into_bytes()
 }
 
 /// A recipe's sources planned, each once by its name; Err: the first one refused. FILES: the names
@@ -1089,7 +1170,7 @@ pub fn review_text(r: &Review) -> Vec<Vec<u8>> {
         ));
     }
     v.push(
-        b"  the build: makepkg as the box's user in a plain box with no network (--net isolated), never on your host, never root; checksums checked by makepkg"
+        b"  the build: makepkg as the box's user in a plain box with no network (--net isolated), never on your host, never root; makepkg checks the checksums of the sources the PKGBUILD lists (one that only .SRCINFO lists is fetched and not checked)"
             .to_vec(),
     );
     v
@@ -1351,61 +1432,113 @@ pkgname = libfoo\n\tdepends = libbar\n\npkgname = foo-tools\n\tdepends = glib2\n
         assert!(plan(b"x.install.in::https://e.example/x", &files).is_ok());
     }
 
-    /// Finding 933: the recipe built is the commit's files, whatever its .gitattributes asks of an
-    /// archive; the top names are as they are, unquoted.
+    /// Finding 933: the recipe shown and the one built are the commit's blobs, whatever its
+    /// .gitattributes has git's checkout or archive do to them (its text in another encoding, a
+    /// keyword, line ends, a file left out); the top names are as they are, unquoted.
     #[test]
-    fn recipe_archived_as_it_is() {
+    fn recipe_files_are_its_blobs() {
         let base = std::env::temp_dir().join(format!("omabox-t933-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(base.join("r/sub")).unwrap();
-        let dir = base.join("r").as_os_str().as_encoded_bytes().to_vec();
-        let recipe = "# $Format:%B$\npkgname=x\n";
-        for (f, t) in [
+        let at = |n: &str| base.join(n).as_os_str().as_encoded_bytes().to_vec();
+        let dir = at("r");
+        let recipe = "# $Format:%B$ $Id$\npkgname=x\npkgdesc=\"a \u{201c};X=1;: \u{201c}\"\n";
+        let files = [
             ("PKGBUILD", recipe),
             ("x.install", "x\n"),
-            ("sub/f", "x\n"),
+            ("sub/f", "$Id$\nx\n"),
             ("\u{e9}.patch", "x\n"),
-            (
-                ".gitattributes",
-                "PKGBUILD export-subst\nx.install export-ignore\n",
-            ),
-        ] {
-            std::fs::write(base.join("r").join(f), t).unwrap();
-        }
-        git_out(&dir, &[b"init", b"-q"]).unwrap();
-        git_out(&dir, &[b"add", b"-A"]).unwrap();
-        git_out(
-            &dir,
-            &[
+            (".gitignore", "*\n"),
+        ];
+        let commit = |m: &[u8]| {
+            let who: [&[u8]; 4] = [
                 b"-c",
                 b"user.name=t",
                 b"-c",
                 b"user.email=t@example.invalid",
-                b"commit",
-                b"-q",
-                b"-m",
-                b"a",
-                b"-m",
-                b"pkgname=other",
-            ],
-        )
-        .unwrap();
+            ];
+            let what: [&[u8]; 6] = [b"commit", b"-q", b"-m", m, b"-m", b"pkgname=other"];
+            git_out(&dir, &[&who[..], &what[..]].concat()).unwrap();
+        };
+        for (f, t) in files {
+            std::fs::write(base.join("r").join(f), t).unwrap();
+        }
+        let x = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(base.join("r/x.install"), x).unwrap();
+        git_out(&dir, &[b"init", b"-q"]).unwrap();
+        git_out(&dir, &[b"add", b"-A", b"-f"]).unwrap();
+        commit(b"a");
+        // (the attributes alone in a commit of their own, as the files are then left by a checkout)
+        let attrs = "[attr]all export-subst ident text eol=crlf working-tree-encoding=ASCII//TRANSLIT\n\
+                     * all\nx.install export-ignore\nsub export-ignore\n";
+        std::fs::write(base.join("r/.gitattributes"), attrs).unwrap();
+        git_out(&dir, &[b"add", b"-f", b".gitattributes"]).unwrap();
+        commit(b"b");
         assert_eq!(
             top_names(&dir, b"HEAD").unwrap(),
             [
                 &b".gitattributes"[..],
+                b".gitignore",
                 b"PKGBUILD",
                 b"sub",
                 b"x.install",
                 "\u{e9}.patch".as_bytes()
             ]
         );
-        let tar = base.join("r.tar").as_os_str().as_encoded_bytes().to_vec();
-        archive(&dir, b"HEAD", &tar).unwrap();
-        let got = crate::pkg::bsdtar(&[b"-xOf", &tar, b"PKGBUILD"]).unwrap();
-        assert_eq!(String::from_utf8_lossy(&got), recipe);
-        assert!(crate::pkg::bsdtar(&[b"-xOf", &tar, b"x.install"]).is_ok());
+        let head = git_out(&dir, &[b"rev-parse", b"HEAD"]).unwrap();
+        let head = head.trim_ascii();
+        // (left in the clone by its reader, or an older omabox: gone)
+        std::fs::write(base.join("r/PKGBUILD"), "another").unwrap();
+        std::fs::create_dir(base.join("r/junk")).unwrap();
+        std::fs::create_dir(base.join("b")).unwrap();
+        show_files(&dir, head).unwrap();
+        write_files(&dir, head, &at("b")).unwrap();
+        for d in ["r", "b"] {
+            for (f, t) in files.into_iter().chain([(".gitattributes", attrs)]) {
+                let got = std::fs::read(base.join(d).join(f)).unwrap();
+                assert_eq!(String::from_utf8_lossy(&got), t, "{d}/{f}");
+            }
+            let m = std::fs::metadata(base.join(d).join("x.install")).unwrap();
+            assert!(std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o100 != 0);
+        }
+        assert!(!base.join("r/junk").exists() && base.join("r/.git").is_dir());
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// The paths omabox writes a recipe's files at: never out of the folder, nor in its .git.
+    #[test]
+    fn recipe_paths_held() {
+        let t = |mode: &str, path: &str| {
+            tree_files(format!("{mode} 1234\t{path}\0").as_bytes()).map(|v| v.len())
+        };
+        for good in ["PKGBUILD", "sub/f", ".gitignore", "a\nb", "..x"] {
+            assert_eq!(t("100644 blob", good), Ok(1), "{good}");
+        }
+        for bad in [
+            "../x",
+            "a/../../x",
+            "/x",
+            ".git/config",
+            "sub/.GIT/x",
+            "a//b",
+            "./x",
+            "",
+        ] {
+            assert!(t("100644 blob", bad).is_err(), "{bad}");
+        }
+        assert!(t("120000 blob", "x").is_err() && t("160000 commit", "x").is_err());
+    }
+
+    /// What a recipe says reaches the terminal without its control characters.
+    #[test]
+    fn srcinfo_errors_plain() {
+        let e = |t: &str| String::from_utf8(parse_srcinfo(t.as_bytes(), b"x86_64").unwrap_err());
+        assert!(
+            e("pkgbase \u{1b}[2J\u{9b}x")
+                .unwrap()
+                .ends_with("read: pkgbase ?[2J?x")
+        );
+        assert!(e("a\u{1b}b = \u{9b}x").unwrap().ends_with("in a?b"));
     }
 
     #[test]

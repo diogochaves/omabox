@@ -14469,12 +14469,15 @@ X
   printf '%s\n' "omabox-aur 1" "name $d" "pkgbase $d" "version 1-1" "commit 1111111111111111111111111111111111111111" \
     "file $f" "sha256 $sum" "built now" > "$b/record"
   head -c 40000000 /dev/urandom > "$g/big"
-  # (built or not, the recipe says whether the process did its part)
-  printf '[ ! -e "$HOME/.t934-swapped" ] || echo t934 swapped\npkgname=%s\npkgver=1\npkgrel=1\narch=(any)\nsource=(big)\nsha256sums=(SKIP)\npackage() { mkdir -p "$pkgdir/usr"; }\n' "$n" > "$g/PKGBUILD"
+  printf 'pkgname=%s\npkgver=1\npkgrel=1\narch=(any)\nsource=(big)\nsha256sums=(SKIP)\npackage() { mkdir -p "$pkgdir/usr"; }\n' "$n" > "$g/PKGBUILD"
   printf 'pkgbase = %s\n\tpkgver = 1\n\tpkgrel = 1\n\tarch = any\n\tmakedepends = %s\n\tsource = big\n\npkgname = %s\n' "$n" "$d" "$n" > "$g/.SRCINFO"
   c=$(aur_recipe "$base" "$n") || { no "a recipe of the suite's own" "$c"; return; }
+  # (seen from the host, in the box's HOME: how the build ends says nothing sure of the swap)
+  ( until compgen -G "$base/cache/omabox/aur-$n-*/home/.t934-swapped" >/dev/null; do sleep 0.02; done; : > "$base/swapped" ) & f=$!
   out=$(w aur build "$n" --reviewed "$c" 2>&1) || true
-  check_match "aur build with a process in the box swapping ~/build for a link: the swap was made" "t934 swapped|did not get into the box|cd: .*/build: No such file" "$out"
+  kill "$f" 2>/dev/null || true; wait "$f" 2>/dev/null || true
+  if [ -e "$base/swapped" ]; then ok "aur build with a process in the box swapping ~/build for a link: the swap was made"
+  else no "aur build with a process in the box swapping ~/build for a link: the swap was made" "$out"; fi
   check_eq "...nothing of it in the host's folder it points to" "" "$(ls -A "$base/victim")"
   check_eq "...the build box gone" "" "$(w ls --json 2>/dev/null | jq -r '.[].name | select(startswith("aur-omabox-t934-"))')"
   check_eq "...nor any of the files got on the host left" "" "$(ls -A "$base/cache/omabox/.pkg/aur/build")"
@@ -14484,7 +14487,7 @@ X
 # Finding 934 (S12): a build's packages come out of the box's own ~/out. A recipe that leaves a link there,
 # to a folder of the host's holding a package of its name: refused, that package never taken as the build.
 t_aur_out() {
-  local base=$TMP/$P-auro n=omabox-t934 out c g
+  local base=$TMP/$P-auro n=omabox-t934out out c g
   if ! command -v pacman >/dev/null || [ ! -f /etc/pacman.d/gnupg/pubring.gpg ]; then
     skip "aur build's packages out of the box" "not Arch (aur is Arch only; t_aur_build checks the refusal)"; return
   fi

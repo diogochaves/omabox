@@ -175,13 +175,12 @@ fn build(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             )));
         }
     }
-    // (the files at the commit, as the AUR has them: what is read is what is built)
-    aur::git_out(&dir, &[b"checkout", b"-q", b"-f", b"--detach", &commit])
-        .and_then(|_| aur::git_out(&dir, &[b"clean", b"-q", b"-f", b"-d", b"-x"]))
-        .map_err(|e| ctx.die(cat!("aur build: cannot check out ", commit, ": ", e)))?;
     let ls_tree = aur::git_out(&dir, &[b"ls-tree", b"-r", &commit])
         .map_err(|e| ctx.die(cat!("aur build: ", e)))?;
     aur::tree_ok(&ls_tree).map_err(|e| ctx.die(cat!("aur build: ", name, ": ", e)))?;
+    // (the files at the commit, as the AUR has them: what is read is what is built)
+    aur::show_files(&dir, &commit)
+        .map_err(|e| ctx.die(cat!("aur build: ", name, " at ", commit, ": ", e)))?;
     let files: Vec<Vec<u8>> = ls_tree
         .split(|&c| c == b'\n')
         .filter_map(|l| {
@@ -189,9 +188,8 @@ fn build(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
                 .position(|&c| c == b'\t')
                 .map(|i| l[i + 1..].to_vec())
         })
-        .filter(|f| f.as_slice() != b".gitignore")
         .collect();
-    let info = aur::git_out(&dir, &[b"show", &cat!(commit, ":.SRCINFO")]).map_err(|_| {
+    let info = aur::git_out(&dir, &[b"cat-file", b"blob", &cat!(commit, ":.SRCINFO")]).map_err(|_| {
         ctx.die(cat!(
             "aur build: ",
             name,
@@ -318,7 +316,7 @@ fn fetch_recipe(ctx: &Ctx, name: &[u8], dir: &[u8], quiet_ok: bool) -> Res<Vec<u
         let part = cat!(dir, ".part");
         crate::pkg::rm_tree(&part);
         let mut c = aur::git();
-        c.args(["clone", "-q", "--"])
+        c.args(["clone", "-q", "--no-checkout", "--"])
             .arg(shell::path(&url))
             .arg(shell::path(&part))
             .stdout(std::process::Stdio::null());
@@ -491,7 +489,7 @@ fn send(ctx: &Ctx, from: &[u8]) -> Result<(), Vec<u8>> {
     }
 }
 
-/// The build folder, made in STAGE and returned: the recipe's files at the commit (git archive, no
+/// The build folder, made in STAGE and returned: the recipe's files at the commit (as they are, no
 /// .git) and every source fetched by omabox (a file with curl, a git repository as makepkg clones
 /// it), never by the recipe.
 fn prepare(ctx: &Ctx, j: &Job, stage: &[u8]) -> Res<Vec<u8>> {
@@ -500,15 +498,7 @@ fn prepare(ctx: &Ctx, j: &Job, stage: &[u8]) -> Res<Vec<u8>> {
     std::fs::create_dir(shell::path(&bd))
         .map_err(|e| ctx.die(cat!("aur build: cannot make ", bd, ": ", e.to_string())))?;
     let fail = |e: Vec<u8>| ctx.die(cat!("aur build: ", e));
-    let tar = cat!(stage, "/recipe.tar");
-    aur::archive(dir, commit, &tar).map_err(fail)?;
-    let list = crate::pkg::bsdtar(&[b"-tf", &tar]);
-    let r = list.and_then(|l| {
-        crate::pkg::members_ok(&l)?;
-        crate::pkg::bsdtar(&[b"-xf", &tar, b"-C", &bd, b"--no-same-owner"])
-    });
-    let _ = std::fs::remove_file(shell::path(&tar));
-    r.map_err(fail)?;
+    aur::write_files(dir, commit, &bd).map_err(fail)?;
     for src in srcs {
         match src {
             Src::Local(n) => {
