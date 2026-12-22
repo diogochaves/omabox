@@ -1,0 +1,12 @@
+diff --git i/crates/omabox/src/cmd/aur.rs w/crates/omabox/src/cmd/aur.rs
+--- i/crates/omabox/src/cmd/aur.rs
++++ w/crates/omabox/src/cmd/aur.rs
+@@ -639,7 +639,7 @@
+ fn collect(ctx: &Ctx, dest: &[u8], s: &SrcInfo) -> Res<Vec<Made>> {
+     crate::pkg::rm_tree(dest);
+     crate::pkg::own_dir(dest).map_err(|e| ctx.die(cat!("aur: ", e)))?;
+-    let outd = crate::boxes::box_home_dir(&ctx.d, "out").map_err(|e| {
++    let outd = std::fs::File::open(shell::path(&ctx.d).join("home/out")).map_err(|e| {
+         ctx.die(cat!(
+             "aur build: the box's ~/out is no folder omabox can read (a link there is not followed): ",
+             e.to_string()

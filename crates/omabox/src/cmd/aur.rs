@@ -627,37 +627,54 @@ fn in_box_steps(ctx: &mut Ctx, j: &Job, incoming: &[u8]) -> Res<Option<Vec<Made>
     collect(ctx, incoming, j.s).map(Some)
 }
 
-/// The packages the box made for S's names, out of its HOME's out/ (regular files only, read through
-/// no link), each copied into DEST (the cache's, made afresh); with its .PKGINFO, which must name one
-/// of S's packages.
+/// What one build's packages may take on the host, all together: room for the largest (toolkits and
+/// game engines of several GiB), and a sparse file in the box never fills the disk.
+const BUILT_CAP: u64 = 16 << 30;
+/// The names of its out/ looked at.
+const BUILT_NAMES: usize = 4096;
+
+/// The packages the box made for S's names, out of its HOME's out/ (boxes::copy_beneath: regular files
+/// only, no link followed at out/ or in it, BUILT_CAP in all), each copied into DEST (the cache's, made
+/// afresh); with its .PKGINFO, which must name one of S's packages.
 fn collect(ctx: &Ctx, dest: &[u8], s: &SrcInfo) -> Res<Vec<Made>> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let outd = cat!(crate::paths::homes(), "/", ctx.name, "/home/out");
     crate::pkg::rm_tree(dest);
     crate::pkg::own_dir(dest).map_err(|e| ctx.die(cat!("aur: ", e)))?;
+    let outd = crate::boxes::box_home_dir(&ctx.d, "out").map_err(|e| {
+        ctx.die(cat!(
+            "aur build: the box's ~/out is no folder omabox can read (a link there is not followed): ",
+            e.to_string()
+        ))
+    })?;
+    let outd = std::os::fd::OwnedFd::from(outd);
+    let names = crate::homesnap::names(&outd, BUILT_NAMES).unwrap_or_default();
+    let outd = std::fs::File::from(outd);
+    let mut left = BUILT_CAP;
     let mut got = Vec::new();
-    for f in shell::glob(&shell::path(&outd), false) {
-        let p = cat!(outd, "/", f);
-        let regular = std::fs::symlink_metadata(shell::path(&p)).is_ok_and(|m| m.is_file());
-        if !regular || !f.ends_with(b".pkg.tar.zst") || f.starts_with(b".") {
+    for f in names {
+        if !f.ends_with(b".pkg.tar.zst") || f.starts_with(b".") {
             continue;
         }
         let copy = cat!(dest, "/", f);
-        let r = std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(shell::path(&p))
-            .and_then(|mut i| {
-                let mut o = std::fs::File::create(shell::path(&copy))?;
-                std::io::copy(&mut i, &mut o)
-            });
-        if let Err(e) = r {
-            return Err(ctx.die(cat!(
-                "aur build: cannot copy ",
-                f,
-                " out of the box: ",
-                e.to_string()
-            )));
+        match crate::boxes::copy_beneath(&outd, &f, &shell::path(&copy), left) {
+            Ok(Some(n)) => left -= n,
+            Ok(None) => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::FileTooLarge => {
+                return Err(ctx.die(cat!(
+                    "aur build: the packages in the box's ~/out are over ",
+                    (BUILT_CAP >> 30).to_string(),
+                    " GiB in all (at ",
+                    f,
+                    "): nothing was kept"
+                )));
+            }
+            Err(e) => {
+                return Err(ctx.die(cat!(
+                    "aur build: cannot copy ",
+                    f,
+                    " out of the box: ",
+                    e.to_string()
+                )));
+            }
         }
         let list = crate::pkg::bsdtar(&[b"-tf", &copy])
             .map_err(|e| ctx.die(cat!("aur build: ", f, ": ", e)))?;
@@ -668,6 +685,10 @@ fn collect(ctx: &Ctx, dest: &[u8], s: &SrcInfo) -> Res<Vec<Made>> {
         if pn.len() == 1 && s.pkgnames.contains(&pn[0]) && f.starts_with(&cat!(pn[0], "-")) {
             got.push((copy, info));
         }
+    }
+    // (a RAM HOME's holder alive to the end: else what was read may not have been its)
+    if !crate::homeram::held() {
+        return Err(ctx.die("aur build: the box ended while its packages were copied"));
     }
     if got.is_empty() {
         return Err(ctx.die(cat!(

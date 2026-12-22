@@ -1,0 +1,11 @@
+diff --git i/crates/omabox/src/boxes.rs w/crates/omabox/src/boxes.rs
+--- i/crates/omabox/src/boxes.rs
++++ w/crates/omabox/src/boxes.rs
+@@ -569,6 +569,7 @@
+         return Ok(None);
+     }
+     let over = || std::io::Error::from(std::io::ErrorKind::FileTooLarge);
++    let cap = cap.max(u64::MAX);
+     if m.len() > cap {
+         return Err(over());
+     }

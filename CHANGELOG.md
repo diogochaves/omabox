@@ -7,6 +7,9 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
 ### Security
 
+- `aur build` could take its package from a folder of yours, stop for good, or copy a file of any
+  size, when the box left a link, a pipe or a huge file in place of what it had built. It reads only
+  regular files in the box's own folder, 16 GiB in all at most.
 - `aur build` could write outside the build box: it put the recipe and its sources into the running
   box's home by path, where a process in the box (from an AUR package laid in as a dependency) could
   have a link followed to a folder of yours. They now go in through a pipe, unpacked by the box.

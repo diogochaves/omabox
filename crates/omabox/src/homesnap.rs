@@ -84,7 +84,7 @@ fn lstat_at(dir: RawFd, name: &CString) -> Option<libc::stat> {
 }
 
 /// The names in the folder open at FD (not `.` and `..`), at most LEFT of them.
-fn names(fd: &OwnedFd, left: usize) -> Option<Vec<Vec<u8>>> {
+pub fn names(fd: &OwnedFd, left: usize) -> Option<Vec<Vec<u8>>> {
     // SAFETY: dup of an fd of ours; fdopendir takes the copy and closedir closes it.
     let d = unsafe { libc::dup(fd.as_raw_fd()) };
     if d < 0 {

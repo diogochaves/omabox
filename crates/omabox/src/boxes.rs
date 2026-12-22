@@ -492,23 +492,26 @@ pub fn open_beneath(dir: &Path, rel: &str) -> Option<File> {
 /// no folder ENOTDIR), the last part opened as a folder when DIR_WANTED (O_DIRECTORY), else as
 /// whatever it is (the caller checks).
 pub fn open_beneath_as(dir: &Path, rel: &str, dir_wanted: bool) -> std::io::Result<File> {
-    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-    let bad = || std::io::Error::from_raw_os_error(libc::EINVAL);
-    let parts: Vec<&str> = rel.split('/').collect();
-    if rel.is_empty()
-        || rel.contains('\0')
-        || parts
-            .iter()
-            .any(|p| p.is_empty() || *p == "." || *p == "..")
-    {
-        return Err(bad());
-    }
     // (DIR itself is the host's: the box dir's `home` is a link of up's to the HOME folder, and no
     // box writes the box dir)
     let base = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC)
         .open(dir)?;
+    open_beneath_fd(&base, rel.as_bytes(), dir_wanted)
+}
+
+/// open_beneath_as from a folder already open, REL any bytes.
+fn open_beneath_fd(base: &File, rel: &[u8], dir_wanted: bool) -> std::io::Result<File> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    let bad = || std::io::Error::from_raw_os_error(libc::EINVAL);
+    let parts: Vec<&[u8]> = rel.split(|&c| c == b'/').collect();
+    if parts
+        .iter()
+        .any(|p| p.is_empty() || *p == b"." || *p == b"..")
+    {
+        return Err(bad());
+    }
     let flags = libc::O_RDONLY
         | libc::O_NOFOLLOW
         | libc::O_NONBLOCK
@@ -539,18 +542,60 @@ pub fn open_beneath_as(dir: &Path, rel: &str, dir_wanted: bool) -> std::io::Resu
     if !matches!(e.raw_os_error(), Some(libc::ENOSYS | libc::EPERM)) {
         return Err(e);
     }
-    walk_beneath(base, &parts, flags)
+    walk_beneath(base.try_clone()?, &parts, flags)
+}
+
+/// REL under BASE (an open folder something else can write: a box's, a package's) copied to the new
+/// file TO, which the caller names where only omabox writes: opened as open_beneath opens it, judged
+/// by the fd's own fstat and read from that fd, so a swap after the open changes nothing. The bytes
+/// copied; None when REL is no regular file (a link at it or on the way, a FIFO, a socket, a folder,
+/// nothing). More than CAP bytes, by its size or as they come, is an error (FileTooLarge). TO is gone
+/// after an error, and has the caller's default mode, not the source's.
+pub fn copy_beneath(base: &File, rel: &[u8], to: &Path, cap: u64) -> std::io::Result<Option<u64>> {
+    let f = match open_beneath_fd(base, rel, false) {
+        Ok(f) => f,
+        Err(e)
+            if matches!(
+                e.raw_os_error(),
+                Some(libc::ELOOP | libc::ENOTDIR | libc::ENOENT | libc::ENXIO)
+            ) =>
+        {
+            return Ok(None);
+        }
+        Err(e) => return Err(e),
+    };
+    let m = f.metadata()?;
+    if !m.is_file() {
+        return Ok(None);
+    }
+    let over = || std::io::Error::from(std::io::ErrorKind::FileTooLarge);
+    if m.len() > cap {
+        return Err(over());
+    }
+    let mut o = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(to)?;
+    // (one byte past CAP asked for: a file that grows meanwhile is seen)
+    let r = std::io::copy(&mut f.take(cap.saturating_add(1)), &mut o);
+    match r {
+        Ok(n) if n <= cap => Ok(Some(n)),
+        r => {
+            let _ = std::fs::remove_file(to);
+            Err(r.err().unwrap_or_else(over))
+        }
+    }
 }
 
 /// open_beneath's way without openat2: each folder opened from its parent's fd, O_NOFOLLOW (a link
 /// is ELOOP, never followed), checked a folder by its fstat, then the file with FLAGS.
-fn walk_beneath(base: File, parts: &[&str], flags: libc::c_int) -> std::io::Result<File> {
+fn walk_beneath(base: File, parts: &[&[u8]], flags: libc::c_int) -> std::io::Result<File> {
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     let mut cur = base;
     let (last, dirs) = parts
         .split_last()
         .ok_or_else(|| std::io::Error::from_raw_os_error(libc::EINVAL))?;
-    let open = |at: &File, name: &str, fl: libc::c_int| -> std::io::Result<File> {
+    let open = |at: &File, name: &[u8], fl: libc::c_int| -> std::io::Result<File> {
         let c = std::ffi::CString::new(name)
             .map_err(|_| std::io::Error::from_raw_os_error(libc::EINVAL))?;
         // SAFETY: openat on an fd of ours and a NUL-terminated name; a new fd of ours, or -1.
@@ -1558,10 +1603,10 @@ mod tests {
             }
             // The walk without openat2, on the same names.
             for n in names {
-                let parts: Vec<&str> = n.split('/').collect();
+                let parts: Vec<&[u8]> = n.as_bytes().split(|&c| c == b'/').collect();
                 let w = if parts
                     .iter()
-                    .any(|p| p.is_empty() || *p == "." || *p == "..")
+                    .any(|p| p.is_empty() || *p == b"." || *p == b"..")
                 {
                     None
                 } else {
@@ -1593,6 +1638,70 @@ mod tests {
                 );
             }
         }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// copy_beneath (finding 934): a regular file copied whole, up to the cap; a link at it or on the
+    /// way, a FIFO (never waited on), a socket, a folder, nothing: None and no copy; a file over the cap,
+    /// or one whose size does not say so and goes past it, an error and no copy.
+    #[test]
+    fn copy_beneath_regular_and_capped() {
+        let d = std::env::temp_dir().join(format!("omabox-copyb-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("in/sub")).unwrap();
+        std::fs::create_dir_all(d.join("host")).unwrap();
+        std::fs::write(d.join("host/f"), "host").unwrap();
+        std::fs::write(d.join("in/f"), "12345678").unwrap();
+        std::fs::write(d.join("in/sub/g"), "g").unwrap();
+        std::os::unix::fs::symlink(d.join("host/f"), d.join("in/link")).unwrap();
+        std::os::unix::fs::symlink(d.join("host"), d.join("in/dir")).unwrap();
+        let _s = std::os::unix::net::UnixListener::bind(d.join("in/sock")).unwrap();
+        let c = std::ffi::CString::new(d.join("in/fifo").as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: a path of ours, NUL-terminated.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let dt = d.clone();
+        std::thread::spawn(move || {
+            let base = File::open(dt.join("in")).unwrap();
+            let r: Vec<_> = [
+                ("f", 8),
+                ("sub/g", 8),
+                ("f", 7),
+                ("link", 99),
+                ("dir/f", 99),
+                ("fifo", 99),
+                ("sock", 99),
+                ("sub", 99),
+                ("none", 99),
+            ]
+            .iter()
+            .enumerate()
+            .map(|(i, (n, cap))| {
+                let to = dt.join(format!("out{i}"));
+                let r = copy_beneath(&base, n.as_bytes(), &to, *cap).map_err(|e| e.kind());
+                (*n, r, std::fs::read(&to).ok())
+            })
+            .collect();
+            // (a file whose size says 0: the cap holds as the bytes come)
+            let proc = File::open("/proc/self").unwrap();
+            let grown = copy_beneath(&proc, b"maps", &dt.join("grown"), 10).map_err(|e| e.kind());
+            let _ = tx.send((r, grown));
+        });
+        let (r, grown) = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("an open waited on a FIFO");
+        assert_eq!(r[0], ("f", Ok(Some(8)), Some(b"12345678".to_vec())));
+        assert_eq!(r[1], ("sub/g", Ok(Some(1)), Some(b"g".to_vec())));
+        assert_eq!(
+            r[2],
+            ("f", Err(std::io::ErrorKind::FileTooLarge), None),
+            "over the cap"
+        );
+        for (n, got, copy) in &r[3..] {
+            assert_eq!((got, copy), (&Ok(None), &None), "{n}");
+        }
+        assert_eq!(grown, Err(std::io::ErrorKind::FileTooLarge));
+        assert!(!d.join("grown").exists());
         let _ = std::fs::remove_dir_all(&d);
     }
 

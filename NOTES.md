@@ -17560,7 +17560,8 @@ from them.
     only), started from the cache's build folder (in no repository, so up mounts nothing of a
     checkout); `--seed` refuses folders inside omabox's own cache (S3), so the recipe (`git archive` of
     the commit, members checked) and the sources are written into the box's HOME on the host
-    (`$HOMES/BOX/home/build`, a folder made then: nothing of the box's own) once it is up. Then `run --
+    (`$HOMES/BOX/home/build`, a folder made then) once it is up (by path until 934: now through a pipe,
+    unpacked by the box). Then `run --
     sh -c 'cd ~/build; PKGDEST=~/out SRCDEST=~/build PKGEXT=.pkg.tar.zst nice -n 10 makepkg --nodeps
     --holdver --noconfirm --noprogressbar'`: as the box's user, never root, no pacman or sudo run
     (`--nodeps`; `--syncdeps` never passed), checksums checked by makepkg, `--holdver` so a git source
@@ -18660,7 +18661,18 @@ from them.
     is the gate for that, as before.
     **Rejected:** writing into the HOME before `up` starts the box (up makes and seeds the HOME itself,
     and refuses a folder of the cache); openat2 on the host, since curl, git and bsdtar take paths.
-    Tests: `t_aur_home`; mutant `s7-aur-files-by-path`.
+    **Out:** `collect` globbed `~/out` and opened each file by path. O_NOFOLLOW covers the last part
+    alone: a recipe that set its own PKGDEST and left `~/out` a link to a host folder had the package
+    there recorded as its build. The type was looked at by path before a blocking open, so a FIFO swapped
+    in between would hang it (not caught in the act: six runs with eleven names being swapped each lost
+    the race; the fix does not depend on it). A 17 GiB sparse file was copied whole. **Now** `~/out` is opened
+    once with no link followed, its names read from that fd, and each file copied by
+    `boxes::copy_beneath`: openat2 beneath the fd, O_NONBLOCK, fstat, read from the same fd, and what
+    is left of 16 GiB for all of them as the cap, held by the size and again as the bytes come.
+    Not bounded: what bsdtar then prints of a kept package (its list, its .PKGINFO), and the time a
+    recipe takes; a build that never ends is ended with Ctrl-C, which takes the box down.
+    Tests: `t_aur_home`, `t_aur_out`, `copy_beneath_regular_and_capped`; mutants `s7-aur-files-by-path`,
+    `s12-aur-out-link`, `s12-copy-any-size`.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
