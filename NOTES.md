@@ -18741,8 +18741,12 @@ from them.
     **Rejected:** hyprctl's socket spoken by the binary (grim, timeout, sh, cat, the input tools and
     quickshell remain); everything in the pid namespace (finding 307's reasons hold); the host's `/usr`
     bound at a second path by up (seen by the box's programs, and a box already up has none).
-    **Limits.** A box up since before this has a writable `/`: start it again. `--pkg` with another
-    Quickshell: `quickshell list` and `ipc` are the host's, so a hung shell or its crash folder may go unnoticed.
+    **What a read-only `/` costs.** The user manager of `--systemd` could not make
+    `/run/systemd/mount-rootfs`, so each unit with PrivateTmp, ProtectSystem and the like failed
+    (226/NAMESPACE): up makes it. The folders bwrap makes on the way to a mount are read-only too: beside an
+    `--overlay` or the repo, and your real HOME's path in the box.
+    **Limits.** A box up since before this has a writable `/`: start it again (`doctor` names them). `--pkg` with another
+    Quickshell: its version is asked in the box's pid namespace, but `quickshell list` and `ipc` are the host's, so a hung shell or its crash folder may go unnoticed.
     A test that watches for this needs its own runtime dir: the desk's bar asked its box, with the old
     omabox, and failed one run in four.
     Tests: `t_pkg_tools`, `t_tools_ns`, `a_program_of_the_users_is_contained`; mutants `s5-tool-host-net`,

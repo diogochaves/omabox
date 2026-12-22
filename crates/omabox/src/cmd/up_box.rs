@@ -1730,6 +1730,9 @@ fn bwrap_args(
         b.words(&[b"--unshare-cgroup"]);
         b.cgroup_rw();
         b.words(&[b"--dir", b"/run/systemd/system"]);
+        // (where the manager builds the root of a unit with PrivateTmp and the like: it would make
+        // it itself, but the box's / is read-only)
+        b.words(&[b"--dir", b"/run/systemd/mount-rootfs"]);
     }
     // The box's journal (#234): a tmpfs of its own, never the host's /run/systemd/journal.
     b.words(&[b"--tmpfs", b"/run/systemd/journal"]);

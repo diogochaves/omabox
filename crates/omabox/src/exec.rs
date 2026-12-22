@@ -1741,6 +1741,7 @@ mod tests {
             &["/home/me/qs/build/quickshell", "list"][..],
             &["timeout", "2", "/home/me/qs/quickshell", "ipc"],
             &["/usr/../home/me/x"],
+            &["timeout", "6", "/usr/../usr/bin/quickshell", "--version"],
             &["./x"],
         ] {
             assert!(user_program(&w(a)), "{a:?}");

@@ -1108,6 +1108,52 @@ pub fn socket_check(boxes: &[u8]) -> Check {
     )
 }
 
+/// Whether MOUNTINFO's `/` (the last mounted there) can be written.
+fn root_writable(mountinfo: &[u8]) -> bool {
+    mountinfo
+        .split(|&c| c == b'\n')
+        .filter_map(|l| {
+            let mut f = l.split(|&c| c == b' ').skip(4);
+            (f.next()? == b"/").then(|| f.next())?
+        })
+        .next_back()
+        .is_some_and(|o| o.split(|&c| c == b',').any(|o| o == b"rw"))
+}
+
+/// The boxes up whose own `/` is writable: started by an omabox from before finding 936.
+fn old_boxes(ctx: &Ctx) -> Vec<String> {
+    crate::boxes::list_names(ctx, false)
+        .iter()
+        .filter(|n| {
+            let crate::boxes::BoxPid::Pid(p) = crate::boxes::box_pid(&cat!(ctx.boxes, "/", n))
+            else {
+                return false;
+            };
+            std::fs::read(shell::path(&cat!("/proc/", p, "/mountinfo")))
+                .is_ok_and(|m| root_writable(&m))
+        })
+        .map(|n| s(n))
+        .collect()
+}
+
+/// Those boxes, said; no check when there is none.
+fn old_boxes_check(old: &[String]) -> Option<Check> {
+    (!old.is_empty()).then(|| {
+        check(
+            "old-boxes",
+            St::Warn,
+            format!(
+                "started by an older omabox, so a program in them can have its own code run outside: {}",
+                old.join(", ")
+            ),
+            vec![format!(
+                "omabox down {}, then start them again",
+                old.join(" ")
+            )],
+        )
+    })
+}
+
 /// What this omabox is: a checkout, a git worktree of one (whose omabox is run as its bin/omabox:
 /// setup there would point yours at it, #182), or an install under /usr (in every PATH).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1309,6 +1355,7 @@ fn gather(ctx: &Ctx, os: &OsRelease) -> Vec<Check> {
         aq_fixed,
     ));
     v.push(socket_check(&ctx.boxes));
+    v.extend(old_boxes_check(&old_boxes(ctx)));
     v.extend(crash_watch_check(root, &crate::crashwatch::Dirs::of(&home)));
     let me = std::env::current_exe()
         .ok()
@@ -1559,6 +1606,18 @@ mod tests {
 
     fn rb(d: &std::path::Path) -> Vec<u8> {
         shell::bytes(d).to_vec()
+    }
+
+    /// Finding 936: a box's / as its mountinfo has it, the last mount there; said only when writable.
+    #[test]
+    fn old_boxes_named() {
+        let ro = b"1 2 0:5 / / ro,nosuid,nodev - tmpfs tmpfs rw,size=1k\n3 1 0:6 / /tmp rw - tmpfs tmpfs rw\n";
+        let rw = b"1 2 0:5 / / rw,nosuid,nodev - tmpfs tmpfs rw,size=1k\n3 1 0:6 / /usr ro - ext4 x ro\n";
+        assert!(!root_writable(ro) && root_writable(rw) && !root_writable(b""));
+        assert!(old_boxes_check(&[]).is_none());
+        let c = old_boxes_check(&["a".into(), "b".into()]).unwrap();
+        assert_eq!((c.id, c.st), ("old-boxes", St::Warn));
+        assert_eq!(c.fix, ["omabox down a b, then start them again"]);
     }
 
     #[test]

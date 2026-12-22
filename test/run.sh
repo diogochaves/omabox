@@ -12608,6 +12608,9 @@ t_systemd() {
   check "...with the box's name, for what its units start (#172)" bash -c "'$CLI' run -b '$B' -- systemctl --user show-environment | grep -qx 'OMABOX_BOX=$B'"
   ob run -b "$B" -- systemd-run --user --on-active=1 --timer-property=AccuracySec=100ms --unit t1 touch /tmp/fired >/dev/null 2>&1
   check "a timer fires" until_ok 10 ob run -b "$B" -- test -e /tmp/fired
+  # (936: the manager makes its units' root under /run/systemd, which the box's read-only / holds)
+  check_eq "a unit with a mount namespace of its own (PrivateTmp, ProtectSystem) starts" "ran" \
+    "$(ob run -b "$B" -- systemd-run --user --quiet --wait --pipe -p PrivateTmp=yes -p ProtectSystem=strict echo ran 2>&1)"
   # (Omarchy's shell is the notification server: a plain box has none, #247)
   if omarchy_here; then check "notify-send works" ob run -b "$B" -- notify-send omabox-test
   else skip "notify-send works" "$NO_OMARCHY: no notification server in the box"; fi
@@ -14605,6 +14608,8 @@ C
   # shellcheck disable=SC2016 # (the package's script, run in the box)
   printf '#!/bin/sh\necho "the-packages-hyprctl" >> "$XDG_RUNTIME_DIR/t936"\nexec /usr/bin/t936-hyprctl "$@"\n' > "$base/src/usr/bin/hyprctl"
   chmod 755 "$base/src/usr/bin/hyprctl"
+  printf '#!/bin/sh\necho "Quickshell 9.9.9-t936"\n' > "$base/src/usr/bin/quickshell"
+  chmod 755 "$base/src/usr/bin/quickshell"
   printf 'pkgname = omabox-t936\npkgver = 1-1\n' > "$base/src/.PKGINFO"
   bsdtar -czf "$built/$f" -C "$base/src" .PKGINFO usr etc
   printf '%s\n' "omabox-aur 1" "name omabox-t936" "pkgbase omabox-t936" "version 1-1" \
@@ -14614,6 +14619,8 @@ C
   log=$(w path -b "$B")/run/t936
   check_eq "...none of up's own tools ran the package's code among your processes or on your network" "" "$(grep -E 'HOST|the-packages' "$log" 2>&1 | sort -u)"
   check_match "...while the box's own programs do load its library, contained" 'net=box sig=box' "$(cat "$log" 2>&1)"
+  check_eq "...and ls --json has the version of the box's Quickshell, the package's" "Quickshell 9.9.9-t936" \
+    "$(w ls --json 2>/dev/null | jq -r --arg b "$B" '.[] | select(.name == $b) | .quickshell_version')"
   : > "$log"
   check_match "omabox hyprctl: the host's, and it answers" "Hyprland" "$(w hyprctl -b "$B" version 2>&1)"
   check "shot" w shot -b "$B" -o "$base/s.png"

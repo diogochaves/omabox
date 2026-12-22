@@ -102,7 +102,8 @@ Sections:
   before anything is made; with `--from SAVE` it wins over the save's look; `up` again with another
   is refused (box.json and `ls --json` have `theme`).
 - The box HOME is `omabox path --home` (`<dir>/home`), readable and writable from the host: put outputs there
-  or in `/tmp` inside, and seed a widget's data files (a usage record, a store) there while the box runs.
+  or in `/tmp` inside (the box's `/` is read-only: beside an `--overlay` or the repo, `../out`, and at your
+  real home's path, `/home/YOU/...`, but in a desk box, a write fails with "Read-only file system"), and seed a widget's data files (a usage record, a store) there while the box runs.
   Inside the box it is `/home/sbx`, which does not exist on the host: a path under it passed to a
   service running on the host (a download dir sent to a local server) fails there. Use a path both
   can see. A desk box's HOME is at your HOME's path: on the host that path is your real HOME,

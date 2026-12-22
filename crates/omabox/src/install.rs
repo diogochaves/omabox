@@ -1578,7 +1578,12 @@ pub fn qs_version(ctx: &Ctx) {
 }
 
 fn qs_version_with<S: BoxSys + ?Sized>(sys: &S, ctx: &Ctx) {
-    let qs = crate::shellnote::box_qs(ctx);
+    let mut qs = crate::shellnote::box_qs(ctx);
+    // (a package may bring its own: named so, on_box runs it as a program of the user's, in every
+    // namespace of the box and on its /usr, never among the host's processes: finding 936)
+    if qs.starts_with(b"/usr/") && BoxMeta::load(&ctx.d).other.contains_key("pkgs") {
+        qs = cat!("/usr/..", qs);
+    }
     let line = box_first_line(sys, ctx, &[b"timeout", b"6", &qs, b"--version"], 4096);
     if line.is_empty() {
         let own = BoxMeta::load(&ctx.d).quickshell;
