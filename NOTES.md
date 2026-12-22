@@ -18873,6 +18873,14 @@ from them.
     the box (a descriptor of the cache inside it); pruning in any other command.
     Not pruned: the downloads (`.pkg/files`). Tests and mutants: SECURITY.md S11's row; `s11-tree-*`,
     `s11-prune-*`.
+945. **A failed cache is tried again beside the tree that lacks it** (2026-12-22, #612; amends 905). 905 kept a
+    failure with its key, so a tool killed once for lack of memory left every later up of that set without its
+    cache. A tree may be mounted, so what a retry builds goes into a new one (`cache~HASH.1`) with a copy of
+    what the first had, and only when it built something more: a tool that always fails costs each up its own
+    run, and no tree. A copy that failed half way also left its part in the tree, over the host's whole file.
+    **pacman and its cache:** `pacman -Sp` lists a package its cache has as `file://`, signature or not. Asked
+    with `--cachedir` an empty folder (it must exist), it lists the server's URL.
+    Tests: `failed_tried_again`, `unsigned_in_pacmans_cache`.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

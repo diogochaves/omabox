@@ -470,16 +470,15 @@ pub fn build(laid: &[Laid], roots: &[u8]) -> Option<Caches> {
         c.built.clone_from(&was.built);
         crate::pkg::touch(&cat!(root, "/", STAMP));
     }
-    if let Some((_, was)) = have {
-        c.failed = was.failed;
-        c.skipped = was.skipped;
-        c.reused = true;
-        crate::pkg::rm_tree(&tmp);
-        return Some(c);
-    }
+    // (what an earlier up could not build is tried again, alone: it may have been killed for lack of
+    // memory, #612; what it did build is copied from that tree, which some box may have mounted)
+    let to_build: Vec<usize> = (0..jobs.len())
+        .filter(|&n| !c.built.contains(&jobs[n].0.what))
+        .collect();
     let out = cat!(tmp, "/out");
     let mut new = Vec::new();
-    for (n, (j, t)) in jobs.iter().enumerate() {
+    for n in to_build {
+        let (j, t) = &jobs[n];
         let Some(t) = t else {
             c.skipped
                 .push(cat!(j.what, ": no ", j.tool, " on the host"));
@@ -506,11 +505,20 @@ pub fn build(laid: &[Laid], roots: &[u8]) -> Option<Caches> {
             Err(e) => c.failed.push(cat!(j.what, ": ", t, " failed: ", e)),
         }
     }
+    if new.is_empty() && have.is_some() {
+        c.reused = true;
+        crate::pkg::rm_tree(&tmp);
+        return Some(c);
+    }
     let mut all = c.clone();
     all.built.extend(new.iter().cloned());
     let dest = cat!(roots, "/", free);
     let usr = cat!(out, "/usr");
     let made = std::fs::create_dir_all(shell::path(&usr))
+        .and_then(|()| match &have {
+            Some((root, _)) => copy_files(&cat!(root, "/usr"), &usr, CACHE_CAP * jobs.len() as u64),
+            None => Ok(()),
+        })
         .and_then(|()| {
             std::fs::write(
                 shell::path(&cat!(out, "/", STAMP)),
@@ -911,6 +919,76 @@ mod tests {
             return;
         }
         assert_eq!(alive, 0, "processes of the tool's still running");
+    }
+
+    /// A tool that failed once (#612; the package's own, failing while a file of it says so): tried
+    /// again at the next up, alone, into a tree of its own; the first, which a box may have mounted, as
+    /// it was. Still failing: said again, no tree more.
+    #[test]
+    fn failed_tried_again() {
+        if !std::path::Path::new("/usr/bin/bwrap").is_file() {
+            eprintln!("skipped: no bwrap here");
+            return;
+        }
+        let d = std::env::temp_dir().join(format!("omabox-pkgretry-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let usr = d.join("t612/usr");
+        for s in ["bin", "share/glib-2.0/schemas", "share/applications"] {
+            std::fs::create_dir_all(usr.join(s)).unwrap();
+        }
+        std::fs::write(usr.join("share/glib-2.0/schemas/x.gschema.xml"), b"").unwrap();
+        std::fs::write(usr.join("share/applications/x.desktop"), b"").unwrap();
+        for (t, text) in [
+            (
+                "glib-compile-schemas",
+                "#!/bin/sh\n[ ! -e /usr/share/killed ] || { echo part > /usr/share/part; echo Killed >&2; exit 137; }\necho schemas > /usr/share/s\n",
+            ),
+            (
+                "update-desktop-database",
+                "#!/bin/sh\ndate +%s.%N > /usr/share/d\n",
+            ),
+        ] {
+            let f = usr.join("bin").join(t);
+            std::fs::write(&f, text).unwrap();
+            std::fs::set_permissions(&f, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+                .unwrap();
+        }
+        std::fs::write(usr.join("share/killed"), b"").unwrap();
+        let roots = shell::bytes(&d).to_vec();
+        let l = [Laid {
+            root: cat!(roots, "/t612"),
+            usr: true,
+            sum: b"abc".to_vec(),
+            ..Laid::default()
+        }];
+        let up = || build(&l, &roots).unwrap();
+        let c = up();
+        if c.failed.iter().any(|f| f.windows(5).any(|w| w == b"bwrap")) {
+            eprintln!("skipped: bwrap cannot make an overlay here: {:?}", c.failed);
+            crate::pkg::rm_tree(&roots);
+            return;
+        }
+        assert_eq!(c.built, p(&["the desktop files' MIME cache"]), "{c:?}");
+        assert_eq!(c.failed.len(), 1);
+        let still = up();
+        assert!(still.reused && still.root == c.root && still.failed == c.failed);
+        std::fs::remove_file(usr.join("share/killed")).unwrap();
+        let now = up();
+        assert!(now.failed.is_empty() && !now.reused, "{now:?}");
+        assert_eq!(now.built.len(), 2);
+        assert_eq!(now.root, cat!(c.root, ".1"));
+        let of = |c: &Caches| files_under(&cat!(c.root, "/usr"));
+        assert_eq!(of(&c), p(&["share/d"]), "the first as it was");
+        assert_eq!(of(&now), p(&["share/d", "share/s"]));
+        let d1 = |c: &Caches| std::fs::read(shell::path(&cat!(c.root, "/usr/share/d"))).unwrap();
+        assert_eq!(
+            d1(&c),
+            d1(&now),
+            "what was built is copied, not built again"
+        );
+        let again = up();
+        assert!(again.reused && again.root == now.root && again.built.len() == 2);
+        crate::pkg::rm_tree(&roots);
     }
 
     /// The real thing, when the host has bwrap and glib-compile-schemas: a schema in a stand-in

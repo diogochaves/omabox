@@ -44,6 +44,8 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 - `up --pkg` refused a package that pacman's cache holds without its signature file, as an install image
   leaves it, with "no answer (no network?)": both are fetched from the repository's server now
   ([#612](https://github.com/diogochaves/omabox/issues/612)).
+- An icon, schema or module cache that failed to build once for `up --pkg` stayed "not built": the next `up`
+  tries it again ([#612](https://github.com/diogochaves/omabox/issues/612)).
 
 ## 1.16.1 — 2026-12-22
 
