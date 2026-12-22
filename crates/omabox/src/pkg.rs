@@ -392,9 +392,53 @@ pub fn status_verdict(status: &[u8], rc: i32) -> Result<Vec<u8>, Vec<u8>> {
     Ok(sigs[0].good.clone().unwrap_or_default())
 }
 
+/// A package file held open from before it is checked until it is unpacked (finding 935): what is
+/// checked, listed and unpacked are the same bytes, whatever another `up` puts under its name
+/// meanwhile. omabox writes a package under another name first, so the file held never changes.
+#[derive(Debug)]
+pub struct Held {
+    path: Vec<u8>,
+    f: std::fs::File,
+}
+
+impl Held {
+    /// PATH opened: a regular file, no link, else an error.
+    pub fn open(path: &[u8]) -> Result<Held, Vec<u8>> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let no = |w: String| cat!("cannot read ", path, ": ", w);
+        let f = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(shell::path(path))
+            .map_err(|e| no(e.to_string()))?;
+        if !f.metadata().is_ok_and(|m| m.is_file()) {
+            return Err(no("not a file".into()));
+        }
+        Ok(Held {
+            path: path.to_vec(),
+            f,
+        })
+    }
+
+    /// It as a child's stdin, from its start (one child at a time: they share the offset).
+    fn stdin(&self) -> std::io::Result<std::process::Stdio> {
+        use std::io::Seek;
+        (&self.f).rewind()?;
+        Ok(self.f.try_clone()?.into())
+    }
+
+    /// Its sha256, or empty.
+    fn sha256(&self) -> Vec<u8> {
+        self.stdin().map(sha256_of).unwrap_or_default()
+    }
+}
+
 /// FILE's detached signature SIG checked against the keyring in HOMEDIR (pacman's: KEYRING), read
 /// only: no lock, no trustdb update, no agent, no key fetched. Ok: who signed it.
-pub fn verify(file: &[u8], sig: &[u8], homedir: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
+pub fn verify(file: &Held, sig: &[u8], homedir: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
+    let stdin = file
+        .stdin()
+        .map_err(|e| cat!("cannot read it: ", e.to_string()))?;
     let mut c = crate::sig::command("gpg");
     c.arg("--homedir")
         .arg(shell::path(homedir))
@@ -412,9 +456,9 @@ pub fn verify(file: &[u8], sig: &[u8], homedir: &[u8]) -> Result<Vec<u8>, Vec<u8
             "--",
         ])
         .arg(shell::path(sig))
-        .arg(shell::path(file))
+        .arg("-")
         .env("LC_ALL", "C")
-        .stdin(std::process::Stdio::null())
+        .stdin(stdin)
         .stderr(std::process::Stdio::null());
     match crate::sig::run_output(c) {
         Ok((rc, out)) => status_verdict(&out, rc),
@@ -465,10 +509,12 @@ pub fn own_dir(d: &[u8]) -> Result<(), Vec<u8>> {
     Ok(())
 }
 
-/// `curl` URL to OUT (a `.part` renamed when whole). Err: its words, or "404" for a file the mirror
+/// `curl` URL to OUT (a `.part` renamed when whole; one left by an up that was killed, whose curl may
+/// still be writing it, is let go first). Under OUT's lock. Err: its words, or "404" for a file the mirror
 /// does not have.
 fn download(url: &[u8], out: &[u8]) -> Result<(), Vec<u8>> {
     let part = cat!(out, ".part");
+    let _ = std::fs::remove_file(shell::path(&part));
     let mut c = crate::sig::command("curl");
     c.args([
         "-fsSL",
@@ -506,27 +552,30 @@ fn download(url: &[u8], out: &[u8]) -> Result<(), Vec<u8>> {
 }
 
 /// T's file and signature in FILES: already there, copied from pacman's cache (both there), or
-/// fetched from pacman's server. Nothing here is trusted yet: verify comes next.
+/// fetched from pacman's server, by one up at a time; the file held open. Nothing here is trusted yet: verify comes next.
 pub fn fetch(
     t: &Target,
     files: &[u8],
     fetched: &mut Vec<Vec<u8>>,
-) -> Result<(Vec<u8>, Vec<u8>), Vec<u8>> {
+) -> Result<(Held, Vec<u8>), Vec<u8>> {
+    let held = |f: &[u8]| Held::open(f).map_err(|e| cat!("up: --pkg: ", e));
+    let _lock = lock(files, t.file()).map_err(|e| cat!("up: --pkg: ", e))?;
     let f = cat!(files, "/", t.file());
     let s = cat!(f, ".sig");
     if shell::path(&f).is_file() && shell::path(&s).is_file() {
-        return Ok((f, s));
+        return Ok((held(&f)?, s));
     }
     let pc = cat!(PACMAN_CACHE, "/", t.file());
     let pcs = cat!(pc, ".sig");
     if shell::path(&pc).is_file() && shell::path(&pcs).is_file() {
         let copy = |a: &[u8], b: &[u8]| {
             let part = cat!(b, ".part");
+            let _ = std::fs::remove_file(shell::path(&part));
             std::fs::copy(shell::path(a), shell::path(&part))
                 .and_then(|_| std::fs::rename(shell::path(&part), shell::path(b)))
         };
         if copy(&pcs, &s).is_ok() && copy(&pc, &f).is_ok() {
-            return Ok((f, s));
+            return Ok((held(&f)?, s));
         }
     }
     let fail = |what: &str, why: Vec<u8>| {
@@ -562,15 +611,20 @@ pub fn fetch(
         let _ = std::fs::remove_file(shell::path(&s));
         return Err(fail("the package", w));
     }
-    Ok((f, s))
+    Ok((held(&f)?, s))
 }
 
 /// `sha256sum FILE`'s hash.
 pub fn sha256(f: &[u8]) -> Vec<u8> {
+    std::fs::File::open(shell::path(f))
+        .map(|f| sha256_of(f.into()))
+        .unwrap_or_default()
+}
+
+/// `sha256sum < STDIN`'s hash, or empty.
+fn sha256_of(stdin: std::process::Stdio) -> Vec<u8> {
     let mut c = crate::sig::command("sha256sum");
-    c.arg("--")
-        .arg(shell::path(f))
-        .stdin(std::process::Stdio::null());
+    c.stdin(stdin);
     crate::sig::run_output(c)
         .ok()
         .filter(|(rc, _)| *rc == 0)
@@ -578,11 +632,23 @@ pub fn sha256(f: &[u8]) -> Vec<u8> {
         .unwrap_or_default()
 }
 
-/// `bsdtar ARGS` on FILE: its stdout, or Err with its stderr's last line.
+/// `bsdtar ARGS`: its stdout, or Err with its stderr's last line.
 pub fn bsdtar(args: &[&[u8]]) -> Result<Vec<u8>, Vec<u8>> {
+    bsdtar_in(args, std::process::Stdio::null())
+}
+
+/// bsdtar with the archive F as its stdin (`-` in ARGS).
+fn bsdtar_on(args: &[&[u8]], f: &Held) -> Result<Vec<u8>, Vec<u8>> {
+    let stdin = f
+        .stdin()
+        .map_err(|e| cat!("cannot read it: ", e.to_string()))?;
+    bsdtar_in(args, stdin)
+}
+
+fn bsdtar_in(args: &[&[u8]], stdin: std::process::Stdio) -> Result<Vec<u8>, Vec<u8>> {
     let mut c = crate::sig::command("bsdtar");
     c.args(args.iter().map(|a| shell::path(a).as_os_str().to_owned()))
-        .stdin(std::process::Stdio::null())
+        .stdin(stdin)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
     let r = crate::sig::run_child(c, false, |ch| {
@@ -679,9 +745,9 @@ fn folder_id(d: &[u8]) -> Option<Vec<u8>> {
 /// file's hash and that very folder is kept. The stamp is written last, once the tree is whole and in
 /// place, and removed before its tree is; all under the tree's lock, so that another `up` of the same
 /// package waits, then finds this one's tree. Never its metadata nor its scriptlet (said, never run).
-pub fn unpack(t: &Target, file: &[u8], roots: &[u8], signer: &[u8]) -> Result<Laid, Vec<u8>> {
+pub fn unpack(t: &Target, file: &Held, roots: &[u8], signer: &[u8]) -> Result<Laid, Vec<u8>> {
     let dest = cat!(roots, "/", t.tree());
-    let sum = sha256(file);
+    let sum = file.sha256();
     let stamp = stamp_path(roots, &t.tree());
     let _lock = lock(roots, &t.tree()).map_err(|e| cat!("up: --pkg: ", e))?;
     let line = |st: &[u8], k: &[u8]| -> Option<Vec<u8>> {
@@ -699,12 +765,12 @@ pub fn unpack(t: &Target, file: &[u8], roots: &[u8], signer: &[u8]) -> Result<La
         scriptlet = line(&st, b"scriptlet").as_deref() == Some(b"yes");
     } else {
         let why = |w: Vec<u8>| cat!("up: --pkg: cannot unpack ", t.file(), ": ", w);
-        let list = bsdtar(&[b"-tf", file]).map_err(why)?;
+        let list = bsdtar_on(&[b"-tf", b"-"], file).map_err(why)?;
         members_ok(&list).map_err(why)?;
         scriptlet = list
             .split(|&c| c == b'\n')
             .any(|m| m == b".INSTALL" || m == b"./.INSTALL");
-        let info = bsdtar(&[b"-xOf", file, b".PKGINFO"]).map_err(why)?;
+        let info = bsdtar_on(&[b"-xOf", b"-", b".PKGINFO"], file).map_err(why)?;
         pkginfo_check(&info, t).map_err(why)?;
         let tmp = cat!(
             roots,
@@ -715,12 +781,12 @@ pub fn unpack(t: &Target, file: &[u8], roots: &[u8], signer: &[u8]) -> Result<La
         );
         rm_tree(&tmp);
         std::fs::create_dir_all(shell::path(&tmp)).map_err(|e| why(e.to_string().into_bytes()))?;
-        let mut a: Vec<&[u8]> = vec![b"-xf", file, b"-C", &tmp, b"--no-same-owner"];
+        let mut a: Vec<&[u8]> = vec![b"-xf", b"-", b"-C", &tmp, b"--no-same-owner"];
         for m in META {
             a.push(b"--exclude");
             a.push(m.as_bytes());
         }
-        if let Err(e) = bsdtar(&a) {
+        if let Err(e) = bsdtar_on(&a, file) {
             rm_tree(&tmp);
             return Err(why(e));
         }
@@ -832,7 +898,7 @@ pub fn lay(names: &[Vec<u8>]) -> Result<Vec<Laid>, Vec<u8>> {
             Ok(who) => checked.push((t, f, who)),
             Err(why) => {
                 // (never kept: the next up fetches it again)
-                let _ = std::fs::remove_file(shell::path(&f));
+                let _ = std::fs::remove_file(shell::path(&f.path));
                 let _ = std::fs::remove_file(shell::path(&s));
                 return Err(cat!(
                     "up: --pkg: refusing ",
@@ -863,8 +929,8 @@ pub fn lay(names: &[Vec<u8>]) -> Result<Vec<Laid>, Vec<u8>> {
     Ok(laid)
 }
 
-/// An aur/NAME's target, its file in the cache and its record.
-type AurBuild = (Target, Vec<u8>, crate::aur::Built);
+/// An aur/NAME's target, its file in the cache (held open) and its record.
+type AurBuild = (Target, Held, crate::aur::Built);
 
 /// The aur/NAME words' builds: each one omabox recorded, its file the one recorded (a regular file
 /// whose sha256 the record names). Refused: none built, a file changed, a name also asked from a
@@ -894,8 +960,9 @@ fn aur_builds(aur_names: &[Vec<u8>], repo_names: &[Vec<u8>]) -> Result<Vec<AurBu
             ));
         }
         let file = cat!(crate::aur::built_dir(name), "/", b.file);
-        let regular = std::fs::symlink_metadata(shell::path(&file)).is_ok_and(|m| m.is_file());
-        if !regular || sha256(&file) != b.sha256 {
+        let held = Held::open(&file).ok();
+        let regular = held.is_some();
+        let Some(held) = held.filter(|h| h.sha256() == b.sha256) else {
             return Err(cat!(
                 "up: --pkg: aur/",
                 name,
@@ -910,7 +977,7 @@ fn aur_builds(aur_names: &[Vec<u8>], repo_names: &[Vec<u8>]) -> Result<Vec<AurBu
                 name,
                 ")"
             ));
-        }
+        };
         let t = Target {
             name: b.name.clone(),
             version: b.version.clone(),
@@ -919,7 +986,7 @@ fn aur_builds(aur_names: &[Vec<u8>], repo_names: &[Vec<u8>]) -> Result<Vec<AurBu
             asked: true,
             ..Target::default()
         };
-        v.push((t, file, b));
+        v.push((t, held, b));
     }
     Ok(v)
 }
@@ -1100,6 +1167,10 @@ mod tests {
         }
     }
 
+    fn held(f: &[u8]) -> Held {
+        Held::open(f).unwrap_or_else(|e| panic!("{}", String::from_utf8_lossy(&e)))
+    }
+
     /// A scratch dir under the test's temp dir, empty.
     fn scratch(tag: &str) -> Vec<u8> {
         let d = std::env::temp_dir().join(format!("omabox-pkg-{tag}-{}", std::process::id()));
@@ -1275,10 +1346,10 @@ local 1-1 mine file:///srv/repo/local-1-1-any.pkg.tar.xz\n";
             return;
         };
         let f = cat!(FIX, "/", T_FILE);
-        let who = verify(&f, &cat!(f, ".sig"), &h).unwrap();
+        let who = verify(&held(&f), &cat!(f, ".sig"), &h).unwrap();
         assert_eq!(who, b"omabox test signer <signer@omabox.invalid>");
         assert!(
-            verify(&f, &cat!(FIX, "/untrusted.sig"), &h)
+            verify(&held(&f), &cat!(FIX, "/untrusted.sig"), &h)
                 .unwrap_err()
                 .contains_str(b"does not trust")
         );
@@ -1288,20 +1359,20 @@ local 1-1 mine file:///srv/repo/local-1-1-any.pkg.tar.xz\n";
         bytes.push(b'x');
         std::fs::write(shell::path(&bad), bytes).unwrap();
         assert!(
-            verify(&bad, &cat!(f, ".sig"), &h)
+            verify(&held(&bad), &cat!(f, ".sig"), &h)
                 .unwrap_err()
                 .contains_str(b"bad signature")
         );
         let h2 = keyring("sig2", false).unwrap();
         assert!(
-            verify(&f, &cat!(FIX, "/untrusted.sig"), &h2)
+            verify(&held(&f), &cat!(FIX, "/untrusted.sig"), &h2)
                 .unwrap_err()
                 .contains_str(b"not in pacman's keyring")
         );
         // (a signature file that is no signature)
         let junk = cat!(d, "/junk.sig");
         std::fs::write(shell::path(&junk), b"not a signature").unwrap();
-        assert!(verify(&f, &junk, &h).is_err());
+        assert!(verify(&held(&f), &junk, &h).is_err());
     }
 
     /// The verified fixture unpacked: its usr, etc and opt kept, its metadata and scriptlet not,
@@ -1314,7 +1385,7 @@ local 1-1 mine file:///srv/repo/local-1-1-any.pkg.tar.xz\n";
         let roots = scratch("unpack");
         let t = fixture();
         let f = cat!(FIX, "/", T_FILE);
-        let l = unpack(&t, &f, &roots, b"signer").unwrap();
+        let l = unpack(&t, &held(&f), &roots, b"signer").unwrap();
         assert_eq!(l.root, cat!(roots, "/omabox-t-1-1-any"));
         assert!(l.usr && l.etc && l.scriptlet);
         assert_eq!(l.opt, vec![b"omabox-t".to_vec()]);
@@ -1335,18 +1406,18 @@ local 1-1 mine file:///srv/repo/local-1-1-any.pkg.tar.xz\n";
         );
         // (kept: a file made in it stays)
         std::fs::write(r.join("kept"), b"").unwrap();
-        let again = unpack(&t, &f, &roots, b"signer").unwrap();
+        let again = unpack(&t, &held(&f), &roots, b"signer").unwrap();
         assert!(again.scriptlet && r.join("kept").exists());
         // (another file under the same name: unpacked afresh, the stamp no longer matching)
         let stamp = shell::path(&stamp_path(&roots, &t.tree())).to_path_buf();
         std::fs::write(&stamp, b"sha256 0\n").unwrap();
-        unpack(&t, &f, &roots, b"signer").unwrap();
+        unpack(&t, &held(&f), &roots, b"signer").unwrap();
         assert!(!r.join("kept").exists());
         // (another folder put in the tree's place: its stamp is not for that one)
         std::fs::rename(&r, r.with_extension("was")).unwrap();
         std::fs::create_dir(&r).unwrap();
         assert!(stamp.is_file());
-        unpack(&t, &f, &roots, b"signer").unwrap();
+        unpack(&t, &held(&f), &roots, b"signer").unwrap();
         assert!(r.join("usr/bin/omabox-t").is_file());
         rm_tree(shell::bytes(&r.with_extension("was")));
         // (a file whose .PKGINFO is another package's: refused, nothing left)
@@ -1354,7 +1425,7 @@ local 1-1 mine file:///srv/repo/local-1-1-any.pkg.tar.xz\n";
         other.version = b"2-1".to_vec();
         other.url = cat!("file:///x/omabox-t-2-1-any.pkg.tar.zst");
         assert!(
-            unpack(&other, &f, &roots, b"")
+            unpack(&other, &held(&f), &roots, b"")
                 .unwrap_err()
                 .contains_str(b".PKGINFO says omabox-t 1-1")
         );
@@ -1400,7 +1471,7 @@ local 1-1 mine file:///srv/repo/local-1-1-any.pkg.tar.xz\n";
         };
         let roots = cat!(d, "/root");
         std::fs::create_dir(shell::path(&roots)).unwrap();
-        let l = unpack(&t, &f, &roots, b"signer").unwrap();
+        let l = unpack(&t, &held(&f), &roots, b"signer").unwrap();
         assert_eq!(std::fs::read(&victim).unwrap(), b"keep me");
         assert!(l.usr && l.sum == sha256(&f));
         let r = shell::path(&l.root).to_path_buf();
@@ -1417,7 +1488,7 @@ local 1-1 mine file:///srv/repo/local-1-1-any.pkg.tar.xz\n";
         )
         .unwrap();
         std::fs::write(r.join("usr/bin/omabox-t"), b"another").unwrap();
-        unpack(&t, &f, &roots, b"signer").unwrap();
+        unpack(&t, &held(&f), &roots, b"signer").unwrap();
         assert_eq!(std::fs::read(r.join("usr/bin/omabox-t")).unwrap(), b"x");
         assert_eq!(std::fs::read(&victim).unwrap(), b"keep me");
         rm_tree(&d);
@@ -1482,7 +1553,7 @@ local 1-1 mine file:///srv/repo/local-1-1-any.pkg.tar.xz\n";
     fn one_unpacks_at_a_time() {
         if let Some((d, w)) = part() {
             let f = cat!(d, "/", w, "/omabox-t-1-1-any.pkg.tar.gz");
-            let l = unpack(&fixture(), &f, &cat!(d, "/root"), b"signer").unwrap();
+            let l = unpack(&fixture(), &held(&f), &cat!(d, "/root"), b"signer").unwrap();
             assert!(l.usr);
             return;
         }
@@ -1517,6 +1588,62 @@ local 1-1 mine file:///srv/repo/local-1-1-any.pkg.tar.xz\n";
         let which = std::fs::read(shell::path(&cat!(d, "/root/omabox-t-1-1-any/which"))).unwrap();
         let sum = sha256(&cat!(d, "/", which, "/omabox-t-1-1-any.pkg.tar.gz"));
         assert!(st.unwrap().starts_with(&cat!("sha256 ", sum, "\n")));
+        rm_tree(&d);
+    }
+
+    /// Another file under the package's name once its signature is checked (another up's fetch, from a
+    /// mirror that serves two; finding 935): what is unpacked and hashed is still the one checked.
+    #[test]
+    fn unpacks_what_was_checked() {
+        let (Some(h), true) = (
+            keyring("held", false),
+            crate::exec::executable_on_path(b"bsdtar"),
+        ) else {
+            return;
+        };
+        let d = scratch("heldf");
+        let f = cat!(d, "/", T_FILE);
+        std::fs::copy(shell::path(&cat!(FIX, "/", T_FILE)), shell::path(&f)).unwrap();
+        let file = held(&f);
+        let good = file.sha256();
+        verify(&file, &cat!(FIX, "/", T_FILE, ".sig"), &h).unwrap();
+        let src = shell::path(&cat!(d, "/src")).to_path_buf();
+        let bad = packed(&d, &src).unwrap();
+        std::fs::rename(shell::path(&bad), shell::path(&f)).unwrap();
+        let roots = cat!(d, "/root");
+        std::fs::create_dir(shell::path(&roots)).unwrap();
+        let l = unpack(&fixture(), &file, &roots, b"signer").unwrap();
+        assert_eq!(l.sum, good);
+        let got = std::fs::read(shell::path(&cat!(l.root, "/usr/bin/omabox-t"))).unwrap();
+        assert_ne!(got, b"x", "the file put there after the check");
+        // (a link, or no file: not opened)
+        std::os::unix::fs::symlink(shell::path(&f), shell::path(&cat!(d, "/link"))).unwrap();
+        assert!(Held::open(&cat!(d, "/link")).is_err() && Held::open(&d).is_err());
+        rm_tree(&d);
+    }
+
+    /// Two ups fetching one package at the same time (curl made slow): one fetches, the other waits
+    /// and takes its file; none writes in a `.part` another has open.
+    #[test]
+    fn one_fetches_at_a_time() {
+        if let Some((d, _)) = part() {
+            let mut got = Vec::new();
+            let (f, s) = fetch(&fixture(), &cat!(d, "/files"), &mut got).unwrap();
+            assert_eq!(f.sha256(), sha256(&cat!(FIX, "/", T_FILE)));
+            assert!(shell::path(&s).is_file());
+            return;
+        }
+        if !crate::exec::executable_on_path(b"curl") {
+            return;
+        }
+        let d = scratch("fetch");
+        std::fs::create_dir(shell::path(&cat!(d, "/files"))).unwrap();
+        let name = "one_fetches_at_a_time";
+        let ok = at_once(&d, name, &["a", "b", "c"], &[("curl", "sleep .3")]);
+        assert_eq!(ok, [true; 3]);
+        let log = std::fs::read(shell::path(&cat!(d, "/log"))).unwrap();
+        let n = log.split(|&c| c == b'\n').filter(|l| !l.is_empty()).count();
+        assert_eq!(n, 2, "the signature and the package, once each");
         rm_tree(&d);
     }
 
