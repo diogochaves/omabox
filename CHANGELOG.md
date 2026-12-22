@@ -3,65 +3,73 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
-## Unreleased
+## 1.16.1 — 2026-12-22
+
+Security fixes, and three fixes to `press` and `wait tree --gone`. Update, then restart your boxes.
+
+**Restart every box started before this update.** A running box keeps the first problem below until
+it is started again: `omabox down NAME` (`omabox down --all` takes every box, other agents' too),
+then `omabox up` as before. `omabox doctor` names the boxes that are left.
+
+**What changes for programs in a box:** the box's `/` is now read-only. A program can still write in
+its HOME, `/tmp`, `/var/tmp`, the runtime dir and what you mounted writable. Anywhere else it now
+gets "Read-only file system": beside an `--overlay` or your repo's mount (`../out`), or at your real
+home's path (`/home/YOU/...`; a desk box has its own HOME there). Files written in those places were
+already lost at `down`.
 
 ### Security
-
-- A program in a box could have code of its own run outside it, among your processes and on your
-  network, by replacing what omabox's next command there runs (`omabox click`, or the bar widget's look
-  at your boxes). It could signal your programs and reach your local servers, protected ports and LAN,
-  also from an `--net isolated` box; not your files. A package laid in with `up --pkg` could do the same
-  by bringing its own `hyprctl` or an `/etc/ld.so.preload`. A box's `/` is now read-only, omabox's tools
-  see your `/usr` and `/etc`, never a package's, and they are on the box's network. Boxes started
-  before this update keep the hole: `omabox down` them and start them again (`omabox doctor` names
-  them). A box's program can no longer write beside an `--overlay` or your repo's mount (`../sib`), nor at
-  your real home's path (`/home/YOU/.cache/x`; a desk box has its own HOME there), where files were lost at `down`: "Read-only file system".
-  Its own HOME, `/tmp`, `/var/tmp` and the runtime dir are writable as before.
-- `up --pkg` could take a file of yours into the box: a hostile package bringing one of the tools that
-  build the icon, schema and module caches could leave a process swapping what it had written for a
-  link, which omabox then followed. The tool and all it started are now dead first, and no link is followed.
-- `up --pkg` could lay in another package than the one whose signature it had checked, when a second
-  `up`, or a download left running by one that was killed, fetched the same package at that moment
-  from a mirror serving a different file. The file checked is now the one unpacked, and nothing else
-  can write to it. Two `up`s of the same package file no longer mix up each other's files: the second
-  waits, says so after a second, then uses the first's. (Two different builds of one version, as of an
-  AUR recipe built again, still take each other's place in the cache.)
-- `up --pkg` and `aur build` could hang for good, or use any amount of memory, on a hostile package's
-  file list, errors or `.PKGINFO`, on what a tool it brings says, or on what git says of a recipe.
-- `aur build` could take its package from a folder of yours, stop for good, or copy a file of any
-  size, when the box left a link, a pipe or a huge file in place of what it had built. It reads only
-  regular files in the box's own folder, 16 GiB in all at most.
-- `aur build` could write outside the build box: it put the recipe and its sources into the running
-  box's home by path, where a process in the box (from an AUR package laid in as a dependency) could
-  have a link followed to a folder of yours. They now go in through a pipe, unpacked by the box.
-- `aur build` could build another recipe than the one you read: a source named `PKGBUILD`, or as any
-  other file of the recipe, was downloaded over it. Such a source is refused. A recipe's
-  `.gitattributes` can no longer change its files on their way into the build, or into the folder you
-  read them in, either; and `.gitignore` is now among the files it names for you to read.
-- `up --pkg` could write over a file of yours: a hostile package (an AUR build, most likely) holding a
-  link named as the record omabox kept in the package's unpacked tree had that record written through
-  the link. The record is now kept beside the tree, and nothing in the tree is trusted. Packages
-  unpacked by an older omabox are unpacked again at their next `up --pkg`.
+- **A program in a box could run code of its own outside the box**, among your processes and on your
+  network
+  ([GHSA-3mwc-4658-mj44](https://github.com/diogochaves/omabox/security/advisories/GHSA-3mwc-4658-mj44)).
+  It could end your programs and reach your local servers, protected ports and LAN, also from an
+  `--net isolated` box. It could not read your files. Every version up to 1.16.0 is affected, with
+  any kind of box. A box's `/` is now read-only, and omabox's tools never use a package's programs
+  or libraries, and they run on the box's network.
+- **A package laid in with `up --pkg` could overwrite a file of yours** outside omabox's cache
+  ([GHSA-xmgr-2ch9-9grf](https://github.com/diogochaves/omabox/security/advisories/GHSA-xmgr-2ch9-9grf)).
+  omabox now keeps its record of a package beside the unpacked files and trusts nothing among them.
+  Packages unpacked by an older omabox are unpacked again at their next `up --pkg`.
+- **`aur build` could write a recipe's files into a folder of yours** when hostile code was already
+  running in the build box, as from another AUR package laid in as a dependency
+  ([GHSA-39v6-q522-v286](https://github.com/diogochaves/omabox/security/advisories/GHSA-39v6-q522-v286)).
+  The box now unpacks those files itself.
+- **A package laid in with `up --pkg` could get a file of yours copied into the box**, where its
+  code could read it
+  ([GHSA-5chh-7x2r-pp7h](https://github.com/diogochaves/omabox/security/advisories/GHSA-5chh-7x2r-pp7h)).
+  A package's tools have now ended before omabox reads what they made, and no link is followed.
+- **`aur build` could build another recipe than the one you read**
+  ([GHSA-qx2x-5m92-x5c9](https://github.com/diogochaves/omabox/security/advisories/GHSA-qx2x-5m92-x5c9)).
+  A source that would replace a file of the recipe is now refused, and what you are shown and what
+  is built are the commit's files exactly as stored. `.gitignore` is now among the files named for
+  you to read.
+- **`up --pkg` could lay in another package than the one whose signature it had checked**, when the
+  same package was being downloaded twice at that moment
+  ([GHSA-vhrr-52r6-cx3x](https://github.com/diogochaves/omabox/security/advisories/GHSA-vhrr-52r6-cx3x)).
+  The file checked is now the one unpacked, and no other download can write to it. A second `up` of
+  the same package file waits for the first, and says so after a second.
+- **A hostile package could make `up --pkg` and `aur build` hang, or use memory and disk without
+  limit**
+  ([GHSA-xp93-jrcp-q7wc](https://github.com/diogochaves/omabox/security/advisories/GHSA-xp93-jrcp-q7wc)).
+  What omabox reads from a package, its tools and git is now limited in size. `aur build` takes only
+  regular files from the box's own output folder, 16 GiB in all at most.
 
 ### Fixed
-
-- `omabox press N --text -` printed the text it was given on stdin, meant for secrets, when the field
-  was not a password field: in the list of changes, in `--json`, in a refusal that named it, and it
-  kept it in the box's numbers file. It is now said by its length only, `(hidden: N characters)`,
-  also where the app copies it (another field, the window's title). `controls`, `tree` and `shot`
-  still show what a plain field holds ([#604](https://github.com/diogochaves/omabox/issues/604)).
-- `omabox press` ended with an error, exit 1, and no word of the press when the window could not be
-  read after it: a wizard's next page with only text, an app busy with what was pressed, a window
-  that closed at that moment. An agent then pressed twice. The answer now always says first what was
-  pressed, then `not listed after the press:` and why, exit 0 (`"read": "none"` in `--json`)
-  ([#602](https://github.com/diogochaves/omabox/issues/602)).
-- `omabox wait tree TEXT --gone` could answer "gone" while TEXT was still there: a read of the
-  window that stopped early (the wait's time running out, a busy app, a window of more than 4000
-  nodes) counted as one without it. Such a read never counts as gone now: the wait goes on, and its
-  124 says "not known gone" and why. The 4000-node limit is always said; it was reached in silence,
-  and `controls` then forgot the numbers of what lay past it. `press` no longer lists as `gone:` (or
-  `new:`) what a cut read did not reach: a line `read in part ...` says so, `--json` has `read` and
-  `read_why`, and an action's `--wait --tree` says it too ([#603](https://github.com/diogochaves/omabox/issues/603)).
+- `omabox press` ended with exit 1 and no word of the press when the window could not be read after
+  it (a page with only text, a busy app, a window that closed), so an agent pressed twice. It now
+  always says first what was pressed, then `not listed after the press:` and why, and exits 0
+  (`"read": "none"` in `--json`) ([#602](https://github.com/diogochaves/omabox/issues/602)).
+- `omabox wait tree TEXT --gone` could answer "gone" while TEXT was still there, when a read of the
+  window stopped early (a busy app, the wait's time running out, more than 4000 nodes). Such a read
+  no longer counts: the wait goes on, and its exit 124 says "not known gone" and why. `press` no
+  longer lists as `new:` or `gone:` what such a read did not reach, and says `read in part` (`read`
+  and `read_why` in `--json`); an action's `--wait --tree` says it too. The 4000-node limit is now
+  always said, and `controls` keeps the numbers of what lies past it
+  ([#603](https://github.com/diogochaves/omabox/issues/603)).
+- `omabox press N --text -` printed the text it was given on stdin, meant for secrets, when the
+  field was not a password field, and kept it in the box's numbers file. It now says only its
+  length, `(hidden: N characters)`, also where the app copies the text elsewhere. `controls`, `tree`
+  and `shot` still show what a plain field holds
+  ([#604](https://github.com/diogochaves/omabox/issues/604)).
 
 ## 1.16.0 — 2026-12-21
 
