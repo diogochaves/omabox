@@ -1,0 +1,13 @@
+diff --git i/crates/omabox/src/enter.rs w/crates/omabox/src/enter.rs
+index f274a46..f36a3c6 100644
+--- i/crates/omabox/src/enter.rs
++++ w/crates/omabox/src/enter.rs
+@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+ /// on_box's namespaces: every one of the box's but its pid one (finding 307), its network too
+ /// (finding 936).
+ pub fn tool(pid: &[u8]) -> libc::c_int {
+-    all(pid) & !libc::CLONE_NEWPID
++    all(pid) & !libc::CLONE_NEWPID & !libc::CLONE_NEWNET
+ }
+ 
+ /// Every namespace of the box (box_exec, gdb, restart-shell's kill), its network too when it has one

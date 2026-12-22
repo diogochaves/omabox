@@ -18716,6 +18716,39 @@ from them.
     `s11-cache-by-path`, `s11-cache-tool-alive`, `s11-cache-unlocked`, `s11-file-reopened`,
     `s11-bsdtar-uncapped`.
 
+936. **What omabox runs in a box from outside its pid namespace is never the box's to choose**
+    (2026-12-22, SECURITY.md S5-S7).
+    `on_box`'s tools stay out of the box's pid namespace (finding 307). That is sound only while each
+    file they are made of is the host's, and two ways broke it; in both, the code ran as a host process,
+    on the host's network. **A package's.** `--pkg` lays packages over `/usr` and `/etc`: a stand-in's
+    `hyprctl` ran in every omabox command that asks Hyprland, and its `/etc/ld.so.preload` in every tool
+    (hyprctl, timeout, grim, cat, quickshell), and each reached a server on the host's 127.0.0.1 and could
+    signal it, from an isolated box. **Any box's, without `--pkg`.** The box's `/` is bwrap's tmpfs, owned by
+    our uid and writable: `mv /opt /opt2` moves omabox's helpers' mounts aside (rename refuses a mount
+    point, not a folder that holds some), and the next `click` ran the box's own `omabox-pointer` with a
+    host pid. `/lib64`, a link, gives the loader of everything. The bar widget's `ls` asks every box, so
+    no command of the user's is needed.
+    **Now:** `--remount-ro /`, bwrap's last word; the mounts under it keep their own modes (what a box's
+    service writes in /run needs a tmpfs, as `/run/polkit`). The tools join
+    the network, IPC and UTS namespaces too (`enter::tool`). In a box with packages the tool gets a mount
+    namespace of its own with the host's `/usr` and `/etc` over the packages'. Those copies cannot come from
+    the box's namespace (its lower layer is no mount there) and cannot be taken once in it, so a child that
+    shares only the fd table (`CLONE_FILES`) makes them with open_tree in a copy of the host's mounts
+    and ends: the box sees nothing of it. A program at a path outside `/usr` and
+    `/opt/omabox` (`--quickshell`'s build; by reading, in a desk box's HOME its parent folder can be moved) runs in
+    all the namespaces, in a session of its own, with no stdin.
+    **Cost** (medians, old and new): plain box hyprctl 3.38 and 3.42 ms, click 86, shot 49.4 and 49.9;
+    with a package hyprctl 3.55 and 3.63, shot 50.0 and 51.0.
+    **Rejected:** hyprctl's socket spoken by the binary (grim, timeout, sh, cat, the input tools and
+    quickshell remain); everything in the pid namespace (finding 307's reasons hold); the host's `/usr`
+    bound at a second path by up (seen by the box's programs, and a box already up has none).
+    **Limits.** A box up since before this has a writable `/`: start it again. `--pkg` with another
+    Quickshell: `quickshell list` and `ipc` are the host's, so a hung shell or its crash folder may go unnoticed.
+    A test that watches for this needs its own runtime dir: the desk's bar asked its box, with the old
+    omabox, and failed one run in four.
+    Tests: `t_pkg_tools`, `t_tools_ns`, `a_program_of_the_users_is_contained`; mutants `s5-tool-host-net`,
+    `s7-tool-package-files`, `s7-box-root-writable`, `s7-user-program-outside`.
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.

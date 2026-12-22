@@ -1,0 +1,12 @@
+diff --git i/crates/omabox/src/cmd/up_box.rs w/crates/omabox/src/cmd/up_box.rs
+index 788a785..19320f3 100644
+--- i/crates/omabox/src/cmd/up_box.rs
++++ w/crates/omabox/src/cmd/up_box.rs
+@@ -1773,7 +1773,6 @@ fn bwrap_args(
+     // The box's own root (a tmpfs of ours) read-only once every mount point is made (S7, finding 936):
+     // else a process of the box moves /opt or the /lib64 link aside, and what it puts there is run
+     // by omabox's next tool, outside the box's pid namespace.
+-    b.words(&[b"--remount-ro", b"/"]);
+     let mut hypr_env: Vec<(&[u8], Vec<u8>)> = Vec::new();
+     if !u.hyprland.is_empty() {
+         hypr_env.push((b"OMABOX_HYPRLAND", u.hyprland.clone()));

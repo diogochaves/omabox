@@ -1,0 +1,14 @@
+diff --git i/crates/omabox/src/exec.rs w/crates/omabox/src/exec.rs
+index 2121d01..1f6de6b 100644
+--- i/crates/omabox/src/exec.rs
++++ w/crates/omabox/src/exec.rs
+@@ -613,7 +613,8 @@ fn user_program(args: &[Vec<u8>]) -> bool {
+         .first()
+         .is_some_and(|a| a == b"timeout" || a == b"/usr/bin/timeout");
+     args.get(if timed { 2 } else { 0 }).is_some_and(|p| {
+-        p.contains(&b'/')
++        false
++            && p.contains(&b'/')
+             && (crate::exit::contains(p, b"/../")
+                 || !(p.starts_with(b"/usr/") || p.starts_with(b"/opt/omabox/")))
+     })

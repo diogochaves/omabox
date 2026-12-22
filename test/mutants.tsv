@@ -33,10 +33,14 @@ s3-drive-name-prefix	S3	cargo:user_drive_alone_under_run	on_drive_of: NAME taken
 s3-drive-any-user	S3	cargo:user_drive_alone_under_run cargo:dest_user_drive	on_drive_of: any user's drive let through, not only getpwuid's (#587)
 s4-home-writable	S4	cargo:own_rw_refuses_real_home	bwrap.rs own_rw: your HOME, or a folder above it, writable into a box
 s5-forward-all-addresses	S5	cargo:pasta_opens_what_it_should	net.rs pasta_args: a connected box's servers forwarded on every host address, not 127.0.0.1 only
+s5-tool-host-net	S5	t_tools_ns	enter.rs tool: omabox's tools in a box no longer join its network namespace
 s6-reused-pid	S6	t_stale_pid	boxes.rs box_pid: a recorded pid taken as the box's whatever its pid namespace (a reused pid killed)
 s7-box-file-follows-links	S7	cargo:box_files_open_no_fifo_no_link	boxes.rs open_box_file: a link the box planted is followed to a host file
 s7-ns-fds	S7	t_unit_ns_fds	exec.rs: a command entering a box's pid namespace no longer keeps only the fds it is given
 s7-aur-files-by-path	S7	t_aur_home	cmd/aur.rs give: the recipe and its sources written by path into the running box's HOME
+s7-tool-package-files	S7	t_pkg_tools	enter.rs Entry::tool: a tool sees the --pkg packages' /usr and /etc, not the host's
+s7-box-root-writable	S7	t_tools_ns	up_box.rs bwrap_args: the box's / writable (no --remount-ro), so /opt and /lib64 can be replaced
+s7-user-program-outside	S7	cargo:a_program_of_the_users_is_contained	exec.rs user_program: a program at a path of the user's run outside the box's pid namespace
 s8-session-script-check	S8	t_unit_inbox_refusals	crash-dialog.sh's check: /opt/omabox/share as a mount point no longer asked (a host with no system bus passes)
 s8-leak-scan-keys	S8	t_unit_leak_scan t_leak_control	the suite's leak scan: keys from a virtual keyboard on your Hyprland only a note
 s8-guard-omarchy	S8	t_unit_guard_dispatcher	share/guard/omarchy: `omarchy theme set` and the rest go to the real omarchy (#590)

@@ -7,6 +7,13 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
 ### Security
 
+- A program in a box could have code of its own run outside it, among your processes and on your
+  network, by replacing what omabox's next command there runs (`omabox click`, or the bar widget's look
+  at your boxes). It could signal your programs and reach your local servers, protected ports and LAN,
+  also from an `--net isolated` box; not your files. A package laid in with `up --pkg` could do the same
+  by bringing its own `hyprctl` or an `/etc/ld.so.preload`. A box's `/` is now read-only, omabox's tools
+  see your `/usr` and `/etc`, never a package's, and they are on the box's network. Boxes started
+  before this update keep the hole: `omabox down` them and start them again.
 - `up --pkg` could take a file of yours into the box: a hostile package bringing one of the tools that
   build the icon, schema and module caches could leave a process swapping what it had written for a
   link, which omabox then followed. The tool and all it started are now dead first, and no link is followed.

@@ -1,0 +1,13 @@
+diff --git i/crates/omabox/src/enter.rs w/crates/omabox/src/enter.rs
+index f274a46..9b994f1 100644
+--- i/crates/omabox/src/enter.rs
++++ w/crates/omabox/src/enter.rs
+@@ -62,7 +62,7 @@ impl Entry {
+     pub fn tool(d: &[u8], pid: &[u8]) -> Result<Entry, Vec<u8>> {
+         let mut e = Entry::open(d, pid, tool(pid))?;
+         let m = crate::boxmeta::BoxMeta::load(d);
+-        if !m.read || m.other.contains_key("pkgs") {
++        if !m.read {
+             let slot = || {
+                 let n = crate::exec::dev_null(false)?;
+                 crate::exec::dup_hi(n.as_raw_fd())
