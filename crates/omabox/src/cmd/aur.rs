@@ -210,7 +210,9 @@ fn build(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             s.pkgbase
         )));
     }
-    let srcs = aur::plan_sources(&s).map_err(|e| ctx.die(cat!("aur build: ", name, ": ", e)))?;
+    let srcs = aur::top_names(&dir, &commit)
+        .and_then(|own| aur::plan_sources(&s, &own))
+        .map_err(|e| ctx.die(cat!("aur build: ", name, ": ", e)))?;
     let (from_repos, from_aur) = build_deps(ctx, &s)?;
     let date = aur::git_out(&dir, &[b"log", b"-1", b"--format=%cs", &commit])
         .map(|d| d.trim_ascii().to_vec())
@@ -431,7 +433,7 @@ fn prepare(ctx: &Ctx, j: &Job, bd: &[u8]) -> Res<()> {
         std::process::id().to_string(),
         ".tar"
     );
-    aur::git_out(dir, &[b"archive", b"--format=tar", b"-o", &tar, commit]).map_err(fail)?;
+    aur::archive(dir, commit, &tar).map_err(fail)?;
     let list = crate::pkg::bsdtar(&[b"-tf", &tar]);
     let r = list.and_then(|l| {
         crate::pkg::members_ok(&l)?;

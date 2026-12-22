@@ -46,6 +46,8 @@ s10-pasta-forwards-protected	S10	cargo:pasta_opens_what_it_should t_protect_port
 s11-marginal-trust	S11	cargo:pkg::tests::verdicts cargo:signatures_with_gpg	pkg.rs: a signature by a key trusted marginally, or not at all, taken as good
 s11-stamp-in-tree	S11	cargo:pkg::tests::stamp_never_in_the_tree t_pkg_stamp	pkg.rs: omabox's stamp written by path into the tree the package filled, through a link it holds
 s12-lan-address-global	S12	cargo:addresses_classified cargo:sources_pinned	aur.rs v4_global: 10/8 taken as a global address
+s12-source-over-recipe	S12	cargo:source_never_over_the_recipe t_aur_recipe	aur.rs plan_sources: a fetched source takes the name of a file of the recipe that was read
+s12-archive-attributes	S12	cargo:recipe_archived_as_it_is	aur.rs archive: the recipe's own .gitattributes changes its files in the archive
 s13-ask-body-raw	S13	cargo:ask::tests::body_is_data t_ask	ask.rs body: the agent's text sent as given (no control characters taken out, no cut, no escape for a server that reads markup)
 s13-ask-lend-before-button	S13	t_ask	ask.rs watch: the lend started as soon as the notification is sent, before any button
 s13-ask-button-from-anyone	S13	cargo:ask::tests::events_read t_ask	ask.rs event: an ActionInvoked from any client on the bus counts as the server's button

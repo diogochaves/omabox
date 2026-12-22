@@ -7,6 +7,9 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
 ### Security
 
+- `aur build` could build another recipe than the one you read: a source named `PKGBUILD`, or as any
+  other file of the recipe, was downloaded over it. Such a source is refused. A recipe's
+  `.gitattributes` can no longer change its files on their way into the build either.
 - `up --pkg` could write over a file of yours: a hostile package (an AUR build, most likely) holding a
   link named as the record omabox kept in the package's unpacked tree had that record written through
   the link. The record is now kept beside the tree, and nothing in the tree is trusted. Packages

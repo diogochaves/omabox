@@ -1,0 +1,12 @@
+diff --git i/crates/omabox/src/aur.rs w/crates/omabox/src/aur.rs
+--- i/crates/omabox/src/aur.rs
++++ w/crates/omabox/src/aur.rs
+@@ -704,7 +704,7 @@
+         .and_then(|()| {
+             std::fs::write(
+                 shell::path(&cat!(info, "/attributes")),
+-                "* -export-subst -export-ignore\n",
++                "",
+             )
+         })
+         .map_err(|e| cat!("cannot write the clone's attributes: ", e.to_string()))?;

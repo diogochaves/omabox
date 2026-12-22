@@ -18625,6 +18625,26 @@ from them.
     `..`, a file or a hard link through a link of the archive's own, and a link in place of `.` are
     each refused by bsdtar itself (it fails, so the up does), the file outside untouched.
     Tests: `stamp_never_in_the_tree`, `t_pkg_stamp`; mutant `s11-stamp-in-tree`.
+933. **An AUR recipe's sources and attributes could change the recipe that was read** (2026-12-22,
+    SECURITY.md S12). `aur build` unpacked the reviewed commit and then renamed each download over its
+    name in the same folder. A `.SRCINFO` with `PKGBUILD::https://...` (or a plain URL ending in
+    `/PKGBUILD`) replaced the recipe: with a stand-in recipe whose PKGBUILD packaged one text file,
+    omabox built and recorded pfetch from a PKGBUILD fetched during the build, under the reviewed
+    commit. makepkg would not do this: it looks for a source in the recipe's folder first. The review
+    did list `(as PKGBUILD)`.
+    **Now** a fetched source (file or git) is refused when its name is at the top of the recipe's tree,
+    folders included, or is `PKGBUILD` or `.SRCINFO` whether the tree has them or not. Names are compared
+    as makepkg will use them (after `NAME::`, `./`, a path, `#`, `?`, `.git`), in any case (a cache
+    may be on a folder that ignores case), and with `.part`, which the fetch writes first. The tree's
+    names come from `ls-tree -z`: without it git quotes a name that is not ASCII, which then equals
+    nothing.
+    **`.gitattributes`, the second way**: `git archive` honours the recipe's own. `PKGBUILD
+    export-subst` with `$Format:%B$` in a comment put the commit message's second paragraph into the
+    built PKGBUILD as code, while the checkout omabox shows had the comment alone; run, it built what
+    the message said. `export-ignore` drops a file. The clone's `info/attributes`, which wins over the
+    tree's, now turns both off. `git --attr-source=EMPTY_TREE` does not: archive reads the tree's still.
+    Tests: `source_never_over_the_recipe`, `recipe_archived_as_it_is`, `t_aur_recipe`; mutants
+    `s12-source-over-recipe`, `s12-archive-attributes`.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

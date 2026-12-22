@@ -1,0 +1,12 @@
+diff --git i/crates/omabox/src/aur.rs w/crates/omabox/src/aur.rs
+--- i/crates/omabox/src/aur.rs
++++ w/crates/omabox/src/aur.rs
+@@ -720,7 +720,7 @@
+     };
+     for e in &s.sources {
+         let p = plan_source(e)?;
+-        if !matches!(p, Src::Local(_))
++        if false
+             && let Some(f) = takes_recipe_file(&key(&p), files)
+         {
+             return Err(cat!(

@@ -674,14 +674,62 @@ pub fn plan_source(entry: &[u8]) -> Result<Src, Vec<u8>> {
     }
 }
 
-/// A recipe's sources planned, each once by its name; Err: the first one refused.
-pub fn plan_sources(s: &SrcInfo) -> Result<Vec<Src>, Vec<u8>> {
+/// The recipe's own name NAME, a fetched source's, would be written over: one of FILES (the top of
+/// its tree at the commit), PKGBUILD or .SRCINFO, in any case; NAME's `.part` too, which its fetch
+/// writes first.
+fn takes_recipe_file(name: &[u8], files: &[Vec<u8>]) -> Option<Vec<u8>> {
+    let part = cat!(name, ".part");
+    files
+        .iter()
+        .map(Vec::as_slice)
+        .chain([&b"PKGBUILD"[..], b".SRCINFO"])
+        .find(|f| f.eq_ignore_ascii_case(name) || f.eq_ignore_ascii_case(&part))
+        .map(<[u8]>::to_vec)
+}
+
+/// The names at the top of the tree at COMMIT in the clone DIR, folders too, as they are.
+pub fn top_names(dir: &[u8], commit: &[u8]) -> Result<Vec<Vec<u8>>, Vec<u8>> {
+    let l = git_out(dir, &[b"ls-tree", b"-z", b"--name-only", commit])?;
+    Ok(l.split(|&c| c == 0)
+        .filter(|n| !n.is_empty())
+        .map(<[u8]>::to_vec)
+        .collect())
+}
+
+/// The recipe at COMMIT written to TAR as its files are there: a `.gitattributes` of its own
+/// (export-subst, export-ignore) changes or drops none of them.
+pub fn archive(dir: &[u8], commit: &[u8], tar: &[u8]) -> Result<(), Vec<u8>> {
+    let info = cat!(dir, "/.git/info");
+    std::fs::create_dir_all(shell::path(&info))
+        .and_then(|()| {
+            std::fs::write(
+                shell::path(&cat!(info, "/attributes")),
+                "* -export-subst -export-ignore\n",
+            )
+        })
+        .map_err(|e| cat!("cannot write the clone's attributes: ", e.to_string()))?;
+    git_out(dir, &[b"archive", b"--format=tar", b"-o", tar, commit]).map(|_| ())
+}
+
+/// A recipe's sources planned, each once by its name; Err: the first one refused. FILES: the names
+/// at the top of the recipe's tree, which no fetched source may take (what was read is what is built).
+pub fn plan_sources(s: &SrcInfo, files: &[Vec<u8>]) -> Result<Vec<Src>, Vec<u8>> {
     let mut v: Vec<Src> = Vec::new();
     let key = |x: &Src| match x {
         Src::Local(n) | Src::File { name: n, .. } | Src::Git { name: n, .. } => n.clone(),
     };
     for e in &s.sources {
         let p = plan_source(e)?;
+        if !matches!(p, Src::Local(_))
+            && let Some(f) = takes_recipe_file(&key(&p), files)
+        {
+            return Err(cat!(
+                "a source would replace the recipe's own ",
+                f,
+                ", the one to read: ",
+                e
+            ));
+        }
         if let Some(have) = v.iter().find(|x| key(x) == key(&p)) {
             if *have != p {
                 return Err(cat!("two sources under one name: ", key(&p)));
@@ -1171,7 +1219,7 @@ pkgname = libfoo\n\tdepends = libbar\n\npkgname = foo-tools\n\tdepends = glib2\n
     fn sources_planned() {
         let s = parse_srcinfo(PFETCH, b"x86_64").unwrap();
         assert_eq!(
-            plan_sources(&s).unwrap(),
+            plan_sources(&s, &[]).unwrap(),
             vec![Src::File {
                 name: b"pfetch-1.11.0.tar.gz".to_vec(),
                 url: b"https://github.com/Un1q32/pfetch/archive/1.11.0.tar.gz".to_vec()
@@ -1244,10 +1292,120 @@ pkgname = libfoo\n\tdepends = libbar\n\npkgname = foo-tools\n\tdepends = glib2\n
         let mut s2 = s.clone();
         s2.sources
             .push(b"pfetch-1.11.0.tar.gz::https://e.example/other.tar.gz".to_vec());
-        assert!(plan_sources(&s2).is_err());
+        assert!(plan_sources(&s2, &[]).is_err());
         s2.sources.pop();
         s2.sources.push(s.sources[0].clone());
-        assert_eq!(plan_sources(&s2).unwrap().len(), 1);
+        assert_eq!(plan_sources(&s2, &[]).unwrap().len(), 1);
+    }
+
+    /// Finding 933: no fetched source takes the name of a file of the recipe that was read.
+    #[test]
+    fn source_never_over_the_recipe() {
+        let files: Vec<Vec<u8>> = [
+            &b"PKGBUILD"[..],
+            b".SRCINFO",
+            b"x.install",
+            b"sub",
+            b"y.part",
+        ]
+        .iter()
+        .map(|f| f.to_vec())
+        .collect();
+        let plan = |src: &[u8], files: &[Vec<u8>]| {
+            let s = SrcInfo {
+                sources: vec![src.to_vec()],
+                ..SrcInfo::default()
+            };
+            plan_sources(&s, files)
+        };
+        for bad in [
+            &b"PKGBUILD::https://e.example/x"[..],
+            b"https://e.example/PKGBUILD",
+            b"./PKGBUILD::https://e.example/x",
+            b"a/b/PKGBUILD::https://e.example/x",
+            b"pkgbuild::https://e.example/x",
+            b".SRCINFO::https://e.example/x",
+            b"x.install::https://e.example/x",
+            b"X.install::https://e.example/x",
+            b"https://e.example/d/x.install",
+            b"sub::https://e.example/x",
+            b"y::https://e.example/x",
+            b"PKGBUILD::git+https://e.example/x.git",
+            b"git+https://e.example/x.install.git#tag=1",
+        ] {
+            assert!(
+                plan(bad, &files).is_err(),
+                "{}",
+                String::from_utf8_lossy(bad)
+            );
+        }
+        let e = plan(b"x.install::https://e.example/x", &files).unwrap_err();
+        assert_eq!(
+            String::from_utf8_lossy(&e),
+            "a source would replace the recipe's own x.install, the one to read: x.install::https://e.example/x"
+        );
+        // (the names makepkg reads, whether the tree has them or not)
+        assert!(plan(b"PKGBUILD::https://e.example/x", &[]).is_err());
+        // the recipe's own file as a source, and a fetched one of another name
+        assert!(plan(b"x.install", &files).is_ok());
+        assert!(plan(b"x.install.in::https://e.example/x", &files).is_ok());
+    }
+
+    /// Finding 933: the recipe built is the commit's files, whatever its .gitattributes asks of an
+    /// archive; the top names are as they are, unquoted.
+    #[test]
+    fn recipe_archived_as_it_is() {
+        let base = std::env::temp_dir().join(format!("omabox-t933-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("r/sub")).unwrap();
+        let dir = base.join("r").as_os_str().as_encoded_bytes().to_vec();
+        let recipe = "# $Format:%B$\npkgname=x\n";
+        for (f, t) in [
+            ("PKGBUILD", recipe),
+            ("x.install", "x\n"),
+            ("sub/f", "x\n"),
+            ("\u{e9}.patch", "x\n"),
+            (
+                ".gitattributes",
+                "PKGBUILD export-subst\nx.install export-ignore\n",
+            ),
+        ] {
+            std::fs::write(base.join("r").join(f), t).unwrap();
+        }
+        git_out(&dir, &[b"init", b"-q"]).unwrap();
+        git_out(&dir, &[b"add", b"-A"]).unwrap();
+        git_out(
+            &dir,
+            &[
+                b"-c",
+                b"user.name=t",
+                b"-c",
+                b"user.email=t@example.invalid",
+                b"commit",
+                b"-q",
+                b"-m",
+                b"a",
+                b"-m",
+                b"pkgname=other",
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            top_names(&dir, b"HEAD").unwrap(),
+            [
+                &b".gitattributes"[..],
+                b"PKGBUILD",
+                b"sub",
+                b"x.install",
+                "\u{e9}.patch".as_bytes()
+            ]
+        );
+        let tar = base.join("r.tar").as_os_str().as_encoded_bytes().to_vec();
+        archive(&dir, b"HEAD", &tar).unwrap();
+        let got = crate::pkg::bsdtar(&[b"-xOf", &tar, b"PKGBUILD"]).unwrap();
+        assert_eq!(String::from_utf8_lossy(&got), recipe);
+        assert!(crate::pkg::bsdtar(&[b"-xOf", &tar, b"x.install"]).is_ok());
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]
@@ -1519,7 +1677,7 @@ pkgname = libfoo\n\tdepends = libbar\n\npkgname = foo-tools\n\tdepends = glib2\n
     #[test]
     fn review_says_what_and_whose() {
         let s = parse_srcinfo(PFETCH, b"x86_64").unwrap();
-        let srcs = plan_sources(&s).unwrap();
+        let srcs = plan_sources(&s, &[]).unwrap();
         let t = review_text(&Review {
             s: &s,
             dir: b"/c/aur/git/pfetch",
