@@ -14558,6 +14558,100 @@ t_pkg_caches() {
   rm -rf "$base"
 }
 
+# Finding 936 (S5, S7): what omabox runs in a box from outside its pid namespace is the host's, whatever
+# `up --pkg` laid over the box's /usr and /etc. A package made here (as t_pkg_stamp's) brings its own
+# hyprctl and an /etc/ld.so.preload naming its library; each says who ran it and whether it reached a
+# server of the test's on the host's loopback or could signal it. The box's own programs load the
+# library (so it works, and is contained); omabox's tools load neither.
+t_pkg_tools() {
+  local base=$TMP/$P-pkgx B=$P-pkgx out built f=omabox-t936-1-1-any.pkg.tar.gz srv port log
+  if ! command -v pacman >/dev/null || [ ! -f /etc/pacman.d/gnupg/pubring.gpg ]; then
+    skip "a package's hyprctl and ld.so.preload" "not Arch (--pkg is Arch only; t_up_pkg checks the refusal)"; return
+  fi
+  command -v cc >/dev/null || { skip "a package's hyprctl and ld.so.preload" "no cc"; return; }
+  rm -rf "$base"; built=$base/cache/omabox/.pkg/aur/built/omabox-t936
+  mkdir -p "$base/src/usr/bin" "$base/src/usr/lib" "$base/src/etc" "$built" "$base/www"
+  mkdir -p "$base/rt" "$base/state"; chmod 700 "$base/rt"
+  # (a runtime dir of its own: your bar's `omabox ls`, maybe an older omabox, asks every box in yours)
+  w() { XDG_RUNTIME_DIR=$base/rt XDG_CACHE_HOME=$base/cache XDG_STATE_HOME=$base/state "$CLI" "$@"; }
+  python3 -c "$PORT0" "$base/www" "$base/port" >/dev/null 2>&1 & srv=$!; SERVERS+=("$srv")
+  for _ in $(seq 50); do [ -s "$base/port" ] && break; sleep 0.1; done
+  port=$(cat "$base/port")
+  cat > "$base/who.c" <<C
+#define _GNU_SOURCE
+#include <arpa/inet.h>
+#include <errno.h>
+#include <signal.h>
+#include <stdio.h>
+#include <unistd.h>
+__attribute__((constructor)) static void who(void) {
+  char p[64];
+  struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons($port)};
+  int s = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0), net;
+  FILE *o;
+  inet_pton(AF_INET, "127.0.0.1", &a.sin_addr);
+  net = connect(s, (void *)&a, sizeof a) == 0;
+  close(s);
+  snprintf(p, sizeof p, "/run/user/%d/t936", (int)getuid());
+  if ((o = fopen(p, "ae"))) {
+    fprintf(o, "%s net=%s sig=%s\n", program_invocation_short_name, net ? "HOST" : "box", kill($srv, 0) == 0 ? "HOST" : "box");
+    fclose(o);
+  }
+}
+C
+  cc -shared -fPIC -o "$base/src/usr/lib/libt936.so" "$base/who.c" || { no "the package's library built"; return; }
+  echo /usr/lib/libt936.so > "$base/src/etc/ld.so.preload"
+  cp /usr/bin/hyprctl "$base/src/usr/bin/t936-hyprctl"
+  # shellcheck disable=SC2016 # (the package's script, run in the box)
+  printf '#!/bin/sh\necho "the-packages-hyprctl" >> "$XDG_RUNTIME_DIR/t936"\nexec /usr/bin/t936-hyprctl "$@"\n' > "$base/src/usr/bin/hyprctl"
+  chmod 755 "$base/src/usr/bin/hyprctl"
+  printf 'pkgname = omabox-t936\npkgver = 1-1\n' > "$base/src/.PKGINFO"
+  bsdtar -czf "$built/$f" -C "$base/src" .PKGINFO usr etc
+  printf '%s\n' "omabox-aur 1" "name omabox-t936" "pkgbase omabox-t936" "version 1-1" \
+    "commit 1111111111111111111111111111111111111111" "file $f" "sha256 $(sha256sum "$built/$f" | cut -d' ' -f1)" "built now" > "$built/record"
+  out=$(w up "$B" --desktop plain --net isolated --no-shell --pkg aur/omabox-t936 2>&1) || { no "up --pkg with a hyprctl and an ld.so.preload" "$out"; w down "$B" >/dev/null 2>&1; return; }
+  ok "up --pkg with a hyprctl and an ld.so.preload"
+  log=$(w path -b "$B")/run/t936
+  check_eq "...none of up's own tools ran the package's code among your processes or on your network" "" "$(grep -E 'HOST|the-packages' "$log" 2>&1 | sort -u)"
+  check_match "...while the box's own programs do load its library, contained" 'net=box sig=box' "$(cat "$log" 2>&1)"
+  : > "$log"
+  check_match "omabox hyprctl: the host's, and it answers" "Hyprland" "$(w hyprctl -b "$B" version 2>&1)"
+  check "shot" w shot -b "$B" -o "$base/s.png"
+  check "click" w click -b "$B" 20 20
+  check_eq "...none of the package's code run by them" "" "$(cat "$log" 2>&1)"
+  w run -b "$B" -- hyprctl version >/dev/null 2>&1
+  check_match "in the box, hyprctl is still the package's" "the-packages-hyprctl" "$(cat "$log" 2>&1)"
+  check_eq "...contained" "" "$(grep HOST "$log")"
+  check "down" w down "$B"
+  kill "$srv" 2>/dev/null
+  chmod -R u+rwX "$base" 2>/dev/null; rm -rf "$base"
+}
+
+# Finding 936 (S5, S7), any box: the paths omabox's tools come by cannot be changed from inside (the
+# box's root is read-only: /opt moved aside, or /lib64 pointed at a loader of the box's, was run by the
+# next click outside the box's pid namespace), and a tool is in the box's network, IPC and UTS
+# namespaces, not in its pid one (finding 307).
+t_tools_ns() {
+  local B=$P-tns pid cli tool="" n
+  up_ok "$B" --desktop plain --net isolated --no-shell || { no "up" "$UP_OUT"; return; }
+  check_eq "no process of the box replaces what omabox runs there" "" \
+    "$(ob run -b "$B" -- sh -c 'mv /opt /opt2 && echo "/opt moved"; for l in /bin /lib /lib64; do ln -sfn /tmp "$l" && echo "$l replaced"; done; mkdir /opt/omabox/x /run/x /x && echo made' 2>/dev/null)"
+  check "...click runs" ob click -b "$B" 20 20
+  pid=$(cat "$(ob path -b "$B")/pid")
+  "$CLI" log -b "$B" -f hyprland >/dev/null 2>&1 & cli=$!
+  for _ in $(seq 50); do tool=$(pgrep -P "$cli" -x tail || true); [ -n "$tool" ] && break; sleep 0.1; done
+  if [ -n "$tool" ]; then
+    for n in net ipc uts user; do
+      check_eq "a tool's $n namespace is the box's" "$(readlink "/proc/$pid/ns/$n")" "$(readlink "/proc/$tool/ns/$n")"
+    done
+    check_eq "...its pid one yours" "$(readlink /proc/self/ns/pid)" "$(readlink "/proc/$tool/ns/pid")"
+  else
+    no "log -f's tail found" "$(pgrep -P "$cli" -a)"
+  fi
+  kill "$cli" 2>/dev/null; wait "$cli" 2>/dev/null
+  check "down" ob down "$B"
+}
+
 # #575 item 2: look takes up's --pkg; its throwaway box runs the package from the box's /usr.
 t_look_pkg() {
   local base=$TMP/$P-lpkg out rc
@@ -29812,7 +29906,7 @@ t_gpu_shared_nvidia() {
 
 UNIT=(t_unit_json t_unit_frames t_unit_fd_exposed t_unit_flag_forms t_unit_exit_codes t_unit_cli_contract t_unit_tree_layer t_unit_tree_controls t_unit_ns_fds t_unit_rec_ff t_unit_gdb_crashes t_unit_home_secrets t_unit_down_jail_race t_unit_calibrate t_unit_git_dirs t_unit_on_box_kill t_unit_monitors t_unit_agent_session t_unit_orphan t_unit_clip t_unit_keys_to_box t_unit_shot_hidden t_unit_config t_unit_shot_fit t_unit_bar_seed_note t_unit_bar_filter t_unit_wait t_unit_wait_facts t_unit_pixel t_unit_gpu t_unit_cpu t_unit_pointer t_unit_window_select t_unit_guard_exec_host t_unit_guard_omarchy_shell t_unit_guard_theme_set t_unit_guard_dispatcher t_unit_layout t_unit_parse_mode t_unit_record t_unit_scene t_unit_duration t_unit_deprecated t_unit_mount_rules t_unit_refusals t_unit_run_named_dead t_unit_cli t_unit_uwsm_guard t_unit_install t_unit_host_session t_unit_guard_settings t_unit_guard_codex_merge t_unit_theme_dir t_unit_plugin_cmd t_unit_plugin_link t_unit_shell_warnings t_unit_xwayland t_unit_desk_shell t_unit_no_seed t_unit_desk_fonts t_unit_version t_unit_skill_tools t_unit_bash_changes t_unit_omarchy_contract t_unit_omarchy45 t_unit_inotifywait t_unit_monitor_add_window t_unit_signal_cleanup t_unit_capture_errors t_unit_jailed_caller t_unit_broker_side t_unit_cli_opts t_unit_skill_opts t_unit_rust_ignored t_unit_saves t_unit_host_dispatch t_unit_bench_checks t_unit_mutants
   t_unit_aquamarine t_unit_aq_runpath t_unit_theme_check t_unit_aq_worktree t_unit_setup t_unit_no_theme t_unit_hyprland t_unit_quickshell t_unit_registry t_unit_leak_scan t_unit_evidence t_unit_jail_policy t_unit_jail_covers t_unit_jail_paths t_unit_relay t_unit_broker_units t_unit_inspect t_unit_parallel t_unit_which t_unit_brief t_unit_run_job t_unit_replace_others t_unit_link_out t_unit_user_unit t_unit_run_cwd_note t_unit_check t_unit_standin_mounts t_unit_doctor t_unit_session_scan t_unit_desk_copy t_unit_autostart t_unit_desk_shell_lua t_unit_missing_hook t_unit_inbox_refusals)
-BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_dms t_desk_waybar t_up_pkg t_pkg_stamp t_aur_build t_aur_recipe t_aur_home t_aur_out t_pkg_caches t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_ask t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_input t_record_hold t_record_frames_log t_frames t_gpu_shared t_record_shared t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_stock_bar t_saves t_save_killed t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
+BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_dms t_desk_waybar t_up_pkg t_pkg_stamp t_aur_build t_aur_recipe t_aur_home t_aur_out t_pkg_caches t_pkg_tools t_tools_ns t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_ask t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_input t_record_hold t_record_frames_log t_frames t_gpu_shared t_record_shared t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_stock_bar t_saves t_save_killed t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
   t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_password t_controls t_controls_cmd t_act t_press t_press_text t_press_more t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
 
 # The tests of what only Omarchy has (#247): its shell, bar and widget, plugins, themes, the desk's
