@@ -3,6 +3,17 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update: [docs/install.md](docs/install.md).
 
+## Unreleased
+
+### Fixed
+- **`up --hyprland FOLDER` ignored the folder's libraries unless one was an aquamarine**: an unpacked
+  Hyprland package with the one library your system lacks beside it was refused. The folder's
+  libraries are used now, after omabox's own aquamarine
+  ([#626](https://github.com/diogochaves/omabox/issues/626)).
+- `omabox doctor` and `setup` called an aquamarine built with all of omabox's patches "older" when it
+  was made for a Hyprland patched further than Omarchy's. They take it as current now
+  ([#625](https://github.com/diogochaves/omabox/issues/625)).
+
 ## 1.17.0 — 2026-12-22
 
 omabox now comes as a ready package for Arch and Omarchy: download it, check it, install it. There

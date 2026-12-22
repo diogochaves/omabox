@@ -18861,3 +18861,19 @@ from them.
 
 The spike installed sway, weston and cage to try them as the parent compositor; omabox needs none
 of them, nor wayvnc (finding 34). It needs labwc.
+953. **Omarchy's later aquamarine patches do not need another build; a Hyprland patched further does**
+    (2026-12-22, #625). #625 expected interactive boxes to lose omabox's fixes as Omarchy added
+    patches to its aquamarine after `0.16.0-1.3`. Measured with the packages themselves: stable and rc
+    ship `0.16.0-1.4` (one more patch, in the DRM renderer), edge `0.16.0-2.3` (eleven more, which
+    change `Backend.hpp`, `DRM.hpp`, `Session.hpp` and `DRMDumb.hpp`). The vtable sizes are those of
+    omabox's `+omarchy` build in both. Edge's new `CBackend` members are private and after the public
+    ones, `SBackendOptions` keeps its size (`SBackendOptionsV2` is new beside it), and edge's
+    `hyprland 0.57.2-26` refers to no Aquamarine symbol the build lacks. That Hyprland (with Arch's
+    hyprgraphics 0.8.0, the one library this machine lacked) on the build: t_held_keys,
+    t_monitors_window and t_up_signals_window, 72 passed. So the patch set stays the one of `43d59acb`.
+    What to look at when Omarchy bumps again: the vtable sizes, the symbols its Hyprland needs, and
+    whether a public member moved, which `aq_incompatible` cannot see.
+    A Hyprland whose own aquamarine has further symbols (a GPU-swapping one) does need its own build:
+    that source with omabox's 0001, 0003 and 0004 on top, into `build/prefix`, `.omabox-commit` naming
+    it between the commit and omabox's tags (`b77d6764+omarchy+NAME+keys+cursor+appid`), which
+    `aq_build_current` takes as current. The same three tests on one: 72 passed.

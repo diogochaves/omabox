@@ -127,10 +127,21 @@ pub fn aq_sonames() -> String {
     v.join(", ")
 }
 
-/// A private build's BUILD (what follows `@` in its version) is one this omabox makes: each source's
-/// build names its own commit, and setup records it only on a library with that source's soname.
+/// A private build's BUILD (what follows `@` in its version) has all this omabox puts in one: a
+/// source's commit and, last, every patch of omabox's for it. What is named between them is the
+/// downstream it is for: one of AQ_SOURCES', or one built by hand for a Hyprland patched further
+/// (#625, finding 953). Whether it fits the Hyprland is aq_incompatible's.
 pub fn aq_build_current(build: &[u8]) -> bool {
-    AQ_SOURCES.iter().any(|s| s.build.as_bytes() == build)
+    AQ_SOURCES
+        .iter()
+        .filter(|s| s.downstream.is_empty())
+        .any(|s| {
+            let own = &s.build.as_bytes()[s.commit.len()..];
+            build
+                .strip_prefix(s.commit.as_bytes())
+                .and_then(|b| b.strip_suffix(own))
+                .is_some_and(|down| down.is_empty() || (down[0] == b'+' && down.len() > 1))
+        })
 }
 
 /// The BUILD part of a private build's version (`0.15.1@7bb8bdf4+keys`: `7bb8bdf4+keys`).
@@ -1359,13 +1370,13 @@ pub fn check_install(
     if in_jail() {
         return Ok(aq);
     }
-    let missing = ldd_missing(h, Some(&aq.lib));
+    // The aquamarine's dir, then the folder's own libraries (#626), as start-hyprland.sh gives them.
+    let mut dirs: Vec<&[u8]> = vec![&aq.lib, lib];
+    dirs.retain(|d| !d.is_empty());
+    dirs.dedup();
+    let missing = ldd_missing(h, Some(&dirs.join(&b':')));
     if !missing.is_empty() {
-        let with = if aq.lib.is_empty() {
-            Vec::new()
-        } else {
-            cat!(" and ", aq.lib)
-        };
+        let with: Vec<u8> = dirs.iter().flat_map(|d| cat!(" and ", d)).collect();
         return Err(ctx.die(cat!(
             "--hyprland ",
             h,
@@ -2254,6 +2265,18 @@ mod tests {
         );
         assert_eq!(aq_source(b"libaquamarine.so.16"), None);
         assert!(!aq_build_current(b"7bb8bdf4+keys") && !aq_build_current(b""));
+        // (#625) Another downstream's, built by hand with all of omabox's patches: current. One
+        // without them all, on another commit, or with a name run into the commit: not.
+        assert!(aq_build_current(b"b77d6764+omarchy+mine+keys+cursor+appid"));
+        for b in [
+            &b"b77d6764+omarchy+mine+keys+cursor"[..],
+            b"b77d6764+omarchy+mine",
+            b"0000000+omarchy+keys+cursor+appid",
+            b"b77d6764f+keys+cursor+appid",
+            b"b77d6764++keys+cursor+appid",
+        ] {
+            assert!(!aq_build_current(b), "{}", String::from_utf8_lossy(b));
+        }
         assert_eq!(aq_sonames(), "libaquamarine.so.14, libaquamarine.so.15");
         assert_eq!(aq_build_of(b"0.15.0"), b"0.15.0");
     }

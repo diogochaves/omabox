@@ -1773,6 +1773,11 @@ fn bwrap_args(
     let mut hypr_env: Vec<(&[u8], Vec<u8>)> = Vec::new();
     if !u.hyprland.is_empty() {
         hypr_env.push((b"OMABOX_HYPRLAND", u.hyprland.clone()));
+        // Its folder's libraries when the aquamarine is not one of them (#626): the folder is mounted
+        // whole at its own path.
+        if !u.hypr.lib.is_empty() && u.aq.kind != b"folder" {
+            hypr_env.push((b"OMABOX_HYPRLAND_LIB", u.hypr.lib.clone()));
+        }
     }
     if !u.quickshell.is_empty() {
         hypr_env.push((b"OMABOX_QUICKSHELL", u.quickshell.clone()));

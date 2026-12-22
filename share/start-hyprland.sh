@@ -17,8 +17,11 @@ fi
 # read-only at its own path; hyprctl and the rest stay the installed ones. OMABOX_OMARCHY: `up
 # --omarchy DIR`'s tree, as OMARCHY_PATH (finding 135).
 # /opt/omabox/lib: a private aquamarine with the fix for nested Wayland outputs, when omabox mounted
-# one (finding 125); without it, the system's.
-lib=(); [ ! -d /opt/omabox/lib ] || lib=(LD_LIBRARY_PATH=/opt/omabox/lib)
+# one (finding 125); without it, the system's. Then OMABOX_HYPRLAND_LIB, the libraries of `up
+# --hyprland FOLDER` (#626).
+libs=(); [ ! -d /opt/omabox/lib ] || libs+=(/opt/omabox/lib)
+[ -z "${OMABOX_HYPRLAND_LIB:-}" ] || libs+=("$OMABOX_HYPRLAND_LIB")
+lib=(); [ "${#libs[@]}" = 0 ] || lib=(LD_LIBRARY_PATH="$(IFS=:; echo "${libs[*]}")")
 # An interactive box's monitors in its layout (hyprland.lua writes the file), for omabox's aquamarine
 # build to put the pointer in a monitor's window on that monitor (finding 238); others ignore it.
 [ "${OMABOX_INTERACTIVE:-0}" != 1 ] || lib+=(AQ_WAYLAND_LAYOUT="$XDG_RUNTIME_DIR/omabox.layout")
@@ -67,6 +70,6 @@ if [ "${OMABOX_DESKTOP:-}" = desk ]; then
   lw=(-u LABWC_PID)
   [ -z "${LABWC_PID:-}" ] || lw+=("OMABOX_LABWC_PID=$LABWC_PID")
 fi
-exec env -u XDG_CURRENT_DESKTOP -u WLR_BACKENDS -u WLR_LIBINPUT_NO_DEVICES -u WLR_HEADLESS_OUTPUTS -u WLR_RENDER_DRM_DEVICE -u WLR_SCENE_DISABLE_VISIBILITY -u DISPLAY -u OMABOX_HYPRLAND \
+exec env -u XDG_CURRENT_DESKTOP -u WLR_BACKENDS -u WLR_LIBINPUT_NO_DEVICES -u WLR_HEADLESS_OUTPUTS -u WLR_RENDER_DRM_DEVICE -u WLR_SCENE_DISABLE_VISIBILITY -u DISPLAY -u OMABOX_HYPRLAND -u OMABOX_HYPRLAND_LIB \
   "${lw[@]}" OMARCHY_PATH="${OMABOX_OMARCHY:-/usr/share/omarchy}" "${lib[@]}" HYPRLAND_NO_SD_NOTIFY=1 HYPRLAND_NO_CRASHREPORTER=1 \
   "${OMABOX_HYPRLAND:-/usr/bin/Hyprland}" --config "$cfg"
