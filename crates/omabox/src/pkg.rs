@@ -615,6 +615,8 @@ fn download(url: &[u8], out: &[u8]) -> Result<(), Vec<u8>> {
         Ok((0, _)) => part.keep(out).map_err(no),
         Ok((_, code)) => Err(if code == b"404" {
             b"404".to_vec()
+        } else if url.starts_with(b"file://") {
+            b"no such file".to_vec()
         } else if code.is_empty() || code == b"000" {
             b"no answer (no network?)".to_vec()
         } else {
@@ -624,8 +626,34 @@ fn download(url: &[u8], out: &[u8]) -> Result<(), Vec<u8>> {
     }
 }
 
+/// The file a file:// URL names.
+fn file_of(url: &[u8]) -> Option<&[u8]> {
+    url.strip_prefix(b"file://".as_slice())
+}
+
+/// T's URL at its repository's server. pacman lists a package its own cache has as that file; asked
+/// with an empty folder of FILES for its cache, it lists the server's. None: another version there,
+/// or no answer.
+fn server_url(t: &Target, files: &[u8]) -> Option<Vec<u8>> {
+    let none = cat!(files, "/.none");
+    own_dir(&none).ok()?;
+    let mut c = crate::sig::command("pacman");
+    c.args(["-Sddp", "--noconfirm", "--cachedir"])
+        .arg(shell::path(&none))
+        .args(["--print-format", "%n %v %r %l", "--"])
+        .arg(shell::path(&cat!(t.repo, "/", bare(&t.name))))
+        .env("LC_ALL", "C")
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let (rc, out) = crate::sig::run_output(c).ok()?;
+    let v = parse_targets(&out, &[]).ok()?;
+    let s = v.into_iter().find(|s| s.name == t.name)?;
+    (rc == 0 && s.version == t.version && s.file() == t.file()).then_some(s.url)
+}
+
 /// T's file and signature in FILES: already there, copied from pacman's cache (both there), or
-/// fetched from pacman's server, by one up at a time; the file held open. Nothing here is trusted yet: verify comes next.
+/// fetched from pacman's server (also when pacman's cache has the file without its signature, as an
+/// install image leaves it: #612), by one up at a time; the file held open. Nothing here is trusted yet: verify comes next.
 pub fn fetch(
     t: &Target,
     files: &[u8],
@@ -652,6 +680,14 @@ pub fn fetch(
             return Ok((held(&f)?, s));
         }
     }
+    let mut url = t.url.clone();
+    let mut unsigned = "";
+    if file_of(&url).is_some_and(|p| !shell::path(&cat!(p, ".sig")).is_file()) {
+        unsigned = " (pacman's cache has the package without its signature)";
+        if let Some(u) = server_url(t, files) {
+            url = u;
+        }
+    }
     let fail = |what: &str, why: Vec<u8>| {
         let stale = if why == b"404" {
             let age = sync_age();
@@ -675,13 +711,14 @@ pub fn fetch(
             " ",
             t.version,
             " from ",
-            t.url,
-            stale
+            url,
+            stale,
+            unsigned
         )
     };
     fetched.push(t.name.clone());
-    download(&cat!(t.url, ".sig"), &s).map_err(|w| fail("the signature", w))?;
-    if let Err(w) = download(&t.url, &f) {
+    download(&cat!(url, ".sig"), &s).map_err(|w| fail("the signature", w))?;
+    if let Err(w) = download(&url, &f) {
         let _ = std::fs::remove_file(shell::path(&s));
         return Err(fail("the package", w));
     }
@@ -1786,6 +1823,48 @@ local 1-1 mine file:///srv/repo/local-1-1-any.pkg.tar.xz\n";
         let log = std::fs::read(shell::path(&cat!(d, "/log"))).unwrap();
         let n = log.split(|&c| c == b'\n').filter(|l| !l.is_empty()).count();
         assert_eq!(n, 2, "the signature and the package, once each");
+        rm_tree(&d);
+    }
+
+    /// A package pacman's cache has without its signature (#612; a stand-in pacman): both are fetched
+    /// from the server pacman names for an empty cache; none there, said as it is.
+    #[test]
+    fn unsigned_in_pacmans_cache() {
+        if let Some((d, w)) = part() {
+            let mut t = fixture();
+            t.url = cat!("file://", d, "/cached/", T_FILE);
+            let r = fetch(&t, &cat!(d, "/files-", w), &mut Vec::new());
+            if w == "there" {
+                let (f, s) = r.unwrap();
+                assert_eq!(f.sha256(), sha256(&cat!(FIX, "/", T_FILE)));
+                assert!(shell::path(&s).is_file());
+            } else {
+                let e = String::from_utf8(r.unwrap_err()).unwrap();
+                assert!(e.contains("cannot fetch the signature of omabox-t 1-1 from file:///"));
+                assert!(e.ends_with(
+                    ": no such file (pacman's cache has the package without its signature)"
+                ));
+            }
+            return;
+        }
+        if !["curl", "pacman"]
+            .iter()
+            .all(|t| crate::exec::executable_on_path(t.as_bytes()))
+        {
+            return;
+        }
+        let d = scratch("nosig");
+        for s in ["cached", "files-there", "files-none"] {
+            std::fs::create_dir(shell::path(&cat!(d, "/", s))).unwrap();
+        }
+        std::fs::write(shell::path(&cat!(d, "/cached/", T_FILE)), b"another").unwrap();
+        for (w, at) in [("there", FIX), ("none", "/nonexistent")] {
+            let says = format!("echo 'omabox-t 1-1 test file://{at}/{T_FILE}'; exit 0");
+            let ok = at_once(&d, "unsigned_in_pacmans_cache", &[w], &[("pacman", &says)]);
+            assert_eq!(ok, [true], "{w}");
+        }
+        let log = std::fs::read(shell::path(&cat!(d, "/log"))).unwrap();
+        assert!(log.contains_str(b"--cachedir ") && log.contains_str(b" test/omabox-t\n"));
         rm_tree(&d);
     }
 

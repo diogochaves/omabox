@@ -32,6 +32,9 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
   A second save now waits ([#608](https://github.com/diogochaves/omabox/issues/608)).
 - `omabox peek --take` just after you gave the box back could fail to open, or open a box the agent could
   still type in ([#613](https://github.com/diogochaves/omabox/issues/613)).
+- `up --pkg` refused a package that pacman's cache holds without its signature file, as an install image
+  leaves it, with "no answer (no network?)": both are fetched from the repository's server now
+  ([#612](https://github.com/diogochaves/omabox/issues/612)).
 
 ## 1.16.1 — 2026-12-22
 
