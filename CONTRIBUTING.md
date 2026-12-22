@@ -33,8 +33,8 @@ report it privately, as [SECURITY.md](SECURITY.md) says, not in an issue.
 ```bash
 ./install.sh           # builds the tools, omabox itself (cargo, into build/omabox) and aquamarine's fix
 test/run.sh unit       # the fast tier, no box
-test/run.sh            # the whole suite in real, headless boxes, side by side (~1.5 min on 16 CPUs); before a PR
-test/run.sh -j 1       # the same, one test at a time (~8.5 min): what a leak is pinned to, exactly
+test/run.sh            # the whole suite in real, headless boxes, side by side (about 27 min at -j 4); before a PR
+test/run.sh -j 1       # the same, one test at a time (much longer): what a leak is pinned to, exactly
 OMABOX_AQUAMARINE=system test/run.sh   # on the system's aquamarine, as a package without the fix runs
 test/run.sh --installed   # against omabox installed read-only at /usr/lib/omabox, as a package would (a throwaway namespace)
 shellcheck install.sh release.sh docs/demo.sh test/run.sh test/mutants.sh share/*.sh share/bin/* $(grep -l "^#!" share/guard/*)
@@ -58,34 +58,40 @@ Then:
 
 - Keep pull requests small and focused, one change each, with a commit message that says why.
 - A fix comes with a check in `test/run.sh` that fails on the old code, when a box can show it.
-- Every change of behaviour gets a line in [NOTES.md](NOTES.md) (a finding, or an item under Open), and
-  user-visible ones a line under Unreleased in [CHANGELOG.md](CHANGELOG.md).
+- What changed and why goes in the commit message, and a change users will see in a line under
+  Unreleased in [CHANGELOG.md](CHANGELOG.md). [NOTES.md](NOTES.md) gets a finding only for a trap the
+  code cannot show, a measurement or a rejected alternative, 3 KB at most.
 - Say what you verified in a real box and what you only reasoned about.
 
 ## Releasing
 
-For the maintainer. After the last pull request of the release is merged and the full suite has passed
-on `main`:
+For the maintainer; this is the only list. Times are the maintainer's machine's (16 CPUs).
 
-0. `test/mutants.sh` from the main checkout, from a Hyprland session (the tests the entries name run
-   once on `main` as it is, the baseline, then a build and a run of its tests for each entry; about
-   25 minutes on 16 CPUs): every entry `caught`. A `MISSED` one is a test that no longer tests its
-   check: fix the test. A `BROKEN` one has a patch that no longer applies (make it again against the
-   code as it is now; never delete the entry), or a test that fails on the baseline too (fix that
-   first). A `SKIPPED` one blocks the release like the others until its log is read: it skipped
-   only what its entry excuses, a tool this machine lacks, so run it on a machine that has it.
-
-1. One commit, `omabox X.Y.Z`: `VERSION`, `plugin/manifest.json`'s `version` and
+1. On `main`, after the last pull request of the release is merged, every gate passes:
+   - `test/run.sh -j 4`, the whole suite: about 27 minutes.
+   - `test/mutants.sh`, from the main checkout, in a Hyprland session: about 32 minutes. Every entry
+     `caught`. `MISSED`: a test no longer tests its check; fix the test. `BROKEN`: the patch no longer
+     applies (make it again against the code as it is now; never delete the entry), or a test fails on
+     the baseline too (fix that first). `SKIPPED` blocks the release until its log is read: the test
+     needs a tool this machine lacks, so run it on one that has it.
+   - `test/distros.sh --boxes`, boxes on Arch, Debian sid and openSUSE Tumbleweed in containers: about
+     6 minutes.
+   - `test/distros-vm.sh arch fedora`, the same in VMs: about 5 minutes for Arch and 9 for Fedora.
+2. One commit, `omabox X.Y.Z`: `VERSION`, `plugin/manifest.json`'s `version` and
    `plugin/Panel.qml`'s `pluginVersion` all to X.Y.Z; in `CHANGELOG.md`, `## Unreleased` becomes
    `## X.Y.Z — DATE` with a short summary under it.
-2. `git tag -a vX.Y.Z -m "omabox X.Y.Z"`, then push `main` and the tag.
-3. `gh release create vX.Y.Z --title "omabox X.Y.Z"` with that CHANGELOG section as the notes, each
-   paragraph and list item joined onto one line (GitHub shows every newline in release notes).
-4. `./release.sh --upload`: attaches `omabox-X.Y.Z.tar.gz` and `SHA256SUMS` to the release, on
-   origin's GitHub repository wherever it is run from. It first checks that the tag here is the one
-   pushed to origin (step 2). A release that already has `SHA256SUMS` with another sum for the
-   tarball, or the tarball without `SHA256SUMS`, is refused (a package pins the sum);
-   `./release.sh --upload --force` replaces them. The same sum uploads nothing.
+3. Push `main`, without a tag and with that commit last (CI runs on the last commit of a push only).
+4. Wait for CI (`gh run watch`), until `./release.sh --ci` says its `shellcheck` and `rust` jobs passed
+   on that commit. If one failed, fix it and go back to step 3 with the fix: nothing is tagged yet.
+5. `git tag -a vX.Y.Z -m "omabox X.Y.Z"` on that commit, then `git push origin vX.Y.Z`.
+6. `gh release create vX.Y.Z --verify-tag --title "omabox X.Y.Z"` with that CHANGELOG section as the
+   notes, each paragraph and list item joined onto one line (GitHub shows every newline in release
+   notes).
+7. `./release.sh --upload`: builds the tarball and the Arch package and attaches them to the release
+   with `SHA256SUMS`. It refuses a tag that is not the one on origin, a commit CI has not passed on,
+   and a release that already has other sums (a package pins them); `--force` replaces the files, and
+   skips neither of the first two.
+8. The AUR recipe's version and sum, as [packaging/aur](packaging/aur/README.md#updating) says.
 
 If you want to work on something bigger, open an issue first so we can talk it over. NOTES.md's
 "Open" list and [UPSTREAM.md](UPSTREAM.md) are good places to start.

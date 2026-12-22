@@ -3,10 +3,10 @@
 # shellcheck disable=SC2329 # tests are called by name; see the exit at the end
 # omabox's regression suite: what NOTES' findings verified, as checks that run in real boxes.
 #
-#   test/run.sh              every test, box tests in parallel (~1.5 min on 16 CPUs; boxes are named
+#   test/run.sh              every test, box tests in parallel (about 27 min at -j 4; boxes are named
 #                            t<pid>-*, all torn down)
 #   -j N (or OMABOX_TEST_JOBS=N): N box tests at a time (default: half the CPUs, at most 8); -j 1 runs
-#                            them one at a time (~8.5 min), so a leak is pinned to one test
+#                            them one at a time (much longer), so a leak is pinned to one test
 #   test/run.sh unit         only the fast ones (no box)
 #   test/run.sh PATTERN...   tests whose name matches any PATTERN (e.g. isolated systemd); a PATTERN
 #                            that matches no test exits 2
@@ -18361,7 +18361,7 @@ _doctor_release() {
   rm -rf "$h/home/.config" "$h/home/.state" "$h/latest"
 }
 
-# release.sh (#527, #605) on a throwaway repository: origin a bare one behind a github.com URL, gh and
+# release.sh (#527, #605, #614) on a throwaway repository: origin a bare one behind a github.com URL, gh and
 # podman stand-ins (podman leaves a package of the recipe it was given). The package beside the
 # tarball, both in SHA256SUMS; what the release has already is not replaced.
 t_unit_release() {
@@ -18386,6 +18386,10 @@ echo "$*" >> "$STUB/gh.log"
 case "$1 $2" in
   "release view") [[ $* != *--json* ]] || ls "$STUB/rel" ;;
   "release download") cat "$STUB/rel/SHA256SUMS" ;;
+  "api "*) # the API's answer from $STUB/runs or $STUB/jobs, through the --jq asked for
+    case $2 in */actions/workflows/ci.yml/runs\?*) f=runs ;; */actions/runs/7/jobs\?*) f=jobs ;; *) exit 1 ;; esac
+    [ ! -e "$STUB/noapi" ] || exit 1
+    jq -r "$4" "$STUB/$f" ;;
   "release upload") for a in "$@"; do [ ! -f "$a" ] || cp "$a" "$STUB/rel/"; done ;;
 esac
 STUB
@@ -18397,6 +18401,36 @@ STUB
   _g push origin main v1.2.3
   _release() { rc=0; out=$(cd / && STUB=$d PATH="$d/bin:$PATH" "$r/release.sh" "$@" 2>&1) || rc=$?; }
   local tgz=omabox-1.2.3.tar.gz pkg=omabox-1.2.3-1-x86_64.pkg.tar.zst
+  # CI (#614): _ci SHELLCHECK RUST, each "STATUS CONCLUSION" (- for no such job), on the commit's push.
+  local sha; sha=$(git -C "$r" rev-parse HEAD)
+  _runs() { printf '{"workflow_runs":[{"id":7,"head_sha":"%s","event":"%s"}]}\n' "$1" "$2" > "$d/runs"; }
+  _ci() {
+    { [ "$1" = - ] || echo "shellcheck $1"; [ "$2" = - ] || echo "rust $2"; } |
+      jq -Rn '{jobs: [inputs / " " | {name: .[0], status: .[1], conclusion: (if .[2] == "null" then null else .[2] end)}]}' > "$d/jobs"
+  }
+  # _refused WHAT WORDS: --ci and --upload (--force too) both refuse with WORDS, nothing built or sent.
+  _refused() {
+    local a
+    for a in --ci "--upload --force"; do
+      : > "$d/gh.log"
+      # shellcheck disable=SC2086 # two words
+      _release $a
+      check_eq "...$1: $a refused" "1 release.sh: $2 |" "$rc $out |$(ls "$r/dist" 2>/dev/null)$(grep '^release' "$d/gh.log")"
+    done
+  }
+  local ok="completed success" not="CI is not green for ${sha:0:12}" see="(gh run watch 7 -R o/omabox)"
+  _runs "$sha" push
+  _ci "$ok" "completed failure"; _refused "CI's rust failed" "$not: rust did not pass (failure) $see"
+  _ci "in_progress null" "$ok"; _refused "...shellcheck still running" "$not: shellcheck is still running (in_progress) $see"
+  _ci "$ok" -; _refused "...rust missing" "$not: rust is missing $see"
+  _ci "completed cancelled" "queued null"; _refused "...neither" "$not: shellcheck did not pass (cancelled); rust is still running (queued) $see"
+  _ci "$ok" "$ok"; : > "$d/noapi"; _refused "...GitHub not answering" "cannot read CI's runs in o/omabox: not released"; rm "$d/noapi"
+  local none="CI has no run for the push of ${sha:0:12} in o/omabox: push the commit to main and wait for CI"
+  _runs "$sha" pull_request; _refused "...a pull request's run only" "$none"
+  _runs 0123456789012345678901234567890123456789 push; _refused "...another commit's run" "$none"
+  _runs "$sha" push; _release --ci
+  check_eq "...both passed: --ci says so" "0 CI is green for ${sha:0:12} (shellcheck, rust)" "$rc $out"
+  rm -f "$d/gh.log"
   _release
   check_eq "release.sh: the tarball and the package, both in SHA256SUMS, which checks out" "0 $tgz $pkg SHA256SUMS ok" \
     "$rc $(awk '{ print $2 }' "$r/dist/SHA256SUMS" | paste -sd ' ') SHA256SUMS $(cd "$r/dist" && sha256sum -c --status SHA256SUMS && echo ok)" || echo "$out"
@@ -30342,7 +30376,7 @@ OMARCHY_ONLY=(t_widget t_widget_list t_widget_mark t_plugin_check t_plugin_hoste
 
 # Box tests run in parallel (-j N; issue #60): each in a subshell of its own, its output shown whole
 # when it ends. By default half the CPUs, at most one per 2 GB available and 8 (on 16 CPUs: 8, a full
-# run in ~1.5 min; -j 1: ~8.5 min). No test ran slower beside 7 others than alone. These run alone first: none so far (a test that cannot share the machine,
+# run in about 27 min at -j 4). No test ran slower beside 7 others than alone. These run alone first: none so far (a test that cannot share the machine,
 # with a reason, goes here). In parallel, the slowest start first, so the run ends with short ones.
 SERIAL=()
 default_jobs() {

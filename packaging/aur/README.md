@@ -6,6 +6,7 @@ which depends on Omarchy's packages; this one does not.
 
 **Publishing is the maintainer's.** Nothing here is pushed to the AUR by a script, CI or an agent:
 the maintainer reviews the recipe and pushes it to `ssh://aur@aur.archlinux.org/omabox.git` himself.
+AUR sign-ups were closed when last checked (2026-12-16), so without an account it cannot be published yet.
 
 ## What differs from Omarchy's package
 
