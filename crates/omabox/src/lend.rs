@@ -497,6 +497,9 @@ mod tests {
             "the lock held (peek running): lent, however long"
         );
         assert!(super::held(&d) && taken_file(&d), "held, and says taken");
+        // (unlocked, not only closed: a program another test starts at this moment holds a copy of every
+        // descriptor until its exec, and with it this lock)
+        assert_eq!(unsafe { libc::flock(held.as_raw_fd(), libc::LOCK_UN) }, 0);
         drop(held);
         assert!(
             !super::held(&d),
