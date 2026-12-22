@@ -18842,6 +18842,14 @@ from them.
     list is of the box's.
     Tests: `t_save_paused`, `t_save_killed`.
 
+943. **A lend's return is judged under its lock, and a lend starts under it** (2026-12-22, #613).
+    Reproduced by holding `lend-return` in a stand-in host: a call waiting for another's return cancelled
+    the lend made after it, its peek window still up and the agent's keys accepted. The state is read again
+    under the lock, and after it, so an input command that waited is refused by the new lend.
+    **Trap.** That alone leaves a second gap: a return drops the record first and the lock file after, and a
+    `peek --take` between the two had its own new lock file removed. `lend::begin` takes the return's lock.
+    Tests: `t_peek_take`.
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.

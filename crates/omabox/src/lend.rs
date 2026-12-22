@@ -122,10 +122,9 @@ pub fn refuse_input(ctx: &Ctx) -> Res<()> {
     if ctx.d.is_empty() {
         return Ok(());
     }
-    match state(&ctx.d) {
+    match settled(ctx)? {
         Lend::Lent(since) => Err(refusal(ctx, since)),
-        Lend::Returned(_) => take_back(ctx),
-        Lend::None => Ok(()),
+        _ => Ok(()),
     }
 }
 
@@ -133,12 +132,27 @@ pub fn refuse_input(ctx: &Ctx) -> Res<()> {
 /// a box given back taken back (whatever the command: the box changed under the agent, and its
 /// clipboard must be cleared before anything can read it).
 pub fn on_call(ctx: &Ctx) -> Res<()> {
-    match state(&ctx.d) {
+    match settled(ctx)? {
         Lend::Lent(since) if INPUT_CMDS.contains(&ctx.main_cmd.as_slice()) => {
             Err(refusal(ctx, since))
         }
-        Lend::Returned(_) => take_back(ctx),
         _ => Ok(()),
+    }
+}
+
+/// The box's lend once one given back is taken back: read again after that, since the user may
+/// have taken the box again while this waited for another call's return (#613). A return whose
+/// record stayed (box.json not written, said) is not tried twice.
+fn settled(ctx: &Ctx) -> Res<Lend> {
+    let mut tried = None;
+    loop {
+        match state(&ctx.d) {
+            Lend::Returned(since) if tried != Some(since) => {
+                take_back(ctx)?;
+                tried = Some(since);
+            }
+            s => return Ok(s),
+        }
     }
 }
 
@@ -148,9 +162,6 @@ pub fn on_call(ctx: &Ctx) -> Res<()> {
 /// with LENT_RC saying why), then the record dropped and the agent told once (the call that dropped
 /// it says so; another at the same time waits for it, then says nothing).
 fn take_back(ctx: &Ctx) -> Res<()> {
-    if since(&ctx.d).is_none() {
-        return Ok(());
-    }
     // One return at a time (a shell restart takes seconds): another call waits for it, then finds it
     // done; one that cannot have it in 60 s is refused as a failed return is.
     let Some(_guard) = return_lock(&ctx.d) else {
@@ -159,7 +170,9 @@ fn take_back(ctx: &Ctx) -> Res<()> {
             b"another call is still taking it back".to_vec(),
         ));
     };
-    let Some(since) = since(&ctx.d) else {
+    // (read again: another call's return done meanwhile, or, after that, the box lent again, whose
+    // record and lock are not this return's to drop, #613)
+    let Lend::Returned(since) = state(&ctx.d) else {
         return Ok(());
     };
     let clear_both = || -> Result<(), Vec<u8>> {
@@ -337,7 +350,17 @@ fn clear_clipboard(ctx: &Ctx, primary: bool) -> Result<(), Vec<u8>> {
 
 /// Record a lend starting now (peek --take, before peek runs): its lock file made empty (0600, never
 /// through a link), box.json's `lent` = {since, output, timeout}. False, said, when either fails.
+/// Under the return's lock: a return drops its record first and its lock file after, which would be
+/// this lend's by then (#613).
 pub fn begin(ctx: &Ctx, output: &[u8], timeout_s: Option<i64>) -> bool {
+    let Some(_guard) = return_lock(&ctx.d) else {
+        say(cat!(
+            "peek: another call is still taking box '",
+            ctx.name,
+            "' back from its last lend (try again)"
+        ));
+        return false;
+    };
     let lock = crate::boxes::at(&ctx.d, LOCK);
     if let Err(e) = std::fs::OpenOptions::new()
         .write(true)

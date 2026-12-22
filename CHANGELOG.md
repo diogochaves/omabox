@@ -30,6 +30,8 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 - `omabox save` keeps the box paused for its whole copy: processes the box started just before the pause
   went on writing, and a second save of the same box under another name let it run again under the first.
   A second save now waits ([#608](https://github.com/diogochaves/omabox/issues/608)).
+- `omabox peek --take` just after you gave the box back could fail to open, or open a box the agent could
+  still type in ([#613](https://github.com/diogochaves/omabox/issues/613)).
 
 ## 1.16.1 — 2026-12-22
 

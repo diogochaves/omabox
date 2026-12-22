@@ -17861,6 +17861,29 @@ t_peek_take() {
   ob run -b "$S" -- pkill -KILL -f "^$ROOT/tools/peek/omabox-peek --box $d/" >/dev/null 2>&1
   out=$("${in[@]}" keys -b "$C" a 2>&1); rc=$?
   check_match "...given back: the next call types, saying the user had it" "^omabox: note: the user took over box '$C'.*\|0$" "$out|$rc"
+  # #613: a call that waited for another's return leaves a lend made after that return alone. The
+  # first return is the test's: its lock held, then the record and the lock file dropped as it does.
+  local hd wp tp lk; hd=$(ob path "$S")/run/omabox/$C
+  check "a lend again, its peek killed" "${in[@]}" peek "$C" --take
+  ob run -b "$S" -- pkill -KILL -f "^$ROOT/tools/peek/omabox-peek --box $d/" >/dev/null 2>&1
+  until_ok 5 peeks 0 >/dev/null
+  exec {lk}>>"$hd/lend-return"; flock "$lk"
+  "${in[@]}" windows -b "$C" >/dev/null 2>"$TMP/$P-ptk-w.err" {lk}>&- & wp=$!   # (the lock's fd not kept by it)
+  sleep 1.5
+  jq '.lent = null' "$hd/box.json" > "$hd/box.json.t" && mv "$hd/box.json.t" "$hd/box.json"; rm -f "$hd/lend"
+  "${in[@]}" peek "$C" --take >"$TMP/$P-ptk-r.out" 2>&1 {lk}>&- & tp=$!
+  sleep 3
+  exec {lk}>&-
+  rc=0; wait "$wp" || rc=$?
+  check_eq "a call that waited for the return, the box lent again meanwhile: goes on, says nothing" "0|" "$rc|$(cat "$TMP/$P-ptk-w.err")"
+  rc=0; wait "$tp" || rc=$?
+  check_match "...the new lend started" "is lent to you on workspace.*\|0$" "$(tr '\n' ' ' <"$TMP/$P-ptk-r.out")|$rc"
+  check_eq "...and still on: input refused, its window up" "75 yes" \
+    "$("${in[@]}" keys -b "$C" a >/dev/null 2>&1; echo $?) $(peeks 1 && echo yes)"
+  ob run -b "$S" -- pkill -KILL -f "^$ROOT/tools/peek/omabox-peek --box $d/" >/dev/null 2>&1
+  until_ok 5 peeks 0 >/dev/null
+  "${in[@]}" windows -b "$C" >/dev/null 2>&1
+  rm -f -- "$TMP/$P-ptk-w.err"
   # A start that outlived its lend (#591's review): peek holds the lock from its start; when omabox
   # gives up on it (the lock unlinked) while peek still waits on the box, peek must not open its
   # window. The lent box's Hyprland stopped holds peek in its first roundtrip; peek started
