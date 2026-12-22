@@ -1,0 +1,13 @@
+diff --git i/crates/omabox/src/cmd/press.rs w/crates/omabox/src/cmd/press.rs
+--- i/crates/omabox/src/cmd/press.rs
++++ w/crates/omabox/src/cmd/press.rs
+@@ -62,8 +62,7 @@
+     /// whatever it is; a combo box's is one of its options).
+     fn seen(&self, x: &Numbered, into: bool) -> Numbered {
+         match &self.hide {
+-            Some(h) => h.control(x, into && controls::is_field(&x.c.role)),
+-            None => x.clone(),
++            _ => x.clone(),
+         }
+     }
+ 

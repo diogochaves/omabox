@@ -26,6 +26,7 @@ s2-tree-password-text	S2	t_tree_password	tree.c text_of: a password field's text
 s2-tree-password-child	S2	t_tree_password	tree.c walk: what is under a password field read as usual (#586; its proof needs qml6)	no python3-gobject with GTK 4|no qml6
 s2-cmdlog-values	S2	cargo:typed_text_is_its_length_only t_cmdlog_secrets	cmdlog.rs value: the value of an option kept by length logged as given (keys -t's text, --accept's password)
 s2-cmdlog-unknown-option	S2	cargo:unlisted_values_are_hidden t_cmdlog_secrets	cmdlog.rs redact: a value written into an option the command does not know (--x=VALUE) logged as given
+s2-press-stdin	S2	t_press_answers	press.rs seen: the text given on stdin (press --text -) printed where a field shows it	no python3-gobject with GTK 4
 s2-suite-home-scan	S2	t_unit_home_secrets	the suite's own scan of a box HOME (home_shapes): a GitHub token's shape no longer looked for
 s3-secret-store	S3	cargo:secret_paths_are_refused t_unit_mount_rules	repo.rs refuse_path: ~/.ssh no longer among the secret stores
 s3-drive-climbs	S3	cargo:user_drive_alone_under_run cargo:dest_user_drive	on_drive_of: `..` and `.` let through under /run/media/NAME/DRIVE (#587)

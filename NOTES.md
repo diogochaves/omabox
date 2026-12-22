@@ -18751,6 +18751,43 @@ from them.
     omabox, and failed one run in four.
     Tests: `t_pkg_tools`, `t_tools_ns`, `a_program_of_the_users_is_contained`; mutants `s5-tool-host-net`,
     `s7-tool-package-files`, `s7-box-root-writable`, `s7-user-program-outside`.
+937. **`press` after its input: what fails is part of the answer, exit 0** (2026-12-22, #602). Every step
+    after the input returned its error before the answer was printed. Measured in a box (GTK 4): a button
+    that replaced the page with a label, exit 1, "publishes no controls"; one whose app then hung, exit 1,
+    "did not answer in 30 s"; neither said the press went out. Now `not listed after the press: WHY`, exit 0.
+    **Rejected:** exit 1 with the answer printed (an agent reads the code first and presses again, and
+    `press X && next` stops where nothing failed); a code of its own (each caller would have to learn
+    that it means success); 124 for a busy app (kept for a screen that did not settle).
+    A window that closed between the look and the read is `closed`, asked again once the read failed.
+    Tests: `t_press_answers`, `a_failure_after_the_press_is_words_not_the_end`.
+938. **A read of the tree that was cut short proves no absence** (2026-12-22, #603). Measured on a GTK 4
+    window of 3500 labels: 375 ms (what the tool gets of a wait's last half second) reads about 1250
+    nodes, so `wait tree TEXT --gone --timeout 1s` said "gone" after 1.3 s of a text after them, and
+    any longer wait can end on two such reads. With 4200 labels the 4000-node limit was reached in
+    silence: the loop over children stops at it, and only entering `walk` noted it. `press` said a button past it was `gone:` and
+    its number was retired.
+    `Reading.whole` carries it now, from one line of the helper's in every mode (`omabox-tree: read: cut`).
+    **Traps.** The helper's words are not the test: `nothing in the window holds "stopped at ..."` quotes the
+    caller's text, so the fallback for an older helper reads the start of a line only. A call with no
+    reply cuts a read too, though the walk goes on: `name_of` then gives an empty name, and with a
+    short deadline a call has 100 ms. Labels scrolled out of the window are not printed but count towards
+    the 4000.
+    **Limit.** On a window over 4000 nodes `--gone` can only end in 124: wait for something that appears.
+    Tests: `t_press_answers`, `a_cut_read_tells_no_absence`, `whole_by_the_helpers_words`.
+939. **A text given on stdin is hidden where the app shows it, not where omabox put it** (2026-12-22,
+    #604). `press --text -` kept its text out of the fill's own words, and the list of changes printed
+    it. Hiding the field's value alone is not enough: in a box, an app that copies the field had it in
+    another field's value and in the window's title, so in every message naming the window, the command
+    log's error line too, and in `controls.json`. So `hide.rs` judges each string of the answer whole
+    (any case, white space as one space, a cut end), and `say` passes every message through it.
+    `controls.json` no longer keeps values at all: nothing read them.
+    **Traps.** The difference is worked out on what was read and hidden after: two secrets of one length look
+    the same once hidden. The helper must be given the control's real name (its stale check), so only what
+    is printed is hidden. A text under 4 characters is hidden only as a whole string.
+    **Limits.** An app's own rewriting of it in another field (dashes put in) is not known as the text; the
+    filled field's value is hidden whatever it is. A combo box chosen on stdin and named by its choice is
+    stale for a later `press N` until listed again: its recorded name is hidden.
+    Tests: `t_press_answers`, `hide.rs`'s; mutant `s2-press-stdin`.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

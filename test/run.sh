@@ -24349,6 +24349,136 @@ HTML
   check "down" ob down "$B"
 }
 
+# What a press answers when the read after it fails or is cut short, and what a cut read may not say
+# (#602, #603, #604): a page with no controls, an app that hangs, a tree past the 4000-node limit, a
+# --gone wait whose reads are cut at their deadline, and a secret (--text -) in plain fields.
+t_press_answers() {
+  local B=$P-pra H D out err rc n secret='sk-Live 9f3a77' W='title:^Answers' WB='title:^Big tree$'
+  if ! python3 -c 'import gi; gi.require_version("Gtk", "4.0")' >/dev/null 2>&1; then
+    skip "press: its answers" "no python3-gobject with GTK 4 here"; return
+  fi
+  up_ok "$B" --no-shell --net isolated || { no "up" "$UP_OUT"; return; }
+  H=$(ob path -b "$B" --home); D=$(ob path -b "$B"); err=$TMP/pra.err
+  one() { tr '\n' ' ' <<<"$1" | sed 's/ $//'; }
+  cat > "$H/answers.py" <<'PY'
+import gi, time
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk, GLib
+def build(app):
+    w = Gtk.ApplicationWindow(application=app, title="Answers"); w.set_default_size(420, 500)
+    b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    key, twin = Gtk.Entry(), Gtk.Entry()
+    key.set_placeholder_text("API key"); twin.set_placeholder_text("Twin")
+    def mirror(_):
+        t = key.get_text(); twin.set_text("copy: " + t); w.set_title("Answers " + t)
+    key.connect("changed", mirror)
+    dd = Gtk.DropDown.new_from_strings(["Red", "sk-Green", "Blue"])
+    hang = Gtk.Button(label="Hang")
+    hang.connect("clicked", lambda *_: GLib.timeout_add(50, lambda: time.sleep(25) or False))
+    go = Gtk.Button(label="Continue")
+    go.connect("clicked", lambda *_: w.set_child(Gtk.Label(label="Working on it")))
+    for x in (key, twin, dd, hang, go): b.append(x)
+    w.set_child(b); w.present()
+app = Gtk.Application(application_id="org.omabox.Answers"); app.connect("activate", build); app.run(None)
+PY
+  # The tree: a page that Grow fills to N labels, under rows of 100 (500 children of one node are read
+  # at most), and a button and a label after them.
+  cat > "$H/big.py" <<'PY'
+import gi, sys
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk
+def build(app):
+    w = Gtk.ApplicationWindow(application=app, title="Big tree"); w.set_default_size(420, 500)
+    b, rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL), Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    def grow(_, n):
+        while c := rows.get_first_child(): rows.remove(c)
+        for i in range(0, n, 100):
+            r = Gtk.Box()
+            for k in range(i, min(i + 100, n)): r.append(Gtk.Label(label="cell %d" % k))
+            rows.append(r)
+    for t, n in (("Grow", 4200), ("Fit", 3500), ("Empty", 0)):
+        x = Gtk.Button(label=t); x.connect("clicked", grow, n); b.append(x)
+    s = Gtk.ScrolledWindow(); s.set_vexpand(True); s.set_child(rows); b.append(s)
+    b.append(Gtk.Button(label="Last")); b.append(Gtk.Label(label="Saving"))
+    w.set_child(b); w.present()
+app = Gtk.Application(application_id="org.omabox.Big"); app.connect("activate", build); app.run(None)
+PY
+  ob run -b "$B" -d -- python3 /home/sbx/answers.py >/dev/null 2>&1
+  ob wait -b "$B" --timeout 20s window "$W" >/dev/null
+
+  # #604: the text given on stdin, in the filled field, in one the app copies it to, in the title.
+  n=$(ob controls -b "$B" --window "$W" --json 2>/dev/null | jq -r '[.[] | select(.name == "API key")][0].n' 2>&1)
+  rc=0; out=$(printf %s "$secret" | ob press -b "$B" "$n" --text - 2>"$err") || rc=$?
+  check_match "press --text - in a plain field: filled, its new value by its length" \
+    "^0 filled: $n text .*changed: $n text.* → \"\\(hidden: ${#secret} characters\\)\"" "$rc $(one "$out")"
+  check_fails "...the text in no output, not of the field the app copied it to either" grep -qF "$secret" <<<"$out$(cat "$err")"
+  check_fails "...nor in the box's numbers file" grep -rqF "$secret" "$D/controls.json"
+  rc=0; out=$(printf %s "$secret-2" | ob press -b "$B" "$n" --text - --json 2>"$err") || rc=$?
+  check_eq "...--json: the same, the field's old value too" "0 fill (hidden: ${#secret} characters) (hidden: $((${#secret} + 2)) characters)" \
+    "$rc $(jq -r --argjson n "$n" '"\(.how.way) \(.changed[] | select(.n == $n) | .value | join(" "))"' <<<"$out" 2>&1)"
+  check_fails "...the text in no output" grep -qF "$secret-2" <<<"$out$(cat "$err")"
+  rc=0; out=$(printf %s "$secret-2" | ob press -b "$B" "$n" --text - 2>"$err") || rc=$?
+  check_match "...given again, the field holding it already: the first line by its length" "^0 filled: $n text.*=\"\\(hidden: [0-9]+ characters\\)\"" "$rc $(one "$out")"
+  check_fails "...the text in no output" grep -qF "$secret-2" <<<"$out$(cat "$err")"
+  rc=0; out=$(printf %s "sk-Absent" | ob press -b "$B" Red --window "$W" --text - 2>&1) || rc=$?
+  check_match "...on a combo box without that option: exit 3, the text by its length" '^3 .*no option named \(hidden: 9 characters\).*"Red", "sk-Green", "Blue"' "$rc $(one "$out")"
+  check_fails "...not said" grep -qF "sk-Absent" <<<"$out"
+  rc=0; out=$(printf %s "sk-Green" | ob press -b "$B" Red --window "$W" --text - 2>&1) || rc=$?
+  check_match "...an option it has: chosen" '^0 chose \(hidden: 8 characters\)' "$rc $(one "$out")"
+  check_fails "...not said" grep -qF "sk-Green" <<<"$out"
+  check_fails "...none of them in the command log" grep -qE 'sk-(Live|Green|Absent)' <<<"$(ob log commands -b "$B" --json 2>&1)"
+
+  # #602: the read after the press fails.
+  rc=0; out=$(ob press -b "$B" Hang --window "$W" 2>/dev/null) || rc=$?
+  check_match "a press after which the app answers nothing: said as pressed first, then not listed and why, exit 0" \
+    '^0 pressed by action click: [0-9]+ button "Hang".* not listed after the press: .*did not answer' "$rc $(one "$out")"
+  until_ok 40 bash -c "'$CLI' controls -b '$B' --window '$W' --find Continue >/dev/null 2>&1" || true
+  rc=0; out=$(ob press -b "$B" Continue --window "$W" 2>/dev/null) || rc=$?
+  check_match "a press that leads to a page with no controls: the same, exit 0" \
+    '^0 pressed by action click: [0-9]+ button "Continue".* not listed after the press: .*publishes no controls' "$rc $(one "$out")"
+  ob run -b "$B" -- pkill -f /home/sbx/answers.py >/dev/null 2>&1 || true
+  ob wait -b "$B" --timeout 10s window "$W" --gone >/dev/null 2>&1
+  ob run -b "$B" -d -- python3 /home/sbx/answers.py >/dev/null 2>&1
+  ob wait -b "$B" --timeout 20s window "$W" >/dev/null
+  rc=0; out=$(ob press -b "$B" Continue --window "$W" --json 2>/dev/null) || rc=$?
+  check_eq "...--json: the press, and that nothing was read" "0 action none true null null false" \
+    "$rc $(jq -r '"\(.how.way) \(.read) \(.read_why | test("publishes no controls")) \(.gone) \(.unchanged) \(.closed)"' <<<"$out" 2>&1)"
+  ob run -b "$B" -- pkill -f /home/sbx/answers.py >/dev/null 2>&1 || true
+
+  # #603: the 4000-node limit, and a read cut at its deadline.
+  ob run -b "$B" -d -- python3 /home/sbx/big.py >/dev/null 2>&1
+  ob wait -b "$B" --timeout 20s window "$WB" >/dev/null
+  n=$(ob controls -b "$B" --window "$WB" --json 2>/dev/null | jq -r '[.[] | select(.name == "Last")][0].n' 2>&1)
+  rc=0; out=$(ob press -b "$B" Fit --window "$WB" 2>&1) || rc=$?
+  check_match "a window under the limit: listed whole" '^0 pressed by action click: .*[0-9]+ unchanged$' "$rc $(one "$out")"
+  rc=0; out=$(ob wait -b "$B" --timeout 1s tree Saving --window "$WB" --gone 2>&1) || rc=$?
+  check_match "wait tree --gone, its reads cut at their deadline before the text: 124, never gone" \
+    '^unsatisfied: tree "Saving".* not known gone after .*cut short.*\|124$' "$out|$rc"
+  rc=0; out=$(ob wait -b "$B" --timeout 60s tree Saving --window "$WB" 2>&1) || rc=$?
+  check_match "...given the time, the text is there" '^satisfied: .*\|0$' "$out|$rc"
+  rc=0; out=$(ob press -b "$B" Grow --window "$WB" 2>/dev/null) || rc=$?
+  check_match "a press that grows the window past 4000 nodes: read in part, said, exit 0" \
+    '^0 pressed by action click: .*read in part after the press: 1 listed before not reached, not known gone \(stopped at 4000 nodes' "$rc $(one "$out")"
+  check_fails "...nothing said as gone" grep -q '^gone:' <<<"$out"
+  check_eq "...the number past the cut lives (not retired)" false \
+    "$(jq --argjson n "$n" '.entries[] | select(.n == $n) | .retired' "$D/controls.json" 2>&1)"
+  rc=0; out=$(ob tree -b "$B" --window "$WB" --find Saving 2>&1) || rc=$?
+  check_match "tree --find past the limit: said to be a part read, exit 1" \
+    '^1 .*stopped at 4000 nodes.*nothing in the part of the window read holds "Saving"' "$rc $(one "$out")"
+  rc=0; out=$(ob controls -b "$B" --window "$WB" --find Last 2>&1) || rc=$?
+  check_match "controls --find past it: the same" '^1 .*stopped at 4000 nodes.*in the part read' "$rc $(one "$out")"
+  rc=0; out=$(ob press -b "$B" Last --window "$WB" 2>&1) || rc=$?
+  check_match "press NAME past it: exit 3, not said to be absent from the window" '^3 .*in the part read' "$rc $(one "$out")"
+  rc=0; out=$(ob wait -b "$B" --timeout 3s tree Saving --window "$WB" --gone 2>&1) || rc=$?
+  check_match "wait tree --gone past it: 124" '^unsatisfied: .*not known gone after .*\|124$' "$out|$rc"
+  rc=0; out=$(ob press -b "$B" Empty --window "$WB" --json 2>/dev/null) || rc=$?
+  check_eq "a press whose read before was the cut one: nothing said as new, in the JSON" "0 part null true 0" \
+    "$rc $(jq -r '"\(.read) \(.new) \(.read_why | test("before the press")) \(.gone | length)"' <<<"$out" 2>&1)"
+  rc=0; out=$(ob wait -b "$B" --timeout 10s tree 'cell 1' --window "$WB" --gone 2>&1) || rc=$?
+  check_match "...read whole again: gone, 0" '^satisfied: .*\|0$' "$out|$rc"
+  check "down" ob down "$B"
+}
+
 # omabox press, the rest of #597's step 6 (finding 929): the plain press in Qt Widgets (a dialog as a
 # second window) and a Chromium page (a modal <dialog> as new controls), each skipped where missing;
 # numbers kept across a re-sort for the rows it did not rebuild (GTK 4), a new one for the row it did;
@@ -29914,7 +30044,7 @@ t_gpu_shared_nvidia() {
 UNIT=(t_unit_json t_unit_frames t_unit_fd_exposed t_unit_flag_forms t_unit_exit_codes t_unit_cli_contract t_unit_tree_layer t_unit_tree_controls t_unit_ns_fds t_unit_rec_ff t_unit_gdb_crashes t_unit_home_secrets t_unit_down_jail_race t_unit_calibrate t_unit_git_dirs t_unit_on_box_kill t_unit_monitors t_unit_agent_session t_unit_orphan t_unit_clip t_unit_keys_to_box t_unit_shot_hidden t_unit_config t_unit_shot_fit t_unit_bar_seed_note t_unit_bar_filter t_unit_wait t_unit_wait_facts t_unit_pixel t_unit_gpu t_unit_cpu t_unit_pointer t_unit_window_select t_unit_guard_exec_host t_unit_guard_omarchy_shell t_unit_guard_theme_set t_unit_guard_dispatcher t_unit_layout t_unit_parse_mode t_unit_record t_unit_scene t_unit_duration t_unit_deprecated t_unit_mount_rules t_unit_refusals t_unit_run_named_dead t_unit_cli t_unit_uwsm_guard t_unit_install t_unit_host_session t_unit_guard_settings t_unit_guard_codex_merge t_unit_theme_dir t_unit_plugin_cmd t_unit_plugin_link t_unit_shell_warnings t_unit_xwayland t_unit_desk_shell t_unit_no_seed t_unit_desk_fonts t_unit_version t_unit_skill_tools t_unit_bash_changes t_unit_omarchy_contract t_unit_omarchy45 t_unit_inotifywait t_unit_monitor_add_window t_unit_signal_cleanup t_unit_capture_errors t_unit_jailed_caller t_unit_broker_side t_unit_cli_opts t_unit_skill_opts t_unit_rust_ignored t_unit_saves t_unit_host_dispatch t_unit_bench_checks t_unit_mutants
   t_unit_aquamarine t_unit_aq_runpath t_unit_theme_check t_unit_aq_worktree t_unit_setup t_unit_no_theme t_unit_hyprland t_unit_quickshell t_unit_registry t_unit_leak_scan t_unit_evidence t_unit_jail_policy t_unit_jail_covers t_unit_jail_paths t_unit_relay t_unit_broker_units t_unit_inspect t_unit_parallel t_unit_which t_unit_brief t_unit_run_job t_unit_replace_others t_unit_link_out t_unit_user_unit t_unit_run_cwd_note t_unit_check t_unit_standin_mounts t_unit_doctor t_unit_session_scan t_unit_desk_copy t_unit_autostart t_unit_desk_shell_lua t_unit_missing_hook t_unit_inbox_refusals)
 BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_dms t_desk_waybar t_up_pkg t_pkg_stamp t_aur_build t_aur_recipe t_aur_home t_aur_out t_pkg_caches t_pkg_tools t_tools_ns t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_ask t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_input t_record_hold t_record_frames_log t_frames t_gpu_shared t_record_shared t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_stock_bar t_saves t_save_killed t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
-  t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_password t_controls t_controls_cmd t_act t_press t_press_text t_press_more t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
+  t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_password t_controls t_controls_cmd t_act t_press t_press_text t_press_more t_press_answers t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
 
 # The tests of what only Omarchy has (#247): its shell, bar and widget, plugins, themes, the desk's
 # look, its Hyprland modules. Where Omarchy is not (omarchy_here) every box is plain and refuses what
