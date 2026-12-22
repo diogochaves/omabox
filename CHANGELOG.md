@@ -27,6 +27,9 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 - A box no longer goes down for being idle while an `omabox ask` waits for you, nor when a command used it
   just as its limit ran out. `ask --wait` says so when its box is taken down (exit 1; it ended with 143 and
   no words) ([#607](https://github.com/diogochaves/omabox/issues/607)).
+- `omabox save` keeps the box paused for its whole copy: processes the box started just before the pause
+  went on writing, and a second save of the same box under another name let it run again under the first.
+  A second save now waits ([#608](https://github.com/diogochaves/omabox/issues/608)).
 
 ## 1.16.1 — 2026-12-22
 

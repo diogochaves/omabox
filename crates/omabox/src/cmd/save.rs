@@ -13,11 +13,12 @@ use crate::select::select_box;
 use crate::shell;
 use serde_json::{Map, Value};
 use std::ffi::OsStr;
-use std::io::{Read, Write};
+use std::io::{BufRead, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 const SAVES_HINT: &str = "(omabox saves [--json] | saves rm SAVE...)";
 
@@ -152,7 +153,7 @@ pub fn save(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     // now (its own leftovers only: bash's glob took another save's whose name starts with this one's).
     let Some(lock) = crate::boxes::lock_file(
         &ctx.in_boxes(cat!(".lock-save-", save)),
-        std::time::Duration::from_secs(60),
+        Duration::from_secs(60),
     ) else {
         return Err(ctx.die(cat!(
             "save '",
@@ -175,6 +176,9 @@ pub fn save(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             "' exists (--force replaces it; omabox saves lists them)"
         )));
     }
+    // One save of a box at a time, whatever its name: the end of another's would resume the box
+    // under this one's copy (#608, finding 942). Held until the box runs again.
+    let box_lock = lock_box(ctx)?;
     // The copy is made with the box paused (SIGSTOP to all of it), so it is what a power cut would
     // have left: an app's database is whole, as after a crash, not torn by a write during the copy.
     let me = std::process::id().to_string();
@@ -189,7 +193,7 @@ pub fn save(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     };
     // A save SIGKILLed (or killed by the OOM killer) runs no trap: a watch of its own resumes the
     // box then (#369, finding 574). None, no pause.
-    let Some(watch) = start_watch(&ns, &pids) else {
+    let Some(watch) = start_watch(&ns, &pids, &box_lock) else {
         return Err(ctx.die(cat!(
             "save: could not start the watch that resumes box '",
             ctx.name,
@@ -215,8 +219,13 @@ pub fn save(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     if let Err(e) = mk {
         return Err(ctx.die(cat!("save: cannot make ", tmp, ": ", crate::shots::why(&e))));
     }
-    if let Ok(h) = held.lock() {
-        signal_all(&h.pids, libc::SIGSTOP);
+    if let Err(why) = pause(ctx, &held) {
+        return Err(ctx.die(cat!(
+            "save: box '",
+            ctx.name,
+            "' could not be paused: ",
+            why
+        )));
     }
     // All of the HOME but .cache (rebuilt by the apps) and the logs at its top (the box's, run -d's).
     // (a RAM HOME, #520: under its holder's root; refused once that is gone, never an empty save)
@@ -246,6 +255,7 @@ pub fn save(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     if let Ok(mut h) = held.lock() {
         h.let_go();
     }
+    drop(box_lock);
     // The Hyprland and Quickshell builds it ran (findings 116, 358), so an `up --from` on another
     // one can say so; and its HOME's path in the box (#321), for one into a box with another.
     let m = BoxMeta::load(&ctx.d);
@@ -330,34 +340,176 @@ pub fn save(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
 /// them should the save die without letting go (#369).
 struct Hold {
     pids: Vec<crate::pidfd::Pidfd>,
-    watch: Option<std::process::Child>,
+    watch: Option<Watch>,
+}
+
+/// The watch's process, and what it says (WATCH_READY, once for each list of pids it is given).
+struct Watch {
+    child: std::process::Child,
+    said: std::process::ChildStdout,
+}
+
+impl Watch {
+    fn ready(&mut self) -> bool {
+        let mut said = [0u8; WATCH_READY.len()];
+        self.said.read_exact(&mut said).is_ok() && said == WATCH_READY
+    }
 }
 
 impl Hold {
+    fn has(&self, pid: &[u8]) -> bool {
+        self.pids.iter().any(|p| p.pid() == pid && p.alive())
+    }
+
+    /// NEW, processes the box started since it was listed: given to the watch, then stopped. In
+    /// that order, so that a save killed in between leaves none stopped for good. False when the
+    /// watch is gone.
+    fn add(&mut self, new: Vec<crate::pidfd::Pidfd>) -> bool {
+        let Some(w) = self.watch.as_mut() else {
+            return false;
+        };
+        let mut l = vec![WATCH_MORE];
+        for p in &new {
+            l.extend(cat!(" ", p.pid()));
+        }
+        l.push(b'\n');
+        let given = w
+            .child
+            .stdin
+            .as_mut()
+            .is_some_and(|i| i.write_all(&l).is_ok())
+            && w.ready();
+        if given {
+            signal_all(&new, libc::SIGSTOP);
+            self.pids.extend(new);
+        }
+        given
+    }
+
     /// The box resumed, then its watch told so and ended. In that order: a save killed between the
     /// two leaves the watch to resume a box already running, which changes nothing.
     fn let_go(&mut self) {
         signal_all(&self.pids, libc::SIGCONT);
         self.pids.clear();
         if let Some(mut w) = self.watch.take() {
-            if let Some(mut i) = w.stdin.take() {
+            if let Some(mut i) = w.child.stdin.take() {
                 let _ = i.write_all(WATCH_LET_GO);
             }
-            let _ = w.wait();
+            let _ = w.child.wait();
         }
     }
 }
 
+/// The box's save lock (`<box dir>/save.lock`), waited for up to 60 s, said once it has to.
+fn lock_box(ctx: &Ctx) -> Res<crate::boxes::Lock> {
+    let p = ctx.at("save.lock");
+    if let Some(l) = crate::boxes::lock_file(&p, Duration::ZERO) {
+        return Ok(l);
+    }
+    say(cat!(
+        "box '",
+        ctx.name,
+        "': waiting for another save of it to end"
+    ));
+    if let Some(l) = crate::boxes::lock_file(&p, Duration::from_secs(60)) {
+        return Ok(l);
+    }
+    // (gone meanwhile, its folder with it: said so)
+    need_box(ctx)?;
+    Err(ctx.die(cat!(
+        "box '",
+        ctx.name,
+        "' is being saved by another omabox save; try again"
+    )))
+}
+
+/// How long a box that keeps starting processes is tried for.
+const PAUSE_WAIT: Duration = Duration::from_secs(10);
+/// How long, over a whole pause, stopped processes are waited for to stop.
+const STOP_WAIT: Duration = Duration::from_secs(1);
+
+/// Every process of the box stopped: those HELD, then, listed again, those started since, until a
+/// list has none (#608). Each list is read once the ones before are at rest: a stop reaches a
+/// process that is starting another only once that one is there. HELD is locked for each step alone,
+/// never across a sleep (a signal's undo needs it while main is parked).
+fn pause(ctx: &Ctx, held: &Mutex<Hold>) -> Result<(), &'static str> {
+    // (a watch killed meanwhile: a failed write, not this save's end with the box stopped)
+    // SAFETY: SIGPIPE's disposition, ignored here and put back below.
+    let was = unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
+    let r = pause_all(ctx, held);
+    // SAFETY: as above.
+    unsafe {
+        libc::signal(libc::SIGPIPE, was);
+    }
+    r
+}
+
+fn pause_all(ctx: &Ctx, held: &Mutex<Hold>) -> Result<(), &'static str> {
+    const UNLOCKED: &str = "its processes are not held";
+    let end = Instant::now() + PAUSE_WAIT;
+    let mut patience = STOP_WAIT;
+    signal_all(&held.lock().map_err(|_| UNLOCKED)?.pids, libc::SIGSTOP);
+    loop {
+        let pids: Vec<Vec<u8>> = {
+            let h = held.lock().map_err(|_| UNLOCKED)?;
+            h.pids.iter().map(|p| p.pid().to_vec()).collect()
+        };
+        // (one asleep in the kernel does not stop until it wakes: the parent of a vfork whose child
+        // was stopped before its exec never does, and writes nothing meanwhile; so not for long)
+        while !patience.is_zero() && !pids.iter().all(|p| at_rest(p)) {
+            let step = Duration::from_millis(2);
+            crate::sig::sleep(step);
+            patience = patience.saturating_sub(step);
+        }
+        let now = crate::jobs::box_pins_try(ctx).ok_or("its pid namespace cannot be read")?;
+        let mut h = held.lock().map_err(|_| UNLOCKED)?;
+        let new: Vec<_> = now.into_iter().filter(|p| !h.has(p.pid())).collect();
+        if new.is_empty() {
+            return Ok(());
+        }
+        if Instant::now() >= end {
+            return Err("it keeps starting processes");
+        }
+        if !h.add(new) {
+            return Err("the watch that resumes it ended");
+        }
+    }
+}
+
+/// Whether every thread of PID is stopped (or traced, or ended).
+fn at_rest(pid: &[u8]) -> bool {
+    let Ok(rd) = std::fs::read_dir(shell::path(&cat!("/proc/", pid, "/task"))) else {
+        return true;
+    };
+    rd.flatten().all(|t| {
+        std::fs::read(t.path().join("stat")).map_or(true, |s| {
+            matches!(
+                crate::procfs::after_comm(&s).first(),
+                Some(b'T' | b't' | b'Z' | b'X') | None
+            )
+        })
+    })
+}
+
 /// What the save writes its watch once the box runs again.
 const WATCH_LET_GO: &[u8] = b"x";
+/// What begins a line of more pids for the watch to hold.
+const WATCH_MORE: u8 = b'+';
 /// What the watch says once it holds the box's processes.
 const WATCH_READY: &[u8] = b"ready\n";
 
 /// `omabox _save-watch NS PID...` in a session of its own (a kill of the save's process group or
 /// session does not reach it), its stdin a pipe only this save writes (close-on-exec: not cp's).
 /// Started and ready (it holds a pidfd of each of PIDS still in the box's pid namespace NS) before
-/// the box is stopped; None when not.
-fn start_watch(ns: &[u8], pids: &[crate::pidfd::Pidfd]) -> Option<std::process::Child> {
+/// the box is stopped; None when not. It has the box's save lock LOCK open too, so a save killed
+/// keeps it until its watch has resumed the box: another save that had it at once would be paused
+/// first and resumed by this one's watch during its copy (#608).
+fn start_watch(
+    ns: &[u8],
+    pids: &[crate::pidfd::Pidfd],
+    lock: &crate::boxes::Lock,
+) -> Option<Watch> {
+    let lock_fd = std::os::fd::AsRawFd::as_raw_fd(&**lock);
     let mut c = crate::sig::command(crate::root().join("bin/omabox"));
     c.arg("_save-watch")
         .arg(OsStr::from_bytes(ns))
@@ -365,22 +517,21 @@ fn start_watch(ns: &[u8], pids: &[crate::pidfd::Pidfd]) -> Option<std::process::
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    // SAFETY: setsid is async-signal-safe; run between fork and exec.
+    // SAFETY: setsid and fcntl are async-signal-safe; run between fork and exec, on the child's
+    // copy of the lock's descriptor, open for as long as LOCK is borrowed.
     unsafe {
-        std::os::unix::process::CommandExt::pre_exec(&mut c, || {
+        std::os::unix::process::CommandExt::pre_exec(&mut c, move || {
             libc::setsid();
+            libc::fcntl(lock_fd, libc::F_SETFD, 0);
             Ok(())
         });
     }
-    let mut w = c.spawn().ok()?;
-    let mut said = [0u8; WATCH_READY.len()];
-    let ready = w
-        .stdout
-        .take()
-        .is_some_and(|mut o| o.read_exact(&mut said).is_ok() && said == WATCH_READY);
-    if !ready {
-        let _ = w.kill();
-        let _ = w.wait();
+    let mut child = c.spawn().ok()?;
+    let said = child.stdout.take()?;
+    let mut w = Watch { child, said };
+    if !w.ready() {
+        let _ = w.child.kill();
+        let _ = w.child.wait();
         return None;
     }
     Some(w)
@@ -389,8 +540,8 @@ fn start_watch(ns: &[u8], pids: &[crate::pidfd::Pidfd]) -> Option<std::process::
 /// `omabox _save-watch NS PID...` (#369, finding 574): says it is ready once it holds a pidfd of
 /// each of PIDS (the box's processes a save is about to stop) that is still in the box's pid
 /// namespace NS once its pidfd is open (#377: not a process that took the pid of one that ended
-/// since the save listed it), then waits on its stdin. The save writes
-/// it a byte once it resumed the box; its stdin closing with nothing written means the save died
+/// since the save listed it), then waits on its stdin. A line `+ PID...` there is more of them, held
+/// and answered the same way (#608). The save writes it a byte once it resumed the box; its stdin closing with nothing written means the save died
 /// without that (SIGKILL, the OOM killer), and the watch resumes them. Through the pidfds: never a
 /// process that took one of their pids since.
 pub fn watch_main(args: &[std::ffi::OsString]) -> std::process::ExitCode {
@@ -403,37 +554,48 @@ pub fn watch_main(args: &[std::ffi::OsString]) -> std::process::ExitCode {
         .first()
         .map(|a| a.as_bytes().to_vec())
         .unwrap_or_default();
-    let held: Vec<Held> = args
+    let hold = |a: &[u8]| -> Option<Held> {
+        let p = shell::dec(a)
+            .and_then(|n| i32::try_from(n).ok())
+            .filter(|&p| p > 0)?;
+        let fd = crate::sig::pidfd_open(p);
+        let gone =
+            fd.is_none() && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+        // (read once the pidfd is open, as pidfd::Pidfd::pin does)
+        let boxs = crate::procfs::pidns(p.to_string().as_bytes()).is_some_and(|n| n == ns);
+        match fd {
+            _ if gone || !boxs => None,
+            Some(fd) => Some(Held::Fd(fd)),
+            None => Some(Held::Pid(p)),
+        }
+    };
+    let mut held: Vec<Held> = args
         .iter()
         .skip(1)
-        .filter_map(|a| shell::dec(a.as_bytes()).and_then(|n| i32::try_from(n).ok()))
-        .filter(|&p| p > 0)
-        .filter_map(|p| {
-            let fd = crate::sig::pidfd_open(p);
-            let gone =
-                fd.is_none() && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
-            // (read once the pidfd is open, as pidfd::Pidfd::pin does)
-            let boxs = crate::procfs::pidns(p.to_string().as_bytes()).is_some_and(|n| n == ns);
-            match fd {
-                _ if gone || !boxs => None,
-                Some(fd) => Some(Held::Fd(fd)),
-                None => Some(Held::Pid(p)),
-            }
-        })
+        .filter_map(|a| hold(a.as_bytes()))
         .collect();
+    // (a save killed before it reads the answer: still this watch's to resume)
+    // SAFETY: SIGPIPE's disposition set to ignored, in this process of its own.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+    }
     let mut o = std::io::stdout();
     if o.write_all(WATCH_READY).and_then(|()| o.flush()).is_err() {
         return std::process::ExitCode::from(1);
     }
-    let mut b = [0u8; 1];
-    let mut stdin = std::io::stdin();
-    let got = loop {
-        match stdin.read(&mut b) {
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            r => break r.unwrap_or(0),
+    let mut stdin = std::io::stdin().lock();
+    let let_go = loop {
+        let mut l = Vec::new();
+        // (read_until goes on after an interrupted read)
+        let _ = stdin.read_until(b'\n', &mut l);
+        if l.first() == Some(&WATCH_MORE) && l.ends_with(b"\n") {
+            held.extend(shell::words(&l[1..]).iter().filter_map(|p| hold(p)));
+            let _ = o.write_all(WATCH_READY).and_then(|()| o.flush());
+            continue;
         }
+        break l == WATCH_LET_GO;
     };
-    if got == 0 {
+    if !let_go {
         for h in &held {
             match h {
                 // SAFETY: a signal through a pidfd this process holds.

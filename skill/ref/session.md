@@ -133,7 +133,7 @@ Sections:
 - Saves: `omabox save NAME [-b BOX]` keeps the box HOME (app data, keyring; not `.cache` or logs);
   `omabox up --from NAME` / `run --from NAME -- CMD` start with it, the user's theme and bar seeded on
   top. Quit the app first for a clean save (the box is paused for the copy, so it is at least what a
-  crash would leave). `omabox saves` lists them, `omabox saves rm NAME` deletes. Name saves after
+  crash would leave; a second save of it waits for the first). `omabox saves` lists them, `omabox saves rm NAME` deletes. Name saves after
   what they hold (`myapp-signed-in`); they stay until removed, so remove the ones you no longer need.
 - No Xwayland unless `omabox up --xwayland` (its `DISPLAY` is `:0`): without it there is no X server
   at all, and an X client fails with "unable to open display", even one given `DISPLAY=:0`. Omarchy's `uwsm-app` launching always goes through a

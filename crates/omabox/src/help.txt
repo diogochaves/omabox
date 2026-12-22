@@ -1619,9 +1619,10 @@ shell, for /proc/PID/maps, perf or strace on the host; --in-box the PID as the b
 when it is not running.
 @ save saves up run
 A save keeps what a box's apps set up (signed in, a PIN, a library): the box HOME without .cache and
-its logs, keyring included, paused for the copy. `up --from` starts with it, then seeds your Omarchy
-look on top as for any box (theme, bar, terminals: today's, or --theme's, not the save's). Close an
-app first for a clean save. Saves live in ~/.local/share/omabox/saves until `saves rm`.
+its logs, keyring included, paused for the copy (one save of a box at a time: another waits).
+`up --from` starts with it, then seeds your Omarchy look on top as for any box (theme, bar,
+terminals: today's, or --theme's, not the save's). Close an app first for a clean save. Saves live
+in ~/.local/share/omabox/saves until `saves rm`.
 @ snapshot diff
 What a program left in the box HOME (#446): `snapshot before`, then `plugin add`, use it, `plugin
 remove`, and `diff before` lists what remove left. A snapshot records each path's type, size, mode

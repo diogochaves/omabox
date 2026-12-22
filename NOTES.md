@@ -18826,6 +18826,22 @@ from them.
     of less than that, those would still lose their box (read, not run).
     Tests: `t_reaper_kept`, `t_ask`; mutant `s10-reaper-any-net`.
 
+942. **A save's pause: listed again until nothing is new, and locked until its watch has let go**
+    (2026-12-22, #608). Reproduced with four loops that start a process every 5 ms: 4 ran on through the
+    copy; and a second save under another name ended first and resumed the whole box under the first's copy.
+    **Traps.** A list with nothing new proves it only once the stopped processes are at rest: SIGSTOP
+    reaches one that is in the middle of a fork after the child is there. But the parent of a `vfork` whose
+    child was stopped before its exec stays asleep in the kernel (`D`) and never reads as stopped, so
+    that wait has a limit (1 s over the whole pause). A new process is given to the watch before it is
+    stopped, or a save killed in between leaves it stopped for good. And the watch holds the save lock
+    too: with the lock gone at the kill, another save could pause the box and have it resumed by the dead
+    one's watch.
+    **Rejected:** the box's own lock for the length of the copy: `down` and `mode` would wait for it.
+    **Limits.** A command that enters the box from outside during the copy (`omabox run`) is not paused,
+    nor are processes in a pid namespace of their own inside the box (a browser's sandboxed ones): the
+    list is of the box's.
+    Tests: `t_save_paused`, `t_save_killed`.
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.

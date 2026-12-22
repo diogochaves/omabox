@@ -1058,8 +1058,8 @@ pub fn edit_box_json_wait(
 }
 
 /// How long a record that follows the work (restart-shell's version, plugin_check's states) waits
-/// for the box's lock when its thread does not hold it: a save holds it for its whole copy, and the
-/// work itself is done (round-2 review: restart-shell waited 60 s, then exited 1).
+/// for the box's lock when its thread does not hold it: an up, a plugin add or a mode at work holds
+/// it (a save does not: its lock is its own, save.lock), and the work itself is done (round-2 review: restart-shell waited 60 s, then exited 1).
 pub const RECORD_WAIT: Duration = Duration::from_secs(3);
 
 /// The line for a record edit_box_json_wait did not write because the lock was busy or the box is
@@ -1074,7 +1074,7 @@ pub fn record_note(label: &[u8], name: &[u8], what: &str, e: Edited) -> Option<V
             name,
             "''s box.json: its lock was busy for ",
             RECORD_WAIT.as_secs().to_string(),
-            " s (a save, plugin add or mode at work); ls --json shows the one before"
+            " s (a plugin add or mode at work); ls --json shows the one before"
         )),
         Edited::Gone => Some(cat!(
             label,
