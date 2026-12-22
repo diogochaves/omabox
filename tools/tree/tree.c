@@ -455,6 +455,23 @@ static int extents(AtspiAccessible *a, int depth, const char *role, int b[4]) {
     return 1;
 }
 
+// An open combo box's list (#600): a popup, so what cuts the combo box off (its own bounds, a scrolled
+// pane's) does not cut it. UNDER_COMBO: below a combo box, its list not met yet. GTK 3 gives the list's
+// window coordinates from the popup's corner, and its screen ones from the window's: the difference is
+// the popup's place. Chromium gives a <select>'s list the closed control's bounds, its options the
+// place they opened at, those past the 20 it shows too, and keeps both when the list is scrolled: only
+// a list it shows whole is believed.
+#define SELECT_ROWS 20
+static const char *COMBO_LISTS[] = {"menu", "popup menu", "list", "list box", "window", "tree", "table", "tree table", NULL};
+static int under_combo, gtk3;
+
+static void combo_list(AtspiAccessible *a, const char *role, int b[4], int hasb) {
+    int s[4];
+    if (!gtk3 || strcmp(role, "menu") || !hasb || !have_frame_screen || !extents_in(a, ATSPI_COORD_TYPE_SCREEN, s)) return;
+    off_x = s[0] - frame_sx - (b[0] - off_x), off_y = s[1] - frame_sy - (b[1] - off_y);
+    b[0] = s[0] - frame_sx, b[1] = s[1] - frame_sy;
+}
+
 // Whether TEXT is in s, any case.
 static int holds(const char *s, const char *text) {
     char *a = g_utf8_casefold(s, -1), *b = g_utf8_casefold(text, -1);
@@ -867,6 +884,13 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
     memcpy(was_doc, doc_clip, sizeof doc_clip);
     int b[4], hasb = extents(a, depth, role, b) && b[2] > 0 && b[3] > 0;
     if (hasb && !doc_scale && depth > 0 && !strcmp(role, "document web")) doc_scale = scale_of(b, parent_b);
+    int was_combo = under_combo, unclip = 0; // unclip: its own bounds do not cut what is in it
+    if (under_combo && in(role, COMBO_LISTS)) {
+        under_combo = 0;
+        combo_list(a, role, b, hasb);
+        if (chromium) unclip = child_count(a) <= SELECT_ROWS;
+        else have_clip = 0;
+    }
     if (hasb && doc_scale) unscale(b, doc_scale);
     int vis[4], hasvis = 0;
     if (hasb) {
@@ -875,6 +899,7 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
         memcpy(clip, vis, sizeof clip);
         have_clip = 1;
     }
+    if (unclip) have_clip = 0;
     char *text = NULL, *val = NULL;
     GPtrArray *states = g_ptr_array_new();
     gint n = 0;
@@ -1062,6 +1087,7 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
         dlg_line[ndlg++] = *name ? g_strdup_printf("%s \"%s\"", role, name) : g_strdup(role);
         in_dlg++, dlg_here = 1;
     }
+    if (!strcmp(role, "combo box")) under_combo = 1;
     int cap = MIN(n, MAX_CHILDREN);
     if (!opt_all && !opt_json && !find && !click && !opt_controls && cap > LIST_CAP) cap = LIST_CAP;
     int i = 0;
@@ -1099,7 +1125,7 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
 done:
 #undef HAS
     off_x = ox, off_y = oy, hidden = was_hidden, have_clip = had_clip, have_doc = had_doc, doc_scale = was_scale;
-    secret = was_secret;
+    secret = was_secret, under_combo = was_combo;
     memcpy(clip, was_clip, sizeof clip);
     memcpy(doc_clip, was_doc, sizeof doc_clip);
     g_ptr_array_free(states, TRUE);
@@ -2530,6 +2556,7 @@ static int tree_main(int argc, char **argv) {
     // reading the frame's attributes turns its page's tree on (its children, asked alone, never do).
     // With the flag it is on already; the call is one more, and changes nothing.
     chromium = toolkit && !strcasecmp(toolkit, "Chromium");
+    gtk3 = toolkit && !strcmp(toolkit, "gtk"); // (GTK 4 says GTK)
     if (chromium) {
         GError *e = NULL;
         GHashTable *h = atspi_accessible_get_attributes(win, &e);

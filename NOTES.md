@@ -18903,6 +18903,15 @@ from them.
     named by its choice, so the read back after a choice passed the option again as `--name`. The name, the
     option and a field's text all go on stdin (`--stdin`); a helper from before it is refused, never asked
     the old way. Test: `t_press_answers` reads every command line of the machine while it chooses.
+949. **Where an open combo box's list is, by toolkit** (2026-12-22, #600). The list is a popup under the combo
+    box in the tree, so each ancestor's bounds cut its options to nothing: that is the one fault in GTK 4
+    and Qt Widgets. Two toolkits also say a wrong place. **GTK 3:** window coordinates are from the popup's
+    own corner, so "Blue" said 81, where the pointer took "Red", exit 0. Its screen coordinates are from the
+    window's corner (some 5 px low and right, a shadow's width, in rows of 31): those are used.
+    **Chromium:** a `<select>`'s list says the closed control's bounds. Its options say where they opened,
+    those past the 20 shown too (41 of 300 SHOWING, down to the window's edge), and the same after the list
+    is scrolled. So the place of an option is believed only in a list of 20 or fewer.
+    Test: `t_press_text`'s `popt`.
 952. **A stale `disconnected` has no fix proven yet; what was weighed** (2026-12-22, #582; follows 910).
     Why it goes stale, read in nvidia-drm 620.85.02's source: it probes every connector once at load; a
     hotplug then only marks the connector dirty and sends a uevent, and the re-probe hangs on

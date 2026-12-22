@@ -101,9 +101,10 @@ Sections:
 - The numbers are the box's: a control keeps its number while its window lists it, a new one gets
   the next, and none is given twice while the box lives, so a number names one control in one
   window. Read it again after anything changed before going by its number.
-- `omabox press N|NAME [--window SEL | --layer SEL] [--role ROLE] [--pointer] [--no-changes]
+- `omabox press N|NAME|--name NAME [--window SEL | --layer SEL] [--role ROLE] [--pointer] [--no-changes]
   [--json]` presses one: by the number `controls` printed (no `--window`: a number names one control
-  in one window), or by its name in the window (exact, or the one it starts). Its first line says
+  in one window), or by its name in the window (exact, or the one it starts; one named by digits, a bar's workspace:
+  `--name 3`). Its first line says
   which way it went: `pressed by action click: 12 button "Approve"`, `selected: ...` (a row),
   `clicked at X,Y: ...` (no action to take, or `--pointer`). Then what changed, by number: `new:`,
   `changed:` (old -> new), `gone:`, `N unchanged`, `focus moved to WINDOW:` with its listing (a

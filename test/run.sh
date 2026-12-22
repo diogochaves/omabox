@@ -13683,7 +13683,7 @@ t_shell_qtext() {
   [ -x "$ROOT/tools/qtext/omabox-qtext" ] || { skip "a --shell Quickshell bar's text" "no omabox-qtext built (Qt 6 Quick's headers)"; return; }
   local base=$TMP/$P-sqt B=$P-sqt out pid
   rm -rf "$base"; mkdir -p "$base/bar" "$base/bin"
-  printf 'import QtQuick\nimport Quickshell\nimport Quickshell.Wayland\nPanelWindow {\n  WlrLayershell.namespace: "t569"\n  anchors { top: true; left: true; right: true }\n  implicitHeight: 30\n  color: "#336699"\n  Text { text: "t569 says " + [6, 7].reduce((a, b) => a * b, 1) }\n  Text { x: 200; text: "30" }\n  Text { x: 300; text: "30" }\n  Text { x: 401; y: 1; text: "shade" }\n  Text { x: 400; text: "shade" }\n}\n' > "$base/bar/shell.qml"
+  printf 'import QtQuick\nimport Quickshell\nimport Quickshell.Wayland\nPanelWindow {\n  WlrLayershell.namespace: "t569"\n  anchors { top: true; left: true; right: true }\n  implicitHeight: 30\n  color: "#336699"\n  Text { text: "t569 says " + [6, 7].reduce((a, b) => a * b, 1) }\n  Text { x: 200; text: "30" }\n  Text { x: 500; text: "1" }\n  Text { x: 300; text: "30" }\n  Text { x: 401; y: 1; text: "shade" }\n  Text { x: 400; text: "shade" }\n}\n' > "$base/bar/shell.qml"
   printf '#!/bin/sh\nexec qs -p %s/bar\n' "$base" > "$base/bin/t569-bar"; chmod +x "$base/bin/t569-bar"
   up_ok "$B" --desktop plain --net isolated --ro-bind "$base" --shell "env T569=1 qs -p $base/bar" ||
     { no "up --desktop plain --shell 'env T569=1 qs -p BAR'" "$UP_OUT"; return; }
@@ -13697,6 +13697,11 @@ t_shell_qtext() {
   out=$(ob controls -b "$B" --layer t569 --json 2>&1)
   pid=$(jq -r '[.[] | select(.name == "30")] | max_by(.x).n' <<<"$out" 2>&1)
   check_match "...the second's number: the second pressed" '^clicked at 3[0-9][0-9],' "$(ob press -b "$B" "$pid" --no-changes 2>&1)"
+  # #600: an item named by digits, which are a live number too.
+  check_match "press 1, a number and an item's name: exit 3, --name said" '^3 .*press --name "1"' \
+    "$(rc=0; out=$(ob press -b "$B" 1 --layer t569 2>&1) || rc=$?; echo "$rc $out")"
+  check_match "press --name 1: the item named so" '^clicked at 5[0-9][0-9],.*text item "1"' "$(ob press -b "$B" --name 1 --layer t569 --no-changes 2>&1)"
+  check_eq "press --name 1 2: exit 2" 2 "$(ob press -b "$B" --name 1 2 >/dev/null 2>&1; echo $?)"
   check_eq "...one over the other (a shadow): once" 1 "$(ob tree -b "$B" --layer t569 2>&1 | grep -c 'text "shade"')"
   pid=$(ob hyprctl -b "$B" -j layers | jq -r '[.. | objects | select(.namespace? == "t569")][0].pid')
   check_match "...its process started with the reader" 'LD_PRELOAD=(.*:)?/opt/omabox/bin/omabox-qtext$' \
@@ -24479,6 +24484,17 @@ t_press_text() {
   lab() { ob wait -b "$B" --timeout 5s tree "$2" --window "title:^$1\$" >/dev/null 2>&1; }
   # combo TITLE: the number of the window's combo box (GTK names it by its choice).
   combo() { ob controls -b "$B" --window "title:^$1\$" --json 2>/dev/null | jq -r '[.[] | select(.role == "combo box")][0].n' 2>&1; }
+  # popt TITLE: its combo box opened, its options said in view, and one pressed by the pointer (#600).
+  popt() {
+    local w="title:^$1\$" o
+    ob press -b "$B" "$(combo "$1")" --pointer --no-changes >/dev/null 2>&1
+    until_ok 5 bash -c "'$CLI' controls -b '$B' --window '$w' --find Blue 2>/dev/null | grep -q item" || true
+    o=$(ob controls -b "$B" --window "$w" --json 2>&1 | jq -r '[.[] | select(.role | test("item")) | .in_view and .visible != null and .h == .visible.h] | "\(length) \(all)"' 2>&1)
+    check_eq "...its options, open: in view, whole (#600)" "3 true" "$o"
+    o=$(ob press -b "$B" Blue --pointer --window "$w" --no-changes 2>&1)
+    check_match "...one pressed by the pointer" "^clicked at [0-9]+,[0-9]+: [0-9]+ (list|menu) item \"Blue\"" "$o"
+    check "...the app's choice" lab "$1" "colour Blue"
+  }
   # pn J NAME: the number controls --json J gives the control named NAME.
   pn() { jq -r --arg n "$2" '[.[] | select(.name == $n)][0].n' <<<"$1" 2>&1; }
   one() { tr '\n' ' ' <<<"$1" | sed 's/ $//'; }
@@ -24582,6 +24598,7 @@ PY
     check_match "a dialog's OK that closes it: closed, then where focus went, one line" \
       '^0 pressed by action click: [0-9]+ button "OK"( \[[a-z ]+\])? closed focus now on 0x[0-9a-f]+ .*"Text GTK4"$' "$rc $(one "$out")"
     check_eq "...three lines, no listing" 3 "$(wc -l <<<"$out")"
+    popt "Text GTK4"
     ob run -b "$B" -- pkill -f /home/sbx/text4.py >/dev/null 2>&1 || true
   else
     skip "press --text: a GTK 4 window" "no python3-gobject with GTK 4 here"
@@ -24618,6 +24635,7 @@ QML
     rc=0; out=$(ob press -b "$B" "$cb" --text Green 2>&1) || rc=$?
     check_match "...a combo box (no options while closed): opened and clicked" "^0 chose \"Green\", opened and clicked at [0-9]+,[0-9]+: $cb combo box" "$rc $out"
     check "...the app's choice" lab "Text Qt" "colour Green"
+    popt "Text Qt"
     ob run -b "$B" -- pkill -f /home/sbx/textq.qml >/dev/null 2>&1 || true
   else
     skip "press --text: a Qt Quick window" "no qml6 (qt6-declarative)"
@@ -24657,6 +24675,7 @@ PY
     check_match "...a plain press opens the combo: its options, unlisted while closed, now new" \
       "^0 pressed by action press: $cb combo box.*new: [0-9]+ menu item \"Red\".*new: [0-9]+ menu item \"Blue\"" "$rc $(one "$out")"
     ob keys -b "$B" --window "$W3" Escape >/dev/null 2>&1
+    popt "Text GTK3"
     ob run -b "$B" -- pkill -f /home/sbx/text3.py >/dev/null 2>&1 || true
   else
     skip "press --text: a GTK 3 window" "no python3-gobject with GTK 3 here"
@@ -24681,6 +24700,7 @@ PY
     rc=0; out=$(ob press -b "$B" "$cb" --text Green 2>&1) || rc=$?
     check_match "...a combo box (its item's Toggle does nothing): opened and clicked" "^0 chose \"Green\", opened and clicked at [0-9]+,[0-9]+: $cb combo box" "$rc $out"
     check "...the app's choice" lab "Text QtW" "colour Green"
+    popt "Text QtW"
     # #617: a slow compositor (the box's own Hyprland, stopped 150 ms in 160): the open list says a place
     # it is not at yet, and a click there takes the option above. A new app: only a first opening moves.
     ob run -b "$B" -- pkill -f /home/sbx/textw.py >/dev/null 2>&1 || true
@@ -24729,6 +24749,7 @@ HTML
     rc=0; out=$(ob press -b "$B" "$cb" --text Green 2>&1) || rc=$?
     check_match "...a select: by the option's own action (step 2)" "^0 chose \"Green\" by its action: $cb combo box" "$rc $out"
     check "...the page's choice" lab "Text Web" "colour Green"
+    popt "Text Web"
     rc=0; out=$(ob press -b "$B" "$cb" --text Purple 2>&1) || rc=$?
     check_match "...an option it does not have: exit 3, its options" '^3 .*no option named "Purple".*"Red", "Green", "Blue"' "$rc $(one "$out")"
     rc=0; out=$(ob press -b "$B" Name --window "$WC" --text sub --enter 2>&1) || rc=$?

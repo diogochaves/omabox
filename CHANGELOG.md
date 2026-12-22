@@ -21,6 +21,8 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
   the one you have (no system update brings a package installed by hand). It asks GitHub's releases page
   at most once a day. Off by default: `doctor` then asks nobody, and says where the releases are
   ([#605](https://github.com/diogochaves/omabox/issues/605)).
+- `press --name 3`: the control named 3, such as a bar's workspace, where `press 3` is the control numbered 3
+  ([#600](https://github.com/diogochaves/omabox/issues/600)).
 
 ### Changed
 
@@ -72,6 +74,10 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
   shows now ([#617](https://github.com/diogochaves/omabox/issues/617)).
 - An icon, schema or module cache that failed to build once for `up --pkg` stayed "not built": the next `up`
   tries it again ([#612](https://github.com/diogochaves/omabox/issues/612)).
+- `controls` said `(out of view)` of the options of an open combo box, so `press --pointer` and `click
+  --find` refused them; in GTK 3 the pointer could take another option than the one named. They have their
+  place now, but for a page's `<select>` of more than 20 options, whose place Chromium does not say
+  ([#600](https://github.com/diogochaves/omabox/issues/600)).
 - `shot --changed` compared a new window with the last shot of a closed one, where Hyprland had given it the
   same address and the size was the same: a crop, or "nothing changed". It is a first shot now, whole
   ([#611](https://github.com/diogochaves/omabox/issues/611)).

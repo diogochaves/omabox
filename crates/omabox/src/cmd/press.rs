@@ -49,6 +49,8 @@ struct Opts {
     no_changes: bool,
     json: bool,
     word: String,
+    /// --name: the word is a name, never a number.
+    named: bool,
     /// --text: what to fill or choose; read from omabox's stdin for `-` (`stdin`).
     text: Option<Vec<u8>>,
     stdin: bool,
@@ -109,6 +111,7 @@ fn parse(ctx: &Ctx, args: &[Vec<u8>]) -> Res<Option<Opts>> {
         no_changes: false,
         json: false,
         word: String::new(),
+        named: false,
         text: None,
         stdin: false,
         enter: false,
@@ -142,6 +145,15 @@ fn parse(ctx: &Ctx, args: &[Vec<u8>]) -> Res<Option<Opts>> {
                 i += 1;
             }
             b"--pointer" => o.pointer = true,
+            b"--name" => {
+                optarg(ctx, a, v)?;
+                if word.is_some() {
+                    return Err(ctx.usage_die("press: one control: --name NAME, or N or NAME"));
+                }
+                word = Some(args[i + 1].clone());
+                o.named = true;
+                i += 1;
+            }
             b"--text" => {
                 optarg(ctx, a, v)?;
                 o.stdin = args[i + 1] == b"-";
@@ -763,7 +775,7 @@ fn check_place(ctx: &Ctx, o: &Opts, e: &Entry) -> Res<()> {
     if !o.sels.is_empty() {
         if e.kind != Kind::Window {
             say(format!(
-                "press: {n} is a control of layer {}, not of a window: drop --window (a number names one control)",
+                "press: {n} is a control of layer {}, not of a window: drop --window (a number names one control), or press --name {n} for one named {n}",
                 e.label
             ));
             return Err(Exit(2));
@@ -777,7 +789,8 @@ fn check_place(ctx: &Ctx, o: &Opts, e: &Entry) -> Res<()> {
                     e.address, e.label
                 ),
                 crate::win::win_desc(&w),
-                ": a number names one control in one window; drop --window, or list that window (omabox controls --window SEL)"
+                ": a number names one control in one window; drop --window, or list that window (omabox controls --window SEL)",
+                format!("; one named {n} there: press --name {n}")
             ));
             return Err(Exit(2));
         }
@@ -788,7 +801,7 @@ fn check_place(ctx: &Ctx, o: &Opts, e: &Entry) -> Res<()> {
         let a = String::from_utf8_lossy(&jq_r(".address", &l)).into_owned();
         if e.kind != Kind::Layer || a != e.address {
             say(format!(
-                "press: {n} is a control of {} {}, not of layer {}: drop --layer, or list that layer (omabox controls --layer SEL)",
+                "press: {n} is a control of {} {}, not of layer {}: drop --layer, or list that layer (omabox controls --layer SEL); one named {n} there: press --name {n}",
                 if e.kind == Kind::Layer {
                     "layer"
                 } else {
@@ -807,7 +820,7 @@ fn check_place(ctx: &Ctx, o: &Opts, e: &Entry) -> Res<()> {
 /// names none, several, or a number gone stale.
 fn resolve(ctx: &mut Ctx, o: &Opts) -> Res<(Numbered, Listed, Place)> {
     let role = o.role.as_deref();
-    let number = number_of(&o.word);
+    let number = number_of(&o.word).filter(|_| !o.named);
     let nb = cc::numbers_now(ctx);
     let live = cc::live(ctx)?;
     let entry = number.and_then(|n| nb.get(n).cloned());
@@ -875,7 +888,7 @@ fn resolve(ctx: &mut Ctx, o: &Opts) -> Res<(Numbered, Listed, Place)> {
         let t = l.all[i].clone();
         if !others.is_empty() {
             say(format!(
-                "press: {} names more than one control: number {} and the one named so; say which by the number as listed (the one named {}: press {}), or narrow with --role:",
+                "press: {} names more than one control: number {} and the one named so; say which by the number as listed (the one named {}: press {}, or press --name {2}), or narrow with --role:",
                 o.word.trim(),
                 e.n,
                 controls::quote(o.word.trim()),

@@ -62,7 +62,7 @@ omabox: a contained, invisible Hyprland desktop for agents, Omarchy's or plain.
   omabox tree [-b NAME] [--window SEL | --layer SEL] [--find TEXT] [--json] [--all]   a window's (or a layer's) accessibility tree as text
   omabox controls [-b NAME] [--window SEL | --layer SEL] [--find TEXT [--scroll]] [--role ROLE] [--limit N] [--json]
                                                          what can be pressed there, numbered: a line a control
-  omabox press [-b NAME] (N | NAME) [--window SEL | --layer SEL] [--role ROLE] [--pointer] [--no-changes] [--json]
+  omabox press [-b NAME] (N | NAME | --name NAME) [--window SEL | --layer SEL] [--role ROLE] [--pointer] [--no-changes] [--json]
                                                          one control pressed, by its number or name: what that changed
   omabox press [-b NAME] (N | NAME) [--window SEL] (--text TEXT | --text - | --enter)... [--no-changes] [--json]
                                                          a field filled, a combo box's option chosen, Enter typed
@@ -956,14 +956,15 @@ with the pointer (`click --layer SEL --find TEXT`). A window that publishes noth
 XWayland, a canvas, Chromium without --force-renderer-accessibility) is said so, as `tree` says it,
 exit 1: look with `shot`, press with `click`. Exit 1 too when --find or --role matched nothing.
 @short press
---role ROLE: a name of that role only; --pointer: the real pointer at its middle, as click; --no-changes: the first line only
+--name NAME: a name of digits, never a number; --role ROLE: a name of that role only; --pointer: the real pointer at its middle, as click; --no-changes: the first line only
 --text TEXT: a field filled, or a combo box's option chosen, read back; --text -: the text from stdin (a secret); --enter: Return typed into the field
 @ press
 `press` presses one control: N, a number `controls` printed (no --window needed: a number names
 one control in one window), or NAME, looked up in the window (--window SEL or --layer SEL; none:
 the active one) read now: the control of that name (any case), else the one whose name starts with
 it; --role narrows; --layer SEL (or -l SEL) a layer's. A word of digits is the number while that number is live; a control also named
-so (a calculator's "7") makes it ambiguous: exit 3, both listed. Before a number is pressed its
+so (a calculator's "7", a bar's workspace) makes it ambiguous: exit 3, both listed; --name 7 is the
+one named 7, never the number. Before a number is pressed its
 window is read again: refused (exit 3, said why, `controls --window ...` to list again) when the
 control is gone, or its role, its name or the row it is in is no longer what was printed (a number
 names what you saw: a list may keep a row's button and put other data in the row).
