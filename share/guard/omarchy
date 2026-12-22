@@ -55,7 +55,7 @@ if [ -n "$hit" ]; then
   exec "$g/$hit" "$@"
 fi
 # `agent computer` and `agent browser` (#595): where an Omarchy has them, they run and drive apps (a
-# browser) as the user, from their real session and HOME; a box is where building and testing goes, and
+# browser) as the user, in their real HOME, on a hidden desktop of their own too (#596); a box is where building and testing goes, and
 # `omabox host --` where the user asked for their own apps. Keyed on the two words alone, never on
 # Omarchy's files, state or output: they are another program's, and may be renamed or dropped (a
 # rename makes this a no-op, never a block). A display that is a socket goes on, as for omarchy-shell
@@ -84,10 +84,10 @@ if [ -z "$d" ] || [ ! -S "$d" ]; then
   set +f
   if [ -n "$ag" ] && [ -z "$help" ]; then
     if [ "$ag" = computer ]; then
-      what="it runs and drives apps as the user, from their real session and HOME, not a box's"
+      what="it runs and drives apps as the user, in their real HOME (on a hidden desktop too), not a box's"
       box="Building or testing (an app, a plugin, a theme, a test suite): a box: omabox up, omabox run -- APP, omabox shot, omabox click, omabox keys"
     else
-      what="it runs a browser as the user, from their real session and HOME, not a box's"
+      what="it runs a browser as the user, in their real HOME (on a hidden desktop too), not a box's"
       box="Building or testing (a page, a web app, a test suite): a box: omabox look page URL, or omabox up, omabox run -- APP, omabox shot, omabox click, omabox keys"
     fi
     echo "omabox guard: not running omarchy agent $ag here: where this Omarchy has that command, $what. $box. Only for a task in the user's own apps and accounts that they asked for in this task: omabox host -- omarchy agent $ag$out" >&2

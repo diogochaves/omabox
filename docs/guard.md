@@ -69,8 +69,9 @@ refuses `omarchy restart shell` outright (it stops your shell with `quickshell k
 through `hyprctl`, both refused here, so it could only leave you without a bar; a box's is `omabox
 restart-shell`), and hands everything else to Omarchy's, words whole, a command's `--help` included.
 It also refuses `omarchy agent computer` and `omarchy agent browser` while the display names no
-socket (#595): where an Omarchy has those commands, they run and drive apps (a browser) as you, from
-your real session and HOME. The refusal names a box for building and testing (`omabox up`, `omabox
+socket (#595): where an Omarchy has those commands, they run and drive apps (a browser) as you, in
+your real HOME, with your files and accounts, whether on your screen (`--foreground`) or on a hidden
+desktop of their own, which keeps their input apart from yours, not their programs. The refusal names a box for building and testing (`omabox up`, `omabox
 run -- APP`, `omabox shot`, `omabox click`, `omabox keys`; `omabox look page URL` for a page) and
 `omabox host -- omarchy agent computer ARGS`, the agent's own words, for a task in your own apps
 that you asked for. It goes by those two words alone, not by whether your Omarchy has them, so it

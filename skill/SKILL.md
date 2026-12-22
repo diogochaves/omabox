@@ -10,7 +10,7 @@ The user's Hyprland session is theirs. Anything with a window goes in a **box**:
 invisible desktop (Omarchy's where installed; ~3-5 s to start). "ref: FILE" is a page in `ref/`
 beside this file: read it when the task needs it.
 
-Omarchy's `agent computer`/`browser` (where Omarchy ships them) use the user's real session:
+Omarchy's `agent computer`/`browser` (where Omarchy ships them) run in the user's real HOME:
 building or testing, a box; only a task they asked for in their own apps, `omabox host -- omarchy
 agent computer ...` (`--foreground` too).
 

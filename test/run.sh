@@ -22812,12 +22812,12 @@ t_unit_guard_dispatcher() {
   # apps, their words echoed; the rest of `agent`, phone and launch phone go on.
   check_eq "omarchy agent computer: refused, exit 4" 4 "$("${gx[@]}" omarchy agent computer launch app >/dev/null 2>&1; echo $?)"
   check_match "...naming a box's commands, the user's own apps through omabox host, their words quoted" \
-    "^omabox guard: not running omarchy agent computer here: where this Omarchy has that command, .*Building or testing .*omabox up, omabox run -- APP, omabox shot, omabox click, omabox keys\. Only for a task in the user's own apps and accounts that they asked for in this task: omabox host -- omarchy agent computer launch \"a b\" --foreground$" \
+    "^omabox guard: not running omarchy agent computer here: where this Omarchy has that command, it runs and drives apps as the user, in their real HOME \(on a hidden desktop too\), not a box's\. Building or testing .*omabox up, omabox run -- APP, omabox shot, omabox click, omabox keys\. Only for a task in the user's own apps and accounts that they asked for in this task: omabox host -- omarchy agent computer launch \"a b\" --foreground$" \
     "$("${gx[@]}" omarchy agent computer launch "a b" --foreground 2>&1)"
   check_eq "...one message, one line" 1 "$("${gx[@]}" omarchy agent computer 2>&1 | wc -l)"
   check_eq "omarchy agent browser: refused, exit 4" 4 "$("${gx[@]}" omarchy agent browser open example.com >/dev/null 2>&1; echo $?)"
   check_match "...naming omabox look page" \
-    "^omabox guard: not running omarchy agent browser here: where this Omarchy has that command, .*omabox look page URL.*omabox host -- omarchy agent browser open example\.com$" \
+    "^omabox guard: not running omarchy agent browser here: where this Omarchy has that command, it runs a browser as the user, in their real HOME \(on a hidden desktop too\), not a box's\. .*omabox look page URL.*omabox host -- omarchy agent browser open example\.com$" \
     "$("${gx[@]}" omarchy agent browser open example.com 2>&1)"
   check_eq "omarchy \"agent computer\" x: refused, x its word" "4|omabox host -- omarchy agent computer x" \
     "$("${gx[@]}" omarchy "agent computer" x >/dev/null 2>&1; echo $?)|$("${gx[@]}" omarchy "agent computer" x 2>&1 | sed 's/.*: omabox host/omabox host/')"

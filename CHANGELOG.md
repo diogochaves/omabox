@@ -30,6 +30,9 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 
 ### Fixed
 
+- The skill and the guard's refusal said Omarchy's coming `agent computer` and `agent browser` use your real
+  session. Omarchy's development branch runs them on a hidden desktop, still as you and in your real HOME:
+  the text is true for both now ([#596](https://github.com/diogochaves/omabox/issues/596)).
 - `omabox record` lost its timing (`--cut-idle` exit 1, `--monitor all` no video) on a system without
   `perl`, which nothing named: `doctor`, `install.sh` and the packages now do.
 - `omabox setup` and `doctor` say what `setup --aquamarine` needs installed first, before you run it.
