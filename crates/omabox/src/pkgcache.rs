@@ -450,6 +450,16 @@ pub fn build(laid: &[Laid], roots: &[u8]) -> Option<Caches> {
     }
     let dest = cat!(roots, "/", TREE_PREFIX, &hash[..20]);
     c.root = dest.clone();
+    // (another up building the same waits here, then takes this one's: finding 935)
+    let _lock = match crate::pkg::lock(roots, &cat!(TREE_PREFIX, &hash[..20])) {
+        Ok(l) => l,
+        Err(e) => {
+            fail_all(&mut c, &String::from_utf8_lossy(&e));
+            c.root.clear();
+            crate::pkg::rm_tree(&tmp);
+            return Some(c);
+        }
+    };
     let have = std::fs::read(shell::path(&cat!(dest, "/", STAMP))).unwrap_or_default();
     let head = cat!(key, "--\n");
     if have.starts_with(&head) && shell::path(&cat!(dest, "/usr")).is_dir() {
@@ -496,7 +506,7 @@ pub fn build(laid: &[Laid], roots: &[u8]) -> Option<Caches> {
     }
     crate::pkg::rm_tree(&dest);
     if std::fs::rename(shell::path(&out), shell::path(&dest)).is_err() {
-        // (another up made it meanwhile: its, when it has the same key)
+        // (an omabox without the lock made it meanwhile: its, when it has the same key)
         let now = std::fs::read(shell::path(&cat!(dest, "/", STAMP))).unwrap_or_default();
         if !now.starts_with(&head) {
             fail_all(&mut c, "cannot move it into omabox's cache");

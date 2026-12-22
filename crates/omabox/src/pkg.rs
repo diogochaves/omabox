@@ -23,6 +23,8 @@ const META: [&str; 5] = [".PKGINFO", ".INSTALL", ".MTREE", ".BUILDINFO", ".CHANG
 /// What an unpacked tree's stamp is called: this, then the tree's name, beside the tree and never in
 /// it, where a package can put a link of any name (finding 932; a dot name is no tree's).
 const STAMP_PREFIX: &str = ".stamp~";
+/// What a lock of the cache's is called: this, then the name it is for (a dot name, as the stamps').
+const LOCK_PREFIX: &str = ".lock~";
 /// The overlay's lower layers go to the kernel as one mount option, at most a page: well under it.
 const OVERLAY_MAX: usize = 3500;
 
@@ -637,6 +639,33 @@ fn stamp_path(roots: &[u8], tree: &[u8]) -> Vec<u8> {
     cat!(roots, "/", STAMP_PREFIX, tree)
 }
 
+/// The lock on NAME in the cache's folder DIR (`.lock~NAME`, flock), waited for as long as another
+/// `up` holds it, and let go when the file is dropped or its holder ends: one at a time fetches a
+/// file, or looks at, replaces and vouches for a tree (finding 935).
+pub fn lock(dir: &[u8], name: &[u8]) -> Result<std::fs::File, Vec<u8>> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+    let p = cat!(dir, "/", LOCK_PREFIX, name);
+    let no = |e: std::io::Error| cat!("cannot lock ", p, ": ", e.to_string());
+    let f = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(shell::path(&p))
+        .map_err(no)?;
+    // SAFETY: flock on a descriptor this function owns.
+    while unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        let e = std::io::Error::last_os_error();
+        if !matches!(e.raw_os_error(), Some(libc::EWOULDBLOCK | libc::EINTR)) {
+            return Err(no(e));
+        }
+        crate::sig::sleep(std::time::Duration::from_millis(50));
+    }
+    Ok(f)
+}
+
 /// Which folder D is (its device and inode; a link is none), so that a stamp vouches only for the one
 /// it was written for, not for another put under the same name since (an older omabox's, a copy).
 fn folder_id(d: &[u8]) -> Option<Vec<u8>> {
@@ -648,11 +677,13 @@ fn folder_id(d: &[u8]) -> Option<Vec<u8>> {
 
 /// FILE (verified as T's) unpacked into ROOTS/STEM, once per version: a tree whose stamp names this
 /// file's hash and that very folder is kept. The stamp is written last, once the tree is whole and in
-/// place, and removed before its tree is. Never its metadata nor its scriptlet (said, never run).
+/// place, and removed before its tree is; all under the tree's lock, so that another `up` of the same
+/// package waits, then finds this one's tree. Never its metadata nor its scriptlet (said, never run).
 pub fn unpack(t: &Target, file: &[u8], roots: &[u8], signer: &[u8]) -> Result<Laid, Vec<u8>> {
     let dest = cat!(roots, "/", t.tree());
     let sum = sha256(file);
     let stamp = stamp_path(roots, &t.tree());
+    let _lock = lock(roots, &t.tree()).map_err(|e| cat!("up: --pkg: ", e))?;
     let line = |st: &[u8], k: &[u8]| -> Option<Vec<u8>> {
         st.split(|&c| c == b'\n')
             .find_map(|l| l.strip_prefix(&cat!(k, " ")[..]).map(<[u8]>::to_vec))
@@ -693,6 +724,8 @@ pub fn unpack(t: &Target, file: &[u8], roots: &[u8], signer: &[u8]) -> Result<La
             rm_tree(&tmp);
             return Err(why(e));
         }
+        // (this tree's whatever is put at its name later: a rename keeps the inode)
+        let id = folder_id(&tmp).unwrap_or_default();
         // (gone before the tree it vouches for: a stop from here on leaves a tree without one)
         let _ = std::fs::remove_file(shell::path(&stamp));
         rm_tree(&dest);
@@ -704,7 +737,7 @@ pub fn unpack(t: &Target, file: &[u8], roots: &[u8], signer: &[u8]) -> Result<La
             "sha256 ",
             sum,
             "\nfolder ",
-            folder_id(&dest).unwrap_or_default(),
+            id,
             "\nname ",
             t.name,
             "\nversion ",
@@ -1295,7 +1328,11 @@ local 1-1 mine file:///srv/repo/local-1-1-any.pkg.tar.xz\n";
             .unwrap()
             .flatten()
             .collect();
-        assert_eq!(n.len(), 2, "the tree and its stamp, no temp tree left");
+        assert_eq!(
+            n.len(),
+            3,
+            "the tree, its stamp and its lock, no temp tree left"
+        );
         // (kept: a file made in it stays)
         std::fs::write(r.join("kept"), b"").unwrap();
         let again = unpack(&t, &f, &roots, b"signer").unwrap();
@@ -1326,7 +1363,7 @@ local 1-1 mine file:///srv/repo/local-1-1-any.pkg.tar.xz\n";
             .unwrap()
             .flatten()
             .collect();
-        assert_eq!(n.len(), 2, "nothing of the refused one");
+        assert_eq!(n.len(), 4, "of the refused one, its lock alone");
     }
 
     /// A package of this test's own: SRC's files packed as omabox-t 1-1. None without bsdtar.
@@ -1383,6 +1420,103 @@ local 1-1 mine file:///srv/repo/local-1-1-any.pkg.tar.xz\n";
         unpack(&t, &f, &roots, b"signer").unwrap();
         assert_eq!(std::fs::read(r.join("usr/bin/omabox-t")).unwrap(), b"x");
         assert_eq!(std::fs::read(&victim).unwrap(), b"keep me");
+        rm_tree(&d);
+    }
+
+    /// Runs this test binary's test NAME again as N processes at once, WHAT their part (in
+    /// OMABOX_T_PART), with stand-ins of the tools in TOOLS (name, and what it does first) before
+    /// PATH's: each says its name and arguments in D/log, then runs the real one.
+    fn at_once(d: &[u8], name: &str, what: &[&str], tools: &[(&str, &str)]) -> Vec<bool> {
+        let bin = shell::path(&cat!(d, "/bin")).to_path_buf();
+        std::fs::create_dir_all(&bin).unwrap();
+        for (t, first) in tools {
+            let real = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+                .map(|p| p.join(t))
+                .find(|p| p.is_file())
+                .unwrap();
+            let f = bin.join(t);
+            let text = format!(
+                "#!/bin/sh\necho \"{t} $*\" >> '{}'\n{first}\nexec {} \"$@\"\n",
+                shell::path(&cat!(d, "/log")).display(),
+                real.display()
+            );
+            std::fs::write(&f, text).unwrap();
+            std::fs::set_permissions(&f, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+                .unwrap();
+        }
+        let path = std::env::join_paths(
+            std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+        )
+        .unwrap();
+        let run: Vec<_> = what
+            .iter()
+            .map(|w| {
+                std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", &format!("pkg::tests::{name}")])
+                    .stdout(std::process::Stdio::null())
+                    .env("PATH", &path)
+                    .env("OMABOX_T_DIR", shell::path(d))
+                    .env("OMABOX_T_PART", w)
+                    .spawn()
+                    .unwrap()
+            })
+            .collect();
+        run.into_iter()
+            .map(|mut c| c.wait().unwrap().success())
+            .collect()
+    }
+
+    /// at_once's own process: D and its part.
+    fn part() -> Option<(Vec<u8>, String)> {
+        let d = std::env::var_os("OMABOX_T_DIR")?;
+        Some((
+            shell::bytes(std::path::Path::new(&d)).to_vec(),
+            std::env::var("OMABOX_T_PART").ok()?,
+        ))
+    }
+
+    /// Two ups unpacking one package at the same time (finding 935; bsdtar made slow): one unpacks,
+    /// the other waits and takes its tree. Another build of the same version waits too, and what the
+    /// stamp says is what the tree holds.
+    #[test]
+    fn one_unpacks_at_a_time() {
+        if let Some((d, w)) = part() {
+            let f = cat!(d, "/", w, "/omabox-t-1-1-any.pkg.tar.gz");
+            let l = unpack(&fixture(), &f, &cat!(d, "/root"), b"signer").unwrap();
+            assert!(l.usr);
+            return;
+        }
+        let d = scratch("atonce");
+        std::fs::create_dir(shell::path(&cat!(d, "/root"))).unwrap();
+        let src = shell::path(&cat!(d, "/src")).to_path_buf();
+        for b in ["a", "b"] {
+            let to = cat!(d, "/", b);
+            std::fs::create_dir(shell::path(&to)).unwrap();
+            std::fs::create_dir_all(&src).unwrap();
+            std::fs::write(src.join("which"), b).unwrap();
+            if packed(&to, &src).is_none() {
+                return;
+            }
+        }
+        let count = |d: &[u8]| {
+            let log = std::fs::read(shell::path(&cat!(d, "/log"))).unwrap();
+            let _ = std::fs::remove_file(shell::path(&cat!(d, "/log")));
+            log.split(|&c| c == b'\n')
+                .filter(|l| l.starts_with(b"bsdtar -xf "))
+                .count()
+        };
+        let slow = [("bsdtar", "sleep .3")];
+        let name = "one_unpacks_at_a_time";
+        assert_eq!(at_once(&d, name, &["a", "a", "a"], &slow), [true; 3]);
+        assert_eq!(count(&d), 1, "one of the three unpacked it");
+        assert_eq!(at_once(&d, name, &["a", "b", "a", "b"], &slow), [true; 4]);
+        let st = std::fs::read(shell::path(&stamp_path(
+            &cat!(d, "/root"),
+            &fixture().tree(),
+        )));
+        let which = std::fs::read(shell::path(&cat!(d, "/root/omabox-t-1-1-any/which"))).unwrap();
+        let sum = sha256(&cat!(d, "/", which, "/omabox-t-1-1-any.pkg.tar.gz"));
+        assert!(st.unwrap().starts_with(&cat!("sha256 ", sum, "\n")));
         rm_tree(&d);
     }
 
