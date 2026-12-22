@@ -149,6 +149,8 @@ R/td/rp-theme
 R/td/rp-theme
 --tmpfs
 /run/systemd/journal
+--remount-ro
+/
 --setenv
 PATH
 /opt/omabox/share/bin:/usr/bin

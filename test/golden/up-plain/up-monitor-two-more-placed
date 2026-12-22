@@ -146,6 +146,8 @@ ROOT/tools/qtext/omabox-qtext
 /opt/omabox/bin/omabox-qtext
 --tmpfs
 /run/systemd/journal
+--remount-ro
+/
 --setenv
 PATH
 /opt/omabox/share/bin:/usr/bin

@@ -163,6 +163,8 @@ ROOT/tools/qtext/omabox-qtext
 --ro-bind
 RESOLV
 RESOLV
+--remount-ro
+/
 --setenv
 PATH
 /opt/omabox/share/bin:/usr/bin

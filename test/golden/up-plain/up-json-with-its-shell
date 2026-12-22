@@ -149,6 +149,8 @@ TMP.bar/plain-bar
 TMP.bar/plain-bar
 --tmpfs
 /run/systemd/journal
+--remount-ro
+/
 --setenv
 PATH
 /opt/omabox/share/bin:/usr/bin
