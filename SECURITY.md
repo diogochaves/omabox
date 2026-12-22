@@ -3,7 +3,8 @@
 omabox promises one thing: a box never reaches your real desktop. Its Hyprland does not get your
 screen, keyboard or mouse; its apps do not see your HOME, your secrets or your session; and the
 commands that drive a box do not land on your desktop instead. This page lists each rule behind that
-promise, where omabox (`crates/omabox`, the binary `bin/omabox` is; or a tool) enforces it, and the test in `test/run.sh` that proves it.
+promise, where omabox (`crates/omabox`, the binary `bin/omabox` is; or a tool) enforces it, and the
+test in `test/run.sh` that proves it.
 
 ## Reporting a problem
 
@@ -16,10 +17,11 @@ not in a public issue. Say what you ran, what the box reached and your versions 
 
 A box is **not a security boundary against a hostile program**. It shares your kernel and your GPU
 (a runaway app can load or hang either), and by default your network: it reaches the internet, your
-LAN and the servers on your host's loopback (and, through the host's other addresses, any server of yours
-listening on all of them), but for the ports you protect (S10); with `--net host`, which you ask for by name, it is on your network itself (S5). It reads what you mount into it. The rules below keep a
-box from reaching your desktop, by mistake or through an app that misbehaves. They are not a defence
-against code written to escape. For code you do not trust, use `--net isolated` at least,
+LAN and the servers on your host's loopback (and, through the host's other addresses, any server of
+yours listening on all of them), but for the ports you protect (S10); with `--net host`, which you
+ask for by name, it is on your network itself (S5). It reads what you mount into it. The rules below
+keep a box from reaching your desktop, by mistake or through an app that misbehaves. They are not a
+defence against code written to escape. For code you do not trust, use `--net isolated` at least,
 [ai-jail](https://github.com/akitaonrails/ai-jail), or a VM.
 
 Commands you run on the host are not boxed either: a project's `sudo ./setup`, or `omabox host --
@@ -29,7 +31,7 @@ itself: `omabox ask`, one notification with a fixed title and one fixed button t
 
 ## The rules
 
-A change that weakens a rule updates its row; what no test checks yet is in the issues of the
+A change that adds to a rule or weakens it updates its section; what no test checks yet is in the issues of the
 [Hardening](https://github.com/diogochaves/omabox/milestone/10) milestone.
 
 The tests are proven the other way too (#592): `test/mutants.tsv` names, for every rule, checks
@@ -37,7 +39,7 @@ whose patch in `test/mutants/` takes them out, and the tests that must then fail
 applies each in a throwaway worktree, builds it and runs them before every release, after the same
 tests have passed without a patch (the baseline). A test that passes with its check gone (MISSED),
 or skips a check its entry does not excuse, is fixed before the release, and so is an entry whose
-patch no longer applies. A check added to a row gets an entry there.
+patch no longer applies. A check added to a rule gets an entry there.
 
 ### S1. Hyprland never gets your seat.
 
@@ -1026,6 +1028,8 @@ is the stand-in's own). The command log keeps the message's length, never its te
 - `cmd/ask.rs`'s `words` (no option for a title or an icon);
 - `cmdlog.rs`'s `typed_text_is_its_length_only`;
 - `broker_side.rs`'s `broker_check_allows_and_refuses`
+
+### Outside a box
 
 `record sheet VIDEO` with no box up runs ffmpeg and ffprobe on the host, in a bwrap sandbox of
 their own: every namespace unshared (no network), an empty environment (no display, no runtime

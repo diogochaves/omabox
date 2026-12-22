@@ -16,9 +16,9 @@ set -euo pipefail
 
 ROOT=$(cd "${1:-$(dirname "${BASH_SOURCE[0]}")/..}" && pwd)
 
-# The longest line SECURITY.md may have, in bytes; 0: not checked. Its rules are one table row each, up
-# to 12 KB, until #615 makes them sections: then put 300 here (OMABOX_DOCS_SECURITY_LINE=300 tries it).
-SECURITY_LINE=${OMABOX_DOCS_SECURITY_LINE:-0}
+# The longest line SECURITY.md may have, in bytes; 0: not checked. Its rules were one table row each, up
+# to 12 KB a line, until #615 made them sections.
+SECURITY_LINE=${OMABOX_DOCS_SECURITY_LINE:-300}
 
 python3 -I - "$ROOT" "$SECURITY_LINE" <<'PY'
 import bisect, os, re, subprocess, sys
@@ -161,7 +161,7 @@ for f, s in text.items():
             no(f, line_of(f, m.start()), f"exit code {c} is not in `omabox help exit-codes`")
 
 # rules ------------------------------------------------------------------------------------------
-last = max((int(n) for n in re.findall(r"(?m)^(?:\| *\*\*|#+ +)S(\d+)\b", text["SECURITY.md"])), default=0)
+last = max((int(n) for n in re.findall(r"(?m)^#+ +S(\d+)\b", text["SECURITY.md"])), default=0)
 if not last:
     sys.exit("docs.sh: no rule found in SECURITY.md: its layout changed, so change docs.sh too")
 for f in ("AGENTS.md", "test/mutants.tsv"):

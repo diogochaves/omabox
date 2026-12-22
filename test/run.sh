@@ -18416,14 +18416,14 @@ t_unit_docs() {
   echo 'It ends with exit 77.' >> "$d/docs/usage.md"
   _planted "an exit code only a document has" "docs/usage.md:$(_last docs/usage.md): exit code 77 is not in \`omabox help exit-codes\`"
   n=$(grep -n '(S1-S' "$d/AGENTS.md" | cut -d: -f1); sed -i 's/(S1-S[0-9]*/(S1-S2/' "$d/AGENTS.md"
-  _planted "rules that stop early" "AGENTS.md:$n: S1-S2: SECURITY.md's last rule is S$(grep -oE '^(\| *\*\*|#+ +)S[0-9]+' "$d/SECURITY.md" | grep -oE '[0-9]+$' | sort -n | tail -n 1)"
+  _planted "rules that stop early" "AGENTS.md:$n: S1-S2: SECURITY.md's last rule is S$(grep -oE '^#+ +S[0-9]+' "$d/SECURITY.md" | grep -oE '[0-9]+$' | sort -n | tail -n 1)"
   head -c 9000 /dev/zero | tr '\0' x >> "$d/AGENTS.md"
   _planted "a document over its cap" "AGENTS.md:1: $(wc -c < "$d/AGENTS.md") bytes, over its cap of 7900"
   n=$(grep -n '^## Dead ends' "$d/NOTES.md" | cut -d: -f1)
   sed -i "${n}i $nope. $(head -c 3100 /dev/zero | tr '\0' x)\n" "$d/NOTES.md"
   _planted "a new finding over 3 KB" "NOTES.md:$n: finding $nope is 3106 bytes, over 3072"
-  out=$(OMABOX_DOCS_SECURITY_LINE=20 "$ROOT/test/docs.sh" "$d" 2>&1) && rc=0 || rc=$?
-  check_match "...and SECURITY.md's line cap, when it is on" "^1 SECURITY.md:[0-9]+: a line of [0-9]+ bytes, over 20" "$rc $out"
+  head -c 301 /dev/zero | tr '\0' x >> "$d/SECURITY.md"
+  _planted "a long line in SECURITY.md" "SECURITY.md:$(($(wc -l < "$d/SECURITY.md") + 1)): a line of 301 bytes, over 300"
   rm -rf "$d"
 }
 

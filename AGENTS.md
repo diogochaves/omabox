@@ -31,7 +31,7 @@ before a release, not in the suite; a refactor that breaks one of its patches ma
 ## Non-negotiables
 
 The ones the program itself must hold are `SECURITY.md`'s rules (S1-S13), each with where it is
-enforced and its test. A change that adds or weakens one updates its row there.
+enforced and its test. A change that adds or weakens one updates its section there.
 
 - **Never disturb the real desktop.** No focus changes, cursor warps, workspace switches or
   windows on the user's session unless the user asked for one (e.g. interactive mode). When you
