@@ -6,8 +6,9 @@ screenshot apps and shell plugins **without touching the user's real desktop**.
 If `.local/AGENTS.md` exists, read it first: this checkout's private notes (git-ignored; its rules
 add to the ones here).
 
-Read first: `NOTES.md`: architecture, reproduce steps, what was verified, findings, dead ends,
-open gaps. `bin/omabox` is the CLI: a tracked link to `build/omabox`, the binary built from `crates/omabox` (Rust, #324)
+Read first: the module you are changing, then look up the findings it cites in `NOTES.md` (finding 926 is
+`grep -n '^926\.' NOTES.md`; search the file, never read it whole).
+`bin/omabox` is the CLI: a tracked link to `build/omabox`, the binary built from `crates/omabox` (Rust, #324)
 by `install.sh` and the suite (run `bin/omabox` or `build/omabox`; cargo's own `target/release/omabox` works too
 since #459: the binary finds its checkout from where it is); `share/` runs inside the box, `tools/` holds the C helpers (pointer,
 keyboard, wlfd, peek, still, relay, events, burst, tree, notices, polkit, idlehold; fixture, the suite's client that logs the input it gets), `install.sh` sets a machine up, `skill/` is the agent skill (linked for Claude
@@ -68,8 +69,9 @@ enforced and its test. A change that adds or weakens one updates its row there.
   an argument, and the last command of an `&&` chain must be allowed to fail if it is not the point of
   the line.
 - Small commits, imperative subject, body says why.
-- Every behaviour change gets a line in `NOTES.md` (a finding, or an item under Open). Keep the
-  "Reproduce on a fresh Omarchy install" section runnable: it becomes `install.sh`.
+- A new finding in `NOTES.md` is a trap the code cannot show, a measurement or a rejected alternative,
+  3 KB at most. What changed and why goes in the commit, and in `CHANGELOG.md` when users will see it.
+  Keep the "Reproduce on a fresh Omarchy install" section runnable: it becomes `install.sh`.
 - Report honestly what was verified in a real box vs. assumed.
 
 ## Developed against (2026-09-23; updated 2026-12-05)
