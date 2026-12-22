@@ -731,10 +731,10 @@ static const char *act_bus, *act_path, *act_role, *act_name, *act_option;
 static int act_stdin; // --stdin: the name, the option and fill's text come on stdin
 static int act_index;
 static struct {
-    int found; // 1 a control, 2 there but no control (its role is not one now)
+    int found; // 1 a control, 2 there but no control (a field no longer editable, a role that is none)
     AtspiAccessible *a, *parent;
     char *role, *name, *value, *action;
-    int act_i, disabled, in_view, hasb, b[4], offx, offy;
+    int act_i, disabled, in_view, hasb, b[4], hasvis, vis[4], offx, offy;
     enum ctl_how how;
     double scale;
 } tgt;
@@ -743,10 +743,24 @@ static int is_target(AtspiAccessible *a) {
     return o->app && o->app->bus_name && o->path && !strcmp(o->app->bus_name, act_bus) && !strcmp(o->path, act_path);
 }
 
-// --controls: the control A as one object of the array (controls.h says which nodes are controls).
-// With --act, the control asked for, kept in tgt instead.
+// The node --act asked for, as a verb needs it (FOUND as tgt's).
+static void keep_target(AtspiAccessible *a, int found, const char *role, const char *name, const int *b, const int *vis) {
+    tgt.found = found;
+    tgt.a = g_object_ref(a);
+    tgt.role = g_strdup(role), tgt.name = g_strdup(name);
+    if ((tgt.hasb = b != NULL)) memcpy(tgt.b, b, sizeof tgt.b);
+    if ((tgt.hasvis = vis != NULL)) memcpy(tgt.vis, vis, sizeof tgt.vis);
+    tgt.offx = off_x, tgt.offy = off_y, tgt.scale = doc_scale;
+}
+static void box_json(GString *g, const int b[4]) {
+    g_string_append_printf(g, "\"x\": %d, \"y\": %d, \"w\": %d, \"h\": %d", b[0] + layer_ox, b[1] + layer_oy, b[2], b[3]);
+}
+
+// --controls: the control A as one object of the array (controls.h says which nodes are controls);
+// VIS the part of it that shows (NULL: out of view), where a pointer reaches it (#609). With --act, the
+// control asked for, kept in tgt instead.
 static void emit_control(AtspiAccessible *a, const char *role, const char *name, const char *val, GPtrArray *states,
-                         const int *b, int in_view, int disabled) {
+                         const int *b, const int *vis, int disabled) {
     AtspiObject *o = ATSPI_OBJECT(a);
     // Its action, when it has an Action interface (asked only when advertised, as clickable()).
     char *act = NULL;
@@ -781,16 +795,12 @@ static void emit_control(AtspiAccessible *a, const char *role, const char *name,
         own = g_string_free(g, FALSE);
     }
     if (act_verb != VERB_NONE) {
-        tgt.found = 1;
-        tgt.a = g_object_ref(a);
+        keep_target(a, 1, role, own ? own : name, b, vis);
+        g_free(own);
         tgt.parent = anc_n > 0 ? g_object_ref(anc[anc_n - 1].a) : NULL;
-        tgt.role = g_strdup(role);
-        tgt.name = own ? own : g_strdup(name);
         tgt.value = g_strdup(val);
         tgt.action = act;
-        tgt.act_i = act_i, tgt.how = how, tgt.disabled = disabled, tgt.in_view = in_view;
-        if ((tgt.hasb = b != NULL)) memcpy(tgt.b, b, sizeof tgt.b);
-        tgt.offx = off_x, tgt.offy = off_y, tgt.scale = doc_scale;
+        tgt.act_i = act_i, tgt.how = how, tgt.disabled = disabled, tgt.in_view = vis != NULL;
         return;
     }
     const char *where = control_in();
@@ -814,8 +824,11 @@ static void emit_control(AtspiAccessible *a, const char *role, const char *name,
         json_str(out, states->pdata[i]);
     }
     g_string_append_c(out, ']');
-    if (b) g_string_append_printf(out, ", \"x\": %d, \"y\": %d, \"w\": %d, \"h\": %d", b[0] + layer_ox, b[1] + layer_oy, b[2], b[3]);
-    g_string_append_printf(out, ", \"in_view\": %s, \"in\": ", in_view ? "true" : "false");
+    if (b) g_string_append(out, ", "), box_json(out, b);
+    g_string_append_printf(out, ", \"in_view\": %s, \"visible\": ", vis ? "true" : "false");
+    if (vis) g_string_append_c(out, '{'), box_json(out, vis), g_string_append_c(out, '}');
+    else g_string_append(out, "null");
+    g_string_append(out, ", \"in\": ");
     if (where) json_str(out, where);
     else g_string_append(out, "null");
     g_string_append_printf(out, ", \"how\": {\"how\": \"%s\"", HOW_WORD[how]);
@@ -995,12 +1008,13 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
                                 (combo & COMBO_OPEN) || (!hidden && HAS(ATSPI_STATE_SHOWING) && HAS(ATSPI_STATE_VISIBLE))))
         is_ctl = 0;
     if (act_verb != VERB_NONE && depth > 0 && is_target(a)) {
-        if (!is_ctl) tgt.found = 2, tgt.role = g_strdup(role); // (--act: there, but no control now)
+        // (--act: there, but no control now)
+        if (!is_ctl) keep_target(a, 2, role, name, hasb ? b : NULL, !hidden && hasvis ? vis : NULL);
     } else if (act_verb != VERB_NONE) {
         is_ctl = 0;
     }
     if (is_ctl)
-        emit_control(a, role, name, cval, states, hasb ? b : NULL, !hidden && hasvis,
+        emit_control(a, role, name, cval, states, hasb ? b : NULL, !hidden && hasvis ? vis : NULL,
                      ss && !HAS(ATSPI_STATE_SENSITIVE) && !HAS(ATSPI_STATE_ENABLED));
     int anc_pushed = 0;
     if (opt_controls && anc_n < MAX_DEPTH) {
@@ -1640,8 +1654,15 @@ static void ans_b(const char *k, int v) { ans_key(k), g_string_append(ans, v ? "
 // Bounds (window coordinates as tree prints them, a layer's offset in), flat or under K.
 static void ans_box(const char *k, const int b[4]) {
     if (k) ans_key(k), g_string_append_c(ans, '{');
-    g_string_append_printf(ans, "%s\"x\": %d, \"y\": %d, \"w\": %d, \"h\": %d", k ? "" : ", ", b[0] + layer_ox, b[1] + layer_oy, b[2], b[3]);
+    else g_string_append(ans, ", ");
+    box_json(ans, b);
     if (k) g_string_append_c(ans, '}');
+}
+// The control's bounds, and the part of them a pointer reaches (null: out of view).
+static void ans_target(void) {
+    if (tgt.hasb) ans_box(NULL, tgt.b);
+    if (tgt.hasvis) ans_box("visible", tgt.vis);
+    else ans_s("visible", NULL);
 }
 // The answer printed, with EXIT; a failure's words (WHY) also on stderr, as one line.
 static int answer(int rc, const char *why) {
@@ -1839,7 +1860,7 @@ static int act_select(void) {
     if (!tried) {
         g_free(why);
         ans_s("need", "pointer");
-        if (tgt.hasb) ans_box(NULL, tgt.b);
+        ans_target();
         return answer(0, "the row's list has no Selection and the row no toggle or select action: click it");
     }
     ans_b("selected", sel);
@@ -1853,14 +1874,14 @@ static int act_press(void) {
     if (tgt.how == HOW_POINTER) {
         ans_s("did", "nothing");
         ans_s("need", "pointer");
-        if (tgt.hasb) ans_box(NULL, tgt.b);
+        ans_target();
         return answer(0, "it publishes no action a press takes: click it");
     }
     char *did = NULL, *why = NULL;
     int rc = do_action(tgt.a, tgt.act_i, tgt.action, &did, &why);
     ans_s("did", did);
     ans_b("answered", rc != NO_ANSWER);
-    if (tgt.hasb) ans_box(NULL, tgt.b);
+    ans_target();
     int r = answer(rc == FAILED ? 1 : 0, why);
     g_free(did);
     g_free(why);
@@ -1876,7 +1897,7 @@ static int act_fill(void) {
     if (!ed) {
         ans_s("did", "nothing");
         ans_s("need", "keys");
-        if (tgt.hasb) ans_box(NULL, tgt.b);
+        ans_target();
         return answer(0, "the field has no EditableText interface: focus it and type");
     }
     GError *e = NULL;
@@ -1890,7 +1911,7 @@ static int act_fill(void) {
                         : g_strdup("the set was refused (it returned false): focus it and type");
         g_clear_error(&e);
         if (!late_answer) ans_s("need", "keys");
-        if (tgt.hasb) ans_box(NULL, tgt.b);
+        ans_target();
         int r = answer(late_answer ? 1 : 0, why);
         g_free(why);
         return r;
@@ -2054,7 +2075,7 @@ static int act_open(void) {
         if (tb) g_object_unref(tb);
         ans_s("did", "nothing");
         ans_s("need", "pointer");
-        if (tgt.hasb) ans_box(NULL, tgt.b);
+        ans_target();
         return answer(0, "it has no action that opens it: click it");
     }
     ans_s("did", already ? "nothing (open already)" : did);
@@ -2098,7 +2119,7 @@ static int act_open(void) {
         if (have_ob) ans_box("option", ob);
         else ans_s("option", NULL);
     }
-    if (tgt.hasb) ans_box(NULL, tgt.b);
+    ans_target();
     if (names) g_ptr_array_unref(names);
     g_free(did);
     g_free(why);
@@ -2128,7 +2149,7 @@ static int act_focus(void) {
     g_string_free(did, TRUE);
     ans_b("focused", focused);
     if (!focused) ans_s("need", "pointer");
-    if (tgt.hasb) ans_box(NULL, tgt.b);
+    ans_target();
     return answer(0, focused ? NULL : "it does not say it is focused after it: click it");
 }
 

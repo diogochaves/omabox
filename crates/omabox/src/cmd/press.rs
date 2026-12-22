@@ -8,7 +8,7 @@
 //!   the one control whose name starts with it; several are listed (exit 3). A word of digits is the
 //!   number while that number is live, and ambiguous (exit 3) when another control is named so too.
 //! - The press goes by the control's action or its list's Selection (omabox-tree --act press, rules
-//!   2-5), else by the pointer at its middle as `click --window` sends it (a check box with no action,
+//!   2-5), else by the pointer at the middle of the part that shows (#609) as `click --window` sends it (a check box with no action,
 //!   a layer's text item, or --pointer); a disabled control, a slider and a spin button are refused.
 //! - --text TEXT (or `-`: omabox's stdin) fills a field or chooses a combo box's option, --enter types
 //!   Return into a field once it says it is focused (#597 step 5, rules 6-8): `text`.
@@ -423,6 +423,9 @@ fn changed_line(ch: &Changed, after: &[Numbered]) -> String {
     if let Some((o, n)) = &ch.states {
         parts.push(format!("states [{}] → [{}]", o.join(" "), n.join(" ")));
     }
+    if let Some((o, n)) = &ch.inside {
+        parts.push(format!("in {} → {}", val(o), val(n)));
+    }
     format!("{l}: {}", parts.join("; "))
 }
 
@@ -531,6 +534,7 @@ impl Answer<'_> {
                                 "name": c.name.as_ref().map(|(o, n)| pair(o.clone().into(), n.clone().into())),
                                 "value": c.value.as_ref().map(|(o, n)| pair(json!(o), json!(n))),
                                 "states": c.states.as_ref().map(|(o, n)| pair(json!(o), json!(n))),
+                                "in": c.inside.as_ref().map(|(o, n)| pair(json!(o), json!(n))),
                             })
                         })
                         .collect::<Vec<_>>(),
@@ -953,15 +957,26 @@ fn bounds(v: &Value) -> Option<(i64, i64, i64, i64)> {
     Some((g("x")?, g("y")?, g("w")?, g("h")?))
 }
 
-/// The pointer at the middle of B (the window's coordinates; the screen's for a layer), as `click`
-/// sends it.
-fn by_pointer(
-    ctx: &mut Ctx,
-    place: &Place,
-    t: &Numbered,
-    b: Option<(i64, i64, i64, i64)>,
-) -> Res<How> {
-    let (mx, my) = pointer_click(ctx, place, t, b)?;
+/// Where a pointer reaches a control, from the object that has its bounds: the part that shows
+/// (`visible`, #609: the middle of the whole of one cut by a scrolled list's edge is on what is below
+/// the list). None: out of view. A text item, or a helper from before `visible`: the whole.
+fn reach(v: &Value) -> Option<(i64, i64, i64, i64)> {
+    match v.get("visible") {
+        Some(p) => bounds(p),
+        None if v.get("in_view") == Some(&Value::Bool(false)) => None,
+        None => bounds(v),
+    }
+}
+
+/// ANS where it says a place of its own (the helper's, just read), else T as it was listed.
+fn placed<'a>(ans: &'a Value, t: &'a Numbered) -> &'a Value {
+    if bounds(ans).is_some() { ans } else { &t.c.raw }
+}
+
+/// The pointer at the middle of what shows of V (T's object, or the helper's answer with its bounds),
+/// as `click` sends it.
+fn by_pointer(ctx: &mut Ctx, place: &Place, t: &Numbered, v: &Value) -> Res<How> {
+    let (mx, my) = pointer_click(ctx, place, t, v)?;
     Ok(How {
         way: "pointer",
         did: "pointer click".into(),
@@ -971,15 +986,11 @@ fn by_pointer(
     })
 }
 
-/// A real click at the middle of B (T's bounds, as `by_pointer` takes them): the point clicked. One
+/// A real click at the middle of what shows of V (as `by_pointer` takes it): the point clicked. One
 /// out of view is refused (exit 1) as `click` refuses a point it cannot reach.
-fn pointer_click(
-    ctx: &mut Ctx,
-    place: &Place,
-    t: &Numbered,
-    b: Option<(i64, i64, i64, i64)>,
-) -> Res<(i64, i64)> {
-    if !t.c.in_view {
+fn pointer_click(ctx: &mut Ctx, place: &Place, t: &Numbered, v: &Value) -> Res<(i64, i64)> {
+    let b = reach(v);
+    if b.is_none() && bounds(v).is_some() {
         say(format!(
             "press: {}: out of view, where the pointer cannot reach it: scroll it in first (omabox controls --find TEXT --scroll, or omabox scroll), or press it by its action",
             controls::line(t)
@@ -1009,7 +1020,7 @@ fn click_point(ctx: &mut Ctx, place: &Place, x: i64, y: i64) -> Res<(i64, i64)> 
 /// The press itself (rules 2-5): by the helper's --act press, or by the pointer.
 fn act(ctx: &mut Ctx, o: &Opts, place: &Place, t: &Numbered) -> Res<How> {
     if o.pointer || t.c.how == "pointer" {
-        return by_pointer(ctx, place, t, bounds(&t.c.raw));
+        return by_pointer(ctx, place, t, &t.c.raw);
     }
     crate::lend::refuse_input(ctx)?;
     let (sels, layer) = place.args();
@@ -1038,7 +1049,7 @@ fn act(ctx: &mut Ctx, o: &Opts, place: &Place, t: &Numbered) -> Res<How> {
         }
     };
     match r.rc {
-        0 if s("need") == "pointer" => by_pointer(ctx, place, t, bounds(&ans).or(bounds(&c.raw))),
+        0 if s("need") == "pointer" => by_pointer(ctx, place, t, placed(&ans, t)),
         0 => Ok(How {
             way: if ans.get("selected").is_some() {
                 "select"

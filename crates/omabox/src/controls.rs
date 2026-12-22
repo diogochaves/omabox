@@ -194,6 +194,11 @@ pub struct Entry {
     /// compares it, and it is what a field holds (#604).
     pub name: String,
     pub states: Vec<String>,
+    /// The row, tab or dialog it was in as last printed (empty: none), as `name` is (#609): a page
+    /// that keeps a row's button and puts other data in the row keeps the button's path and name too.
+    /// None: a file from an omabox that did not record it.
+    #[serde(default)]
+    pub inside: Option<String>,
     /// No longer listed (a whole walk without it, or its window gone): never given again.
     #[serde(default)]
     pub retired: bool,
@@ -253,6 +258,7 @@ impl Numbers {
             if let Some(e) = self.entries.iter_mut().find(|e| e.n == s.n) {
                 e.name.clone_from(&s.c.name);
                 e.states.clone_from(&s.c.states);
+                e.inside = Some(s.c.inside.clone().unwrap_or_default());
             }
         }
     }
@@ -263,6 +269,7 @@ impl Numbers {
         for e in &mut self.entries {
             e.name = h.words(&e.name);
             e.label = h.line(&e.label);
+            e.inside = e.inside.as_deref().map(|r| h.words(r));
         }
     }
 
@@ -330,6 +337,7 @@ pub fn renumber(
                 role: c.role.clone(),
                 name: c.name.clone(),
                 states: c.states.clone(),
+                inside: Some(c.inside.clone().unwrap_or_default()),
                 retired: false,
             });
             n
@@ -471,6 +479,8 @@ pub enum Stale {
     Role { was: String, now: String },
     /// Its name is not the one printed.
     Name { was: String, now: String },
+    /// The row, tab or dialog it is in is not the one printed (empty: in none).
+    Inside { was: String, now: String },
 }
 
 impl Stale {
@@ -483,13 +493,23 @@ impl Stale {
             Stale::Name { was, now } => {
                 format!("its name changed from {} to {}", quote(was), quote(now))
             }
+            Stale::Inside { was, now } => {
+                let w = |s: &str| {
+                    if s.is_empty() {
+                        "no row".into()
+                    } else {
+                        quote(s)
+                    }
+                };
+                format!("it was in {}, and is in {} now", w(was), w(now))
+            }
         }
     }
 }
 
 /// The stale check of `press N`: E (N's entry) against LISTING, a fresh listing of E's window (WHOLE
 /// when the walk was not cut short). OK (its index in LISTING) only if that window lists E's bus name
-/// and path with E's role and the name last printed for it; else why not. The caller says Gone itself
+/// and path with E's role and the name and row last printed for it; else why not. The caller says Gone itself
 /// for a window that is gone.
 pub fn stale_check(e: &Entry, listing: &[Control], whole: bool) -> Result<usize, Stale> {
     if e.retired {
@@ -515,6 +535,13 @@ pub fn stale_check(e: &Entry, listing: &[Control], whole: bool) -> Result<usize,
         return Err(Stale::Name {
             was: e.name.clone(),
             now: listing[i].name.clone(),
+        });
+    }
+    let now = listing[i].inside.as_deref().unwrap_or_default();
+    if let Some(was) = e.inside.as_deref().filter(|was| *was != now) {
+        return Err(Stale::Inside {
+            was: was.into(),
+            now: now.into(),
         });
     }
     Ok(i)
@@ -571,6 +598,8 @@ pub struct Changed {
     pub name: Option<(String, String)>,
     pub value: Option<(Option<String>, Option<String>)>,
     pub states: Option<(Vec<String>, Vec<String>)>,
+    /// The row, tab or dialog it is in.
+    pub inside: Option<(Option<String>, Option<String>)>,
 }
 
 /// The difference between two numbered listings of one window (rule 11): `new` (numbers only
@@ -612,8 +641,9 @@ pub fn diff<'a>(before: &'a [Numbered], after: &'a [Numbered]) -> Diff<'a> {
             value: (bc.value != ac.value).then(|| (bc.value.clone(), ac.value.clone())),
             states: states_differ(&bc.states, &ac.states)
                 .then(|| (bc.states.clone(), ac.states.clone())),
+            inside: (bc.inside != ac.inside).then(|| (bc.inside.clone(), ac.inside.clone())),
         };
-        if ch.name.is_none() && ch.value.is_none() && ch.states.is_none() {
+        if ch.name.is_none() && ch.value.is_none() && ch.states.is_none() && ch.inside.is_none() {
             d.unchanged += 1;
         } else {
             d.changed.push(ch);

@@ -14,7 +14,7 @@
 //!   (made so as `keys --window` makes it: GTK 3 says FOCUSED only then), and only then Return typed
 //!   through the box's keyboard. Not focused: exit 1, nothing typed. Never the field's `activate`.
 
-use super::{How, Opts, Place, bounds, click_point, pointer_click, tried};
+use super::{How, Opts, Place, bounds, click_point, placed, pointer_click, tried};
 use crate::cat;
 use crate::cmd::{keys, tree};
 use crate::controls::{self, Control, Kind, Numbered};
@@ -444,7 +444,7 @@ fn choose(
             }
             Next::ClickCombo => {
                 before = window_controls(ctx, place);
-                pointer_click(ctx, place, t, bounds(&a.ans).or(bounds(&t.c.raw)))?;
+                pointer_click(ctx, place, t, placed(&a.ans, t))?;
                 did.push("pointer click on the combo box".into());
                 step = Step::Reopen;
                 crate::sig::sleep(Duration::from_millis(250));
@@ -552,12 +552,7 @@ fn focus_field(
     let mut at = None;
     let mut how = s(&f.ans, "did");
     if f.ans.get("focused") != Some(&Value::Bool(true)) {
-        at = Some(pointer_click(
-            ctx,
-            place,
-            t,
-            bounds(&f.ans).or(bounds(&t.c.raw)),
-        )?);
+        at = Some(pointer_click(ctx, place, t, placed(&f.ans, t))?);
         how += ", then a pointer click";
     }
     for i in 0..5 {

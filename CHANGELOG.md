@@ -51,6 +51,12 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 - `up --pkg` refused a package that pacman's cache holds without its signature file, as an install image
   leaves it, with "no answer (no network?)": both are fetched from the repository's server now
   ([#612](https://github.com/diogochaves/omabox/issues/612)).
+- `press` by the pointer clicked the middle of a control even where a scrolled list showed only its edge, and
+  so hit what was below the list. It clicks the part that shows (`visible` in `controls --json`)
+  ([#609](https://github.com/diogochaves/omabox/issues/609)).
+- `press N` refuses a number whose row holds other data now (exit 3): a list that keeps a row's "Delete" and
+  changes the row under it had the new row deleted. A row that changes is in the answer's `changed:` too
+  ([#609](https://github.com/diogochaves/omabox/issues/609)).
 - An icon, schema or module cache that failed to build once for `up --pkg` stayed "not built": the next `up`
   tries it again ([#612](https://github.com/diogochaves/omabox/issues/612)).
 

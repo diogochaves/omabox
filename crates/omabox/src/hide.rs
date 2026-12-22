@@ -100,6 +100,11 @@ impl Hide {
         if let Some((o, n)) = &mut ch.name {
             (*o, *n) = (self.words(o), self.words(n));
         }
+        if let Some((o, n)) = &mut ch.inside {
+            for v in [o, n].into_iter().flatten() {
+                *v = self.words(v);
+            }
+        }
         if let Some((o, n)) = &mut ch.value {
             for v in [o, n].into_iter().flatten() {
                 *v = self.value(v, into);

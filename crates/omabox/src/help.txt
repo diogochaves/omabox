@@ -948,7 +948,8 @@ window lists it (its accessible's bus name and path, with its role), a new one g
 a number is never given again while the box lives. A listing is numbered whole, then --find,
 --role and --limit choose what is printed; a read cut short (time, size) retires nothing.
 --json: an array, each `n` and the helper's fields: `bus, path, role, name, value, states, x, y, w,
-h` (the window's coordinates), `in_view, in, how` (`how`: action, select, pointer, disabled or
+h` (the window's coordinates), `in_view, visible` (`x, y, w, h` of the part that shows, where a
+pointer reaches it; null out of view), `in, how` (`how`: action, select, pointer, disabled or
 refused; `action, index` for an action). --layer SEL (or -l SEL) lists what a layer publishes; the Omarchy
 shell's publish no control, so its text items, as `tree --layer` reads them: `text item`, pressed
 with the pointer (`click --layer SEL --find TEXT`). A window that publishes nothing (a terminal,
@@ -964,11 +965,12 @@ the active one) read now: the control of that name (any case), else the one whos
 it; --role narrows; --layer SEL (or -l SEL) a layer's. A word of digits is the number while that number is live; a control also named
 so (a calculator's "7") makes it ambiguous: exit 3, both listed. Before a number is pressed its
 window is read again: refused (exit 3, said why, `controls --window ...` to list again) when the
-control is gone, or its role or name is no longer what was printed (a number names what you saw).
+control is gone, or its role, its name or the row it is in is no longer what was printed (a number
+names what you saw: a list may keep a row's button and put other data in the row).
 The press goes by the control's own action (click, press, activate, toggle...) or, for a row, its
 list's Selection; with none (GTK 4's check box, a layer's text item) or with --pointer, by the real
-pointer at its middle, as `click --window SEL X Y` sends it (the window raised; a covered point
-refused). A disabled control, a slider and a spin button are refused (exit 1; set a slider with
+pointer at the middle of the part of it that shows, as `click --window SEL X Y` sends it (the window
+raised; a covered point refused). A disabled control, a slider and a spin button are refused (exit 1; set a slider with
 keys). A press by action lands on a covered window, one on a workspace not shown, and under a modal
 dialog, where a person could not press: it does not prove the control can be pressed by hand
 (--pointer or `click` does).
@@ -976,7 +978,7 @@ Then, as --wait does, the screen is let settle (no change begun in 2 s is no wai
 the window read again, and what changed said by number: the first line how it went (`pressed by
 action click: 12 button "Approve"`, `selected: ...`, `clicked at X,Y: ...` in the window's
 coordinates; `(sent, not answered)` when the app took longer than the call), then `new:` lines,
-`changed:` (name, value or states, old -> new), `gone:`, `N unchanged`; `focus moved to WINDOW:`
+`changed:` (name, value, states or row, old -> new), `gone:`, `N unchanged`; `focus moved to WINDOW:`
 and that window's listing when another window of the box took the focus (a dialog); `closed` when
 the window is gone, then `focus now on WINDOW` (one line). A change of `focused` alone is no change.
 A read cut short (4000 nodes, its time) says `read in part before/after the press: ...`: what it
