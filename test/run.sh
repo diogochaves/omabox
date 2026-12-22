@@ -14359,7 +14359,7 @@ t_desk_waybar() {
 # nothing unpacked and no box made. Off Arch: the plain refusal. Needs the network unless pacman's own
 # cache has the package and its .sig (skipped otherwise).
 t_up_pkg() {
-  local base=$TMP/$P-pkg B=$P-pkg out url f sig pkg=figlet
+  local base=$TMP/$P-pkg B=$P-pkg out url f sig tree pkg=figlet
   rm -rf "$base"; mkdir -p "$base/cache"
   w() { XDG_CACHE_HOME=$base/cache "$CLI" "$@"; }
   if ! command -v pacman >/dev/null || [ ! -f /etc/pacman.d/gnupg/pubring.gpg ]; then
@@ -14386,39 +14386,40 @@ t_up_pkg() {
   check "up again with the same --pkg: already up" w up "$B" --pkg "$pkg"
   check_match "up again with another --pkg: said" "--pkg sl \(it has $pkg\)" "$(w up "$B" --pkg sl 2>&1)"
   check "down" w down "$B"
-  check "...its tree stays cached, the user's" test -O "$base/cache/omabox/.pkg/root/${f%.pkg.tar.*}/usr/bin/$pkg"
+  tree=$(compgen -G "$base/cache/omabox/.pkg/root/$pkg~*" | head -1)
+  check "...its tree stays cached, the user's" test -O "$tree/usr/bin/$pkg"
+  check_eq "...named by its file's hash" "$pkg~$(sha256sum "$base/cache/omabox/.pkg/files/$f" | cut -c1-16)" "${tree##*/}"
   # A signature by a key not in pacman's keyring (the suite's own test key): refused before unpacking.
   sig=$base/cache/omabox/.pkg/files/$f.sig
   cp "$ROOT/test/pkg/untrusted.sig" "$sig"
-  rm -rf "$base/cache/omabox/.pkg/root/${f%.pkg.tar.*}"
+  rm -rf "$tree"
   out=$(w up "$B-2" --desktop plain --net isolated --no-shell --pkg "$pkg" 2>&1) && { no "a signature by another key refused" "$out"; w down "$B-2" >/dev/null 2>&1; return; }
   check_match "a signature by another key: refused, nothing unpacked" "refusing $pkg [^ ]+: signed by a key not in pacman's keyring .*; nothing was unpacked" "$out"
-  check_fails "...no tree" test -e "$base/cache/omabox/.pkg/root/${f%.pkg.tar.*}"
+  check_eq "...no tree" "" "$(compgen -G "$base/cache/omabox/.pkg/root/$pkg~*")"
   check_fails "...no box" test -e "$(w path -b "$B-2" 2>/dev/null || echo /nonexistent)/box.json"
   check_fails "...the bad pair not kept" test -e "$sig"
   # The package changed after signing (fetched again, then a byte added): a bad signature.
   out=$(w up "$B-3" --desktop plain --net isolated --no-shell --pkg "$pkg" 2>&1) || { no "up --pkg fetched again" "$out"; return; }
   check "...fetched again after a refusal" w down "$B-3"
   printf x >> "$base/cache/omabox/.pkg/files/$f"
-  rm -rf "$base/cache/omabox/.pkg/root/${f%.pkg.tar.*}"
+  rm -rf "$tree"
   out=$(w up "$B-4" --desktop plain --net isolated --no-shell --pkg "$pkg" 2>&1) && { no "a changed package refused" "$out"; w down "$B-4" >/dev/null 2>&1; return; }
   check_match "a changed package: refused, nothing unpacked" "refusing $pkg [^ ]+: a bad signature: the file is not what was signed.*; nothing was unpacked" "$out"
-  check_fails "...no tree" test -e "$base/cache/omabox/.pkg/root/${f%.pkg.tar.*}"
+  check_eq "...no tree" "" "$(compgen -G "$base/cache/omabox/.pkg/root/$pkg~*")"
   rm -rf "$base"
 }
 
 # Finding 932 (S11): nothing of omabox's is written or read by name in a package's own tree. A
 # package made here (a stand-in AUR build, its record by hand: no network) holds a link named as the
 # stamp omabox once kept there, to a file outside: up --pkg leaves that file alone, the program runs, and
-# the stamp is beside the tree. A second up keeps the tree; one an older omabox left, vouched for only
-# from inside, is unpacked again.
+# the stamp is beside the tree. A second up keeps the tree; one vouched for only from inside is not used (nor
+# touched: the package is unpacked beside it).
 t_pkg_stamp() {
   local base=$TMP/$P-pkgs B=$P-pkgs out built root tree f=omabox-t932-1-1-any.pkg.tar.gz sum ino
   if ! command -v pacman >/dev/null || [ ! -f /etc/pacman.d/gnupg/pubring.gpg ]; then
     skip "a package's link named as omabox's stamp" "not Arch (--pkg is Arch only; t_up_pkg checks the refusal)"; return
   fi
   rm -rf "$base"; built=$base/cache/omabox/.pkg/aur/built/omabox-t932 root=$base/cache/omabox/.pkg/root
-  tree=$root/aur~omabox-t932-1-1-any
   mkdir -p "$base/src/usr/bin" "$built"
   w() { XDG_CACHE_HOME=$base/cache "$CLI" "$@"; }
   printf 'keep me\n' > "$base/victim"
@@ -14428,6 +14429,7 @@ t_pkg_stamp() {
   ln -s "$base/victim" "$base/src/.omabox-pkg"
   bsdtar -czf "$built/$f" -C "$base/src" .PKGINFO .omabox-pkg usr
   sum=$(sha256sum "$built/$f" | cut -d' ' -f1)
+  tree=$root/aur~omabox-t932~${sum:0:16}
   printf '%s\n' "omabox-aur 1" "name omabox-t932" "pkgbase omabox-t932" "version 1-1" \
     "commit 1111111111111111111111111111111111111111" "file $f" "sha256 $sum" "built now" > "$built/record"
   out=$(w up "$B" --desktop plain --net isolated --no-shell --pkg aur/omabox-t932 2>&1) || { no "up --pkg with a link named .omabox-pkg in the package" "$out"; w down "$B" >/dev/null 2>&1; return; }
@@ -14440,13 +14442,63 @@ t_pkg_stamp() {
   out=$(w up "$B-2" --desktop plain --net isolated --no-shell --pkg aur/omabox-t932 2>&1) || { no "up again" "$out"; w down "$B-2" >/dev/null 2>&1; return; }
   check_eq "up again: the same tree" "$ino" "$(stat -c %i "$tree")"
   check "...down" w down "$B-2"
-  # (an older omabox's tree: a stamp inside it alone, naming the right file, its program another)
+  # (as an older omabox left one: a stamp inside it alone, naming the right file, its program another)
   rm -rf "$root"; mkdir -p "$tree/usr/bin"
   printf 'sha256 %s\nscriptlet no\n' "$sum" > "$tree/.omabox-pkg"
   printf '#!/bin/sh\necho another\n' > "$tree/usr/bin/omabox-t932"; chmod 755 "$tree/usr/bin/omabox-t932"
-  out=$(w up "$B-3" --desktop plain --net isolated --no-shell --pkg aur/omabox-t932 2>&1) || { no "up over an older omabox's tree" "$out"; w down "$B-3" >/dev/null 2>&1; return; }
-  check_eq "a tree vouched for only from inside: unpacked again" "t932 runs" "$(w run -b "$B-3" -- omabox-t932 2>/dev/null)"
+  out=$(w up "$B-3" --desktop plain --net isolated --no-shell --pkg aur/omabox-t932 2>&1) || { no "up with such a tree there" "$out"; w down "$B-3" >/dev/null 2>&1; return; }
+  check_eq "a tree vouched for only from inside: not the box's" "t932 runs" "$(w run -b "$B-3" -- omabox-t932 2>/dev/null)"
   check_eq "...the file outside still as it was" "keep me" "$(cat "$base/victim")"
+  check "...down" w down "$B-3"
+  rm -rf "$base"
+}
+
+# Finding 944 (S11, #577): a tree is a file's, and stays while a box has it. A stand-in AUR build (as
+# t_pkg_stamp's) up in box A, built again at the same version, up in B: each box has its own to the
+# end. Then B is down and its tree old: the next up --pkg says what it frees, and A's, as old,
+# stays; so does an older omabox's tree a process names, until it does not.
+t_pkg_prune() {
+  local base=$TMP/$P-pkgp B=$P-pkgp out built root n=omabox-t577 f=omabox-t577-1-1-any.pkg.tar.gz i pid h1 h2
+  if ! command -v pacman >/dev/null || [ ! -f /etc/pacman.d/gnupg/pubring.gpg ]; then
+    skip "package trees pruned" "not Arch (--pkg is Arch only; t_up_pkg checks the refusal)"; return
+  fi
+  rm -rf "$base"; built=$base/cache/omabox/.pkg/aur/built/$n root=$base/cache/omabox/.pkg/root
+  mkdir -p "$base/src/usr/bin" "$base/src/etc/$n" "$base/src/opt/$n" "$built"
+  w() { XDG_CACHE_HOME=$base/cache "$CLI" "$@"; }
+  printf 'pkgname = %s\npkgver = 1-1\n' "$n" > "$base/src/.PKGINFO"
+  # (box I with build I, which says so from each folder a box gets)
+  upb() {
+    printf '#!/bin/sh\necho %s\n' "$1" > "$base/src/usr/bin/$n"; chmod 755 "$base/src/usr/bin/$n"
+    echo "$1" | tee "$base/src/etc/$n/f" > "$base/src/opt/$n/f"
+    bsdtar -czf "$built/$f" -C "$base/src" .PKGINFO usr etc opt
+    printf '%s\n' "omabox-aur 1" "name $n" "pkgbase $n" "version 1-1" \
+      "commit 1111111111111111111111111111111111111111" "file $f" "sha256 $(sha256sum "$built/$f" | cut -d' ' -f1)" "built now" > "$built/record"
+    w up "$B-$1" --desktop plain --net isolated --no-shell --pkg "aur/$n" 2>&1
+  }
+  says() { w run -b "$B-$1" -- sh -c "$n; cat /etc/$n/f /opt/$n/f" 2>&1 | tr '\n' ' '; }
+  for i in 1 2; do
+    out=$(upb "$i") || { no "up --pkg, build $i" "$out"; w down "$B-1" "$B-2" >/dev/null 2>&1; return; }
+    h1=${h2:-} h2=$(sha256sum "$built/$f" | cut -c1-16)
+  done
+  check_eq "built again at the same version, up beside it: the first box's as it was" "1 1 1 " "$(says 1)"
+  check_eq "...the second has its own" "2 2 2 " "$(says 2)"
+  check "down" w down "$B-2"
+  mkdir -p "$root/named-1-1-any/usr" "$root/free-1-1-any/usr"
+  head -c 3000000 /dev/zero > "$root/free-1-1-any/usr/f"
+  touch -d '40 days ago' "$root/.stamp~aur~$n~${h1}" "$root/.stamp~aur~$n~${h2}"
+  mkfifo "$base/wait"
+  sh -c 'read -r _ < "$0"' "$base/wait" "$root/named-1-1-any/usr" & pid=$!
+  out=$(upb 3) || { no "up --pkg, build 3" "$out"; kill "$pid"; w down "$B-1" >/dev/null 2>&1; return; }
+  check_match "the next up: what no box uses freed, and said" "--pkg: omabox's package cache: [0-9.]+M freed, unpacked packages no box uses: aur~$n, free-1-1-any$" "$out"
+  check_fails "...an older omabox's tree gone" test -e "$root/free-1-1-any"
+  check_fails "...the one of the box that is down gone" test -e "$root/aur~$n~${h2}"
+  check_eq "...no box's, nothing left of it" "" "$(find "$root" -maxdepth 1 \( -name '.gone~*' -o -name '.tmp-*' -o -name ".*~${h2}" \))"
+  check "...one a process names stays" test -d "$root/named-1-1-any/usr"
+  check_eq "...and a box's, as old, whole" "1 1 1 " "$(says 1)"
+  echo > "$base/wait"; wait "$pid" || true
+  check "down, all" w down "$B-1" "$B-3"
+  out=$(upb 3) || { no "up --pkg again" "$out"; return; }
+  check_match "named by none: gone at the next" "unpacked packages no box uses: named-1-1-any$" "$out"
   check "...down" w down "$B-3"
   rm -rf "$base"
 }
@@ -30276,7 +30328,7 @@ t_gpu_shared_nvidia() {
 
 UNIT=(t_unit_json t_unit_frames t_unit_fd_exposed t_unit_flag_forms t_unit_exit_codes t_unit_cli_contract t_unit_tree_layer t_unit_tree_controls t_unit_ns_fds t_unit_rec_ff t_unit_gdb_crashes t_unit_home_secrets t_unit_down_jail_race t_unit_calibrate t_unit_git_dirs t_unit_on_box_kill t_unit_monitors t_unit_agent_session t_unit_orphan t_unit_clip t_unit_keys_to_box t_unit_shot_hidden t_unit_config t_unit_shot_fit t_unit_bar_seed_note t_unit_bar_filter t_unit_wait t_unit_wait_facts t_unit_pixel t_unit_gpu t_unit_cpu t_unit_pointer t_unit_window_select t_unit_guard_exec_host t_unit_guard_omarchy_shell t_unit_guard_theme_set t_unit_guard_dispatcher t_unit_layout t_unit_parse_mode t_unit_record t_unit_scene t_unit_duration t_unit_deprecated t_unit_mount_rules t_unit_refusals t_unit_run_named_dead t_unit_cli t_unit_uwsm_guard t_unit_install t_unit_host_session t_unit_guard_settings t_unit_guard_codex_merge t_unit_theme_dir t_unit_plugin_cmd t_unit_plugin_link t_unit_shell_warnings t_unit_xwayland t_unit_desk_shell t_unit_no_seed t_unit_desk_fonts t_unit_version t_unit_skill_tools t_unit_bash_changes t_unit_omarchy_contract t_unit_omarchy45 t_unit_inotifywait t_unit_monitor_add_window t_unit_signal_cleanup t_unit_capture_errors t_unit_jailed_caller t_unit_broker_side t_unit_cli_opts t_unit_skill_opts t_unit_rust_ignored t_unit_saves t_unit_host_dispatch t_unit_bench_checks t_unit_mutants
   t_unit_aquamarine t_unit_aq_runpath t_unit_theme_check t_unit_aq_worktree t_unit_setup t_unit_release t_unit_no_theme t_unit_hyprland t_unit_quickshell t_unit_registry t_unit_leak_scan t_unit_evidence t_unit_jail_policy t_unit_jail_covers t_unit_jail_paths t_unit_relay t_unit_broker_units t_unit_inspect t_unit_parallel t_unit_which t_unit_brief t_unit_run_job t_unit_replace_others t_unit_link_out t_unit_user_unit t_unit_run_cwd_note t_unit_check t_unit_standin_mounts t_unit_doctor t_unit_session_scan t_unit_desk_copy t_unit_autostart t_unit_desk_shell_lua t_unit_missing_hook t_unit_inbox_refusals)
-BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_dms t_desk_waybar t_up_pkg t_pkg_stamp t_aur_build t_aur_recipe t_aur_home t_aur_out t_pkg_caches t_pkg_tools t_tools_ns t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_ask t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_input t_record_hold t_record_frames_log t_frames t_gpu_shared t_record_shared t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_reaper_kept t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_stock_bar t_saves t_save_killed t_save_paused t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
+BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_dms t_desk_waybar t_up_pkg t_pkg_stamp t_pkg_prune t_aur_build t_aur_recipe t_aur_home t_aur_out t_pkg_caches t_pkg_tools t_tools_ns t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_ask t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_input t_record_hold t_record_frames_log t_frames t_gpu_shared t_record_shared t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_reaper_kept t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_stock_bar t_saves t_save_killed t_save_paused t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
   t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_password t_controls t_controls_cmd t_act t_press t_press_text t_press_more t_press_answers t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
 
 # The tests of what only Omarchy has (#247): its shell, bar and widget, plugins, themes, the desk's

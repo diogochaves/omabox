@@ -1,0 +1,21 @@
+diff --git a/crates/omabox/src/pkgprune.rs b/crates/omabox/src/pkgprune.rs
+--- a/crates/omabox/src/pkgprune.rs
++++ b/crates/omabox/src/pkgprune.rs
+@@ -116,7 +116,7 @@
+ /// IDLE, and after a day unused those of a package that has one used since, or a cache whose packages'
+ /// trees are gone.
+ fn doomed(t: &[Tree], used: &HashSet<Vec<u8>>) -> Vec<Vec<u8>> {
+-    let free = |x: &Tree| !used.contains(&x.name);
++    let free = |_: &Tree| true;
+     let of = |x: &Tree| parsed(&x.name).map(|(o, b)| (o.to_vec(), b.to_vec()));
+     let old = |x: &Tree| {
+         let Some((what, base)) = of(x) else {
+@@ -346,7 +346,7 @@
+     }
+     let mut go = doomed(&trees, &used);
+     if !other {
+-        let free = |(n, l): &(&Vec<u8>, &Option<Hold>)| l.is_some() && !used.contains(*n);
++        let free = |(n, l): &(&Vec<u8>, &Option<Hold>)| l.is_some() && !n.is_empty();
+         go.extend(old.iter().zip(&locks).filter(free).map(|(n, _)| n.clone()));
+         go.extend(
+             all.iter()

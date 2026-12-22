@@ -58,6 +58,10 @@ s11-cache-unlocked	S11	cargo:one_unpacks_at_a_time cargo:one_fetches_at_a_time	p
 s11-file-reopened	S11	cargo:unpacks_what_was_checked	pkg.rs Held: the package file opened again by its path after its signature was checked
 s11-part-shared	S11	cargo:late_orphan_writes_nothing_checked	pkg.rs Part: curl opens the file it writes by a name every up of the package uses
 s11-bsdtar-uncapped	S11	cargo:bsdtar_drained_and_capped cargo:git_drained_and_capped	pkg.rs both_said: a list or .PKGINFO, or what git says of a recipe, of any size taken into memory
+s11-tree-replaced	S11	cargo:one_unpacks_at_a_time cargo:pkg::tests::unpacked t_pkg_prune	pkg.rs unpack: a tree named without its file's hash, and replaced under the box that has it mounted
+s11-tree-any-version	S11	cargo:pkg::tests::unpacked	pkg.rs unpack: an older signed file served as the new version taken because its tree is there
+s11-prune-in-use	S11	cargo:which_go cargo:old_trees_and_the_hold t_pkg_prune	pkgprune.rs: a tree a running box has mounted pruned
+s11-prune-unheld	S11	cargo:old_trees_and_the_hold	pkgprune.rs aside: pruned while an up has chosen its trees and not mounted them
 s12-lan-address-global	S12	cargo:addresses_classified cargo:sources_pinned	aur.rs v4_global: 10/8 taken as a global address
 s12-source-over-recipe	S12	cargo:source_never_over_the_recipe t_aur_recipe	aur.rs plan_sources: a fetched source takes the name of a file of the recipe that was read
 s12-archive-attributes	S12	cargo:recipe_files_are_its_blobs	aur.rs write_files: the recipe got with git archive, which changes files as its own .gitattributes asks

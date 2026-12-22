@@ -211,7 +211,9 @@ omabox aur build NAME --reviewed COMMIT   # once you have read it: builds that c
 omabox up --pkg aur/NAME               # then lays it in
 ```
 
-Signatures are checked as pacman checks them; an AUR build has none, and omabox says so.
+Signatures are checked as pacman checks them; an AUR build has none, and omabox says so. Unpacked packages
+stay in `~/.cache/omabox/.pkg` for the next box; `up --pkg` removes those no box has used for 30 days, and
+says what it freed.
 
 ## Shell plugins
 

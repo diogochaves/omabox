@@ -4,7 +4,7 @@
 //! from pacman's own cache when it has both, else fetched, into the user's cache ($HOMES/.pkg), and
 //! every signature is checked against pacman's keyring as pacman checks it (a good signature by a key
 //! that keyring trusts fully) before anything is unpacked. Each package is then unpacked once per
-//! version with bsdtar (no .PKGINFO, .INSTALL, .MTREE; a scriptlet is never run, only said), and the
+//! file (its tree named by the file's hash, never replaced; pkgprune.rs removes those no box uses) with bsdtar (no .PKGINFO, .INSTALL, .MTREE; a scriptlet is never run, only said), and the
 //! box mounts its `usr` as a layer of an overlay over the host's `/usr`, its `etc` as a layer of the
 //! box's `/etc` overlay and each `opt/NAME` read-only at `/opt/NAME` (SECURITY.md S11). The host's
 //! files are never written; nothing is run as root.
@@ -22,9 +22,14 @@ const SYNC_DIR: &str = "/var/lib/pacman/sync";
 const META: [&str; 5] = [".PKGINFO", ".INSTALL", ".MTREE", ".BUILDINFO", ".CHANGELOG"];
 /// What an unpacked tree's stamp is called: this, then the tree's name, beside the tree and never in
 /// it, where a package can put a link of any name (finding 932; a dot name is no tree's).
-const STAMP_PREFIX: &str = ".stamp~";
+pub const STAMP_PREFIX: &str = ".stamp~";
 /// What a lock of the cache's is called: this, then the name it is for (a dot name, as the stamps').
-const LOCK_PREFIX: &str = ".lock~";
+pub const LOCK_PREFIX: &str = ".lock~";
+/// A folder still being made: this, then its maker's own_suffix (a dot name, no tree's).
+pub const TMP_PREFIX: &str = ".tmp-";
+/// How much of its file's sha256 a tree's name has, in hex digits: the stamp has it all, and what it
+/// says decides (finding 944). Not 20, an older omabox's `cache~HASH`.
+pub const HASH_LEN: usize = 16;
 /// The overlay's lower layers go to the kernel as one mount option, at most a page: well under it.
 const OVERLAY_MAX: usize = 3500;
 
@@ -48,24 +53,25 @@ impl Target {
         self.url.rsplit(|&c| c == b'/').next().unwrap_or_default()
     }
 
-    /// The file's name without `.pkg.tar.*`.
-    pub fn stem(&self) -> Vec<u8> {
-        let f = self.file();
-        crate::cmd::up::before(f, b".pkg.tar").to_vec()
-    }
-
     /// Whether it is omabox's own build of an AUR recipe (#558: unsigned, taken as aur/NAME only).
     pub fn is_aur(&self) -> bool {
         self.repo == b"aur"
     }
 
-    /// The unpacked tree's name: the stem, an AUR build's under `aur~` (no repository package's).
-    pub fn tree(&self) -> Vec<u8> {
-        if self.is_aur() {
-            cat!(crate::aur::TREE_PREFIX, self.stem())
-        } else {
-            self.stem()
-        }
+    /// The tree's name for its file of sha256 SUM: NAME~HASH, an AUR build's under `aur~`. By the
+    /// hash, so another build of the same version has another tree (#577); not with the version too: the
+    /// overlay's layers share one mount option (OVERLAY_MAX).
+    pub fn tree(&self, sum: &[u8]) -> Vec<u8> {
+        cat!(
+            if self.is_aur() {
+                crate::aur::TREE_PREFIX
+            } else {
+                ""
+            },
+            bare(&self.name),
+            "~",
+            &sum[..sum.len().min(HASH_LEN)]
+        )
     }
 }
 
@@ -73,7 +79,7 @@ impl Target {
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Laid {
     pub t: Target,
-    /// The unpacked tree ($HOMES/.pkg/root/STEM).
+    /// The unpacked tree ($HOMES/.pkg/root/NAME~HASH).
     pub root: Vec<u8>,
     /// It has a `usr` (a layer of /usr), an `etc` (a layer of /etc).
     pub usr: bool,
@@ -869,7 +875,7 @@ pub fn rm_tree(d: &[u8]) {
 
 /// Where the stamp of ROOTS' tree TREE is: beside it. Nothing of omabox's is written or read by name
 /// inside a tree, which holds what its package chose.
-fn stamp_path(roots: &[u8], tree: &[u8]) -> Vec<u8> {
+pub fn stamp_path(roots: &[u8], tree: &[u8]) -> Vec<u8> {
     cat!(roots, "/", STAMP_PREFIX, tree)
 }
 
@@ -919,92 +925,145 @@ fn folder_id(d: &[u8]) -> Option<Vec<u8>> {
         .then(|| format!("{}:{}", m.dev(), m.ino()).into_bytes())
 }
 
-/// FILE (verified as T's) unpacked into ROOTS/STEM, once per version: a tree whose stamp names this
-/// file's hash and that very folder is kept. The stamp is written last, once the tree is whole and in
-/// place, and removed before its tree is; all under the tree's lock, so that another `up` of the same
-/// package waits, then finds this one's tree. Never its metadata nor its scriptlet (said, never run).
-pub fn unpack(t: &Target, file: &Held, roots: &[u8], signer: &[u8]) -> Result<Laid, Vec<u8>> {
-    let dest = cat!(roots, "/", t.tree());
-    let sum = file.sha256();
-    let stamp = stamp_path(roots, &t.tree());
-    let _lock = lock(roots, &t.tree(), &cat!("unpacking ", t.file()))
-        .map_err(|e| cat!("up: --pkg: ", e))?;
-    let line = |st: &[u8], k: &[u8]| -> Option<Vec<u8>> {
-        st.split(|&c| c == b'\n')
-            .find_map(|l| l.strip_prefix(&cat!(k, " ")[..]).map(<[u8]>::to_vec))
-    };
-    let st = std::fs::read(shell::path(&stamp)).unwrap_or_default();
-    let id = folder_id(&dest);
-    let scriptlet;
-    if !sum.is_empty()
-        && line(&st, b"sha256").as_deref() == Some(sum.as_slice())
-        && id.is_some()
-        && line(&st, b"folder") == id
-    {
-        scriptlet = line(&st, b"scriptlet").as_deref() == Some(b"yes");
+/// BASE's Nth name in the cache's root: itself, then BASE.1...
+pub fn numbered(base: &[u8], n: u32) -> Vec<u8> {
+    if n == 0 {
+        base.to_vec()
     } else {
-        let why = |w: Vec<u8>| cat!("up: --pkg: cannot unpack ", t.file(), ": ", w);
-        let list = bsdtar_on(&[b"-tf", b"-"], file).map_err(why)?;
-        members_ok(&list).map_err(why)?;
-        scriptlet = list
-            .split(|&c| c == b'\n')
-            .any(|m| m == b".INSTALL" || m == b"./.INSTALL");
-        let info = bsdtar_on(&[b"-xOf", b"-", b".PKGINFO"], file).map_err(why)?;
-        pkginfo_check(&info, t).map_err(why)?;
-        let tmp = cat!(
-            roots,
-            "/.tmp-",
-            std::process::id().to_string(),
-            "-",
-            t.tree()
-        );
-        rm_tree(&tmp);
-        std::fs::create_dir_all(shell::path(&tmp)).map_err(|e| why(e.to_string().into_bytes()))?;
-        let mut a: Vec<&[u8]> = vec![b"-xf", b"-", b"-C", &tmp, b"--no-same-owner"];
-        for m in META {
-            a.push(b"--exclude");
-            a.push(m.as_bytes());
+        cat!(base, ".", n.to_string())
+    }
+}
+
+/// FROM renamed TO, never over anything there (a rename replaces an empty folder).
+pub fn rename_new(from: &[u8], to: &[u8]) -> std::io::Result<()> {
+    let c = |p: &[u8]| std::ffi::CString::new(p).map_err(std::io::Error::other);
+    let (a, b) = (c(from)?, c(to)?);
+    // SAFETY: two NUL-terminated paths.
+    let rc = unsafe {
+        libc::renameat2(
+            libc::AT_FDCWD,
+            a.as_ptr(),
+            libc::AT_FDCWD,
+            b.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+/// The stamp of ROOTS' tree NAME, when it vouches for the folder there now.
+pub fn stamp_of(roots: &[u8], name: &[u8]) -> Option<Vec<u8>> {
+    let st = std::fs::read(shell::path(&stamp_path(roots, name))).ok()?;
+    let id = folder_id(&cat!(roots, "/", name))?;
+    (stamp_line(&st, b"folder")? == id).then_some(st)
+}
+
+/// Stamp ST's value for K.
+pub fn stamp_line(st: &[u8], k: &[u8]) -> Option<Vec<u8>> {
+    st.split(|&c| c == b'\n')
+        .find_map(|l| l.strip_prefix(&cat!(k, " ")[..]).map(<[u8]>::to_vec))
+}
+
+/// F's time set to now: when the tree it is the stamp of was last used, for pkgprune.
+pub fn touch(f: &[u8]) {
+    if let Ok(f) = std::fs::File::options().append(true).open(shell::path(f)) {
+        let _ = f.set_modified(std::time::SystemTime::now());
+    }
+}
+
+/// FILE (verified as T's) unpacked into ROOTS/NAME~HASH, once per file: a tree whose stamp names this
+/// file's hash and that very folder is kept. A tree is never replaced, since a box may have it mounted
+/// (#577): one there that no stamp vouches for is passed over, for NAME~HASH.1. The stamp is written
+/// before its tree is put at its name, both under the tree's lock, so another `up` of the same package
+/// waits, then finds this one's tree. Never its metadata nor its scriptlet (said, never run).
+pub fn unpack(t: &Target, file: &Held, roots: &[u8], signer: &[u8]) -> Result<Laid, Vec<u8>> {
+    let why = |w: Vec<u8>| cat!("up: --pkg: cannot unpack ", t.file(), ": ", w);
+    let sum = file.sha256();
+    if sum.len() < HASH_LEN {
+        return Err(why(b"cannot hash it (sha256sum)".to_vec()));
+    }
+    let base = t.tree(&sum);
+    let _lock =
+        lock(roots, &base, &cat!("unpacking ", t.file())).map_err(|e| cat!("up: --pkg: ", e))?;
+    let laid = |name: &[u8], scriptlet: bool| {
+        let mut l = layout(t, &cat!(roots, "/", name), scriptlet, signer);
+        l.sum.clone_from(&sum);
+        l
+    };
+    // (the version too: an older file served as T has its tree by its hash, unpacked when it was the
+    // newest, and is refused below as it would be with none)
+    let vouches = |st: &[u8]| {
+        let is = |k: &[u8], v: &[u8]| stamp_line(st, k).as_deref() == Some(v);
+        is(b"sha256", &sum) && is(b"name", &t.name) && is(b"version", &t.version)
+    };
+    let mut free = None;
+    for n in 0..100 {
+        let name = numbered(&base, n);
+        if let Some(st) = stamp_of(roots, &name)
+            && vouches(&st)
+        {
+            touch(&stamp_path(roots, &name));
+            return Ok(laid(
+                &name,
+                stamp_line(&st, b"scriptlet").as_deref() == Some(b"yes"),
+            ));
         }
-        if let Err(e) = bsdtar_on(&a, file) {
-            rm_tree(&tmp);
-            return Err(why(e));
-        }
-        // (this tree's whatever is put at its name later: a rename keeps the inode)
-        let id = folder_id(&tmp).unwrap_or_default();
-        // (gone before the tree it vouches for: a stop from here on leaves a tree without one)
-        let _ = std::fs::remove_file(shell::path(&stamp));
-        rm_tree(&dest);
-        if let Err(e) = std::fs::rename(shell::path(&tmp), shell::path(&dest)) {
-            rm_tree(&tmp);
-            return Err(why(e.to_string().into_bytes()));
-        }
-        let rec = cat!(
-            "sha256 ",
-            sum,
-            "\nfolder ",
-            id,
-            "\nname ",
-            t.name,
-            "\nversion ",
-            t.version,
-            "\nsigner ",
-            signer,
-            "\nscriptlet ",
-            if scriptlet { "yes" } else { "no" },
-            "\n"
-        );
-        let part = cat!(tmp, ".stamp");
-        let written = std::fs::write(shell::path(&part), rec)
-            .and_then(|()| std::fs::rename(shell::path(&part), shell::path(&stamp)));
-        if written.is_err() {
-            let _ = std::fs::remove_file(shell::path(&part));
-            rm_tree(&dest);
-            return Err(why(b"cannot write its stamp".to_vec()));
+        if std::fs::symlink_metadata(shell::path(&cat!(roots, "/", name))).is_err() {
+            free = Some(name);
+            break;
         }
     }
-    let mut l = layout(t, &dest, scriptlet, signer);
-    l.sum = sum;
-    Ok(l)
+    let name = free.ok_or_else(|| why(cat!("no free name for its tree in ", roots)))?;
+    let list = bsdtar_on(&[b"-tf", b"-"], file).map_err(why)?;
+    members_ok(&list).map_err(why)?;
+    let scriptlet = list
+        .split(|&c| c == b'\n')
+        .any(|m| m == b".INSTALL" || m == b"./.INSTALL");
+    let info = bsdtar_on(&[b"-xOf", b"-", b".PKGINFO"], file).map_err(why)?;
+    pkginfo_check(&info, t).map_err(why)?;
+    let tmp = cat!(roots, "/", TMP_PREFIX, own_suffix(), "-", name);
+    std::fs::create_dir_all(shell::path(&tmp)).map_err(|e| why(e.to_string().into_bytes()))?;
+    let mut a: Vec<&[u8]> = vec![b"-xf", b"-", b"-C", &tmp, b"--no-same-owner"];
+    for m in META {
+        a.push(b"--exclude");
+        a.push(m.as_bytes());
+    }
+    if let Err(e) = bsdtar_on(&a, file) {
+        rm_tree(&tmp);
+        return Err(why(e));
+    }
+    let rec = cat!(
+        "sha256 ",
+        sum,
+        "\nfolder ",
+        // (this tree's whatever is put at its name later: a rename keeps the inode)
+        folder_id(&tmp).unwrap_or_default(),
+        "\nname ",
+        t.name,
+        "\nversion ",
+        t.version,
+        "\nsigner ",
+        signer,
+        "\nscriptlet ",
+        if scriptlet { "yes" } else { "no" },
+        "\n"
+    );
+    let stamp = stamp_path(roots, &name);
+    let part = cat!(tmp, ".stamp");
+    let put = std::fs::write(shell::path(&part), rec)
+        .and_then(|()| std::fs::rename(shell::path(&part), shell::path(&stamp)))
+        .and_then(|()| rename_new(&tmp, &cat!(roots, "/", name)));
+    if let Err(e) = put {
+        let _ = std::fs::remove_file(shell::path(&part));
+        let _ = std::fs::remove_file(shell::path(&stamp));
+        rm_tree(&tmp);
+        return Err(why(e.to_string().into_bytes()));
+    }
+    Ok(laid(&name, scriptlet))
 }
 
 /// What of the tree at ROOT the box gets: usr, etc, each folder of opt (but omabox's own); the rest
@@ -1042,8 +1101,9 @@ pub fn layout(t: &Target, root: &[u8], scriptlet: bool, signer: &[u8]) -> Laid {
 /// unpacked. Nothing is unpacked unless every package's signature is good. An `aur/NAME` (#558) is
 /// omabox's own build of that AUR recipe, taken only under that name: its file must be the one the
 /// build recorded (its sha256), and what it needs that the host lacks comes from the repositories
-/// (or another named aur/ build), never from the AUR by itself.
-pub fn lay(names: &[Vec<u8>]) -> Result<Vec<Laid>, Vec<u8>> {
+/// (or another named aur/ build), never from the AUR by itself. With it, the hold that keeps pkgprune
+/// from every tree until the box has them mounted.
+pub fn lay(names: &[Vec<u8>]) -> Result<(Vec<Laid>, crate::pkgprune::Hold), Vec<u8>> {
     if crate::procfs::uid() == 0 {
         return Err(
             b"up: --pkg is refused as root: its cache is the user's, never root's".to_vec(),
@@ -1055,6 +1115,7 @@ pub fn lay(names: &[Vec<u8>]) -> Result<Vec<Laid>, Vec<u8>> {
     for d in [&cache, &files, &roots] {
         own_dir(d)?;
     }
+    let hold = crate::pkgprune::hold(&roots).map_err(|e| cat!("up: --pkg: ", e))?;
     let (aur_names, repo_names): (Vec<Vec<u8>>, Vec<Vec<u8>>) =
         names.iter().cloned().partition(|n| n.starts_with(b"aur/"));
     let aur = aur_builds(&aur_names, &repo_names)?;
@@ -1105,7 +1166,7 @@ pub fn lay(names: &[Vec<u8>]) -> Result<Vec<Laid>, Vec<u8>> {
         l.aur_commit.clone_from(&b.commit);
         laid.push(l);
     }
-    Ok(laid)
+    Ok((laid, hold))
 }
 
 /// An aur/NAME's target, its file in the cache (held open) and its record.
@@ -1429,8 +1490,7 @@ local 1-1 mine file:///srv/repo/local-1-1-any.pkg.tar.xz\n";
         assert_eq!(v[0].name, b"libsigc++");
         assert!(!v[0].asked && v[1].asked && !v[2].asked);
         assert_eq!(v[1].file(), b"waybar-0.16.0-3-x86_64.pkg.tar.zst");
-        assert_eq!(v[1].stem(), b"waybar-0.16.0-3-x86_64");
-        assert_eq!(v[2].stem(), b"local-1-1-any");
+        assert_eq!(v[2].file(), b"local-1-1-any.pkg.tar.xz");
         for bad in [
             &b"waybar 0.16.0-3 extra\n"[..],
             b"waybar 0.16.0-3 extra ftp://m/waybar-0.16.0-3-x86_64.pkg.tar.zst\n",
@@ -1555,7 +1615,7 @@ local 1-1 mine file:///srv/repo/local-1-1-any.pkg.tar.xz\n";
     }
 
     /// The verified fixture unpacked: its usr, etc and opt kept, its metadata and scriptlet not,
-    /// /var said as left out; a second unpack reuses the tree; a tampered tree's stamp is redone.
+    /// /var said as left out; a second unpack reuses the tree; one no stamp vouches for is left as it is.
     #[test]
     fn unpacked() {
         if !crate::exec::executable_on_path(b"bsdtar") {
@@ -1565,7 +1625,13 @@ local 1-1 mine file:///srv/repo/local-1-1-any.pkg.tar.xz\n";
         let t = fixture();
         let f = cat!(FIX, "/", T_FILE);
         let l = unpack(&t, &held(&f), &roots, b"signer").unwrap();
-        assert_eq!(l.root, cat!(roots, "/omabox-t-1-1-any"));
+        let base = t.tree(&sha256(&f));
+        assert_eq!(
+            base,
+            cat!("omabox-t~", &sha256(&f)[..16]),
+            "named by the file's hash"
+        );
+        assert_eq!(l.root, cat!(roots, "/", base));
         assert!(l.usr && l.etc && l.scriptlet);
         assert_eq!(l.opt, vec![b"omabox-t".to_vec()]);
         assert_eq!(l.left_out, vec![b"/var".to_vec()]);
@@ -1587,18 +1653,30 @@ local 1-1 mine file:///srv/repo/local-1-1-any.pkg.tar.xz\n";
         std::fs::write(r.join("kept"), b"").unwrap();
         let again = unpack(&t, &held(&f), &roots, b"signer").unwrap();
         assert!(again.scriptlet && r.join("kept").exists());
-        // (another file under the same name: unpacked afresh, the stamp no longer matching)
-        let stamp = shell::path(&stamp_path(&roots, &t.tree())).to_path_buf();
+        // (a stamp that names another file: that tree is passed over, never changed: a box may have it)
+        let stamp = shell::path(&stamp_path(&roots, &base)).to_path_buf();
+        let was = std::fs::read(&stamp).unwrap();
         std::fs::write(&stamp, b"sha256 0\n").unwrap();
-        unpack(&t, &held(&f), &roots, b"signer").unwrap();
-        assert!(!r.join("kept").exists());
+        let l = unpack(&t, &held(&f), &roots, b"signer").unwrap();
+        assert_eq!(l.root, cat!(roots, "/", base, ".1"));
+        assert!(r.join("kept").exists() && !shell::path(&cat!(l.root, "/kept")).exists());
+        rm_tree(&l.root);
+        std::fs::remove_file(shell::path(&stamp_path(&roots, &cat!(base, ".1")))).unwrap();
         // (another folder put in the tree's place: its stamp is not for that one)
+        std::fs::write(&stamp, was).unwrap();
         std::fs::rename(&r, r.with_extension("was")).unwrap();
         std::fs::create_dir(&r).unwrap();
-        assert!(stamp.is_file());
-        unpack(&t, &held(&f), &roots, b"signer").unwrap();
-        assert!(r.join("usr/bin/omabox-t").is_file());
+        let l = unpack(&t, &held(&f), &roots, b"signer").unwrap();
+        assert_eq!(l.root, cat!(roots, "/", base, ".1"));
+        assert!(shell::path(&cat!(l.root, "/usr/bin/omabox-t")).is_file());
         rm_tree(shell::bytes(&r.with_extension("was")));
+        let count = || {
+            std::fs::read_dir(shell::path(&roots))
+                .unwrap()
+                .flatten()
+                .count()
+        };
+        let before = count();
         // (a file whose .PKGINFO is another package's: refused, nothing left)
         let mut other = t.clone();
         other.version = b"2-1".to_vec();
@@ -1608,12 +1686,8 @@ local 1-1 mine file:///srv/repo/local-1-1-any.pkg.tar.xz\n";
                 .unwrap_err()
                 .contains_str(b".PKGINFO says omabox-t 1-1")
         );
-        assert!(!shell::path(&cat!(roots, "/omabox-t-2-1-any")).exists());
-        let n: Vec<_> = std::fs::read_dir(shell::path(&roots))
-            .unwrap()
-            .flatten()
-            .collect();
-        assert_eq!(n.len(), 4, "of the refused one, its lock alone");
+        // (though that very file, under its own version, has a tree here)
+        assert_eq!(count(), before, "nothing of the refused one");
     }
 
     /// A package of this test's own: SRC's files packed as omabox-t 1-1. None without bsdtar.
@@ -1639,10 +1713,7 @@ local 1-1 mine file:///srv/repo/local-1-1-any.pkg.tar.xz\n";
         let src = shell::path(&cat!(d, "/src")).to_path_buf();
         std::fs::create_dir(&src).unwrap();
         let t = fixture();
-        for n in [
-            ".omabox-pkg".to_string(),
-            format!("{STAMP_PREFIX}omabox-t-1-1-any"),
-        ] {
+        for n in [".omabox-pkg".to_string(), format!("{STAMP_PREFIX}omabox-t")] {
             std::os::unix::fs::symlink(&victim, src.join(n)).unwrap();
         }
         let Some(f) = packed(&d, &src) else {
@@ -1659,7 +1730,7 @@ local 1-1 mine file:///srv/repo/local-1-1-any.pkg.tar.xz\n";
             "the package's, as it is"
         );
         // (an older omabox's tree: a stamp inside it naming this file, none beside it)
-        std::fs::remove_file(shell::path(&stamp_path(&roots, &t.tree()))).unwrap();
+        std::fs::remove_file(shell::path(&stamp_path(&roots, &t.tree(&l.sum)))).unwrap();
         std::fs::remove_file(r.join(".omabox-pkg")).unwrap();
         std::fs::write(
             r.join(".omabox-pkg"),
@@ -1667,8 +1738,9 @@ local 1-1 mine file:///srv/repo/local-1-1-any.pkg.tar.xz\n";
         )
         .unwrap();
         std::fs::write(r.join("usr/bin/omabox-t"), b"another").unwrap();
-        unpack(&t, &held(&f), &roots, b"signer").unwrap();
-        assert_eq!(std::fs::read(r.join("usr/bin/omabox-t")).unwrap(), b"x");
+        let l = unpack(&t, &held(&f), &roots, b"signer").unwrap();
+        let got = std::fs::read(shell::path(&cat!(l.root, "/usr/bin/omabox-t"))).unwrap();
+        assert_eq!(got, b"x");
         assert_eq!(std::fs::read(&victim).unwrap(), b"keep me");
         rm_tree(&d);
     }
@@ -1726,8 +1798,8 @@ local 1-1 mine file:///srv/repo/local-1-1-any.pkg.tar.xz\n";
     }
 
     /// Two ups unpacking one package at the same time (finding 935; bsdtar made slow): one unpacks,
-    /// the other waits and takes its tree. Another build of the same version waits too, and what the
-    /// stamp says is what the tree holds.
+    /// the other waits and takes its tree. Another build of the same version has a tree of its own, the
+    /// first's as it was (#577), and what each stamp says is what its tree holds.
     #[test]
     fn one_unpacks_at_a_time() {
         if let Some((d, w)) = part() {
@@ -1760,13 +1832,15 @@ local 1-1 mine file:///srv/repo/local-1-1-any.pkg.tar.xz\n";
         assert_eq!(at_once(&d, name, &["a", "a", "a"], &slow), [true; 3]);
         assert_eq!(count(&d), 1, "one of the three unpacked it");
         assert_eq!(at_once(&d, name, &["a", "b", "a", "b"], &slow), [true; 4]);
-        let st = std::fs::read(shell::path(&stamp_path(
-            &cat!(d, "/root"),
-            &fixture().tree(),
-        )));
-        let which = std::fs::read(shell::path(&cat!(d, "/root/omabox-t-1-1-any/which"))).unwrap();
-        let sum = sha256(&cat!(d, "/", which, "/omabox-t-1-1-any.pkg.tar.gz"));
-        assert!(st.unwrap().starts_with(&cat!("sha256 ", sum, "\n")));
+        assert_eq!(count(&d), 1, "b's once, a's kept");
+        for w in ["a", "b"] {
+            let sum = sha256(&cat!(d, "/", w, "/omabox-t-1-1-any.pkg.tar.gz"));
+            let (roots, name) = (cat!(d, "/root"), fixture().tree(&sum));
+            let which = std::fs::read(shell::path(&cat!(roots, "/", name, "/which"))).unwrap();
+            assert_eq!(which, w.as_bytes());
+            let st = stamp_of(&roots, &name).unwrap();
+            assert_eq!(stamp_line(&st, b"sha256").unwrap(), sum);
+        }
         rm_tree(&d);
     }
 
@@ -2180,7 +2254,10 @@ local 1-1 mine file:///srv/repo/local-1-1-any.pkg.tar.xz\n";
             ..Laid::default()
         };
         assert!(a.t.is_aur());
-        assert_eq!(a.t.tree(), b"aur~pfetch-1.11.0-1-any");
+        assert_eq!(
+            a.t.tree(b"0123456789abcdef0123"),
+            b"aur~pfetch~0123456789abcdef"
+        );
         assert_eq!(
             String::from_utf8_lossy(&up_line(std::slice::from_ref(&a))),
             "packages over the box's /usr: aur/pfetch 1.11.0-1; aur/pfetch at 635e8660af39: omabox's own build from the AUR, unsigned; nothing installed"
@@ -2196,7 +2273,10 @@ local 1-1 mine file:///srv/repo/local-1-1-any.pkg.tar.xz\n";
             },
             ..Laid::default()
         };
-        assert_eq!(r.t.tree(), r.t.stem());
+        assert_eq!(
+            r.t.tree(b"0123456789abcdef0123"),
+            b"figlet~0123456789abcdef"
+        );
         assert!(up_line(&[r, a.clone()]).ends_with(
             b"omabox's own build from the AUR, unsigned; every other signature good in pacman's keyring; nothing installed"
         ));

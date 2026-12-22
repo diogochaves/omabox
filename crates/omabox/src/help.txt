@@ -382,7 +382,8 @@ you: it reads the sync databases, needs no root, and omabox never refreshes them
 moved on, up says so); each package and its .sig are copied from pacman's cache or fetched into yours
 (~/.cache/omabox/.pkg), and every signature must be good by a key pacman's keyring trusts, as pacman
 checks it, before anything is unpacked (refused otherwise, nothing unpacked, no box). Unpacked once per
-version, never its install scriptlet (said when it has one). In the box, /usr is a read-only overlay of
+file, never its install scriptlet (said when it has one); at its end, up removes the unpacked packages no
+box uses any more (not used for 30 days; a day for one with a newer build used since) and says so. In the box, /usr is a read-only overlay of
 the host's and the packages' (programs find their libraries, QML modules and fonts with no PATH or
 LD_LIBRARY_PATH); their /etc is a layer under the box's /etc, each /opt/NAME is mounted read-only, the
 rest (/var) is left out (said). The caches pacman's hooks would build after an install (an icon theme's,

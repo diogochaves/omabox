@@ -15,6 +15,12 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
   nothing when it cannot; `omabox config update-check off` ends it
   ([#605](https://github.com/diogochaves/omabox/issues/605)).
 
+### Changed
+
+- `up --pkg` clears omabox's cache of unpacked packages no box uses, and says what it freed: those not used
+  for 30 days, a day for a build with a newer one, and everything unpacked by omabox 1.16.1 or older, once.
+  Nothing was ever removed before ([#577](https://github.com/diogochaves/omabox/issues/577)).
+
 ### Fixed
 
 - `omabox record` lost its timing (`--cut-idle` exit 1, `--monitor all` no video) on a system without
@@ -32,6 +38,9 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
   A second save now waits ([#608](https://github.com/diogochaves/omabox/issues/608)).
 - `omabox peek --take` just after you gave the box back could fail to open, or open a box the agent could
   still type in ([#613](https://github.com/diogochaves/omabox/issues/613)).
+- `up --pkg` with a package built again at the same version removed the first build's files from under a
+  box that had it. Each build has its own folder in omabox's cache now, never changed once there
+  ([#577](https://github.com/diogochaves/omabox/issues/577)).
 - `up --pkg` refused a package that pacman's cache holds without its signature file, as an install image
   leaves it, with "no answer (no network?)": both are fetched from the repository's server now
   ([#612](https://github.com/diogochaves/omabox/issues/612)).

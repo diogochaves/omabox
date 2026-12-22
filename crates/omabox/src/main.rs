@@ -67,6 +67,7 @@ mod paths;
 mod pidfd;
 mod pkg;
 mod pkgcache;
+mod pkgprune;
 mod plugins;
 mod probe;
 mod procfs;

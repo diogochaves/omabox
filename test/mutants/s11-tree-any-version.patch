@@ -1,0 +1,12 @@
+diff --git a/crates/omabox/src/pkg.rs b/crates/omabox/src/pkg.rs
+--- a/crates/omabox/src/pkg.rs
++++ b/crates/omabox/src/pkg.rs
+@@ -998,7 +998,7 @@
+     // newest, and is refused below as it would be with none)
+     let vouches = |st: &[u8]| {
+         let is = |k: &[u8], v: &[u8]| stamp_line(st, k).as_deref() == Some(v);
+-        is(b"sha256", &sum) && is(b"name", &t.name) && is(b"version", &t.version)
++        is(b"sha256", &sum) && is(b"name", &t.name)
+     };
+     let mut free = None;
+     for n in 0..100 {

@@ -4,7 +4,7 @@
 //! bring files a hook acts on. Never on the host's /usr: each tool runs as the user in a throwaway
 //! bwrap with no network, the host's /usr and the packages' trees as the read-only lower layers of
 //! an overlay and a folder of the cache as its upper, so what it writes lands there; its regular
-//! files are copied into one tree of the cache (`root/cache~HASH`), keyed by the package set and the
+//! files are copied into one tree of the cache (`root/cache~HASH`, never changed once there: #577), keyed by the package set and the
 //! host's state that feeds the caches (each output and input folder's time and size, each tool's),
 //! and laid on top of the box's /usr overlay. A host update changes the key, so the next up builds
 //! it again. A tool missing on the host (and in the packages) is skipped, and said.
@@ -14,12 +14,12 @@ use crate::pkg::Laid;
 use crate::shell;
 
 /// The format of the key (a change rebuilds every cache).
-const VERSION: &str = "omabox-pkg-caches 1";
+pub const VERSION: &str = "omabox-pkg-caches 1";
 /// A cache tree's name in the cache's root: `~` is in no package name, as aur~'s.
 pub const TREE_PREFIX: &str = "cache~";
 /// The record a cache tree holds: its key, then what was built. In the tree, unlike a package's
 /// (finding 932): omabox makes this one, and all it copies in goes under its `usr`.
-const STAMP: &str = ".omabox-pkg";
+pub const STAMP: &str = ".omabox-pkg";
 
 /// The most one tool's cache may be, in bytes (the largest icon themes' are some 100 MB).
 const CACHE_CAP: u64 = 1 << 30;
@@ -336,15 +336,15 @@ fn run_job(layers: &[Vec<u8>], up: &[u8], work: &[u8], tool: &str, j: &Job) -> R
 }
 
 /// Copy the regular files under FROM, which a package's own tool filled, into TO, folders made as
-/// needed (no link, no whiteout, none of overlayfs's own attributes nor the tool's modes), CACHE_CAP
+/// needed (no link, no whiteout, none of overlayfs's own attributes nor the tool's modes), CAP
 /// bytes at most: each through boxes::copy_beneath, so a link swapped in is never followed.
-fn copy_files(from: &[u8], to: &[u8]) -> std::io::Result<()> {
+fn copy_files(from: &[u8], to: &[u8], cap: u64) -> std::io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     let base = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
         .open(shell::path(from))?;
-    let mut left = CACHE_CAP;
+    let mut left = cap;
     for rel in files_under(from) {
         // (a whiteout or a link: skipped unopened; copy_beneath judges what it opens for itself)
         let m = std::fs::symlink_metadata(shell::path(&cat!(from, "/", rel)));
@@ -423,15 +423,20 @@ pub fn build(laid: &[Laid], roots: &[u8]) -> Option<Caches> {
     }
     let trees: Vec<(Vec<u8>, Vec<u8>)> = with_usr
         .iter()
-        .map(|l| (l.t.tree(), l.sum.clone()))
+        .map(|l| (l.t.tree(&l.sum), l.sum.clone()))
         .collect();
     let key = key_text(&trees, &jobs);
     let mut c = Caches {
         fonts,
         ..Caches::default()
     };
-    let tmp = cat!(roots, "/.tmp-", std::process::id().to_string(), "-caches");
-    crate::pkg::rm_tree(&tmp);
+    let tmp = cat!(
+        roots,
+        "/",
+        crate::pkg::TMP_PREFIX,
+        crate::pkg::own_suffix(),
+        "-caches"
+    );
     let fail_all = |c: &mut Caches, why: &str| {
         c.failed = jobs.iter().map(|(j, _)| cat!(j.what, ": ", why)).collect();
     };
@@ -443,42 +448,37 @@ pub fn build(laid: &[Laid], roots: &[u8]) -> Option<Caches> {
         return Some(c);
     }
     let hash = crate::pkg::sha256(&cat!(tmp, "/key"));
-    if hash.len() < 20 {
+    if hash.len() < crate::pkg::HASH_LEN {
         fail_all(&mut c, "cannot hash its key (sha256sum)");
         crate::pkg::rm_tree(&tmp);
         return Some(c);
     }
-    let dest = cat!(roots, "/", TREE_PREFIX, &hash[..20]);
-    c.root = dest.clone();
+    let base = cat!(TREE_PREFIX, &hash[..crate::pkg::HASH_LEN]);
     // (another up building the same waits here, then takes this one's: finding 935)
-    let _lock = match crate::pkg::lock(
-        roots,
-        &cat!(TREE_PREFIX, &hash[..20]),
-        b"building these packages' caches",
-    ) {
+    let _lock = match crate::pkg::lock(roots, &base, b"building these packages' caches") {
         Ok(l) => l,
         Err(e) => {
             fail_all(&mut c, &String::from_utf8_lossy(&e));
-            c.root.clear();
             crate::pkg::rm_tree(&tmp);
             return Some(c);
         }
     };
-    let have = std::fs::read(shell::path(&cat!(dest, "/", STAMP))).unwrap_or_default();
     let head = cat!(key, "--\n");
-    if have.starts_with(&head) && shell::path(&cat!(dest, "/usr")).is_dir() {
-        read_record(&have[head.len()..], &mut c);
+    let (have, free) = kept(roots, &base, &head);
+    if let Some((root, was)) = &have {
+        c.root.clone_from(root);
+        c.built.clone_from(&was.built);
+        crate::pkg::touch(&cat!(root, "/", STAMP));
+    }
+    if let Some((_, was)) = have {
+        c.failed = was.failed;
+        c.skipped = was.skipped;
         c.reused = true;
         crate::pkg::rm_tree(&tmp);
         return Some(c);
     }
     let out = cat!(tmp, "/out");
-    let made = std::fs::create_dir_all(shell::path(&cat!(out, "/usr")));
-    if made.is_err() {
-        fail_all(&mut c, "cannot write omabox's cache");
-        crate::pkg::rm_tree(&tmp);
-        return Some(c);
-    }
+    let mut new = Vec::new();
     for (n, (j, t)) in jobs.iter().enumerate() {
         let Some(t) = t else {
             c.skipped
@@ -492,34 +492,69 @@ pub fn build(laid: &[Laid], roots: &[u8]) -> Option<Caches> {
         let r = match dirs {
             Err(e) => Err(e.to_string().into_bytes()),
             Ok(()) => run_job(&layers, &up, &work, t, j).and_then(|_| {
-                copy_files(&up, &cat!(out, "/usr")).map_err(|e| e.to_string().into_bytes())
+                copy_files(&up, &cat!(out, "/usr"), CACHE_CAP).map_err(|e| {
+                    // (none of it, not a part: a box has the host's then)
+                    for f in files_under(&up) {
+                        let _ = std::fs::remove_file(shell::path(&cat!(out, "/usr/", f)));
+                    }
+                    e.to_string().into_bytes()
+                })
             }),
         };
         match r {
-            Ok(()) => c.built.push(j.what.clone()),
+            Ok(()) => new.push(j.what.clone()),
             Err(e) => c.failed.push(cat!(j.what, ": ", t, " failed: ", e)),
         }
     }
-    let rec = cat!(head, record(&c));
-    if std::fs::write(shell::path(&cat!(out, "/", STAMP)), rec).is_err() {
-        fail_all(&mut c, "cannot write its stamp");
-        c.built.clear();
-        c.root.clear();
-        crate::pkg::rm_tree(&tmp);
+    let mut all = c.clone();
+    all.built.extend(new.iter().cloned());
+    let dest = cat!(roots, "/", free);
+    let usr = cat!(out, "/usr");
+    let made = std::fs::create_dir_all(shell::path(&usr))
+        .and_then(|()| {
+            std::fs::write(
+                shell::path(&cat!(out, "/", STAMP)),
+                cat!(head, record(&all)),
+            )
+        })
+        .and_then(|()| crate::pkg::rename_new(&out, &dest));
+    crate::pkg::rm_tree(&tmp);
+    if let Err(e) = made {
+        // (an earlier up's tree is still what the box gets)
+        let why = cat!(": cannot write omabox's cache: ", e.to_string());
+        c.failed.extend(new.iter().map(|w| cat!(w, why)));
         return Some(c);
     }
-    crate::pkg::rm_tree(&dest);
-    if std::fs::rename(shell::path(&out), shell::path(&dest)).is_err() {
-        // (an omabox without the lock made it meanwhile: its, when it has the same key)
-        let now = std::fs::read(shell::path(&cat!(dest, "/", STAMP))).unwrap_or_default();
-        if !now.starts_with(&head) {
-            fail_all(&mut c, "cannot move it into omabox's cache");
-            c.built.clear();
-            c.root.clear();
+    all.root = dest;
+    Some(all)
+}
+
+/// ROOTS' trees of BASE (itself, BASE.1...: each one a retry that built more than the one before): the
+/// last whose record starts with HEAD (the whole key), with what it says; and the first name past them
+/// all, free.
+fn kept(roots: &[u8], base: &[u8], head: &[u8]) -> (Option<(Vec<u8>, Caches)>, Vec<u8>) {
+    let mut last = None;
+    let mut next = 0;
+    for n in shell::glob(&shell::path(roots), false) {
+        let Some(i) = crate::pkgprune::number_of(&n, base) else {
+            continue;
+        };
+        next = next.max(i.saturating_add(1));
+        let root = cat!(roots, "/", n);
+        let have = std::fs::read(shell::path(&cat!(root, "/", STAMP))).unwrap_or_default();
+        if have.starts_with(head)
+            && shell::path(&cat!(root, "/usr")).is_dir()
+            && last.as_ref().is_none_or(|(l, _, _)| *l < i)
+        {
+            let mut c = Caches::default();
+            read_record(&have[head.len()..], &mut c);
+            last = Some((i, root, c));
         }
     }
-    crate::pkg::rm_tree(&tmp);
-    Some(c)
+    (
+        last.map(|(_, root, c)| (root, c)),
+        crate::pkg::numbered(base, next),
+    )
 }
 
 /// The tree's layer of the box's /usr, when it has one.
@@ -790,7 +825,7 @@ mod tests {
             });
             for n in 0..30 {
                 let to = shell::bytes(&d.join(format!("to{n}"))).to_vec();
-                let _ = copy_files(shell::bytes(&up), &to);
+                let _ = copy_files(shell::bytes(&up), &to, CACHE_CAP);
                 for f in files_under(&to) {
                     copied += 1;
                     let t = std::fs::read(shell::path(&cat!(to, "/", f))).unwrap();

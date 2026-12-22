@@ -88,8 +88,10 @@ pub fn make(ctx: &mut Ctx, mut u: Up) -> Res<()> {
     }
     // `up --pkg` (#557): resolved, fetched, every signature checked and unpacked before anything of
     // the box is made, so a refusal leaves nothing.
+    let mut hold = None;
     if !u.pkg_names.is_empty() {
-        u.pkgs = crate::pkg::lay(&u.pkg_names).map_err(|e| ctx.die(e))?;
+        let (pkgs, h) = crate::pkg::lay(&u.pkg_names).map_err(|e| ctx.die(e))?;
+        (u.pkgs, hold) = (pkgs, Some(h));
         // (what pacman's hooks would build for them, built for the box: #575)
         u.pkg_caches = crate::pkgcache::build(&u.pkgs, &crate::pkg::roots());
     }
@@ -171,7 +173,7 @@ pub fn make(ctx: &mut Ctx, mut u: Up) -> Res<()> {
     let started = launch(ctx, &u, &devs, &made, &launched)?;
     let crashed = wait_up(ctx, &u, started.owner, made.shell_before, &drop_trap)?;
     drop_trap();
-    up_said(
+    let said = up_said(
         ctx,
         &mut u,
         UpEnd {
@@ -179,7 +181,15 @@ pub fn make(ctx: &mut Ctx, mut u: Up) -> Res<()> {
             at_term: started.at_term,
             crashed,
         },
-    )
+    );
+    // The box has its packages mounted: what no box uses any more goes from the cache, at the end, so
+    // the box waits for none of it (#577).
+    if hold.take().is_some()
+        && let Some(l) = crate::pkgprune::prune(&crate::pkg::roots())
+    {
+        say(l);
+    }
+    said
 }
 
 /// What `make_home` hands on: what the desk seeding copied, and what is known before the box runs.

@@ -18696,7 +18696,8 @@ from them.
     could name B's tree. **Now** a lock per tree (`.lock~TREE`, flock) covers looking at the stamp,
     replacing the tree and writing the stamp, the caches' tree too, and the folder's id is taken before
     the rename. (The empty lock files stay: removing one would let two ups each hold "the" lock.) One
-    after the other, two builds still replace each other's tree, a box's of the first included (#577).
+    after the other, two builds still replaced each other's tree, a box's of the first included (not
+    since 944).
     **The file checked and the file unpacked.** gpg, sha256sum and each bsdtar opened the file by path.
     **Now** it is held open and is each tool's stdin. That alone would not do: ups shared the name
     `FILE.part`, and curl opens `-o NAME` at the first body byte, so a killed up's curl (a signal to
@@ -18849,6 +18850,29 @@ from them.
     **Trap.** That alone leaves a second gap: a return drops the record first and the lock file after, and a
     `peek --take` between the two had its own new lock file removed. `lend::begin` takes the return's lock.
     Tests: `t_peek_take`.
+944. **A package's tree is its file's, and what has it mounted is read from bwrap's words** (2026-12-22, #577,
+    SECURITY.md S11). Reproduced: a box's `/etc/NAME` and `/opt/NAME` were empty once the package, built again
+    at the same version, was laid into another box (its `/usr/bin` still answered from the kernel's cache).
+    **Now** `root/NAME~HASH`, 16 digits of the file's sha256; one there that its stamp does not vouch for is
+    passed over (`NAME~HASH.1`), never replaced. The version is not in the name: the layers of an overlay
+    share one mount option (3500 bytes, `OVERLAY_MAX`), and both would cost a tenth of the packages.
+    **Trap: a tree found by its hash skips the check of its version.** A mirror that serves an older signed
+    file as the new version is refused by its .PKGINFO, which is read when unpacking; with the older one's tree
+    still there, nothing was unpacked and it passed. The stamp's name and version must be the target's too.
+    **Trap: mountinfo does not name an overlay's layers.** bwrap 0.13 gives them as `/proc/self/fd/N`, which
+    is what `lowerdir=` shows for good; box.json has no tree either. The box's pid 1 is bwrap, and its
+    `/proc/PID/cmdline` has every `--overlay-src`, from an older omabox too. All processes' cmdlines are
+    read (873 here: 4 ms).
+    **The gap between choosing and mounting:** an up shares a lock (`root/.use`) from before it looks at a
+    tree until its box is up; a prune takes it alone or does nothing. An older omabox takes no such lock: its
+    trees (another naming) go only while no other omabox with `--pkg` and this cache runs, each under its
+    `.lock~`, taken before the processes are read. Those locks stay (935).
+    **Cost:** trees are renamed aside under the lock and deleted after it, 200 ms at most, the rest at the
+    next; 191 MB in 2500 files took 150 ms, an up with nothing to prune no longer than before (1.02 s).
+    **Rejected:** asking box.json which packages a box has (a name and version, not a file); a lock held by
+    the box (a descriptor of the cache inside it); pruning in any other command.
+    Not pruned: the downloads (`.pkg/files`). Tests and mutants: SECURITY.md S11's row; `s11-tree-*`,
+    `s11-prune-*`.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

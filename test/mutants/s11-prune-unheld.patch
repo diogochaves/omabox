@@ -1,0 +1,12 @@
+diff --git a/crates/omabox/src/pkgprune.rs b/crates/omabox/src/pkgprune.rs
+--- a/crates/omabox/src/pkgprune.rs
++++ b/crates/omabox/src/pkgprune.rs
+@@ -311,7 +311,7 @@
+ /// Under the lock: each tree no box uses renamed aside, its stamp and lock with it, and the folders
+ /// killed ups left. Their names.
+ fn aside(roots: &[u8], uses: &dyn Fn() -> Option<(HashSet<Vec<u8>>, bool)>) -> Vec<Vec<u8>> {
+-    let Ok(_alone) = try_lock(roots, USE_LOCK.as_bytes(), libc::LOCK_EX) else {
++    let Ok(_alone) = try_lock(roots, USE_LOCK.as_bytes(), libc::LOCK_SH) else {
+         return Vec::new();
+     };
+     let names = || -> Vec<Vec<u8>> {

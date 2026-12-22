@@ -1,0 +1,22 @@
+diff --git a/crates/omabox/src/pkg.rs b/crates/omabox/src/pkg.rs
+--- a/crates/omabox/src/pkg.rs
++++ b/crates/omabox/src/pkg.rs
+@@ -70,7 +70,7 @@
+             },
+             bare(&self.name),
+             "~",
+-            &sum[..sum.len().min(HASH_LEN)]
++            &b"0123456789abcdef"[..sum.len().min(HASH_LEN)]
+         )
+     }
+ }
+@@ -1012,7 +1012,8 @@
+                 stamp_line(&st, b"scriptlet").as_deref() == Some(b"yes"),
+             ));
+         }
+-        if std::fs::symlink_metadata(shell::path(&cat!(roots, "/", name))).is_err() {
++        rm_tree(&cat!(roots, "/", name));
++        if n == 0 {
+             free = Some(name);
+             break;
+         }
