@@ -23,7 +23,11 @@ jobs:
           shellcheck --version
       # Every shell script but spike/ (the original record, superseded by the CLI).
       - name: shellcheck
-        run: shellcheck install.sh release.sh docs/demo.sh test/run.sh test/mutants.sh share/*.sh share/bin/* $(grep -l "^#!" share/guard/*)
+        run: shellcheck install.sh release.sh docs/demo.sh test/run.sh test/mutants.sh test/docs.sh share/*.sh share/bin/* $(grep -l "^#!" share/guard/*)
+      # Links, cited findings, exit codes and sizes in the documents (#616). In this job, so the release
+      # check (release.sh --ci, #614) covers it.
+      - name: test/docs.sh
+        run: test/docs.sh
 
   rust:
     runs-on: ubuntu-latest

@@ -4,7 +4,7 @@
 # A BROKEN entry (its patch no longer applies, after a refactor) is made again against the new code,
 # never deleted: test/mutants.sh --check says which, without a build.
 #
-# Columns, one tab between: NAME, the rule (S1-S12, as SECURITY.md numbers them), the tests (space
+# Columns, one tab between: NAME, the rule (S1-S13, as SECURITY.md numbers them), the tests (space
 # between; each one must fail, and each passes on the baseline, HEAD without a patch), what the patch
 # takes out, and an optional fifth: the skips that may excuse it, an extended regex each skip line of a
 # test must match (a tool the proof needs, which a machine may lack): such a test, failing nothing,

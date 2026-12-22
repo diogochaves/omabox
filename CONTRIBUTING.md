@@ -33,15 +33,16 @@ report it privately, as [SECURITY.md](SECURITY.md) says, not in an issue.
 ```bash
 ./install.sh           # builds the tools, omabox itself (cargo, into build/omabox) and aquamarine's fix
 test/run.sh unit       # the fast tier, no box
+test/docs.sh           # the documents' links, cited findings, exit codes and sizes (seconds; in the fast tier too)
 test/run.sh            # the whole suite in real, headless boxes, side by side (about 27 min at -j 4); before a PR
 test/run.sh -j 1       # the same, one test at a time (much longer): what a leak is pinned to, exactly
 OMABOX_AQUAMARINE=system test/run.sh   # on the system's aquamarine, as a package without the fix runs
 test/run.sh --installed   # against omabox installed read-only at /usr/lib/omabox, as a package would (a throwaway namespace)
-shellcheck install.sh release.sh docs/demo.sh test/run.sh test/mutants.sh share/*.sh share/bin/* $(grep -l "^#!" share/guard/*)
+shellcheck install.sh release.sh docs/demo.sh test/run.sh test/mutants.sh test/docs.sh share/*.sh share/bin/* $(grep -l "^#!" share/guard/*)
 cargo fmt --all --check && cargo clippy --all-targets -- -D warnings && cargo test   # omabox itself (crates/omabox)
 ```
 
-CI runs that shellcheck (version 0.12.0), the cargo checks and the release build on every pull request. It cannot run the suite: that needs
+CI runs that shellcheck (version 0.12.0), `test/docs.sh`, the cargo checks and the release build on every pull request. It cannot run the suite: that needs
 a Hyprland session, so run it yourself and say in the pull request what passed.
 
 Read [AGENTS.md](AGENTS.md) first, whether you are a person or an agent: it has the rules the code
