@@ -29,7 +29,7 @@ optdepends=("quickshell: a shell in a box (Omarchy's bar in Omarchy boxes; plain
             'foot: a terminal for plain boxes'
             "python: omabox log journal (a box's journal sockets), the agent guard for Codex, a jailed agent's project in its box"
             "gdb: omabox gdb (backtraces of a box's Hyprland or shell)"
-            'imagemagick: omabox shot --changed and omabox calibrate (the test card)'
+            'imagemagick: omabox check, find, calibrate, and shot --changed, --diff, --zoom and --grid'
             "mesa-utils: up and ls say when a box's apps render in software"
             'wf-recorder: omabox record (videos of a box)'
             'ffmpeg: omabox record'

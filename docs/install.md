@@ -219,6 +219,9 @@ when you set them):
 | `~/.local/state/omabox` | `check/` (shots and reports of each `check run` without `-o`), `failed-runs/` (logs of the last 10 throwaway boxes that did not start), `latest-release` (`update-check`'s last answer), `install-check/` (a failed `install.sh --check`'s logs); in a checkout also what its tests keep | yes; copy a report you want first (approved baselines are where you put them, not here) |
 | `~/.local/share/omabox` | `saves/` (`omabox save`), `records/` (videos of a jailed agent's box stopped from outside its jail); `aquamarine/` and `crash-watch/`, which `setup --remove` takes away | only if you want no save or video in it |
 
+`setup` also makes the agents' skill folders (`~/.claude/skills`, `~/.agents/skills`) when they are missing;
+they stay, empty if nothing else uses them: `rmdir` them if you like.
+
 Shots and videos with no `-o` go to `/tmp` (`omabox-*`), and a box's own files to your runtime dir
 (`/run/user/<uid>/omabox*`): both are gone after a reboot.
 

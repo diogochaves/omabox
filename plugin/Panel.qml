@@ -312,7 +312,7 @@ Panel {
     var t = Date.parse(created || "")
     if (isNaN(t)) return ""
     var m = Math.max(0, Math.floor((now - t) / 60000))
-    if (m < 1) return "just now"
+    if (m < 1) return "now"
     if (m < 60) return m + "m"
     var h = Math.floor(m / 60)
     if (h < 24) return h + "h " + (m % 60) + "m"
