@@ -179,6 +179,35 @@ fn recorded_reaper(d: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
     }
 }
 
+/// Whether the reaper the box dir records is alive: the process that wrote the record, still a
+/// reaper of this box.
+pub fn reaper_recorded(ctx: &Ctx) -> bool {
+    recorded_reaper(&ctx.d).is_some_and(|(p, start)| {
+        crate::procfs::proc_start(&p).is_some_and(|s| s == start)
+            && std::fs::read(shell::path(&cat!("/proc/", p, "/cmdline")))
+                .is_ok_and(|cl| reaper_of(&cl, &ctx.name))
+    })
+}
+
+/// Whether some process is the reaper of box NAME made at CREATED, whichever omabox it runs.
+pub fn reaper_running(name: &[u8], created: &[u8]) -> bool {
+    let Ok(rd) = std::fs::read_dir("/proc") else {
+        return false;
+    };
+    rd.flatten()
+        .filter(|e| shell::is_num(e.file_name().as_encoded_bytes()))
+        .filter_map(|e| std::fs::read(e.path().join("cmdline")).ok())
+        .any(|cl| {
+            reaper_of(&cl, name)
+                && cl
+                    .strip_suffix(b"\0")
+                    .unwrap_or(&cl)
+                    .split(|&c| c == 0)
+                    .next_back()
+                    == Some(created)
+        })
+}
+
 /// Whether CMDLINE (NUL-ended words) is a reaper of box NAME, whichever omabox it runs: `((/usr/bin/)?bash
 /// )?/.../omabox _reap NAME CREATED...` (reaper_line's forms, with any ROOT).
 fn reaper_of(cmdline: &[u8], name: &[u8]) -> bool {
@@ -1299,6 +1328,13 @@ mod tests {
             Some((me, start)),
             "...its pid, its start"
         );
+        // (#607: this process is no reaper, whatever its record says; nor is one of the name's made
+        // at another time this box's)
+        assert!(
+            !reaper_recorded(&ctx),
+            "recorded, but not a reaper: none alive"
+        );
+        assert!(!reaper_running(&ctx.name, b"123"), "none in /proc");
         for bad in ["", "1", "1 2 3", "x 2", "1 -2"] {
             std::fs::write(ctx.at(REAPER_PID), bad).unwrap();
             assert_eq!(recorded_reaper(&ctx.d), None, "{bad:?}: no record");

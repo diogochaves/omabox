@@ -49,6 +49,7 @@ s8-guard-uinput	S8	t_unit_guard_dispatcher	share/guard/ydotool (and the five tha
 s9-jail-any-namespace	S9	cargo:find_jail_wants_ai_jail_in_the_brokers_namespaces	broker_side.rs find_jail: an ai-jail in any namespace taken as the jail (a fake one inside it)
 s10-protect-tcp-only	S10	cargo:net::tests::rules t_protect_ports_ns	net.rs protect_rules: UDP to a protected port no longer rejected	no user and network namespace of the test's own
 s10-pasta-forwards-protected	S10	cargo:pasta_opens_what_it_should t_protect_ports	net.rs pasta_args: protected ports no longer left out of pasta's forwards
+s10-reaper-any-net	S10	cargo:a_reaper_guards_only_from_its_ups_network	reap.rs in_hostnet: a reaper started again from a sandbox's own network sets that one's addresses in the protected ports' rule
 s11-marginal-trust	S11	cargo:pkg::tests::verdicts cargo:signatures_with_gpg	pkg.rs: a signature by a key trusted marginally, or not at all, taken as good
 s11-stamp-in-tree	S11	cargo:pkg::tests::stamp_never_in_the_tree t_pkg_stamp	pkg.rs: omabox's stamp written by path into the tree the package filled, through a link it holds
 s11-cache-by-path	S11	cargo:no_swapped_link_followed	pkgcache.rs copy_files: a file a package's tool wrote opened by its path, through a link swapped in

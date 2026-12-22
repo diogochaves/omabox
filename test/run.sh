@@ -7398,7 +7398,7 @@ t_unit_agent_session() {
   local reap=$ROOT/crates/omabox/src/cmd/reap.rs
   if [ -f "$reap" ]; then
     check_eq "no down in the reaper whose failure ends it (it would end the reaper when the down fails)" "" \
-      "$(awk '/^#\[cfg\(test\)\]/ { exit } /down\(ctx/ && !/^[[:space:]]*down\(ctx, (true|false)\)\?;[[:space:]]*$/ { print FNR ": " $0 }' "$reap")"
+      "$(awk '/^#\[cfg\(test\)\]/ { exit } /down\(ctx/ && !/^[[:space:]]*down\(ctx, (true|false), (None|Some\(r\.idle\))\)\?;[[:space:]]*$/ { print FNR ": " $0 }' "$reap")"
     check "...the check read them ($(grep -c 'down(ctx, ' "$reap") downs)" test "$(grep -c 'down(ctx, ' "$reap")" -ge 6
   else skip "no down in the reaper whose failure ends it" "no crate here (an install)"; fi
   # (agent_proc fails when its agent's start time cannot be read, it exited meanwhile: select.rs
@@ -9885,6 +9885,73 @@ t_reap_race() {
   until_ok 20 reaper_gone "$B"   # its first poll after the box died decides, then it goes
   check_eq "a headless box that wrote the closed file and died stays dead" dead "$(ob ls --json | jq -r --arg n "$B" '.[] | select(.name == $n) | .state')"
   check "...its logs kept" test -e "$XDG_RUNTIME_DIR/omabox/$B/box.log"
+  ob down "$B" >/dev/null 2>&1
+}
+
+# #607 (finding 941): the reaper of a --systemd box in a scope of its own, as the box is, so the end of
+# the caller's cgroup (a harness's unit stopped) leaves the box its idle limit; one that died all the
+# same started again by the next command on the box, `up` too, one only however many come at once,
+# down ending it; and an idle box used while its reaper waited for the box's lock kept.
+reaper_of_box() { # NAME: the pid its box dir records, while it is that box's reaper
+  local p; read -r p _ < "$XDG_RUNTIME_DIR/omabox/$1/reaper.pid" 2>/dev/null || return 1
+  [[ $(tr '\0' ' ' 2>/dev/null < "/proc/$p/cmdline") == *"omabox _reap $1 "* ]] && echo "$p"
+}
+rk_kill() { [ -n "$1" ] && kill -KILL "$1"; }   # (never 0: the suite's own group)
+t_reaper_kept() {
+  local B=$P-rk sc=omabox-suite-rk-$$ scp r r2 c p lock
+  if systemctl --user show-environment >/dev/null 2>&1; then
+    systemd-run --user --scope --quiet --unit="$sc" -- \
+      sh -c '"$0" up "$1" --systemd --no-shell --idle 10m >"$2" 2>&1; echo "exit $?" >>"$2"; exec sleep 600' \
+      "$CLI" "$B" "$TMP/rk.out" >/dev/null 2>&1 &
+    scp=$!
+    if until_ok 90 grep -q '^exit ' "$TMP/rk.out" >/dev/null && grep -q '^exit 0' "$TMP/rk.out"; then
+      r=$(reaper_of_box "$B")
+      check_match "up --systemd: its reaper in a scope of its own" "/omabox-$B-reap-[0-9]+\\.scope$" "$(cat "/proc/${r:-0}/cgroup" 2>&1)"
+      systemctl --user stop "$sc.scope" 2>/dev/null; wait "$scp" 2>/dev/null
+      check_eq "...the caller's scope stopped: the same reaper watches the box" "${r:-none} up" \
+        "$(reaper_of_box "$B") $(ob ls --json | jq -r --arg n "$B" '.[] | select(.name == $n) | .state')"
+    else
+      no "up --systemd in a scope of the test's" "$(cat "$TMP/rk.out" 2>&1)"
+      systemctl --user stop "$sc.scope" 2>/dev/null; wait "$scp" 2>/dev/null
+    fi
+    ob down "$B" >/dev/null 2>&1
+  else skip "a --systemd box's reaper outlives its caller's unit" "no systemd user manager here"; fi
+  up_ok "$B" --idle 10m --no-shell || { no "up" "$UP_OUT"; return; }
+  r=$(reaper_of_box "$B")
+  check "its reaper killed" rk_kill "$r"
+  until_ok 5 reaper_gone "$B" >/dev/null
+  c=(); for p in 1 2 3 4; do ob windows -b "$B" >/dev/null 2>&1 & c+=($!); done; wait "${c[@]}"
+  check "...the next command starts one again" until_ok 5 reaper_of_box "$B"
+  check_eq "...one, though four came at once" 1 "$(pgrep -fc "omabox _reap $B ")"
+  check_match "...said in reap.log" "its reaper was gone: started again" "$(cat "$XDG_RUNTIME_DIR/omabox/$B/reap.log")"
+  r=$(reaper_of_box "$B")
+  ob windows -b "$B" >/dev/null 2>&1
+  check_eq "...a command after it starts no other" "${r:-none} 1" "$(reaper_of_box "$B") $(pgrep -fc "omabox _reap $B ")"
+  rk_kill "$r"; until_ok 5 reaper_gone "$B" >/dev/null
+  check_match "up of a box that is up" "already up" "$(ob up "$B" 2>&1)"
+  check "...starts its reaper again too" until_ok 5 reaper_of_box "$B"
+  r=$(reaper_of_box "$B")
+  check "down" ob down "$B"
+  check "...ends the one started again" until_ok 5 test ! -e "/proc/${r:-none}"
+  # A box with no idle limit has none to start.
+  up_ok "$B" --idle 0 --no-shell --net isolated || { no "up --idle 0" "$UP_OUT"; return; }
+  ob windows -b "$B" >/dev/null 2>&1
+  check "--idle 0: no reaper, and none started" reaper_gone "$B"
+  ob down "$B" >/dev/null 2>&1
+  # Used between the reaper's decision and the lock.
+  up_ok "$B" --idle 10s --no-shell || { no "up --idle 10s" "$UP_OUT"; return; }
+  r=$(reaper_of_box "$B")
+  exec {lock}>"$XDG_RUNTIME_DIR/omabox/.lock-$B"; flock "$lock"
+  held "$B" check "the idle reaper decides and waits for the lock" until_ok 30 reaper_waits "$B"
+  ob windows -b "$B" >/dev/null 2>&1
+  exec {lock}>&-
+  # shellcheck disable=SC2329 # (called through holds)
+  still_up() { [ "$(ob ls --json | jq -r --arg n "$B" '.[] | select(.name == $n) | .state')" = up ]; }
+  check "...used meanwhile: the box is kept" holds 3 still_up
+  check_eq "...its reaper too" "${r:-none}" "$(reaper_of_box "$B")"
+  # shellcheck disable=SC2329 # (called through until_ok)
+  not_up() { ! still_up; }
+  held "$B" check "...and it goes once it is idle again" until_ok 30 not_up
   ob down "$B" >/dev/null 2>&1
 }
 
@@ -18011,6 +18078,14 @@ t_ask() {
   "${in[@]}" down "$C" >/dev/null 2>&1
   check "down: the waiter gone" until_ok 5 waiters_are 0
   check "...its notification closed" closed_by_ask "$id"
+  # #607: a pending ask is use: the idle limit does not end the box under it; a down does, said.
+  check "up a box with a 10 s idle limit" "${in[@]}" up "$C" --no-shell --idle 10s
+  "${in[@]}" ask -b "$C" --wait --timeout 90s "take your time" >"$TMP/$P-ask.out" 2>"$TMP/$P-ask.err" & asking=$!
+  check "a pending ask --wait keeps it up past its idle limit" holds 20 kill -0 "$asking"
+  check_eq "...the box up" up "$("${in[@]}" ls --json | jq -r --arg n "$C" '.[] | select(.name == $n) | .state')"
+  "${in[@]}" down "$C" >/dev/null 2>&1
+  rc=0; wait "$asking" || rc=$?
+  check_eq "...its box taken down: said, 1" "unanswered: box '$C' went down|1" "$(cat "$TMP/$P-ask.out")|$rc"
   rm -f -- "$TMP/$P-ask.out" "$TMP/$P-ask.err"
   ob down "$S" >/dev/null
 }
@@ -30142,7 +30217,7 @@ t_gpu_shared_nvidia() {
 
 UNIT=(t_unit_json t_unit_frames t_unit_fd_exposed t_unit_flag_forms t_unit_exit_codes t_unit_cli_contract t_unit_tree_layer t_unit_tree_controls t_unit_ns_fds t_unit_rec_ff t_unit_gdb_crashes t_unit_home_secrets t_unit_down_jail_race t_unit_calibrate t_unit_git_dirs t_unit_on_box_kill t_unit_monitors t_unit_agent_session t_unit_orphan t_unit_clip t_unit_keys_to_box t_unit_shot_hidden t_unit_config t_unit_shot_fit t_unit_bar_seed_note t_unit_bar_filter t_unit_wait t_unit_wait_facts t_unit_pixel t_unit_gpu t_unit_cpu t_unit_pointer t_unit_window_select t_unit_guard_exec_host t_unit_guard_omarchy_shell t_unit_guard_theme_set t_unit_guard_dispatcher t_unit_layout t_unit_parse_mode t_unit_record t_unit_scene t_unit_duration t_unit_deprecated t_unit_mount_rules t_unit_refusals t_unit_run_named_dead t_unit_cli t_unit_uwsm_guard t_unit_install t_unit_host_session t_unit_guard_settings t_unit_guard_codex_merge t_unit_theme_dir t_unit_plugin_cmd t_unit_plugin_link t_unit_shell_warnings t_unit_xwayland t_unit_desk_shell t_unit_no_seed t_unit_desk_fonts t_unit_version t_unit_skill_tools t_unit_bash_changes t_unit_omarchy_contract t_unit_omarchy45 t_unit_inotifywait t_unit_monitor_add_window t_unit_signal_cleanup t_unit_capture_errors t_unit_jailed_caller t_unit_broker_side t_unit_cli_opts t_unit_skill_opts t_unit_rust_ignored t_unit_saves t_unit_host_dispatch t_unit_bench_checks t_unit_mutants
   t_unit_aquamarine t_unit_aq_runpath t_unit_theme_check t_unit_aq_worktree t_unit_setup t_unit_release t_unit_no_theme t_unit_hyprland t_unit_quickshell t_unit_registry t_unit_leak_scan t_unit_evidence t_unit_jail_policy t_unit_jail_covers t_unit_jail_paths t_unit_relay t_unit_broker_units t_unit_inspect t_unit_parallel t_unit_which t_unit_brief t_unit_run_job t_unit_replace_others t_unit_link_out t_unit_user_unit t_unit_run_cwd_note t_unit_check t_unit_standin_mounts t_unit_doctor t_unit_session_scan t_unit_desk_copy t_unit_autostart t_unit_desk_shell_lua t_unit_missing_hook t_unit_inbox_refusals)
-BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_dms t_desk_waybar t_up_pkg t_pkg_stamp t_aur_build t_aur_recipe t_aur_home t_aur_out t_pkg_caches t_pkg_tools t_tools_ns t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_ask t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_input t_record_hold t_record_frames_log t_frames t_gpu_shared t_record_shared t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_stock_bar t_saves t_save_killed t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
+BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_dms t_desk_waybar t_up_pkg t_pkg_stamp t_aur_build t_aur_recipe t_aur_home t_aur_out t_pkg_caches t_pkg_tools t_tools_ns t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_ask t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_input t_record_hold t_record_frames_log t_frames t_gpu_shared t_record_shared t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_reaper_kept t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_stock_bar t_saves t_save_killed t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
   t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_password t_controls t_controls_cmd t_act t_press t_press_text t_press_more t_press_answers t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
 
 # The tests of what only Omarchy has (#247): its shell, bar and widget, plugins, themes, the desk's
@@ -30163,7 +30238,7 @@ default_jobs() {
   local n m; n=$(($(nproc) / 2)) m=$(awk '/^MemAvailable:/ {print int($2 / 2097152)}' /proc/meminfo)
   [ "$m" -ge "$n" ] || n=$m; [ "$n" -le 8 ] || n=8; [ "$n" -ge 1 ] || n=1; echo "$n"
 }
-SLOW=(t_check t_check_only t_agent_session t_widget t_widget_list t_run_idle t_guard t_peek t_peek_monitors t_peek_take t_ask t_reap_race t_wait t_pointer t_clip t_replace t_idle)
+SLOW=(t_check t_check_only t_agent_session t_widget t_widget_list t_run_idle t_guard t_peek t_peek_monitors t_peek_take t_ask t_reap_race t_reaper_kept t_wait t_pointer t_clip t_replace t_idle)
 
 # The host's session through the CLI's own lookup (HOST_SIG, main's: probe host_session), so the suite
 # runs from a guarded shell too. hyprctl itself: the CLI's host_hyprctl is not a probe (it would pass a

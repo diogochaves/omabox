@@ -93,8 +93,8 @@ omabox brief -b box-3                  # ~15 lines for a subagent's prompt: the 
   ]}
   ```
   `omabox window --pin` pins one floating window by hand (`--pin off` unpins).
-- **Idle**: a headless box goes down after 2 hours with no `omabox` command, peek or `omabox run`
-  against it (`--idle 30m`, `--idle 0` for never, or `OMABOX_IDLE`). A `run -d` job does not count.
+- **Idle**: a headless box goes down after 2 hours with no `omabox` command, peek, waiting `ask` or
+  `omabox run` against it (`--idle 30m`, `--idle 0` for never, or `OMABOX_IDLE`). A `run -d` job does not count.
   A box at `--idle 0` that goes with no agent stays up until `omabox down`: once what started it (a
   script, an agent whose process omabox could not find) is gone, `omabox ls` says `orphan` under IDLE,
   and `omabox down --orphans` takes those down. Nothing does by itself, and a box you start at a

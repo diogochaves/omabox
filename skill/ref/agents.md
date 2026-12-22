@@ -266,7 +266,7 @@ and data cannot be verified in a box: do not report it as tested. (`systemctl --
   for their secret anywhere in the box. With `save` the login survives the box.
 - **When the user may not be reading the chat**, `omabox ask -b NAME "Please sign in to the test
   server" --wait --timeout 10m` puts one notification on their desktop whose one button lends them the
-  box as above (0 once they gave it back, 124 no answer in time, 1 dismissed; without `--wait` it
+  box as above (0 once they gave it back, 124 no answer in time, 1 dismissed or the box went down; it does not idle out meanwhile; without `--wait` it
   returns at once and the button still works until its timeout). Only for what only they can do in
   the box (a sign-in, a choice, a file of theirs); never for progress reports or for a question the
   chat can carry. Your message is shown as plain text, one line, 300 bytes at most. An answer does not

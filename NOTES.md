@@ -18810,6 +18810,22 @@ from them.
     Tests: `t_unit_release`, `t_unit_doctor` (`_doctor_release`), newer.rs's; `test/distros.sh --boxes
     --package FILE [--mirror URL]` by hand before a release.
 
+941. **A box's reaper started again by any command, not by the network it is started from** (2026-12-22,
+    #607). Reproduced: `up --systemd` from a unit's scope, that scope stopped: the reaper gone, the box up
+    with no idle limit for good. It has a scope of its own now (as finding 824's holder), for an
+    interactive box too, which runs in the host Hyprland's cgroup; and `need_box`, `up` and `run` start one
+    when `reaper.pid` names none alive (measured: 24 ms more for that one command).
+    **Trap.** The reaper also keeps the host's addresses in the protected ports' rule (S10), and reads them
+    from its own network. Started again by a command in a sandbox with a network of its own, it would put
+    the sandbox's in their place and open the port on the host's. So `up` writes its network namespace in the
+    box dir (`hostnet`) and a reaper of another one, or of a box from an older omabox (no record), watches
+    without touching the rule.
+    **Limit.** The idle check is asked again under the box's lock, but a command marks its use without that
+    lock: one that marks it after that second look still loses its box.
+    A pending `ask` marks use every 2 s, not every 30 as the other waits do: under an idle limit
+    of less than that, those would still lose their box (read, not run).
+    Tests: `t_reaper_kept`, `t_ask`; mutant `s10-reaper-any-net`.
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.

@@ -21,11 +21,13 @@ const STARTER_JQ: &str = r#".starter | "\(.command), pid \(.pid)""#;
 
 /// A reaper's down (bash's DOWN_IF_CREATED, DOWN_IF_AGENT_GONE): only the box it decided on, created
 /// then, and, when it decided on an agent that exited, only while no agent of its session took it
-/// over (take_over). The reaper's down says nothing while it waits, and leaves no `.down-` marker.
+/// over (take_over), and, when it decided on an idle box, only while that is still idle for as long
+/// (IDLE seconds: a command may have used it while this waited for the lock, #607). The reaper's down says nothing while it waits, and leaves no `.down-` marker.
 #[derive(Default, Clone)]
 pub struct DownIf {
     pub created: Option<Vec<u8>>,
     pub agent_gone: bool,
+    pub idle: Option<i64>,
 }
 
 pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
@@ -151,6 +153,12 @@ fn down_one_with<S: BoxSys + ?Sized>(
     }
     // Nor, when it decided on an agent that exited, a box its session took over meanwhile.
     if cond.agent_gone && crate::boxes::agent_alive(&ctx.d) {
+        return Ok(true);
+    }
+    if cond
+        .idle
+        .is_some_and(|s| !crate::cmd::reap::idle_for(ctx, s))
+    {
         return Ok(true);
     }
     // A box whose PID 1 this user namespace cannot read (a sandbox's call) is left as it is, said as
@@ -360,7 +368,7 @@ fn down_orphans_with<S: BoxSys + ?Sized>(sys: &S, ctx: &mut Ctx) -> Res<()> {
         ));
         let cond = DownIf {
             created: Some(created),
-            agent_gone: false,
+            ..DownIf::default()
         };
         ok &= down_one_with(sys, ctx, &n, &cond)?;
     }

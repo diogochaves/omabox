@@ -148,6 +148,133 @@ impl Sched {
     }
 }
 
+/// box.json's idle limit in seconds, 0 for none.
+fn idle_of(m: &BoxMeta) -> i64 {
+    if m.idle.is_empty() {
+        0
+    } else {
+        shell::test_int(&m.idle).unwrap_or(0)
+    }
+}
+
+/// Whether a box has something for a reaper to watch (up starts one then, and ensure again).
+fn watched(m: &BoxMeta) -> bool {
+    idle_of(m) > 0 || !m.owner.is_empty() || !m.agent.is_empty() || m.interactive() || m.protect
+}
+
+/// The box dir's record of the network namespace its `up` ran in, whose addresses its protected
+/// ports' rule names (S10).
+const HOSTNET: &str = "hostnet";
+
+fn my_net() -> Option<Vec<u8>> {
+    std::fs::read_link("/proc/self/ns/net")
+        .ok()
+        .map(|p| shell::bytes(&p).to_vec())
+}
+
+/// up's, before it starts the reaper of a box with protected ports.
+pub fn record_hostnet(ctx: &Ctx) {
+    if let Some(n) = my_net() {
+        let _ = std::fs::write(ctx.at(HOSTNET), n);
+    }
+}
+
+/// Whether this process is in the network its box's `up` was in. A reaper started again (ensure)
+/// comes from any command, one in a sandbox with a network of its own too: its addresses set in the
+/// rule would take the host's out of it (#607). No record (an older omabox's box): not known, no.
+fn in_hostnet(ctx: &Ctx) -> bool {
+    std::fs::read(ctx.at(HOSTNET)).is_ok_and(|n| my_net() == Some(n))
+}
+
+/// Starts the box's reaper: `setsid -f ROOT/bin/omabox _reap NAME CREATED`, its output the box
+/// dir's reap.log. With SCOPE in a transient systemd scope of its own (`omabox-NAME-reap-PID`), so
+/// that it outlives the caller's cgroup (a harness's unit stopped) as its box does (#607, as the RAM
+/// HOME's holder: finding 824); without a user manager to make one, as without SCOPE.
+pub fn start(ctx: &Ctx, scope: bool) {
+    let created = BoxMeta::load(&ctx.d).created;
+    let go = |scope: bool| -> bool {
+        let log = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(ctx.at("reap.log"));
+        let Ok(log) = log else { return true };
+        let Ok(log2) = log.try_clone() else {
+            return true;
+        };
+        let mut c = if scope {
+            let mut c = crate::sig::command("systemd-run");
+            c.args(["--user", "--scope", "--quiet", "--collect", "--unit"])
+                .arg(shell::path(&cat!(
+                    "omabox-",
+                    ctx.name,
+                    "-reap-",
+                    std::process::id().to_string()
+                )))
+                .args(["--", "setsid"]);
+            c
+        } else {
+            crate::sig::command("setsid")
+        };
+        c.arg("-f")
+            .arg(crate::root().join("bin/omabox"))
+            .arg("_reap")
+            .arg(shell::path(&ctx.name))
+            .arg(shell::path(&created))
+            .stdin(std::process::Stdio::null())
+            .stdout(log)
+            .stderr(log2);
+        // (setsid -f forks the reaper off and returns at once)
+        crate::sig::run_status(c).is_ok_and(|rc| rc == 0)
+    };
+    if !(scope && go(true)) {
+        go(false);
+    }
+}
+
+/// A box up with something to watch and no reaper alive (killed, or gone with the cgroup of the
+/// command that started it): one started again, in a scope of its own (#607). Asked by every command
+/// on a box (need_box), so a live one costs three small reads; /proc is searched only when the
+/// record names none (an older omabox's reaper wrote no record).
+pub fn ensure(ctx: &Ctx) {
+    if crate::jail::in_jail() {
+        return;
+    }
+    let m = BoxMeta::load(&ctx.d);
+    // (an `up` still at work starts its own)
+    if !watched(&m) || crate::teardown::reaper_recorded(ctx) || starting_alive(ctx) {
+        return;
+    }
+    // (one command starts it; another at the same time leaves it to that one)
+    let Some(_lock) = crate::boxes::lock_file(&ctx.at("reaper.lock"), Duration::ZERO) else {
+        return;
+    };
+    if crate::teardown::reaper_recorded(ctx)
+        || crate::teardown::reaper_running(&ctx.name, &m.created)
+    {
+        return;
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(ctx.at("reap.log"))
+    {
+        use std::io::Write;
+        let _ = f.write_all(&cat!(
+            "omabox: ",
+            when(),
+            " box '",
+            ctx.name,
+            "': its reaper was gone: started again\n"
+        ));
+    }
+    start(ctx, true);
+    // (the lock kept until it has written its record, which the next command looks for)
+    let end = std::time::Instant::now() + Duration::from_secs(1);
+    while !crate::teardown::reaper_recorded(ctx) && std::time::Instant::now() < end {
+        crate::sig::sleep(Duration::from_millis(5));
+    }
+}
+
 pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     // SIGPIPE ignored (#440): guard_set writes the rule to nft's stdin, and an nft that ended before
     // reading it (one that fails at once) made that write end the reaper on the spot, its box left
@@ -161,21 +288,16 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     select_box(ctx, &name)?;
     let d = ctx.d.clone();
     let m = BoxMeta::load(&d);
-    let idle = &m.idle;
     let mut r = Reap {
         created: args.get(1).cloned().unwrap_or_default(),
-        idle: if idle.is_empty() {
-            0
-        } else {
-            shell::test_int(idle).unwrap_or(0)
-        },
+        idle: idle_of(&m),
         owner: m.owner.clone(),
         owner_start: m.owner_start.clone(),
         interactive: m.interactive(),
         agent: m.agent.clone(),
         retry_said: false,
         host: None,
-        guard: m.protect.then(|| Guard {
+        guard: (m.protect && in_hostnet(ctx)).then(|| Guard {
             events: crate::net::AddrEvents::open(),
             last: None,
             said: false,
@@ -183,12 +305,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         }),
         pasta: None,
     };
-    if r.idle <= 0
-        && r.owner.is_empty()
-        && r.agent.is_empty()
-        && !r.interactive
-        && r.guard.is_none()
-    {
+    if !watched(&m) {
         return Ok(());
     }
     // (its pid and start time in the box dir: a down by another omabox ends it too, #383)
@@ -218,6 +335,14 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             ""
         }
     ));
+    if m.protect && r.guard.is_none() {
+        say(cat!(
+            when(),
+            " box '",
+            ctx.name,
+            "': started from another network than its up, or its up was an older omabox's: the addresses its protected ports are refused at stay as they were"
+        ));
+    }
     // (the host's addresses now, which may have changed since up read them)
     if let Some(g) = r.guard.as_mut() {
         guard_look(ctx, g);
@@ -471,10 +596,12 @@ fn poll(ctx: &mut Ctx, r: &mut Reap) -> Res<bool> {
     if BoxMeta::load(&ctx.d).created != r.created {
         return Ok(false);
     }
-    let down = |ctx: &mut Ctx, agent_gone: bool| -> Res<bool> {
+    let created = r.created.clone();
+    let down = |ctx: &mut Ctx, agent_gone: bool, idle: Option<i64>| -> Res<bool> {
         let cond = DownIf {
-            created: Some(r.created.clone()),
+            created: Some(created.clone()),
             agent_gone,
+            idle,
         };
         down_one(ctx, &name, &cond)
     };
@@ -483,7 +610,7 @@ fn poll(ctx: &mut Ctx, r: &mut Reap) -> Res<bool> {
     if !box_alive(ctx)? {
         let owner_gone = !r.owner.is_empty() && !owner_alive(&r.owner, &r.owner_start);
         if owner_gone {
-            down(ctx, false)?;
+            down(ctx, false, None)?;
         } else if r.interactive && ctx.at("run/omabox.closed").is_file() {
             // Ended on purpose (its window closed, or "Shut down" when asked): nothing to keep.
             say(cat!(
@@ -492,7 +619,7 @@ fn poll(ctx: &mut Ctx, r: &mut Reap) -> Res<bool> {
                 name,
                 "': closed by its user: clearing it"
             ));
-            down(ctx, false)?;
+            down(ctx, false, None)?;
         } else if !r.owner.is_empty() {
             // Its run still runs: that clears it, or this reaper does once the run is gone.
             return Ok(true);
@@ -511,7 +638,7 @@ fn poll(ctx: &mut Ctx, r: &mut Reap) -> Res<bool> {
                 name,
                 "': its up ended before what its jail hides was checked: taking it down"
             ));
-            down(ctx, false)?;
+            down(ctx, false, None)?;
             return Ok(retry(ctx, r));
         }
         return Ok(true);
@@ -525,7 +652,7 @@ fn poll(ctx: &mut Ctx, r: &mut Reap) -> Res<bool> {
             r.owner,
             ") is gone: taking it down"
         ));
-        down(ctx, false)?;
+        down(ctx, false, None)?;
         return Ok(retry(ctx, r));
     }
     // The host's passthrough hooks, back after a config reload there (finding 118). A host that
@@ -549,7 +676,7 @@ fn poll(ctx: &mut Ctx, r: &mut Reap) -> Res<bool> {
             BoxMeta::load(&ctx.d).agent,
             ") ended: taking it down"
         ));
-        down(ctx, true)?;
+        down(ctx, true, None)?;
         // Still up, with an agent that runs: its session took it over meanwhile (take_over).
         if !(shell::path(&ctx.d).is_dir() && BoxMeta::load(&ctx.d).created == r.created) {
             return Ok(false);
@@ -577,11 +704,11 @@ fn poll(ctx: &mut Ctx, r: &mut Reap) -> Res<bool> {
         return Ok(true);
     }
     // (its used file gone: made again, so the idle time counts from now; it was never counted, #371)
-    let Some(used) = mtime(&ctx.at("used")) else {
+    if !ctx.at("used").exists() {
         touch(&ctx.at("used"));
         return Ok(true);
-    };
-    if now().saturating_sub(used) < r.idle {
+    }
+    if !idle_for(ctx, r.idle) {
         return Ok(true);
     }
     let human = crate::num::human_duration(r.idle);
@@ -593,14 +720,25 @@ fn poll(ctx: &mut Ctx, r: &mut Reap) -> Res<bool> {
         human,
         ": taking it down"
     ));
-    down(ctx, false)?;
+    down(ctx, false, Some(r.idle))?;
     if !shell::path(&ctx.d).is_dir() {
         let _ =
             crate::boxes::state_write(&ctx.in_boxes(cat!(".expired-", name)), &cat!(human, "\n"));
         prune_marks(ctx);
         return Ok(false);
     }
+    // (used while it waited for the box's lock: kept, #607)
+    if BoxMeta::load(&ctx.d).created == r.created && !idle_for(ctx, r.idle) {
+        say(cat!(when(), " box '", name, "': used meanwhile: kept"));
+        return Ok(true);
+    }
     Ok(retry(ctx, r))
+}
+
+/// Whether nothing has used the box for IDLE seconds: its `used` file that old, nothing in it now
+/// (in_use). Asked again under the box's lock by the reaper's down (DownIf).
+pub fn idle_for(ctx: &Ctx, idle: i64) -> bool {
+    mtime(&ctx.at("used")).is_none_or(|u| now().saturating_sub(u) >= idle) && !in_use(ctx)
 }
 
 /// In use: a peek window on it, or a command entered into it from outside still running (`omabox
@@ -764,6 +902,39 @@ mod tests {
         assert_eq!(poll_every(40, true, false), 10);
         assert_eq!(poll_every(7200, false, true), 2);
         assert_eq!(poll_every(0, false, false), 5);
+    }
+
+    // #607 (S10): only a reaper in the network its box's up was in sets that network's addresses in
+    // the protected ports' rule; one started again from a sandbox with a network of its own, or for
+    // a box of an older omabox (no record), leaves the rule as it is.
+    #[test]
+    fn a_reaper_guards_only_from_its_ups_network() {
+        let mut ctx = Ctx::new(b"_reap", b"/x".to_vec());
+        let d = std::env::temp_dir().join(format!("omabox-hostnet-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        ctx.d = shell::bytes(&d).to_vec();
+        assert!(!in_hostnet(&ctx), "no record: not known");
+        record_hostnet(&ctx);
+        assert!(in_hostnet(&ctx), "this network's own record");
+        std::fs::write(d.join(HOSTNET), "net:[1]").unwrap();
+        assert!(!in_hostnet(&ctx), "another network's");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // #607: what a reaper is started for, by up and by the next command once it is gone.
+    #[test]
+    fn watched_boxes() {
+        let w = |f: &dyn Fn(&mut BoxMeta)| {
+            let mut m = BoxMeta::default();
+            f(&mut m);
+            watched(&m)
+        };
+        assert!(!w(&|_| {}), "no limit, no owner, no agent: none");
+        assert!(!w(&|m| m.idle = b"0".to_vec()), "--idle 0");
+        assert!(w(&|m| m.idle = b"600".to_vec()));
+        assert!(w(&|m| m.owner = b"1".to_vec()));
+        assert!(w(&|m| m.agent = b"1".to_vec()));
+        assert!(w(&|m| m.protect = true));
     }
 
     // #368: the reaper's check is share/passthrough.lua's VERSION, whatever it is bumped to.

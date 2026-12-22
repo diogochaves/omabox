@@ -20,6 +20,13 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 - `omabox record` lost its timing (`--cut-idle` exit 1, `--monitor all` no video) on a system without
   `perl`, which nothing named: `doctor`, `install.sh` and the packages now do.
 - `omabox setup` and `doctor` say what `setup --aquamarine` needs installed first, before you run it.
+- A box could stay up with no idle limit: when the program that started a `--systemd` or interactive box
+  was itself a systemd unit and was stopped, what watches the box went with it. It outlives that now, and
+  the next command on a box starts it again if it is gone
+  ([#607](https://github.com/diogochaves/omabox/issues/607)).
+- A box no longer goes down for being idle while an `omabox ask` waits for you, nor when a command used it
+  just as its limit ran out. `ask --wait` says so when its box is taken down (exit 1; it ended with 143 and
+  no words) ([#607](https://github.com/diogochaves/omabox/issues/607)).
 
 ## 1.16.1 — 2026-12-22
 

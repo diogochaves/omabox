@@ -328,6 +328,19 @@ fn lend_and_wait(ctx: &mut Ctx, o: &Opts, id: u32, deadline: i64) -> Res<()> {
         }
         crate::sig::sleep(Duration::from_millis(250));
     }
+    // (taken down while lent: its record went with it, which is not a box given back, #607)
+    if !ask::box_up(&ctx.d) {
+        answer(
+            ctx,
+            o,
+            id,
+            false,
+            None,
+            "box gone",
+            &cat!("box '", ctx.name, "' went down while the user had it"),
+        )?;
+        return Err(Exit(1));
+    }
     let secs = (crate::settle::mono_ms() - lent_at) / 1000;
     // (the box taken back as the next call takes it: its clipboard cleared, the note said once)
     crate::lend::on_call(ctx)?;

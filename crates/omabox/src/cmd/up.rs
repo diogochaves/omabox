@@ -2068,6 +2068,7 @@ const IDENTITY_JQ: &str = r#".identity // (if .clean != null and ((.clean.keep /
 /// compared.
 pub fn up_already(ctx: &mut Ctx, u: &Up) -> Res<()> {
     crate::whose::mark_used(ctx);
+    crate::cmd::reap::ensure(ctx);
     // (#309: asked of its shell; a box with none, or a shell that does not answer, is not on)
     let dnd_off = u.has("dnd")
         && crate::omshell::ipc(ctx, &[b"notifications", b"isDnd"]).as_deref()

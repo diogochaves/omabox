@@ -397,7 +397,12 @@ fn launch(
     // (and for a connected box with protected ports, whose rule it keeps on the host's addresses:
     // #399)
     if u.idle_s != 0 || !u.owner.is_empty() || !u.agent.is_empty() || u.interactive || guarded(u) {
-        start_reaper(ctx);
+        if guarded(u) {
+            crate::cmd::reap::record_hostnet(ctx);
+        }
+        // (in a scope of its own when the box is not in this process's cgroup: a --systemd one's is
+        // its own, an interactive one's the host Hyprland's; #607)
+        crate::cmd::reap::start(ctx, u.systemd || u.interactive);
     }
     // From here a box may be running.
     // What is launched is marked for the undo under one lock with the launch itself: a signal's undo
@@ -968,28 +973,6 @@ fn seed_plan(u: &Up) -> crate::seed::SeedPlan {
 /// `protect`, for its reaper (#399). Only that it has one: which ports is not the box's to tell.
 fn guarded(u: &Up) -> bool {
     u.net == b"connected" && !u.protect.is_empty()
-}
-
-/// `setsid -f "$ROOT/bin/omabox" _reap NAME CREATED </dev/null >>"$D/reap.log" 2>&1`.
-fn start_reaper(ctx: &Ctx) {
-    let created = crate::boxmeta::BoxMeta::load(&ctx.d).created;
-    let log = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(ctx.at("reap.log"));
-    let Ok(log) = log else { return };
-    let Ok(log2) = log.try_clone() else { return };
-    let mut c = crate::sig::command("setsid");
-    c.arg("-f")
-        .arg(crate::root().join("bin/omabox"))
-        .arg("_reap")
-        .arg(os(&ctx.name))
-        .arg(os(&created))
-        .stdin(std::process::Stdio::null())
-        .stdout(log)
-        .stderr(log2);
-    // (setsid -f forks the reaper off and returns at once)
-    let _ = crate::sig::run_status(c);
 }
 
 /// box.json as cmd_up's jq writes it, in its key order. Read back through BoxMeta (boxmeta.rs): each

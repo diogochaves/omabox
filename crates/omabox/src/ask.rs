@@ -49,6 +49,10 @@ pub const STAND_IN: &str = "OMABOX_ASK_STAND_IN";
 /// The box dir's record of the pending ask: `ID PID START`.
 pub const RECORD: &str = "ask";
 const LOCK: &str = "ask.lock";
+/// The box dir's word from a `down` to the waiter it ends: that waiter's pid.
+const DOWN: &str = "ask.down";
+/// How often a wait for the button marks the box as used: well within the shortest idle limit.
+const USE_EVERY: Duration = Duration::from_secs(2);
 
 /// What the waiter reads of the message on its stdin.
 pub const STDIN_CAP: usize = 64 * 1024;
@@ -426,6 +430,8 @@ fn pin_waiter(d: &[u8]) -> Option<(u32, crate::pidfd::Pidfd)> {
 /// still names it, first), waited for 3 s at most.
 pub fn end_waiter(d: &[u8]) {
     if let Some((_, pin)) = pin_waiter(d) {
+        // (said before the signal, so that its --wait can say why it ended, #607)
+        let _ = std::fs::write(crate::boxes::at(d, DOWN), pin.pid());
         pin.signal(libc::SIGTERM);
         pin.wait(Duration::from_secs(3));
     }
@@ -569,7 +575,7 @@ pub enum End {
     Lost(String),
 }
 
-fn box_up(d: &[u8]) -> bool {
+pub fn box_up(d: &[u8]) -> bool {
     match crate::boxes::box_pid(d) {
         crate::boxes::BoxPid::Pid(p) => crate::procfs::running(&p),
         crate::boxes::BoxPid::Unknown => true,
@@ -581,12 +587,20 @@ fn box_up(d: &[u8]) -> bool {
 /// a close by the server and a lost bus closes the notification (once its record still names this
 /// process: a replaced one is the later ask's), so no button is left to open the box later; the
 /// record goes with it.
+///
+/// It is use of the box (#607): the idle limit does not end it while the person has yet to answer.
 pub fn watch(d: &[u8], a: &mut Asked, deadline: i64) -> End {
+    let mut used: Option<std::time::Instant> = None;
     let end = loop {
         let sig = STOP.load(Ordering::SeqCst);
         if sig != 0 {
             if !mine(d) {
                 return End::Replaced;
+            }
+            let down = crate::boxes::at(d, DOWN);
+            if sig == libc::SIGTERM && std::fs::read(&down).is_ok_and(|p| p == me().0) {
+                let _ = std::fs::remove_file(&down);
+                break End::BoxGone;
             }
             break End::Stopped(sig);
         }
@@ -596,6 +610,10 @@ pub fn watch(d: &[u8], a: &mut Asked, deadline: i64) -> End {
         }
         if !box_up(d) {
             break End::BoxGone;
+        }
+        if used.is_none_or(|t| t.elapsed() >= USE_EVERY) {
+            crate::boxes::touch(&crate::boxes::at(d, "used"));
+            used = Some(std::time::Instant::now());
         }
         match a
             .conn

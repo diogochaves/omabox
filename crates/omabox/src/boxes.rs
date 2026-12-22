@@ -750,6 +750,7 @@ pub fn need_box(ctx: &Ctx) -> Res<()> {
         if take_over(ctx, false)? {
             // (lent to the user: input refused; given back: taken back, said once; #591)
             crate::lend::on_call(ctx)?;
+            crate::cmd::reap::ensure(ctx);
             jobs::job_note(ctx);
             return Ok(());
         }

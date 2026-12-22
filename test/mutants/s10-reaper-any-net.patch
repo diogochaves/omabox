@@ -1,0 +1,13 @@
+diff --git a/crates/omabox/src/cmd/reap.rs b/crates/omabox/src/cmd/reap.rs
+--- a/crates/omabox/src/cmd/reap.rs
++++ b/crates/omabox/src/cmd/reap.rs
+@@ -183,7 +183,8 @@
+ /// comes from any command, one in a sandbox with a network of its own too: its addresses set in the
+ /// rule would take the host's out of it (#607). No record (an older omabox's box): not known, no.
+ fn in_hostnet(ctx: &Ctx) -> bool {
+-    std::fs::read(ctx.at(HOSTNET)).is_ok_and(|n| my_net() == Some(n))
++    let _ = ctx;
++    true
+ }
+ 
+ /// Starts the box's reaper: `setsid -f ROOT/bin/omabox _reap NAME CREATED`, its output the box

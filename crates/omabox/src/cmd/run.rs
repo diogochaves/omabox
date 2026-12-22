@@ -301,6 +301,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         if !take_over(ctx, false)? {
             need_box(ctx)?; // gone while it waited: says so
         }
+        crate::cmd::reap::ensure(ctx); // (need_box's too, when it did not run)
         job_note(ctx); // (need_box's, when it did not run)
         run_link_notes(ctx, "down, then up", false, &cmd); // through a link out of the repo (#235)
         run_cwd_note(ctx, "down, then up", &cmd); // a path in this dir the box does not have (#251)

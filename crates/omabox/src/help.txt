@@ -1311,7 +1311,8 @@ inside a box, an agent in ai-jail, an interactive box and a lent one (75) are re
 Without --wait it returns once the notification is up, and a waiter of omabox's listens for the
 button (--timeout, 10m by default: then the notification is closed; `down` closes it too). With
 --wait: 0 once the lend that followed has ended (`answered: true`, `lent_secs`), 124 at the
-timeout (the notification closed; or the user still has the box), 1 when they dismissed it.
+timeout (the notification closed; or the user still has the box), 1 when they dismissed it or the
+box went down. The idle limit does not end a box while an ask on it waits.
 Neither says they did what you asked: look at the box after. --json: {asked, box, id, answered,
 lent_secs, ended}. Not for progress reports or for questions the chat can carry.
 @ up peek config
@@ -1417,7 +1418,7 @@ one. Never for agents (refused in their sessions, under the guard, in ai-jail). 
 watching either clipboard. Bind it to a key in your Hyprland config to paste into the box you are in.
 @ up run
 A headless box goes down after $OMABOX_IDLE (default 2h) with no omabox command against it, no
-peek window and no `omabox run` still running; --idle 30m|2h|0 (never) per box. Interactive: never.
+peek window, no `ask` waiting and no `omabox run` still running; --idle 30m|2h|0 (never) per box. Interactive: never.
 Write the unit: a bare --idle 45 is refused (minutes up to 0.9, seconds everywhere else).
 @ jobs stop run
 `jobs` lists the box's `run -d` jobs still running, oldest first: PID (the job's command's, in the

@@ -1,10 +1,9 @@
 diff --git i/crates/omabox/src/ask.rs w/crates/omabox/src/ask.rs
-index b6fed31..71fd767 100644
 --- i/crates/omabox/src/ask.rs
 +++ w/crates/omabox/src/ask.rs
-@@ -583,6 +583,9 @@ fn box_up(d: &[u8]) -> bool {
- /// record goes with it.
+@@ -592,6 +592,9 @@
  pub fn watch(d: &[u8], a: &mut Asked, deadline: i64) -> End {
+     let mut used: Option<std::time::Instant> = None;
      let end = loop {
 +        if a.id != 0 {
 +            break End::Pressed;
