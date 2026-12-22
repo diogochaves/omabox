@@ -83,8 +83,8 @@ pub enum BoxPid {
     Unknown,
 }
 
-/// The box's PID 1 on the host. Top-level boxes run inside pasta's pid namespace (Arch's pasta has
-/// no --no-pidns yet: UPSTREAM.md), so bwrap's child-pid is pasta's numbering: pasta_pid records the
+/// The box's PID 1 on the host. Top-level boxes run inside pasta's pid namespace (omabox does
+/// not use passt 2026_10_02's --no-pidns yet: UPSTREAM.md), so bwrap's child-pid is pasta's numbering: pasta_pid records the
 /// host one (and is asked again if `up` never got to it). A recorded pid is only the box's while it
 /// is still in the box's own pid namespace (box.json `pidns`, written by `up`): after the box died
 /// and the pid was reused, it is some other process of the user's, which `down` must not SIGKILL and

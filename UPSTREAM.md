@@ -10,8 +10,10 @@ workaround, re-run `./install.sh --check`, and move the entry to "Dropped" with 
   on the system's aquamarine.
 - **Waiting for:** every system omabox supports to have a release containing commit `7bb8bdf4`
   ("wayland: fix configure not applying sometimes (#415)", 2026-09-22). **v0.16.0** (2026-11-01,
-  soname `.so.15`) has it, and Arch `extra` carries it with Hyprland 0.57.1 since 2026-11-02;
-  Omarchy's mirror (Hyprland 0.56.2) still has 0.15.1 (`.so.14`).
+  soname `.so.15`) has it. Arch `extra` carries it since 2026-11-02, and Omarchy's stable channel since
+  4.6 (2026-12-22: Omarchy 4.6.1, Hyprland 0.57.2-12.1, its own aquamarine 0.16.0-1.4). What is left is
+  Omarchy 4.5 (Hyprland 0.56.2, aquamarine 0.15.1, `.so.14`), while it is supported
+  ([docs/install.md](docs/install.md), "Which versions stay supported").
 - **Until then:** `omabox setup --aquamarine` builds the source `AQ_SOURCES` names for the soname
   Hyprland links (`.so.14`: `7bb8bdf4`; `.so.15`: v0.16.0, `b77d6764`; finding 655) into a
   checkout's `build/prefix` (`install.sh` calls it) or `~/.local/share/omabox/aquamarine`; without
@@ -24,16 +26,18 @@ workaround, re-run `./install.sh --check`, and move the entry to "Dropped" with 
   build stays all the same while omabox carries patches of its own (held keys, the pointer's and the
   cursor's entries below: `setup --aquamarine` builds them whatever the system's copy has, finding
   247), on that release's commit (`AQ_SOURCES`' `.so.15` entry is v0.16.0's).
-- **Then drop:** what is #415's alone: the refusals and the confirm-close downgrade in
-  `cmd_up`/`cmd_config` with `aq_lacks`/`AQ_HOWTO`, the fix's detection (`AQ_FIX_SYMBOL`,
-  `aq_has_fix`, `aq_ver_fixed`, `AQ_SYSDIR` and their checks in `t_unit_aquamarine`), `aq_unfixed`
-  in the suite, and #415's mention in AGENTS.md's "Developed against". Keep
+- **Then drop:** what is #415's alone, in `crates/omabox/src`: the refusals (`cmd/up.rs`'s on
+  `u.aq.fixed`, `install.rs`'s `nvidia_needs_fix_in`, `cmd/config.rs`'s for `confirm-close`,
+  `confirm_close_available_in`) and the confirm-close downgrade in `cmd/up_box.rs`, with `Aq`'s
+  `fixed`, `lacks` and `howto`, `AQ_HOWTO` and `AQ_FOLDER_HOWTO`; `ready.rs`'s `aq_unfixed`; the fix's
+  detection (`AQ_FIX_SYMBOL`, `AQ_FIXED_AFTER`, `aq_has_fix`, `aq_ver_fixed`, and their checks in
+  `t_unit_aquamarine`); `aq_unfixed` and `box_aq_unfixed` in the suite. Keep
   `confirm-close.sh`'s fallback. Only once omabox's own patches are gone too (below), the
-  private build itself: `setup_aquamarine` (or all of `setup`, if #49 has not given it other parts),
-  the private-build half of `aq_pick` (`AQ_SOURCES`, `AQ_USER`, the stale-soname note,
-  `aq_note`), the `/opt/omabox/lib` bind and `LD_LIBRARY_PATH` in `share/start-hyprland.sh`, the
+  private build itself: `setup --aquamarine` (`cmd/setup.rs`'s `aquamarine`, `aquamarine_said`,
+  `aq_note`, `aq_tools_missing`), the private-build half of `aq_pick_env` (`AQ_SOURCES`,
+  `aq_private_dirs`, `aq_incompatible`, the stale-soname note) and `paths::aq_user`, the `/opt/omabox/lib` bind and `LD_LIBRARY_PATH` in `share/start-hyprland.sh`, the
   aquamarine step and its build packages in `install.sh` (cmake, ninja, hyprwayland-scanner, ...),
-  `OMABOX_AQUAMARINE` in the suite, and the mentions in README.md, CONTRIBUTING.md,
+  `OMABOX_AQUAMARINE` in the suite, and the mentions in AGENTS.md, CONTRIBUTING.md,
   docs/install.md and the skill's `ref/` pages.
 
 ## aquamarine: keys held when keyboard focus leaves (not submitted)
@@ -46,8 +50,8 @@ workaround, re-run `./install.sh --check`, and move the entry to "Dropped" with 
   each of `AQ_SOURCES`' commits (its `build` names the result). Boxes on the system's aquamarine keep the bug, #415 or
   not (no system copy can be seen to carry the patch: finding 247).
 - **Then drop:** the patch, `+keys` in `AQ_SOURCES`' builds (and the suite's checks for it); with no other
-  patch left (the pointer's and the cursor's, below), the `git apply` loop in `setup_aquamarine`, the
-  builds (back to commits) and the stale-build note in `setup_user`; `t_held_keys` then checks any aquamarine
+  patch left (the pointer's and the cursor's, below), the `git apply` loop in `cmd/setup.rs`'s `aquamarine_said`, the
+  builds (back to commits) and the old-build note in `aq_note_text`; `t_held_keys` then checks any aquamarine
   that has the fix.
 
 ## passt: `pasta --no-pidns`
@@ -55,12 +59,14 @@ workaround, re-run `./install.sh --check`, and move the entry to "Dropped" with 
 - **Needed for:** simpler bookkeeping of every top-level box, which runs behind pasta (NOTES findings
   44, 45, 89). Not for correctness: without it, pasta adds its own pid namespace, so bwrap's
   `child-pid` is in pasta's numbering and omabox looks up the host pid itself.
-- **Waiting for:** a release containing commit `588b545` ("pasta: Add --no-pidns to keep spawned
-  command in caller's PID namespace", 2026-09-06). Arch has `passt 2026_07_28` (2026-09-23).
+- **Released:** commit `588b545` ("pasta: Add --no-pidns to keep spawned command in caller's PID
+  namespace", 2026-09-06) is in passt `2026_10_02`. On 2026-12-22 Omarchy's stable channel has that
+  one, Arch and Debian sid `2026_12_04`, openSUSE Tumbleweed `2026_10_02`; Fedora's was not looked at.
+  The simplification below is not done yet.
 - **Check:** `pasta --help | grep -- --no-pidns`.
 - **Then drop:** in `crates/omabox`, `pasta_pid`, `box_pasta`, the `pasta.pid` branch of `box_pid`
-  (`boxes.rs`, `ready.rs`), `kill_box`'s pasta fallback and pasta's `-P "$D/pasta.pid"` (`up_box.rs`); add `--no-pidns` to the pasta
-  command. Also: the `pid` and `pasta.pid` mentions in README, docs/architecture.md and AGENTS.md's
+  (`boxes.rs`, `ready.rs`), `kill_box`'s pasta fallback (`teardown.rs`) and pasta's `-P` in `pasta_args` (`net.rs`); add `--no-pidns` to the pasta
+  command. Also: the `pid` and `pasta.pid` mentions in docs/architecture.md and AGENTS.md's
   teardown line, `t_isolated_no_pidfile`, and `t_stale_pid`'s pasta.pid checks. `t_race` and
   `t_pasta_dies` find pasta by its `-P` file: match bwrap's arguments in its command line instead.
   pasta stays bwrap's parent, so `--die-with-parent` stays. Test headless connected and isolated
@@ -80,8 +86,9 @@ workaround, re-run `./install.sh --check`, and move the entry to "Dropped" with 
 
 - **Needed for:** an interactive box with more monitors: the pointer in a monitor's window (NOTES
   finding 238).
-- **Waiting for:** a Hyprland that maps an absolute pointer event to the output it names; not
-  reported yet. Hyprland 0.56.2's `src/devices/Mouse.cpp` passes aquamarine's `SWarpEvent` on
+- **Waiting for:** Hyprland 0.56 to leave the supported ones (Omarchy 4.5's). 0.57 maps an absolute
+  pointer event to the output it names (finding 655), so its builds leave this patch out: only
+  `AQ_SOURCES`' `.so.14` one has it. Hyprland 0.56.2's `src/devices/Mouse.cpp` passes aquamarine's `SWarpEvent` on
   without its `output`, and `CPointerManager::warpAbsolute` maps the point over the box around every
   monitor (a pointer has no `m_boundOutput` setting), so a point of any window but a lone one lands
   in the wrong place: the middle of each of three windows put the box's pointer at (1600, 1079).
@@ -132,7 +139,7 @@ workaround, re-run `./install.sh --check`, and move the entry to "Dropped" with 
 ## Omarchy: its aquamarine changes the ABI under the same soname (no change planned)
 
 - **Needed for:** omabox's own aquamarine fixes on Omarchy 4.6, whose Hyprland is built against
-  Omarchy's `aquamarine 0.16.0-1.3`: six patches on v0.16.0, one of which adds a virtual
+  Omarchy's own aquamarine (`0.16.0-1.3` and later): six patches on v0.16.0, one of which adds a virtual
   `IOutput::showsAdoptedPicture` (larger vtables, same `libaquamarine.so.15`). A plain v0.16.0
   build cannot back that Hyprland (NOTES findings 766, 767).
 - **Waiting for:** an aquamarine release with Omarchy's patches (its PKGBUILD: "None is in a hyprwm
@@ -141,7 +148,9 @@ workaround, re-run `./install.sh --check`, and move the entry to "Dropped" with 
   the `.so.15` source in `AQ_SOURCES` marked `omarchy` (`+omarchy`), which `setup --aquamarine`
   builds when Hyprland's own aquamarine exports that method. When Omarchy changes its patches, copy
   them again: a build on the old ones that no longer fits is skipped by the vtable check (finding
-  766) and `doctor` says no omabox build fits.
+  766) and `doctor` says no omabox build fits. They have changed since: `0.16.0-1.4` (stable on
+  2026-12-22) adds a seventh (a GBM fallback for display-only devices, in the DRM renderer), and
+  `0.16.0-2.3` (edge) eleven for its boot splash, which change public headers too: not copied yet.
 - **Then drop:** the folder, that source and `+omarchy`, and `aq_source_for`'s marker (with no other
   downstream, `aq_source` alone).
 
