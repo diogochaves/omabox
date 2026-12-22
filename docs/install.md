@@ -204,9 +204,23 @@ it seccomp is off and `/proc` unmasked (bwrap and pasta need them, as on a host)
 ```bash
 omabox down --all                          # every box
 omabox setup --remove                      # guard and broker off, widget disabled, links removed
-rm -rf ~/.config/omabox ~/.cache/omabox    # settings, and box HOMEs a crash left behind
-rm -rf ~/.local/share/omabox               # saves, if you made any
+rm -rf ~/.config/omabox                    # settings
+rm -rf ~/.cache/omabox ~/.local/state/omabox   # what omabox makes again, logs, check's reports
+rm -rf ~/.local/share/omabox               # saves and recordings, if you made any: nothing makes these again
 ```
+
+What those folders hold (the last three are under `XDG_CACHE_HOME`, `XDG_STATE_HOME` and `XDG_DATA_HOME`
+when you set them):
+
+| Folder | What is in it | Safe to delete |
+|---|---|---|
+| `~/.config/omabox` | `config` (your settings), and a file for each question of `setup` you said no to | yes: the defaults again, and `setup` asks again |
+| `~/.cache/omabox` | each box's HOME while it is up (one a crash left stays), the log of HOMEs removed, the packages `up --pkg` unpacked (`.pkg`) | yes, with no box up |
+| `~/.local/state/omabox` | `check/` (shots and reports of each `check run` without `-o`), `failed-runs/` (logs of the last 10 throwaway boxes that did not start), `latest-release` (`update-check`'s last answer), `install-check/` (a failed `install.sh --check`'s logs); in a checkout also what its tests keep | yes; copy a report you want first (approved baselines are where you put them, not here) |
+| `~/.local/share/omabox` | `saves/` (`omabox save`), `records/` (videos of a jailed agent's box stopped from outside its jail); `aquamarine/` and `crash-watch/`, which `setup --remove` takes away | only if you want no save or video in it |
+
+Shots and videos with no `-o` go to `/tmp` (`omabox-*`), and a box's own files to your runtime dir
+(`/run/user/<uid>/omabox*`): both are gone after a reboot.
 
 `omabox setup --remove` turns the guard off (if on), the ai-jail broker off (its lines in
 `~/.config/ai-jail/config.toml` are yours to delete), disables the bar widget if it is on, and removes the links `setup` made (only
@@ -218,6 +232,7 @@ its hook says which lines of `~/.codex/config.toml` to delete.
 Then `sudo pacman -Rns omabox` if you installed the package (each user's `setup --remove` first), or
 delete the clone (its `build/` holds the aquamarine build). The guard leaves one backup of each
 file it changed, its newest, next to it (`~/.claude/settings.json.bak-<time>`, and the same for
-`~/.codex/config.toml` and `~/.codex/hooks.json`); `setup --remove` names them. The packages `install.sh` added stay; it printed them as `missing:` if there were any
+`~/.codex/config.toml` and `~/.codex/hooks.json`); `setup --remove` names them. A settings file the
+guard had to make stays too, with nothing of omabox's in it. The packages `install.sh` added stay; it printed them as `missing:` if there were any
 (`labwc`, `passt` and the build tools are the likely ones): `sudo pacman -Rns` those you do not use
 (or your distribution's own remove command).
