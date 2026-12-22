@@ -1,0 +1,24 @@
+diff --git i/crates/omabox/src/cmd/press/text.rs w/crates/omabox/src/cmd/press/text.rs
+--- i/crates/omabox/src/cmd/press/text.rs
++++ w/crates/omabox/src/cmd/press/text.rs
+@@ -89,14 +89,17 @@ fn call(
+ ) -> Res<Act> {
+     let (sels, layer) = place.args();
+     for again in [false, true] {
+-        let targs: Vec<Vec<u8>> = [
+-            "--act", verb, "--bus", &id.bus, "--path", &id.path, "--role", &id.role, "--stdin",
++        let mut targs: Vec<Vec<u8>> = [
++            "--act", verb, "--bus", &id.bus, "--path", &id.path, "--role", &id.role, "--name", &id.name,
+         ]
+         .iter()
+         .map(|w| w.as_bytes().to_vec())
+         .collect();
+         // (a name holds no NUL: it came as JSON from a C string)
+-        let data = cat!(&id.name, "\0", want, "\0", text);
++        if !want.is_empty() {
++            targs.extend([b"--option".to_vec(), want.as_bytes().to_vec()]);
++        }
++        let data = text.to_vec();
+         let Ok((rd, w)) = pipe() else {
+             return Err(ctx.die("press: could not make a pipe for the helper"));
+         };

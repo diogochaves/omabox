@@ -18878,6 +18878,11 @@ from them.
     **pacman and its cache:** `pacman -Sp` lists a package its cache has as `file://`, signature or not. Asked
     with `--cachedir` an empty folder (it must exist), it lists the server's URL.
     Tests: `failed_tried_again`, `unsigned_in_pacmans_cache`.
+948. **A combo box's option was on a command line, and so was its name** (2026-12-22). `press --text -`
+    gave `--option TEXT` to `omabox-tree`. Moving that alone to stdin is not enough: a GTK 4 drop-down is
+    named by its choice, so the read back after a choice passed the option again as `--name`. The name, the
+    option and a field's text all go on stdin (`--stdin`); a helper from before it is refused, never asked
+    the old way. Test: `t_press_answers` reads every command line of the machine while it chooses.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

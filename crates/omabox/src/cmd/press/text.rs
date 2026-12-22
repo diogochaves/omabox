@@ -15,6 +15,7 @@
 //!   through the box's keyboard. Not focused: exit 1, nothing typed. Never the field's `activate`.
 
 use super::{How, Opts, Place, bounds, click_point, pointer_click, tried};
+use crate::cat;
 use crate::cmd::{keys, tree};
 use crate::controls::{self, Control, Kind, Numbered};
 use crate::exec::{Redir, feed, pipe};
@@ -72,7 +73,9 @@ fn names(ans: &Value, k: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// `omabox-tree --act VERB` on ID in PLACE, EXTRA after its words, STDIN (fill's text) on its stdin.
+/// `omabox-tree --act VERB` on ID in PLACE, for the option WANT (empty: none) or with fill's TEXT: all
+/// three on its stdin, never its command line, which the box's programs and the host's can read (a
+/// GTK 4 drop-down's name is its choice, so the name too).
 /// Exit 3 (said) when the control is stale but for a name the app changed, which is asked again once;
 /// a read that failed otherwise is said as `tree` says it (exit 1).
 fn call(
@@ -81,39 +84,34 @@ fn call(
     id: &mut Ident,
     t: &Numbered,
     verb: &str,
-    extra: &[&str],
-    stdin: Option<&[u8]>,
+    want: &str,
+    text: &[u8],
 ) -> Res<Act> {
     let (sels, layer) = place.args();
     for again in [false, true] {
-        let mut targs: Vec<Vec<u8>> = [
-            "--act", verb, "--bus", &id.bus, "--path", &id.path, "--role", &id.role, "--name",
-            &id.name,
+        let targs: Vec<Vec<u8>> = [
+            "--act", verb, "--bus", &id.bus, "--path", &id.path, "--role", &id.role, "--stdin",
         ]
         .iter()
         .map(|w| w.as_bytes().to_vec())
         .collect();
-        targs.extend(extra.iter().map(|w| w.as_bytes().to_vec()));
-        let r = match stdin {
-            None => tree::read(ctx, "press", &sels, &layer, targs, true)?,
-            Some(data) => {
-                let Ok((rd, w)) = pipe() else {
-                    return Err(ctx.die("press: could not make a pipe for the helper"));
-                };
-                let f = feed(w, data.to_vec());
-                let r = {
-                    let _in = Redir::to(0, rd.as_raw_fd());
-                    tree::read(ctx, "press", &sels, &layer, targs, true)
-                };
-                drop(rd);
-                let _ = f.join();
-                r?
-            }
+        // (a name holds no NUL: it came as JSON from a C string)
+        let data = cat!(&id.name, "\0", want, "\0", text);
+        let Ok((rd, w)) = pipe() else {
+            return Err(ctx.die("press: could not make a pipe for the helper"));
         };
+        let f = feed(w, data);
+        let r = {
+            let _in = Redir::to(0, rd.as_raw_fd());
+            tree::read(ctx, "press", &sels, &layer, targs, true)
+        };
+        drop(rd);
+        let _ = f.join();
+        let r = r?;
         let ans: Value = serde_json::from_slice(&r.out).unwrap_or(Value::Null);
         match r.rc {
             0 | 1 => return Ok(Act { rc: r.rc, ans }),
-            3 if s(&ans, "stale") == "name" && !again && !s(&ans, "name").is_empty() => {
+            3 if s(&ans, "stale") == "name" && !again => {
                 id.name = s(&ans, "name");
             }
             3 if ans.get("stale").is_some() => {
@@ -124,6 +122,12 @@ fn call(
                     place.again(ctx)
                 ));
                 return Err(Exit(3));
+            }
+            2 if r.why.starts_with(b"usage:") => {
+                let b = String::from_utf8_lossy(&ctx.name).into_owned();
+                return Err(ctx.die(format!(
+                    "press: box '{b}' was started by an older omabox, whose helper takes no text this way: omabox down {b}, then up again"
+                )));
             }
             _ => {
                 tree::fail(ctx, "press", &r)?;
@@ -366,30 +370,12 @@ fn choose(
     crate::exit::input_sent();
     loop {
         let a = match step {
-            Step::Selection => call(
-                ctx,
-                place,
-                id,
-                t,
-                "choose-selection",
-                &["--option", want],
-                None,
-            )?,
-            Step::Option => call(
-                ctx,
-                place,
-                id,
-                t,
-                "choose-option",
-                &["--option", want],
-                None,
-            )?,
-            Step::Open | Step::Reopen => {
-                call(ctx, place, id, t, "open", &["--option", want], None)?
-            }
+            Step::Selection => call(ctx, place, id, t, "choose-selection", want, b"")?,
+            Step::Option => call(ctx, place, id, t, "choose-option", want, b"")?,
+            Step::Open | Step::Reopen => call(ctx, place, id, t, "open", want, b"")?,
             Step::Confirm => {
                 // (the app applies a click a moment later: read again for a second at most)
-                let mut look = || tried(|| call(ctx, place, id, t, "read", &[], None));
+                let mut look = || tried(|| call(ctx, place, id, t, "read", "", b""));
                 let mut a = look();
                 for _ in 0..4 {
                     match &a {
@@ -559,10 +545,10 @@ fn focus_field(
     t: &Numbered,
 ) -> Res<Option<(i64, i64)>> {
     keys::window_for_keys(ctx, "press", &[place.address.clone().into_bytes()])?;
-    if focused(&call(ctx, place, id, t, "read", &[], None)?.ans) {
+    if focused(&call(ctx, place, id, t, "read", "", b"")?.ans) {
         return Ok(None);
     }
-    let f = call(ctx, place, id, t, "focus", &[], None)?;
+    let f = call(ctx, place, id, t, "focus", "", b"")?;
     let mut at = None;
     let mut how = s(&f.ans, "did");
     if f.ans.get("focused") != Some(&Value::Bool(true)) {
@@ -575,7 +561,7 @@ fn focus_field(
         how += ", then a pointer click";
     }
     for i in 0..5 {
-        if focused(&call(ctx, place, id, t, "read", &[], None)?.ans) {
+        if focused(&call(ctx, place, id, t, "read", "", b"")?.ans) {
             return Ok(at);
         }
         if i < 4 {
@@ -613,7 +599,7 @@ fn fill(
 ) -> Res<How> {
     let len = text.chars().count();
     crate::exit::input_sent();
-    let a = call(ctx, place, id, t, "fill", &[], Some(text.as_bytes()))?;
+    let a = call(ctx, place, id, t, "fill", "", text.as_bytes())?;
     let done = |head: &str, way: &'static str, did: &str, at| How {
         way,
         did: did.into(),
@@ -649,7 +635,7 @@ fn fill(
             let mut last = String::new();
             for i in 0..5 {
                 // (typed already: a read back that fails is said, not the end, #602)
-                let r = match tried(|| call(ctx, place, id, t, "read", &[], None)) {
+                let r = match tried(|| call(ctx, place, id, t, "read", "", b"")) {
                     Ok(r) => r,
                     Err(why) => {
                         let head = format!("filled by keys (not read back: {why})");

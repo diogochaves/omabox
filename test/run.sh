@@ -24046,6 +24046,8 @@ t_act() {
   check_eq "--act with no such verb: usage, exit 2" 2 "$rc"
   rc=0; ob run -b "$B" -- /opt/omabox/bin/omabox-tree --pid 1 --title x --act choose-option --bus a --path b --role c --name d >/dev/null 2>&1 || rc=$?
   check_eq "--act choose-option without --option: usage, exit 2" 2 "$rc"
+  rc=0; printf 'd\0' | ob run -b "$B" -- /opt/omabox/bin/omabox-tree --pid 1 --title x --act read --bus a --path b --role c --stdin >/dev/null 2>&1 || rc=$?
+  check_eq "--act --stdin without its two NULs: usage, exit 2" 2 "$rc"
 
   if python3 -c 'import gi; gi.require_version("Gtk", "4.0")' >/dev/null 2>&1; then
     cat > "$H/act4.py" <<'PY'
@@ -24725,7 +24727,7 @@ HTML
 # (#602, #603, #604): a page with no controls, an app that hangs, a tree past the 4000-node limit, a
 # --gone wait whose reads are cut at their deadline, and a secret (--text -) in plain fields.
 t_press_answers() {
-  local B=$P-pra H D out err rc n secret='sk-Live 9f3a77' WA='title:^Answers' WB='title:^Big tree$'
+  local B=$P-pra H D out err rc n watch opt=sk-Green$$ secret='sk-Live 9f3a77' WA='title:^Answers' WB='title:^Big tree$'
   if ! python3 -c 'import gi; gi.require_version("Gtk", "4.0")' >/dev/null 2>&1; then
     skip "press: its answers" "no python3-gobject with GTK 4 here"; return
   fi
@@ -24733,7 +24735,7 @@ t_press_answers() {
   H=$(ob path -b "$B" --home); D=$(ob path -b "$B"); err=$TMP/pra.err
   one() { tr '\n' ' ' <<<"$1" | sed 's/ $//'; }
   cat > "$H/answers.py" <<'PY'
-import gi, time
+import gi, os, time
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk, GLib
 def build(app):
@@ -24744,7 +24746,7 @@ def build(app):
     def mirror(_):
         t = key.get_text(); twin.set_text("copy: " + t); w.set_title("Answers " + t)
     key.connect("changed", mirror)
-    dd = Gtk.DropDown.new_from_strings(["Red", "sk-Green", "Blue"])
+    dd = Gtk.DropDown.new_from_strings(["Red", os.environ.get("OPT", "Green"), "Blue"])
     hang = Gtk.Button(label="Hang")
     hang.connect("clicked", lambda *_: GLib.timeout_add(50, lambda: time.sleep(25) or False))
     go = Gtk.Button(label="Continue")
@@ -24775,7 +24777,7 @@ def build(app):
     w.set_child(b); w.present()
 app = Gtk.Application(application_id="org.omabox.Big"); app.connect("activate", build); app.run(None)
 PY
-  ob run -b "$B" -d -- python3 /home/sbx/answers.py >/dev/null 2>&1
+  ob run -b "$B" -d --env OPT="$opt" -- python3 /home/sbx/answers.py >/dev/null 2>&1
   ob wait -b "$B" --timeout 20s window "$WA" >/dev/null
 
   # #604: the text given on stdin, in the filled field, in one the app copies it to, in the title.
@@ -24793,10 +24795,30 @@ PY
   check_match "...given again, the field holding it already: the first line by its length" "^0 filled: $n text.*=\"\\(hidden: [0-9]+ characters\\)\"" "$rc $(one "$out")"
   check_fails "...the text in no output" grep -qF "$secret-2" <<<"$out$(cat "$err")"
   rc=0; out=$(printf %s "sk-Absent" | ob press -b "$B" Red --window "$WA" --text - 2>&1) || rc=$?
-  check_match "...on a combo box without that option: exit 3, the text by its length" '^3 .*no option named \(hidden: 9 characters\).*"Red", "sk-Green", "Blue"' "$rc $(one "$out")"
+  check_match "...on a combo box without that option: exit 3, the text by its length" '^3 .*no option named \(hidden: 9 characters\).*"Red", "sk-Green[0-9]+", "Blue"' "$rc $(one "$out")"
   check_fails "...not said" grep -qF "sk-Absent" <<<"$out"
-  rc=0; out=$(printf %s "sk-Green" | ob press -b "$B" Red --window "$WA" --text - 2>&1) || rc=$?
-  check_match "...an option it has: chosen" '^0 chose \(hidden: 8 characters\)' "$rc $(one "$out")"
+  # (every command line of this machine read, over and over, while it is chosen: the helper's are among
+  # them, and the drop-down is named by its choice)
+  python3 - "$opt" "$TMP/pra.argv" <<'PY' &
+import glob, os, signal, sys
+want, hits, stop = sys.argv[1].encode(), set(), []
+signal.signal(signal.SIGTERM, lambda *_: stop.append(1))
+open(sys.argv[2] + ".up", "w").close()
+n = 0
+while not stop:
+    for p in glob.glob("/proc/[0-9]*/cmdline"):
+        try: t = open(p, "rb").read()
+        except OSError: continue
+        n += b"omabox-tree" in t
+        if want in t and int(p.split("/")[2]) != os.getpid(): hits.add(t.replace(b"\0", b" ").decode("utf-8", "replace")[:300])
+open(sys.argv[2], "w").write("seen\n" * (n > 0) + "".join(h + "\n" for h in hits))
+PY
+  watch=$!
+  until_ok 10 test -e "$TMP/pra.argv.up"
+  rc=0; out=$(printf %s "$opt" | ob press -b "$B" Red --window "$WA" --text - 2>&1) || rc=$?
+  kill "$watch"; wait "$watch" 2>/dev/null || true
+  check_match "...an option it has: chosen" "^0 chose \\(hidden: ${#opt} characters\\)" "$rc $(one "$out")"
+  check_eq "...on no command line while it was (the helper's were seen)" seen "$(cat "$TMP/pra.argv" 2>&1)"
   check_fails "...not said" grep -qF "sk-Green" <<<"$out"
   check_fails "...none of them in the command log" grep -qE 'sk-(Live|Green|Absent)' <<<"$(ob log commands -b "$B" --json 2>&1)"
 

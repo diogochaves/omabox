@@ -5,6 +5,13 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 
 ## Unreleased
 
+### Security
+
+- `press NAME --text -` on a combo box gave the option to its helper in the box as an argument, where the
+  box's programs and other users of the machine could read it in the process list while it ran. It goes on
+  stdin now, as a field's text did. A box started before the update has the old helper: `press --text` says
+  to start it again.
+
 ### Added
 
 - A ready package for Arch and Omarchy on each release, `omabox-X.Y.Z-1-x86_64.pkg.tar.zst`: download it,

@@ -728,6 +728,7 @@ static char *combo_shown(AtspiAccessible *a, int depth) {
 // as --controls prints them (the stale check), and what a verb needs of it.
 static enum ctl_verb act_verb = VERB_NONE;
 static const char *act_bus, *act_path, *act_role, *act_name, *act_option;
+static int act_stdin; // --stdin: the name, the option and fill's text come on stdin
 static int act_index;
 static struct {
     int found; // 1 a control, 2 there but no control (its role is not one now)
@@ -2262,6 +2263,7 @@ static int tree_main(int argc, char **argv) {
         else if (!strcmp(a, "--role") && v) act_role = argv[++i];
         else if (!strcmp(a, "--name") && v) act_name = argv[++i];
         else if (!strcmp(a, "--option") && v) act_option = argv[++i];
+        else if (!strcmp(a, "--stdin")) act_stdin = 1;
         else if (!strcmp(a, "--twins") && v) twins = atoi(argv[++i]);
         else if (!strcmp(a, "--deadline-ms") && v) deadline_ms = atoi(argv[++i]);
         else if (!strcmp(a, "--size") && v) {
@@ -2275,14 +2277,44 @@ static int tree_main(int argc, char **argv) {
             active_hint = !strcmp(v, "yes") ? 1 : !strcmp(v, "no") ? 0 : -1;
         } else {
             fprintf(stderr, "usage: omabox-tree --pid PID [--title TITLE | --layer] [--size WxH] [--twins N] [--offset X,Y] [--namespace NS] [--active yes|no] "
-                            "[--find TEXT | --click TEXT [--index N] | --controls | --act VERB --bus BUS --path PATH --role ROLE --name NAME [--option TEXT [--index N]]] "
+                            "[--find TEXT | --click TEXT [--index N] | --controls | --act VERB --bus BUS --path PATH --role ROLE (--name NAME [--option TEXT [--index N]] | --stdin)] "
                             "[--json] [--all] [--deadline-ms N]\n");
             return 2;
         }
     }
     if (act_verb != VERB_NONE) {
+        // What the CLI was given to choose or to type comes on stdin, never argv: a command line is seen
+        // by every process. With --stdin: the control's name (a GTK 4 drop-down's is its choice), the
+        // option (empty: none) and fill's text, a NUL after each of the first two.
+        char *in = NULL;
+        gsize in_n = 0;
+        if (act_stdin || act_verb == VERB_FILL) {
+            GString *g = g_string_new(NULL);
+            char buf[4096];
+            for (ssize_t n; (n = read(0, buf, sizeof buf)) != 0;) {
+                if (n < 0 && errno == EINTR) continue;
+                if (n < 0 || g->len + n > (gsize)2 << 20) {
+                    fprintf(stderr, "omabox-tree: --act: its stdin could not be read, or is over 2 MiB\n");
+                    return 2;
+                }
+                g_string_append_len(g, buf, n);
+            }
+            in_n = g->len;
+            in = g_string_free(g, FALSE);
+        }
+        if (act_stdin) {
+            char *o = memchr(in, 0, in_n), *t = o ? memchr(o + 1, 0, in + in_n - (o + 1)) : NULL;
+            if (!t || act_name || act_option) {
+                fprintf(stderr, "omabox-tree: --stdin: NAME, NUL, OPTION, NUL, TEXT on stdin, and no --name or --option\n");
+                return 2;
+            }
+            act_name = in;
+            if (o[1]) act_option = o + 1;
+            in_n -= t + 1 - in;
+            in = t + 1;
+        }
         if (!act_bus || !act_path || !act_role || !act_name || find || click || opt_all || opt_json || opt_controls) {
-            fprintf(stderr, "omabox-tree: --act VERB takes --bus, --path, --role and --name (as --controls prints them), "
+            fprintf(stderr, "omabox-tree: --act VERB takes --bus, --path, --role and --name or --stdin (as --controls prints them), "
                             "and no --find, --click, --controls, --json or --all\n");
             return 2;
         }
@@ -2294,23 +2326,12 @@ static int tree_main(int argc, char **argv) {
             fprintf(stderr, "omabox-tree: --index N is 1 or more, with --option\n");
             return 2;
         }
-        // fill's text: stdin, never argv (a command line is seen by every process); 1 MiB at most.
         if (act_verb == VERB_FILL) {
-            GString *g = g_string_new(NULL);
-            char buf[4096];
-            for (ssize_t n; (n = read(0, buf, sizeof buf)) != 0;) {
-                if (n < 0 && errno == EINTR) continue;
-                if (n < 0 || g->len + n > (gsize)1 << 20) {
-                    fprintf(stderr, "omabox-tree: --act fill: its text (stdin) could not be read, or is over 1 MiB\n");
-                    return 2;
-                }
-                g_string_append_len(g, buf, n);
-            }
-            if (!g_utf8_validate(g->str, g->len, NULL) || memchr(g->str, 0, g->len)) {
+            if (!g_utf8_validate(in, in_n, NULL) || memchr(in, 0, in_n)) {
                 fprintf(stderr, "omabox-tree: --act fill: its text (stdin) is not UTF-8 text\n");
                 return 2;
             }
-            fill_text = g_string_free(g, FALSE);
+            fill_text = in;
         }
         act_index = click_index, click_index = 0;
         opt_controls = 1; // (the same walk, names and rules as the listing the caller read)
