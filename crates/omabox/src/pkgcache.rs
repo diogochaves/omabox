@@ -21,6 +21,9 @@ pub const TREE_PREFIX: &str = "cache~";
 /// (finding 932): omabox makes this one, and all it copies in goes under its `usr`.
 const STAMP: &str = ".omabox-pkg";
 
+/// The most one tool's cache may be, in bytes (the largest icon themes' are some 100 MB).
+const CACHE_CAP: u64 = 1 << 30;
+
 /// One cache to build: what it is (said), the tool (and another that does the same), its words in
 /// the box, an environment word, and the host paths whose state keys it (its output, its inputs).
 #[derive(Clone, Debug, PartialEq)]
@@ -175,30 +178,37 @@ pub fn has_fonts(paths: &[Vec<u8>]) -> bool {
     paths.iter().any(|p| p.starts_with(b"share/fonts/"))
 }
 
-/// Every entry but folders under D (files and links), relative to D, sorted; folders followed only
-/// when real (never through a link).
+/// Every entry but folders under D (files and links), relative to D, sorted: each folder opened from
+/// its parent's fd, never through a link, homesnap::MAX_DEPTH deep.
 pub fn files_under(d: &[u8]) -> Vec<Vec<u8>> {
-    fn walk(base: &std::path::Path, rel: &[u8], out: &mut Vec<Vec<u8>>) {
-        let dir = if rel.is_empty() {
-            base.to_path_buf()
-        } else {
-            base.join(shell::path(rel))
-        };
-        let Ok(rd) = std::fs::read_dir(&dir) else {
-            return;
-        };
-        for e in rd.flatten() {
-            let n = std::os::unix::ffi::OsStrExt::as_bytes(e.file_name().as_os_str()).to_vec();
+    use crate::homesnap::{MAX_DEPTH, lstat_at, names, open_at};
+    use std::os::fd::{AsRawFd, OwnedFd};
+    const DIR: libc::c_int =
+        libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_NONBLOCK;
+    fn walk(dir: &OwnedFd, rel: &[u8], depth: usize, out: &mut Vec<Vec<u8>>) {
+        for n in names(dir, usize::MAX).unwrap_or_default() {
+            let Ok(c) = std::ffi::CString::new(n.as_slice()) else {
+                continue;
+            };
             let r = if rel.is_empty() { n } else { cat!(rel, "/", n) };
-            match e.file_type() {
-                Ok(t) if t.is_dir() => walk(base, &r, out),
-                Ok(_) => out.push(r),
-                Err(_) => {}
+            match lstat_at(dir.as_raw_fd(), &c) {
+                Some(st) if st.st_mode & libc::S_IFMT == libc::S_IFDIR => {
+                    if depth < MAX_DEPTH
+                        && let Some(sub) = open_at(dir.as_raw_fd(), &c, DIR)
+                    {
+                        walk(&sub, &r, depth + 1, out);
+                    }
+                }
+                Some(_) => out.push(r),
+                None => {}
             }
         }
     }
     let mut v = Vec::new();
-    walk(&shell::path(d), b"", &mut v);
+    let top = std::ffi::CString::new(d).ok();
+    if let Some(top) = top.and_then(|c| open_at(libc::AT_FDCWD, &c, DIR)) {
+        walk(&top, b"", 0, &mut v);
+    }
     v.sort();
     v
 }
@@ -250,11 +260,14 @@ pub fn key_text(laid: &[(Vec<u8>, Vec<u8>)], jobs: &[(Job, Option<&'static str>)
 
 /// bwrap's words for one job: the host's /usr and LAYERS (each package's usr) read-only under an
 /// overlay whose upper is UP (WORK its work dir), the host's /etc read-only, nothing else of the
-/// host's (no runtime dir, no seat, no network, no HOME), then the tool.
+/// host's (no runtime dir, no seat, no network, no HOME), then the tool, its pid 1: bwrap then ends
+/// only once the kernel has killed all the tool left running, so nothing writes in UP any more
+/// (finding 935; with bwrap's own pid 1 it ends at the tool's exit, before the rest is dead).
 pub fn bwrap_args(layers: &[Vec<u8>], up: &[u8], work: &[u8], tool: &str, j: &Job) -> Vec<Vec<u8>> {
     let w = |s: &str| s.as_bytes().to_vec();
     let mut a: Vec<Vec<u8>> = [
         "--unshare-all",
+        "--as-pid-1",
         "--die-with-parent",
         "--new-session",
         "--clearenv",
@@ -322,20 +335,29 @@ fn run_job(layers: &[Vec<u8>], up: &[u8], work: &[u8], tool: &str, j: &Job) -> R
     }
 }
 
-/// Copy the regular files under FROM into TO, folders made as needed (no link, no whiteout, none
-/// of overlayfs's own attributes).
+/// Copy the regular files under FROM, which a package's own tool filled, into TO, folders made as
+/// needed (no link, no whiteout, none of overlayfs's own attributes nor the tool's modes), CACHE_CAP
+/// bytes at most: each through boxes::copy_beneath, so a link swapped in is never followed.
 fn copy_files(from: &[u8], to: &[u8]) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let base = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(shell::path(from))?;
+    let mut left = CACHE_CAP;
     for rel in files_under(from) {
-        let src = cat!(from, "/", rel);
-        let m = std::fs::symlink_metadata(shell::path(&src))?;
-        if !m.is_file() {
+        // (a whiteout or a link: skipped unopened; copy_beneath judges what it opens for itself)
+        let m = std::fs::symlink_metadata(shell::path(&cat!(from, "/", rel)));
+        if !m.is_ok_and(|m| m.is_file()) {
             continue;
         }
-        let dest = cat!(to, "/", rel);
-        if let Some(parent) = shell::path(&dest).parent() {
+        let dest = shell::path(&cat!(to, "/", rel)).to_path_buf();
+        if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::copy(shell::path(&src), shell::path(&dest))?;
+        // (one an earlier job wrote too: the later one's)
+        let _ = std::fs::remove_file(&dest);
+        left -= crate::boxes::copy_beneath(&base, &rel, &dest, left)?.unwrap_or(0);
     }
     Ok(())
 }
@@ -706,6 +728,117 @@ mod tests {
         let mut back = Caches::default();
         read_record(&record(&c), &mut back);
         assert_eq!(back.skipped, c.skipped);
+    }
+
+    /// What a package's tool goes on swapping for a link (finding 935): a file, and the folder of
+    /// one, exchanged with links out of the tree while they are walked and copied, never followed.
+    #[test]
+    fn no_swapped_link_followed() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let d = std::env::temp_dir().join(format!("omabox-pkgswap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let (up, host) = (d.join("up"), d.join("host"));
+        std::fs::create_dir_all(&up).unwrap();
+        std::fs::create_dir_all(&host).unwrap();
+        std::fs::write(host.join("f"), b"SECRET").unwrap();
+        let mut pairs = Vec::new();
+        for i in 0..100 {
+            let (f, l) = (up.join(format!("f{i}")), up.join(format!("f{i}.l")));
+            std::fs::write(&f, b"plain").unwrap();
+            std::os::unix::fs::symlink(host.join("f"), &l).unwrap();
+            pairs.push((f, l));
+            let (s, l) = (up.join(format!("s{i}")), up.join(format!("s{i}.l")));
+            std::fs::create_dir(&s).unwrap();
+            std::fs::write(s.join("f"), b"plain").unwrap();
+            std::os::unix::fs::symlink(&host, &l).unwrap();
+            pairs.push((s, l));
+        }
+        let c = |p: &std::path::Path| std::ffi::CString::new(shell::bytes(p)).unwrap();
+        let pairs: Vec<_> = pairs.iter().map(|(a, b)| (c(a), c(b))).collect();
+        let stop = AtomicBool::new(false);
+        let (mut copied, mut leaked) = (0, 0);
+        std::thread::scope(|sc| {
+            sc.spawn(|| {
+                while !stop.load(Ordering::SeqCst) {
+                    for (a, b) in &pairs {
+                        // SAFETY: two NUL-terminated paths; the names in this test's folder swapped.
+                        unsafe {
+                            libc::renameat2(
+                                libc::AT_FDCWD,
+                                a.as_ptr(),
+                                libc::AT_FDCWD,
+                                b.as_ptr(),
+                                libc::RENAME_EXCHANGE,
+                            );
+                        }
+                    }
+                }
+            });
+            for n in 0..30 {
+                let to = shell::bytes(&d.join(format!("to{n}"))).to_vec();
+                let _ = copy_files(shell::bytes(&up), &to);
+                for f in files_under(&to) {
+                    copied += 1;
+                    let t = std::fs::read(shell::path(&cat!(to, "/", f))).unwrap();
+                    leaked += usize::from(t != b"plain");
+                }
+            }
+            stop.store(true, Ordering::SeqCst);
+        });
+        let _ = std::fs::remove_dir_all(&d);
+        assert!(copied > 0);
+        assert_eq!(leaked, 0, "of {copied} copied, held the host's text");
+    }
+
+    /// Once a tool has ended, nothing it left running is alive (finding 935): its background
+    /// processes, their stdio closed, are gone when run_job returns.
+    #[test]
+    fn tool_left_nothing_running() {
+        if !std::path::Path::new("/usr/bin/bwrap").is_file() {
+            eprintln!("skipped: no bwrap here");
+            return;
+        }
+        let d = std::env::temp_dir().join(format!("omabox-pkgleft-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        for s in ["pkg/usr/bin", "up", "work"] {
+            std::fs::create_dir_all(d.join(s)).unwrap();
+        }
+        // (the script's own name is its processes' in /proc/PID/comm, and each holds 200 MB, which
+        // the kernel takes some 10 ms to give back: long enough to be seen on its way out)
+        let mark = format!("omt{}", std::process::id());
+        let tool = d.join("pkg/usr/bin").join(&mark);
+        std::fs::write(
+            &tool,
+            "#!/bin/bash\nfor i in 1 2 3 4; do (printf -v x %0200000000d 0; : > /usr/r$i; kill -STOP $BASHPID) <&- >&- 2>&- & done\n\
+             until [ -e /usr/r1 ] && [ -e /usr/r2 ] && [ -e /usr/r3 ] && [ -e /usr/r4 ]; do sleep .05; done\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&tool, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        let mut j = jobs(&p(&["share/mime/packages/x.xml"]), &|_| true).remove(0);
+        j.args.clear();
+        let b = |s: &str| shell::bytes(&d.join(s)).to_vec();
+        let r = run_job(&[b("pkg/usr")], &b("up"), &b("work"), &mark, &j);
+        let alive = std::fs::read_dir("/proc")
+            .unwrap()
+            .flatten()
+            .filter(|e| {
+                std::fs::read(e.path().join("comm"))
+                    .is_ok_and(|c| c.trim_ascii() == mark.as_bytes())
+            })
+            .count();
+        let ran = d.join("up/r4").is_file();
+        crate::pkg::rm_tree(shell::bytes(&d));
+        if let Err(e) = &r
+            && !ran
+        {
+            eprintln!(
+                "skipped: bwrap cannot make an overlay here: {}",
+                String::from_utf8_lossy(e)
+            );
+            return;
+        }
+        assert_eq!(alive, 0, "processes of the tool's still running");
     }
 
     /// The real thing, when the host has bwrap and glib-compile-schemas: a schema in a stand-in

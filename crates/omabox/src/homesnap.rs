@@ -66,7 +66,7 @@ fn c_name(n: &[u8]) -> Option<CString> {
 }
 
 /// openat(DIR, NAME, FLAGS) as an owned fd.
-fn open_at(dir: RawFd, name: &CString, flags: libc::c_int) -> Option<OwnedFd> {
+pub fn open_at(dir: RawFd, name: &CString, flags: libc::c_int) -> Option<OwnedFd> {
     // SAFETY: DIR is an open fd of ours, NAME NUL-terminated; openat only adds a descriptor, owned
     // from here.
     let fd = unsafe { libc::openat(dir, name.as_ptr(), flags | libc::O_CLOEXEC) };
@@ -75,7 +75,7 @@ fn open_at(dir: RawFd, name: &CString, flags: libc::c_int) -> Option<OwnedFd> {
 }
 
 /// fstatat(DIR, NAME) without following a link.
-fn lstat_at(dir: RawFd, name: &CString) -> Option<libc::stat> {
+pub fn lstat_at(dir: RawFd, name: &CString) -> Option<libc::stat> {
     // SAFETY: an all-zero stat is a valid out buffer; DIR open, NAME NUL-terminated.
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
     // SAFETY: as above.
