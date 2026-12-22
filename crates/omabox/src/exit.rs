@@ -26,6 +26,17 @@ thread_local! {
     /// This thread's words held back (muted): `( ... ) 2>/dev/null` for one helper's refusals,
     /// without moving fd 2, which other threads and an exec would see.
     static MUTE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// What this thread says while overheard runs: kept for the caller, not printed.
+    static KEPT: std::cell::RefCell<Option<Vec<Vec<u8>>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// F's result and the lines it said (without `omabox: `), none of them printed: for a failure that
+/// is part of a command's own answer, not its end (press's read after the input went out, #602).
+pub fn overheard<T>(f: impl FnOnce() -> T) -> (T, Vec<Vec<u8>>) {
+    let was = KEPT.with(|k| k.replace(Some(Vec::new())));
+    let r = f();
+    let got = KEPT.with(|k| k.replace(was)).unwrap_or_default();
+    (r, got)
 }
 
 /// F with what it says held back (say's lines, its refusals' words), on this thread only.
@@ -184,6 +195,10 @@ fn error_object(rc: u8, code: &str, said: &[u8], input: u8) -> String {
 /// `say`: one line on stderr.
 pub fn say(m: impl AsRef<[u8]>) {
     if MUTE.with(std::cell::Cell::get) {
+        return;
+    }
+    let kept = KEPT.with(|k| k.borrow_mut().as_mut().map(|v| v.push(m.as_ref().to_vec())));
+    if kept.is_some() {
         return;
     }
     let mut line = b"omabox: ".to_vec();

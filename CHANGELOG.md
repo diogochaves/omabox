@@ -45,6 +45,11 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
 ### Fixed
 
+- `omabox press` ended with an error, exit 1, and no word of the press when the window could not be
+  read after it: a wizard's next page with only text, an app busy with what was pressed, a window
+  that closed at that moment. An agent then pressed twice. The answer now always says first what was
+  pressed, then `not listed after the press:` and why, exit 0 (`"read": "none"` in `--json`)
+  ([#602](https://github.com/diogochaves/omabox/issues/602)).
 - `omabox wait tree TEXT --gone` could answer "gone" while TEXT was still there: a read of the
   window that stopped early (the wait's time running out, a busy app, a window of more than 4000
   nodes) counted as one without it. Such a read never counts as gone now: the wait goes on, and its

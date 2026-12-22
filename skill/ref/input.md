@@ -108,7 +108,8 @@ Sections:
   `clicked at X,Y: ...` (no action to take, or `--pointer`). Then what changed, by number: `new:`,
   `changed:` (old -> new), `gone:`, `N unchanged`, `focus moved to WINDOW:` with its listing (a
   dialog of its own), or `closed`. `read in part ...` (over 4000 nodes, a busy app): what was not
-  reached is not said as new or gone, and may still be there. A number whose control is gone or no longer what was printed is
+  reached is not said as new or gone, and may still be there. `not listed after the press: WHY` (a
+  page with no controls, a busy app): exit 0, it was pressed: look, never press again. A number whose control is gone or no longer what was printed is
   refused (exit 3): list again. Several matching a name: exit 3, listed; say it by number.
 - `press N --text TEXT` fills a field and reads it back (`filled: ...`; a web page's field by the
   box's keyboard: `filled by keys: ...`); one that reads otherwise (the app rewrote it) exits 1

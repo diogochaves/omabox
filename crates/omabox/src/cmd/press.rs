@@ -16,6 +16,9 @@
 //!   difference said by number: new, changed, gone, how many unchanged (a change of focus alone is
 //!   none); `focus moved to` a window of the box that took the focus, with its whole listing;
 //!   `closed` when the window is gone, and `focus now on` the window that has it then.
+//! - Once the input went out its first line is always the answer's (#602): a window that cannot be
+//!   listed after it (a page with no controls, a busy app) is `not listed after the press: WHY`, and
+//!   exit 0, since what was asked for was done.
 
 mod text;
 
@@ -354,7 +357,10 @@ struct Answer<'a> {
     /// Why a read was cut short, the one before the press and the one after it (#603): what the
     /// first lacks is not known to be new, what the second lacks not known to be gone.
     cut: (Option<String>, Option<String>),
-    closed: bool,
+    /// Why the window could not be read after the press (#602): no difference then.
+    unread: Option<String>,
+    /// None: not looked at (--no-changes), or the box did not say.
+    closed: Option<bool>,
     focus: Option<Focus>,
 }
 
@@ -404,8 +410,11 @@ impl Answer<'_> {
     /// unchanged`); then `focus moved to WINDOW:` and its listing.
     fn text(&self) -> String {
         let mut v = vec![first_line(&self.how, self.control)];
-        if self.closed {
+        if self.closed == Some(true) {
             v.push("closed".into());
+        }
+        if let Some(w) = &self.unread {
+            v.push(format!("not listed after the press: {w} ({UNREAD_HINT})"));
         }
         if let Some(d) = &self.diff {
             let (before, after) = &self.cut;
@@ -422,7 +431,7 @@ impl Answer<'_> {
         if let Some(f) = &self.focus {
             match &f.controls {
                 // (the window acted on is gone: where focus went, one line)
-                _ if self.closed => v.push(format!("focus now on {}", f.what)),
+                _ if self.closed == Some(true) => v.push(format!("focus now on {}", f.what)),
                 Some(cs) => {
                     v.push(format!("focus moved to {}:", f.what));
                     v.extend(cs.iter().map(controls::line));
@@ -457,10 +466,13 @@ impl Answer<'_> {
         v
     }
 
-    /// `read` and `read_why` of the --json object: whether the window was read `whole` or in `part`
-    /// for the difference (null: no difference asked for, or the window closed), and what that
-    /// leaves unknown.
+    /// `read` and `read_why` of the --json object: whether the window was read `whole`, in `part` or
+    /// not at all (`none`) for the difference (null: no difference asked for, or the window closed),
+    /// and what that leaves unknown, or why.
     fn read(&self) -> (Value, Value) {
+        if let Some(w) = &self.unread {
+            return ("none".into(), w.clone().into());
+        }
         let l = self.cut_lines();
         match (&self.diff, l.is_empty()) {
             (None, _) => (Value::Null, Value::Null),
@@ -470,7 +482,7 @@ impl Answer<'_> {
     }
 
     /// The --json object: `how, control, new, changed, gone, unchanged, read, read_why, focus_moved,
-    /// closed` (the difference's keys null with --no-changes or once the window closed; `new` null
+    /// closed` (the difference's keys null with --no-changes, once the window closed or when it was not read; `new` null
     /// too when the read before the press was cut short, `gone` when the one after was).
     fn json(&self) -> Value {
         let pair = |o: Value, n: Value| json!([o, n]);
@@ -537,9 +549,35 @@ impl Answer<'_> {
             "read": read,
             "read_why": read_why,
             "focus_moved": focus,
-            "closed": if self.diff.is_none() && !self.closed { Value::Null } else { Value::Bool(self.closed) },
+            "closed": self.closed,
         })
     }
+}
+
+/// What the line of a window not read after the press ends with: the press is not to be repeated.
+const UNREAD_HINT: &str =
+    "the press itself went out: do not press again, look with omabox shot or omabox tree";
+
+/// F, what it says kept back: its value, or why it failed (the first line it said). For what comes
+/// after the input went out, which must not end the command before its answer (#602).
+fn tried<T>(f: impl FnOnce() -> Res<T>) -> Result<T, String> {
+    let (r, said) = {
+        // (a refusal's list of windows goes to fd 2 itself)
+        let _quiet = crate::exec::Redir::null(2);
+        crate::exit::overheard(f)
+    };
+    r.map_err(|e| {
+        let l = said
+            .first()
+            .map(|l| String::from_utf8_lossy(l).into_owned())
+            .unwrap_or_default();
+        let l = l.strip_prefix("press: ").unwrap_or(&l).trim_end();
+        if l.is_empty() {
+            format!("the read failed (exit {})", e.0)
+        } else {
+            l.to_string()
+        }
+    })
 }
 
 /// Where a control is: its window (or layer), as press reads it again.
@@ -605,12 +643,18 @@ struct Listed {
 }
 
 /// The controls of the window SELS picks (none: the active one) or of LAYER, read now and numbered
-/// (the box's file written).
+/// (the box's file written); what the helper says of the read, said.
 fn list_numbered(ctx: &mut Ctx, sels: &[Vec<u8>], layer: &[u8]) -> Res<Listed> {
-    let (r, listed) = cc::listing(ctx, "press", sels, layer)?;
-    if !r.why.is_empty() {
-        say(cat!("press: ", r.why));
+    let l = list_quiet(ctx, sels, layer)?;
+    if !l.r.why.is_empty() {
+        say(cat!("press: ", l.r.why));
     }
+    Ok(l)
+}
+
+/// list_numbered, the helper's words left in the Reading (press's answer says a cut read itself).
+fn list_quiet(ctx: &mut Ctx, sels: &[Vec<u8>], layer: &[u8]) -> Res<Listed> {
+    let (r, listed) = cc::listing(ctx, "press", sels, layer)?;
     let w = cc::win_of(&r);
     let all = cc::with_numbers(ctx, "press", |nb| {
         controls::renumber(nb, &w, listed, r.whole)
@@ -1031,20 +1075,30 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             diff: None,
             after: &[],
             cut: (None, None),
-            closed: false,
+            unread: None,
+            closed: None,
             focus: None,
         };
         return emit(&o, &a);
     };
     // Settled (rule 11); no change begun within --start (a window not shown, a press that changed
     // nothing on the screen) is no wait to the timeout: listed as it is.
-    let rc = st.end(ctx, "settle", false, b"")?;
+    let ended = tried(|| st.end(ctx, "settle", false, b""));
     let (_, reason, msg) = st.said.clone().unwrap_or_default();
-    let late = match rc {
-        0 => None,
-        124 if reason == b"nothing" => None,
-        124 => Some(msg),
-        _ => {
+    let late = match ended {
+        Ok(0) => None,
+        Ok(124) if reason == b"nothing" => None,
+        Ok(124) => Some(msg),
+        Err(why) => {
+            st.stop();
+            say(cat!(
+                "press: the screen could not be watched (",
+                why,
+                "): read at once"
+            ));
+            None
+        }
+        Ok(_) => {
             say(cat!(
                 "press: the screen could not be watched (",
                 msg,
@@ -1053,17 +1107,38 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             None
         }
     };
-    let live = cc::live(ctx)?;
-    let closed = !live
-        .iter()
-        .any(|(k, a)| *k == place.kind && *a == place.address);
-    let active_after = active_address(ctx)?;
-    let (after, cut_after) = if closed {
-        (Vec::new(), None)
-    } else {
-        let (sels, layer) = place.args();
-        let l = list_numbered(ctx, &sels, &layer)?;
-        (l.all, cut_of(&l.r))
+    // From here nothing ends the command before its answer (#602).
+    let is_up = |ctx: &Ctx| {
+        tried(|| cc::live(ctx)).map(|l| {
+            l.iter()
+                .any(|(k, a)| *k == place.kind && *a == place.address)
+        })
+    };
+    let mut up = is_up(ctx);
+    let mut read = match &up {
+        Ok(true) => {
+            let (sels, layer) = place.args();
+            Some(tried(|| list_quiet(ctx, &sels, &layer)))
+        }
+        Ok(false) => None,
+        Err(why) => Some(Err(why.clone())),
+    };
+    if matches!(read, Some(Err(_))) && up == Ok(true) {
+        // (closed between the look and the read: that is the answer, no failed read)
+        up = is_up(ctx);
+        if up == Ok(false) {
+            read = None;
+        }
+    }
+    let closed = up == Ok(false);
+    let active_after = tried(|| active_address(ctx)).unwrap_or_default();
+    let (after, cut_after, unread) = match read {
+        None => (Vec::new(), None, None),
+        Some(Ok(l)) => {
+            let cut = cut_of(&l.r);
+            (l.all, cut, None)
+        }
+        Some(Err(why)) => (Vec::new(), None, Some(why)),
     };
     let focus = if closed && focus_moved(&place.address, &active_before, &active_after) {
         // The window acted on is gone (a dialog answered): where focus went, not its listing.
@@ -1089,7 +1164,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     } else {
         None
     };
-    let diff = (!closed).then(|| controls::diff(&before.all, &after));
+    let diff = (!closed && unread.is_none()).then(|| controls::diff(&before.all, &after));
     // What is printed now is what a later `press N` holds a number to.
     {
         let mut shown: Vec<&Numbered> = Vec::new();
@@ -1107,7 +1182,8 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             shown.extend(cs.iter());
         }
         if !shown.is_empty() {
-            printed(ctx, &shown)?;
+            // (not recorded: said, and the answer goes out all the same)
+            let _ = printed(ctx, &shown);
         }
     }
     let a = Answer {
@@ -1116,7 +1192,8 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         diff,
         after: &after,
         cut: (cut_of(&before.r), cut_after),
-        closed,
+        unread,
+        closed: up.ok().map(|u| !u),
         focus,
     };
     emit(&o, &a)?;
@@ -1124,7 +1201,11 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         say(cat!(
             "press: the screen did not settle (",
             m,
-            "): the difference above is as it stood then"
+            if a.diff.is_some() {
+                "): the difference above is as it stood then"
+            } else {
+                "): the press went out all the same"
+            }
         ));
         return Err(Exit(124));
     }
@@ -1342,7 +1423,8 @@ mod tests {
             diff: Some(controls::diff(&before, &after)),
             after: &after,
             cut: (None, None),
-            closed: false,
+            unread: None,
+            closed: Some(false),
             focus: Some(Focus {
                 what: "0xd app \"Sure?\"".into(),
                 address: "0xd".into(),
@@ -1443,7 +1525,8 @@ mod tests {
             diff: None,
             after: &[],
             cut: (None, None),
-            closed: true,
+            unread: None,
+            closed: Some(true),
             focus: None,
         };
         assert_eq!(
@@ -1456,7 +1539,8 @@ mod tests {
             diff: None,
             after: &[],
             cut: (None, None),
-            closed: true,
+            unread: None,
+            closed: Some(true),
             focus: Some(Focus {
                 what: "0xa app \"Calc\"".into(),
                 address: "0xa".into(),
@@ -1480,7 +1564,8 @@ mod tests {
             diff: None,
             after: &[],
             cut: (None, None),
-            closed: false,
+            unread: None,
+            closed: None,
             focus: None,
         };
         assert_eq!(n.text(), "pressed by action click: 3 button \"Quit\"\n");
@@ -1489,6 +1574,40 @@ mod tests {
             (Value::Null, Value::Null),
             "--no-changes: nothing known of the difference"
         );
+        assert_eq!(n.json()["read"], Value::Null);
+        // #602: the window could not be read after the press: the press first, then why.
+        let u = Answer {
+            unread: Some("0xa app \"Calc\": publishes no controls".into()),
+            closed: Some(false),
+            ..n
+        };
+        let x = u.text();
+        assert!(
+            x.starts_with(
+                "pressed by action click: 3 button \"Quit\"\nnot listed after the press: 0xa app \"Calc\": publishes no controls (the press itself went out"
+            ),
+            "{x}"
+        );
+        let j = u.json();
+        assert_eq!((&j["read"], &j["gone"]), (&json!("none"), &Value::Null));
+        assert_eq!(j["closed"], false);
+        assert!(j["read_why"].as_str().unwrap().contains("no controls"));
+    }
+
+    #[test]
+    fn a_failure_after_the_press_is_words_not_the_end() {
+        let ((), said) = crate::exit::heard(|| {
+            assert_eq!(tried(|| Ok(7)), Ok(7));
+            let r: Result<(), String> = tried(|| {
+                say("press: the app did not answer");
+                say("press: a hint");
+                Err(Exit(1))
+            });
+            assert_eq!(r, Err("the app did not answer".into()));
+            let r: Result<(), String> = tried(|| Err(Exit(75)));
+            assert_eq!(r, Err("the read failed (exit 75)".into()));
+        });
+        assert_eq!(said, "", "nothing of it said");
     }
 
     #[test]

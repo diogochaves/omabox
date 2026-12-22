@@ -14,7 +14,7 @@
 //!   (made so as `keys --window` makes it: GTK 3 says FOCUSED only then), and only then Return typed
 //!   through the box's keyboard. Not focused: exit 1, nothing typed. Never the field's `activate`.
 
-use super::{How, Opts, Place, bounds, click_point, pointer_click};
+use super::{How, Opts, Place, bounds, click_point, pointer_click, tried};
 use crate::cmd::{keys, tree};
 use crate::controls::{self, Control, Kind, Numbered};
 use crate::exec::{Redir, feed, pipe};
@@ -373,15 +373,37 @@ fn choose(ctx: &mut Ctx, place: &Place, id: &mut Ident, t: &Numbered, want: &str
             }
             Step::Confirm => {
                 // (the app applies a click a moment later: read again for a second at most)
-                let mut a = call(ctx, place, id, t, "read", &[], None)?;
+                let mut look = || tried(|| call(ctx, place, id, t, "read", &[], None));
+                let mut a = look();
                 for _ in 0..4 {
-                    if choose_next(step, a.rc, &a.ans, want) == Next::Took {
-                        break;
+                    match &a {
+                        Ok(x) if choose_next(step, x.rc, &x.ans, want) != Next::Took => {}
+                        _ => break,
                     }
                     crate::sig::sleep(Duration::from_millis(250));
-                    a = call(ctx, place, id, t, "read", &[], None)?;
+                    a = look();
                 }
-                a
+                match a {
+                    Ok(a) => a,
+                    // (the option clicked already: a choice that closed the window or led to another
+                    // page is said as made, not read back, #602)
+                    Err(why) => {
+                        let name = option_pick(&seen, want).map_or(want, |i| seen[i].as_str());
+                        let (x, y) = at.unwrap_or_default();
+                        let head = format!(
+                            "chose {}, opened and clicked at {x},{y} (not read back: {why})",
+                            controls::quote(name)
+                        );
+                        return Ok(How {
+                            way: "choose",
+                            did: did.join("; "),
+                            answered: true,
+                            at,
+                            head: Some(head),
+                            enter: false,
+                        });
+                    }
+                }
             }
         };
         let opts = names(&a.ans, "options");
@@ -610,7 +632,14 @@ fn fill(
             )?;
             let mut last = String::new();
             for i in 0..5 {
-                let r = call(ctx, place, id, t, "read", &[], None)?;
+                // (typed already: a read back that fails is said, not the end, #602)
+                let r = match tried(|| call(ctx, place, id, t, "read", &[], None)) {
+                    Ok(r) => r,
+                    Err(why) => {
+                        let head = format!("filled by keys (not read back: {why})");
+                        return Ok(done(&head, "keys", "selected all and typed", at));
+                    }
+                };
                 match read_differs(&r.ans, text, len, secret) {
                     None => {
                         return Ok(done("filled by keys", "keys", "selected all and typed", at));
@@ -672,8 +701,21 @@ pub(super) fn act(ctx: &mut Ctx, o: &Opts, place: &Place, t: &Numbered) -> Res<H
         },
     };
     if o.enter {
-        let at = focus_field(ctx, place, &mut id, t)?;
-        keys::type_keys(ctx, &[b"Return"], &[], &[b"combo Return".to_vec()])?;
+        let typed = focus_field(ctx, place, &mut id, t).and_then(|at| {
+            keys::type_keys(ctx, &[b"Return"], &[], &[b"combo Return".to_vec()])?;
+            Ok(at)
+        });
+        let at = match typed {
+            Ok(at) => at,
+            Err(e) => {
+                if let Some(h) = &how.head {
+                    say(format!(
+                        "press: {line}: {h} before that: the text is in, only Enter failed"
+                    ));
+                }
+                return Err(e);
+            }
+        };
         how.enter = true;
         how.at = how.at.or(at);
         if how.did.is_empty() {
