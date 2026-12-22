@@ -110,6 +110,16 @@ function M.profile_for(cmd)
   return nil
 end
 
+-- expand(cmd): cmd with each $NAME and ${NAME} the environment has put in its place (#627: `qs -c
+-- $qsConfig`), for finding the shell in it; what runs is cmd as written. deskshell.rs's expand.
+function M.expand(cmd)
+  local function val(all, n)
+    local v = os.getenv(n) or ""
+    return v:match("^[%w%._-]+$") or all
+  end
+  return (cmd:gsub("(%${([%w_]+)})", val):gsub("(%$([%w_]+))", val))
+end
+
 -- installed(prog): whether the box finds prog, a command's first word (a name on the session's PATH,
 -- or a path): sh's `command -v`, through the io.popen this loaded with, so never a line of the user's
 -- autostart.log. A shell whose program is not there is never the slot's (finding 701: a unit link
@@ -162,7 +172,7 @@ end
 
 function M.take(cmd)
   if type(cmd) ~= "string" or omarchy_base then return false end
-  local p, argv = M.profile_for(cmd)
+  local p, argv = M.profile_for(M.expand(cmd))
   if not p then return false end
   if os.getenv("OMABOX_SHELL") == "0" then return true, "up --no-shell: no shell" end
   local over = os.getenv("OMABOX_SHELL_CMD") or ""

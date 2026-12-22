@@ -464,6 +464,38 @@ pub fn hits(cmd: &[u8], profiles: &[Profile]) -> Vec<(usize, Option<Vec<u8>>, Ve
     out
 }
 
+/// CMD with each `$NAME` and `${NAME}` that VAR knows put in its place (#627: `qs -c $qsConfig`), for
+/// finding the shell in it; what runs is CMD as written. A value of letters, digits, `.`, `_` and `-`
+/// alone: it names a config, and is read as one word. desk-shell.lua's M.expand, the box's.
+pub fn expand(cmd: &[u8], var: &dyn Fn(&[u8]) -> Option<Vec<u8>>) -> Vec<u8> {
+    let word = |c: &u8| c.is_ascii_alphanumeric() || *c == b'_';
+    let mut out = Vec::with_capacity(cmd.len());
+    let mut i = 0;
+    while i < cmd.len() {
+        let rest = &cmd[i..];
+        let brace = rest.starts_with(b"${");
+        let from = if brace { 2 } else { 1 };
+        let n = rest.iter().skip(from).take_while(|c| word(c)).count();
+        let end = from + n + usize::from(brace);
+        let whole = rest[0] == b'$' && n > 0 && (!brace || rest.get(from + n) == Some(&b'}'));
+        let val = whole
+            .then(|| var(&rest[from..from + n]))
+            .flatten()
+            .filter(|v| !v.is_empty() && v.iter().all(|c| word(c) || matches!(c, b'.' | b'-')));
+        match val {
+            Some(v) => {
+                out.extend(v);
+                i += end;
+            }
+            None => {
+                out.push(rest[0]);
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
 /// recognize CMD PROFILES: the profile of the shell `--shell CMD` runs (#559): the one a part of CMD
 /// starts (profile_for's reading, with the word its `{...}` stands for), else the one whose program
 /// (its `start`'s or a `match`'s first word) is a word of CMD, as share/shell.sh tells a Quickshell
@@ -719,6 +751,30 @@ mod tests {
         }
     }
 
+    /// #627: a variable in a command, for finding the shell in it.
+    #[test]
+    fn variables_put_in_place() {
+        let var = |n: &[u8]| match n {
+            b"qsConfig" => Some(b"ii".to_vec()),
+            b"BAD" => Some(b"a b/../c".to_vec()),
+            b"EMPTY" => Some(Vec::new()),
+            _ => None,
+        };
+        for (c, want) in [
+            ("qs -c $qsConfig", "qs -c ii"),
+            ("qs -c ${qsConfig} ipc", "qs -c ii ipc"),
+            ("qs -c $qsConfigs", "qs -c $qsConfigs"),
+            ("qs -c ${qsConfig", "qs -c ${qsConfig"),
+            ("x $BAD $EMPTY $ $$ ${} end$", "x $BAD $EMPTY $ $$ ${} end$"),
+        ] {
+            assert_eq!(
+                String::from_utf8_lossy(&expand(c.as_bytes(), &var)),
+                want,
+                "{c}"
+            );
+        }
+    }
+
     /// The shipped profiles all parse, and each is found by something.
     #[test]
     fn shipped_profiles() {
@@ -730,6 +786,7 @@ mod tests {
             [
                 &b"caelestia"[..],
                 b"dms",
+                b"illogical-impulse",
                 b"noctalia",
                 b"noctalia-v4",
                 b"quickshell",
@@ -749,6 +806,7 @@ mod tests {
             [
                 &b"caelestia"[..],
                 b"dms",
+                b"illogical-impulse",
                 b"noctalia-v4",
                 b"quickshell",
                 b"quickshell-path"
@@ -784,7 +842,7 @@ mod tests {
             all.iter().all(|p| !p.checked.is_empty()),
             "every shipped profile says what it was checked on (#553)"
         );
-        let n5 = &all[2];
+        let n5 = &all[3];
         assert_eq!(n5.start, b"noctalia");
         assert_eq!(n5.unit, b"noctalia.service");
         assert_eq!(n5.checked, b"5.6.0, 5.8.0");
@@ -792,13 +850,13 @@ mod tests {
             n5.lock,
             w(&[".local/state/noctalia/settings.toml lockscreen.enabled false"])
         );
-        assert_eq!(all[3].start, b"qs -c noctalia-shell");
-        let qs = &all[4];
+        assert_eq!(all[4].start, b"qs -c noctalia-shell");
+        let qs = &all[5];
         assert_eq!(qs.matches, w(&["qs -c {name}", "quickshell -c {name}"]));
         assert_eq!(qs.config, w(&[".config/quickshell/{name}"]));
         // (#556: Arch's waybar.service, checked on 0.16.0; its namespace is `waybar` until a bar's
         // config gives it a "name")
-        let wb = &all[6];
+        let wb = &all[7];
         assert_eq!(wb.start, b"waybar");
         assert_eq!(wb.unit, b"waybar.service");
         assert_eq!(wb.config, w(&[".config/waybar"]));

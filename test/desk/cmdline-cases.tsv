@@ -9,6 +9,7 @@
 #
 # Each class of the policy's table (finding 702).
 qs -c bar	qs -c bar	quickshell	run shell
+qs -c ii	qs -c ii	illogical-impulse	run shell
 quickshell -p /x	quickshell -p /x	quickshell-path	run shell
 dms run	dms run	dms	run shell
 caelestia shell -d	caelestia shell -d	caelestia	run shell

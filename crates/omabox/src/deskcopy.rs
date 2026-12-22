@@ -49,7 +49,7 @@ const HYPR: Caps = Caps {
 const SHELL: Caps = Caps {
     file: MIB,
     bytes: 16 * MIB,
-    count: 1000,
+    count: 2000,
 };
 /// The images the copied files name by path.
 const IMAGES: Caps = Caps {
@@ -1300,10 +1300,25 @@ fn detect(
     for (i, n, prog) in deskshell::hits(shell_cmd, profiles) {
         add(i, n, "--shell", prog, None);
     }
+    // (a variable in a command, #627: what the config itself sets with hl.env, wherever it does; else the
+    // caller's, whose environment the box's session has)
+    let mut vars = std::collections::HashMap::new();
+    for line in luas.iter().flat_map(|t| t.split(|&c| c == b'\n')) {
+        if crate::exit::contains(lua_code(line), b"hl.env(")
+            && let [k, v, ..] = &strings(line, true)[..]
+        {
+            vars.insert(k.clone(), v.clone());
+        }
+    }
+    let var = |n: &[u8]| {
+        vars.get(n)
+            .cloned()
+            .or_else(|| shell::env(&String::from_utf8_lossy(n)))
+    };
     for text in luas {
         for line in text.split(|&c| c == b'\n') {
             for s in strings(line, true) {
-                for (i, n, prog) in deskshell::hits(&s, profiles) {
+                for (i, n, prog) in deskshell::hits(&deskshell::expand(&s, &var), profiles) {
                     add(i, n, "config", prog, None);
                 }
             }
@@ -1628,6 +1643,20 @@ pub fn copy(ctx: &Ctx, plan: &SeedPlan, h: &[u8]) -> Res<Vec<u8>> {
     }
     for f in &found {
         let pr = &profiles[f.i];
+        // (never a folder of that name: said, as the shell will not find its config in the box)
+        if let Some(n) = f
+            .name
+            .as_ref()
+            .filter(|n| n.starts_with(b"$") && !n.contains(&b'/'))
+        {
+            say(cat!(
+                "up: the ",
+                pr.name,
+                " shell's config is named by a variable omabox cannot read (",
+                n,
+                "): nothing of it is copied; start it by its name, or give it with --shell"
+            ));
+        }
         let label = match &f.name {
             Some(n) => cat!("the ", pr.name, " shell (", n, ")"),
             None => cat!("the ", pr.name, " shell"),
@@ -2926,6 +2955,36 @@ mod tests {
             ["waybar/--shell"]
         );
         assert!(h("dms").is_empty(), "dms alone is not `dms run`");
+    }
+
+    /// #627, end-4's way: the config's name in a variable its own Hyprland config sets, in another file and
+    /// after its use too. One nothing sets stays as written.
+    #[test]
+    fn detect_through_a_variable() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../share/desk-shells");
+        let all = deskshell::all(dir.as_bytes()).unwrap();
+        let none = b"/nonexistent".as_slice();
+        let found = |luas: &[&str]| -> Vec<(String, Option<String>)> {
+            let l: Vec<Vec<u8>> = luas.iter().map(|s| s.as_bytes().to_vec()).collect();
+            let s = |v: &[u8]| String::from_utf8_lossy(v).into_owned();
+            detect(&all, b"", &l, none, none, none)
+                .iter()
+                .map(|f| (s(&all[f.i].name), f.name.as_deref().map(s)))
+                .collect()
+        };
+        let run = "hl.exec_cmd(\"qs -c $omaboxTestConf\")\n";
+        assert_eq!(
+            found(&[run, "hl.env(\"omaboxTestConf\", \"ii\")\n"]),
+            [("illogical-impulse".into(), None)]
+        );
+        assert_eq!(
+            found(&[run, "hl.env('omaboxTestConf', 'mybar')\n"]),
+            [("quickshell".into(), Some("mybar".into()))]
+        );
+        assert_eq!(
+            found(&[run, "-- hl.env(\"omaboxTestConf\", \"ii\")\n"]),
+            [("quickshell".into(), Some("$omaboxTestConf".into()))]
+        );
     }
 
     /// A profile's folders: DMS found by its unit, its config and state copied; a profile folder

@@ -5,11 +5,18 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 
 ## Unreleased
 
+### Added
+- A profile for end-4's dots (illogical-impulse): a desk box brings its shell, settings and colours
+  ([#561](https://github.com/diogochaves/omabox/issues/561)).
+
 ### Fixed
 - **A file dragged or copied from one app to another never arrived in a box** when the apps hand files over through the
   desktop portal, as Qt 6.12 and GTK 4 do: the drag showed its picture, the drop did nothing, and only the app's own log
   said why. It arrives now. Start your boxes again after the update. A `--systemd` box's user manager says `running`
   now, not `degraded` ([#656](https://github.com/diogochaves/omabox/issues/656)).
+- **`up --desktop desk` failed for a shell started through a variable** (`qs -c $qsConfig`, as end-4's dots
+  do): the variable is read from your Hyprland config, and one that cannot be read is said
+  ([#627](https://github.com/diogochaves/omabox/issues/627)).
 
 ## 1.19.0 — 2026-12-29
 

@@ -114,7 +114,7 @@ a file of the box's own.
 
 That copy follows links (a stow or home-manager setup) only where `refuse_src` allows (S3), never
 past a secret's name on the way, keeps a link into `/usr` as a link, stops at a loop or 8 folders
-deep, has caps (1 MiB a file, 8 MiB and 500 files for the Hyprland config, 16 MiB and 1000 for each
+deep, has caps (1 MiB a file, 8 MiB and 500 files for the Hyprland config, 16 MiB and 2000 for each
 shell, 32 MiB, 128 MiB and 32 files for images, 160 MiB in all; a part stops at its cap, and the
 copy at 30 s), and deletes each copy that holds what looks like a key, token or password (images by
 their magic aside); what it leaves out, it says, and box.json's `desk_copy` lists.

@@ -1,0 +1,16 @@
+# end-4's dots, illogical-impulse (#561): `key value` lines, crates/omabox/src/deskshell.rs says the
+# keys. A Quickshell config named ii, which its Hyprland config starts as `qs -c $qsConfig` (#627).
+checked cbd6bd02 (2026-12-06)
+start qs -c ii
+match quickshell -c ii
+qt yes
+config .config/quickshell/ii
+config .config/illogical-impulse
+# (user/ has its generated colours and its first-run mark; its Python environment, 300 MB beside it, stays
+# out: a wallpaper picked in the box does not make new colours)
+state .local/state/quickshell/user
+layer quickshell:bar
+# Its lock asks PAM, which cannot check a password in a box: never at its start. (Its idle is hypridle's,
+# which a desk box does not start.)
+lock .config/illogical-impulse/config.json lock.launchOnStartup false
+images .config/illogical-impulse/config.json background.wallpaperPath background.thumbnailPath
