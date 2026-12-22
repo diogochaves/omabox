@@ -18,63 +18,6 @@ since finding 34), on an AMD iGPU (`/dev/dri/renderD128`); a discrete GPU with n
 not used. Findings from before the CLI still describe the spike's way of doing things; later ones
 say what replaced it.
 
-## Reproduce on a fresh Omarchy install
-
-`./install.sh` (add `--check` to start a box, screenshot it and tear it down). Idempotent; sudo only
-if packages are missing. Verified from scratch on this machine (build/ removed, tools cleaned): clones
-and builds aquamarine at the pinned commit, checks Hyprland still links the soname the private build
-provides, builds `tools/`, links `~/.local/bin/omabox` and `~/.claude/skills/omabox`: 17 s, check passed
-(before the Rust omabox: its first build adds 15 s to a minute, finding 523).
-Then: `omabox up && omabox shot`. It also links the bar widget (`plugin/`) as
-`~/.config/omarchy/plugins/chaves.omabox`, off until `omarchy plugin enable chaves.omabox` (finding 40).
-
-What it does, step by step (each is safe to repeat; `install.sh` is the source of truth):
-
-1. Packages (`PKGS_arch` in install.sh; another distribution's list is `PKGS_<family>`, and there
-   install.sh names the command and stops, finding 646): labwc, wlr-randr, bubblewrap, util-linux, iproute2, passt, jq,
-   grim, gnome-keyring, libsecret, python (the guard's Codex check), the tools' build deps (wayland,
-   libxkbcommon, base-devel, pkgconf, libpng; at-spi2-core and glib2 for tools/tree, finding 317),
-   aquamarine's build deps, and what Omarchy already has: what the box runs (quickshell, gtk3,
-   xdg-terminal-exec, dbus) and what shot's options, check, clip and record use (imagemagick,
-   wl-clipboard, wf-recorder, ffmpeg). `sudo pacman -S --needed` only for the missing ones.
-2. Tools: `make -C tools/pointer`, `keyboard`, `wlfd`, `peek`, `still`, `burst`, `tree`, `relay`, `events`,
-   `notices`, `polkit`, `fixture`, `idlehold` (need `wayland-scanner`, and libsystemd for `polkit`;
-   protocol XML is vendored), and `tools/qtext` where Qt 6 Quick's headers are (optional: without it
-   `tree` and `look plugin` read the bar by accessibility only, #467). Then
-   omabox itself (finding 523): `cargo build --release --locked`, `install -Dm755 target/release/omabox build/omabox.new`, `mv -f
-   build/omabox.new build/omabox` (`bin/omabox` is a link to it; Arch's `rust` when there is no cargo,
-   a rustup with a default toolchain otherwise; the first build fetches its crates).
-3. aquamarine with omabox's patches into a private prefix, `omabox setup --aquamarine` (findings 125,
-   247: headless NVIDIA boxes and confirm-close need its fix while the system's lacks it, and
-   interactive boxes need omabox's own patches, which no system aquamarine has, so it builds unless
-   boxes already use this omabox's build; `omabox help setup --long` says the rest). For
-   Hyprland 0.56's `libaquamarine.so.14`:
-   ```
-   git clone https://github.com/hyprwm/aquamarine build/aquamarine
-   git -C build/aquamarine checkout 7bb8bdf4      # "wayland: fix configure not applying sometimes (#415)"
-   for p in patches/aquamarine/*.patch; do git -C build/aquamarine apply "$PWD/$p"; done   # omabox's own (findings 132, 238)
-   cmake -S build/aquamarine -B build/aquamarine/out -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$PWD/build/prefix -DCMAKE_INSTALL_LIBDIR=lib
-   cmake --build build/aquamarine/out && cmake --install build/aquamarine/out
-   ```
-   (installed beside the old one, then swapped in). For 0.57's `.so.15` it is v0.16.0 (`b77d6764`)
-   without the `+layout` patch (finding 655), and for a Hyprland built against Omarchy's aquamarine
-   (its own exports `IOutput::showsAdoptedPicture`, Omarchy 4.6) v0.16.0 with Omarchy's six patches
-   (`patches/aquamarine/omarchy/`) under omabox's (#504, finding 767): three sources,
-   `install::AQ_SOURCES`. A Hyprland that links another soname gets no build. It must provide the
-   soname the installed Hyprland links (`ldd $(command -v Hyprland)`) with the same ABI (an
-   `Aquamarine::` symbol left undefined, or a vtable of another size, finding 766, #503), or `up`
-   skips it for the system's and `setup`/`doctor` say no omabox build fits; only the nested
-   Hyprland loads it. Outside a checkout it goes to `~/.local/share/omabox/aquamarine`.
-4. `omabox setup` (finding 126): links `~/.local/bin/omabox` → `bin/omabox`; `skill/` as
-   `skills/omabox` in `~/.agents` and `~/.claude` (and `~/.codex`, `~/.pi/agent`, `~/.hermes` when
-   those exist; `skill-feedback/` as `skills/omabox-feedback` beside it only with `--feedback-skill`,
-   finding 326); `plugin/` as `~/.config/omarchy/plugins/chaves.omabox` (only where Omarchy is,
-   finding 646); makes `~/.config/omabox`;
-   asks about the agent guard. A real directory where a link goes stops it. `omabox setup --remove`
-   undoes it.
-5. Try it: `omabox up && omabox shot`, then `omabox down`. The spike's hand-run scripts (`spike/*.sh`,
-   wayvnc, gvncviewer) are history: VNC went in finding 34.
-
 ## What the spike verified
 
 | Check | Result |

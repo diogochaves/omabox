@@ -33,8 +33,8 @@ workaround, re-run `./install.sh --check`, and move the entry to "Dropped" with 
   the private-build half of `aq_pick` (`AQ_SOURCES`, `AQ_USER`, the stale-soname note,
   `aq_note`), the `/opt/omabox/lib` bind and `LD_LIBRARY_PATH` in `share/start-hyprland.sh`, the
   aquamarine step and its build packages in `install.sh` (cmake, ninja, hyprwayland-scanner, ...),
-  `OMABOX_AQUAMARINE` in the suite, and the mentions in README.md, CONTRIBUTING.md, NOTES
-  "Reproduce" and the skill's `ref/` pages.
+  `OMABOX_AQUAMARINE` in the suite, and the mentions in README.md, CONTRIBUTING.md,
+  docs/install.md and the skill's `ref/` pages.
 
 ## aquamarine: keys held when keyboard focus leaves (not submitted)
 
@@ -60,7 +60,7 @@ workaround, re-run `./install.sh --check`, and move the entry to "Dropped" with 
 - **Check:** `pasta --help | grep -- --no-pidns`.
 - **Then drop:** in `crates/omabox`, `pasta_pid`, `box_pasta`, the `pasta.pid` branch of `box_pid`
   (`boxes.rs`, `ready.rs`), `kill_box`'s pasta fallback and pasta's `-P "$D/pasta.pid"` (`up_box.rs`); add `--no-pidns` to the pasta
-  command. Also: the `pid` and `pasta.pid` mentions in README, NOTES' architecture and AGENTS.md's
+  command. Also: the `pid` and `pasta.pid` mentions in README, docs/architecture.md and AGENTS.md's
   teardown line, `t_isolated_no_pidfile`, and `t_stale_pid`'s pasta.pid checks. `t_race` and
   `t_pasta_dies` find pasta by its `-P` file: match bwrap's arguments in its command line instead.
   pasta stays bwrap's parent, so `--die-with-parent` stays. Test headless connected and isolated

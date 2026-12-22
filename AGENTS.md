@@ -71,7 +71,6 @@ enforced and its test. A change that adds or weakens one updates its section the
 - Small commits, imperative subject, body says why.
 - A new finding in `NOTES.md` is a trap the code cannot show, a measurement or a rejected alternative,
   3 KB at most. What changed and why goes in the commit, and in `CHANGELOG.md` when users will see it.
-  Keep the "Reproduce on a fresh Omarchy install" section runnable: it becomes `install.sh`.
 - Report honestly what was verified in a real box vs. assumed.
 
 ## Developed against (2026-09-23; updated 2026-12-05)

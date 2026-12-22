@@ -140,6 +140,22 @@ skipped for the system's (`omabox --version` says which one boxes use). After an
 already up keep the Hyprland config they started with: `omabox reload` gives one
 the new one, or `down` and `up`.
 
+### By hand, where `install.sh` does not know the packages
+
+`install.sh` stops on a distribution it has no package list for. What it does after the packages, in a
+checkout or an unpacked release:
+
+```bash
+for t in pointer keyboard wlfd peek still burst tree relay events notices polkit fixture idlehold; do make -C tools/$t; done
+make -C tools/qtext                     # optional: needs Qt 6 Quick's headers; without it tree and look plugin read a bar by accessibility only
+cargo build --release --locked && install -Dm755 target/release/omabox build/omabox
+bin/omabox setup --aquamarine           # optional: omabox's aquamarine build, for the Hyprland installed
+bin/omabox setup                        # the links, the settings folder, the guard (asked)
+bin/omabox doctor --smoke               # what is still missing, then a box, a shot, down
+```
+
+The package lists at the top of `install.sh` say what each part needs, under five distributions' names.
+
 Upgrading from 0.x, step by step: [omabox.app/install](https://omabox.app/install).
 
 ## Checking other distributions
