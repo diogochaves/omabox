@@ -84,15 +84,16 @@ For each finding:
 gh issue list -R diogochaves/omabox --state all --search "<two or three key words>" --limit 10
 ```
 
-Also grep omabox's `NOTES.md` (findings, the Open list) and `UPSTREAM.md`. They sit in the tree of its
+Also grep omabox's `docs/limitations.md`, `NOTES.md` (findings; 1.8 MB: search it, never read it whole)
+and `UPSTREAM.md`. They sit in the tree of its
 binary: `readlink -f "$(command -v omabox)"` is `<dir>/build/omabox` in a checkout or `<dir>/bin/omabox`
-in a package (`/usr/lib/omabox`), so `<dir>/NOTES.md` either way. Not there: skip the grep.
+in a package (`/usr/lib/omabox`), so `<dir>/NOTES.md` and `<dir>/docs/` either way. Not there: skip the grep.
 
 - **An open issue matches:** propose a comment only if this session adds something (another trigger,
   a version, a smaller repro). Otherwise `known`, with its link.
 - **A closed issue matches:** came back? Propose a new issue that links the old one. Closed as
   won't-fix or by design: `known`, say so.
-- **A known gap in NOTES.md:** `known`, unless this session shows it costs more than the note says.
+- **A known limitation or finding:** `known`, unless this session shows it costs more than the note says.
 
 ## 4. Draft
 

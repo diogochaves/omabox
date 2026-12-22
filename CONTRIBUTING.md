@@ -60,7 +60,8 @@ Then:
 - Keep pull requests small and focused, one change each, with a commit message that says why.
 - A fix comes with a check in `test/run.sh` that fails on the old code, when a box can show it.
 - What changed and why goes in the commit message, and a change users will see in a line under
-  Unreleased in [CHANGELOG.md](CHANGELOG.md). [NOTES.md](NOTES.md) gets a finding only for a trap the
+  Unreleased in [CHANGELOG.md](CHANGELOG.md). [NOTES.md](NOTES.md) (searched,
+  never read through) gets a finding only for a trap the
   code cannot show, a measurement or a rejected alternative, 3 KB at most.
 - Say what you verified in a real box and what you only reasoned about.
 
@@ -94,5 +95,7 @@ For the maintainer; this is the only list. Times are the maintainer's machine's 
    skips neither of the first two.
 8. The AUR recipe's version and sum, as [packaging/aur](packaging/aur/README.md#updating) says.
 
-If you want to work on something bigger, open an issue first so we can talk it over. NOTES.md's
-"Open" list and [UPSTREAM.md](UPSTREAM.md) are good places to start.
+If you want to work on something bigger, open an issue first so we can talk it over. The
+[help wanted](https://github.com/diogochaves/omabox/labels/help%20wanted) issues, the parked ideas in
+[#81](https://github.com/diogochaves/omabox/issues/81) and [UPSTREAM.md](UPSTREAM.md) are good places
+to start.

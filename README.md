@@ -160,7 +160,7 @@ logs); and internal or undocumented forms, such as a box's name given to `peek`,
   explains one.
 - **Safety:** [what a box can touch](docs/what-a-box-can-touch.md), [the guard](docs/guard.md),
   [ai-jail](docs/ai-jail.md), [SECURITY.md](SECURITY.md).
-- **Inside:** [how it works](docs/architecture.md), [NOTES.md](NOTES.md) (findings and dead ends),
+- **Inside:** [how it works](docs/architecture.md), [NOTES.md](NOTES.md) (findings, to search),
   [UPSTREAM.md](UPSTREAM.md) (fixes carried until upstream releases them),
   [CHANGELOG.md](CHANGELOG.md).
 - **Help out:** [CONTRIBUTING.md](CONTRIBUTING.md). Reports from GPUs, monitors and distributions not

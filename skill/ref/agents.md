@@ -287,5 +287,5 @@ Say "in an omabox box (Omarchy VERSION, Hyprland VERSION, WxH and any `--monitor
 (`ls --json`: `omarchy_version`, `hyprland_version`; null: `omabox hyprctl version`) and your
 project's commit. Layout, focus, input routing, the launcher, theme switches, notifications, the tray
 and the keyring were tested for real; what a box lacks ("When a box cannot test it, in detail") and
-the installed package were not: say so. Never "tested on the desktop" for a box result. Quirks:
-`NOTES.md` (`readlink -f $(command -v omabox)` → `../NOTES.md`).
+the installed package were not: say so. Never "tested on the desktop" for a box result. Known
+limits: `docs/limitations.md` (`readlink -f $(command -v omabox)` → `../docs/limitations.md`).

@@ -1,15 +1,25 @@
-# omabox: design notes and findings
+# omabox: findings and dead ends
 
-How omabox works and why it is built the way it is. The README says how to use it; this is for
-whoever changes it, person or agent.
+Why omabox is built the way it is: what was learned while building it, for whoever changes it, person
+or agent. **A file to search, never to read through:** start from the module you are changing and look
+up the findings it cites.
 
-- **Architecture**: the process tree of a box, and how the host drives it.
-- **Findings**: everything learned while building it, numbered in the order found: the traps
-  (a nested Hyprland, input, D-Bus, sandboxing), the safety rules and why each exists, the bugs the
-  review passes found and how they were closed. Code comments and tests cite them as "finding N",
-  so a number never changes and never goes away (47 and 71 were each given twice by mistake; both
-  entries stand). A change of behaviour adds a finding.
+```bash
+awk '/^([0-9]+\.|##) /{p=/^926\. /} p' NOTES.md   # finding 926, whole
+grep -n -i 'WORD' NOTES.md                        # where a word comes up
+```
+
+- **Findings**: numbered in the order found: the traps (a nested Hyprland, input, D-Bus, sandboxing),
+  the safety rules and why each exists, the bugs the review passes found and how they were closed. Code
+  comments and tests cite them as "finding N", so a number never changes and never goes away (47 and 71
+  were each given twice by mistake; both entries stand). A new one is a trap the code cannot show, a
+  measurement or a rejected alternative, 3 KB at most. An old one says what was true on its date.
 - **Dead ends**: what was tried and dropped, so nobody tries it again.
+
+Elsewhere: how a box is put together is [docs/architecture.md](docs/architecture.md); what does not work
+is [docs/limitations.md](docs/limitations.md); pending work is in the
+[issues](https://github.com/diogochaves/omabox/issues), where an old finding's "(Open)" went (ideas no
+project asked for yet: [#81](https://github.com/diogochaves/omabox/issues/81)).
 
 omabox started on 2026-09-23 as a spike, a set of hand-run scripts kept in `spike/`, and became the
 CLI the same day. The spike ran on Omarchy 4.0.4, kernel 7.2.5, Hyprland 0.56.2, aquamarine 0.15.0
@@ -18851,56 +18861,3 @@ from them.
 
 The spike installed sway, weston and cage to try them as the parent compositor; omabox needs none
 of them, nor wayvnc (finding 34). It needs labwc.
-
-## Open
-
-Bugs, ideas and pending work live in the GitHub issues; the reasoning stays here. Known gaps:
-
-- Desk boxes, step 1 (#321, finding 700), four questions for Diogo, each with step 1's cautious
-  default: (1) a jailed agent starting a desk box: refused until step 2's copy of the desktop honours
-  what a jail hides; (2) `config desktop desk`: refused until a desk box is complete; (3) a `$HOME`
-  reached through a link (`/home` → `/var/home`): the box has the path as `$HOME` writes it, so a
-  shell that stored the resolved path would not find it; a second path in the box (a link or a
-  bind) is open; (4) a desk box's save started as a non-desk box, or the other way: said, not
-  refused (the saved files carry the other HOME's paths).
-
-- t_guard's nested `up --interactive` (#406): cause found, aquamarine 0.15.1's race (finding 692).
-  The package test's guests run boxes on the system's aquamarine, so t_guard skips its nested
-  interactive checks there; `omabox setup --aquamarine` in the guest before the installed suite would
-  run them.
-- Omarchy 4.5 on the host (#292, findings 415-423): the default stays workspace 9 (the first
-  monitor's); `special:omabox` is offered for a place of omabox's own (finding 423). Boxes run no OWE
-  daemon: no video wallpapers or intros (an opt-in `up --owe` for footage is not built).
-- 1.0.1 to 1.7 ran on Omarchy 4.0.x and 4.5 (finding 422); 1.8.0 drops 4.0 (#312, finding 781).
-
-- Visual checks (findings 357-363, #252): a checkpoint's speck comes from its --approve runs (3):
-  noise past twice what they saw (16 px at least; 8 where they agreed) reads as a change; only the
-  bar's clock is frozen, so an app's absolute dates and "today" displays drift from run to run and are
-  `--ignore`d (the preload library that pinned every process's clock is parked on the
-  `parked/clock-preload` branch until a project needs it, finding 360); holes (finding 362) show
-  only where the wallpaper is behind (a popup over a window hides them) and not where a gap opens
-  onto the open wallpaper; an exploratory mode (an agent walking the UI, getting only flagged
-  changes) is not built; not inside ai-jail.
-- The aquamarine build step goes once Arch ships a release with #415 (`UPSTREAM.md`, → #48). A system
-  aquamarine patched downstream with #415 is recognised by the symbol it adds (finding 246).
-- More of the box's stack from a local build, per box, as `--hyprland` does (finding 116, issue #44;
-  `--omarchy DIR` is done, finding 135; `--quickshell PATH` is done, finding 358): `--lib DIR`
-  (library dirs ahead of the system's; `/opt/omabox/lib` comes first now) is parked until a project
-  needs it (→ #81). A `--hyprland` or `--quickshell` build whose RUNPATH points outside its own
-  folder finds those libraries on the host (`ldd` passes) but not in the box.
-- Portals (findings 12, 148): ScreenCast needs PipeWire in the box (started by hand it worked; an
-  `up --audio` box has it now, finding 313, ScreenCast there not rechecked); portal
-  errors are not logged (dbus-daemon drops an activated service's stderr).
-- AMD and Intel iGPUs, an RTX 4070 SUPER (finding 77) and an RTX 5070 Ti (finding 124: the full
-  suite, nothing skipped, 2026-09-30) tested; other NVIDIA cards, multi-GPU and other setups: → #84.
-- Marks (finding 85) are for peek only: an interactive box is not marked (no window of ours to draw
-  in; an overlay would touch the real desktop; → #81). A peek that starts while a `click` is
-  deciding whether to write can miss marks until it is opened again (the file removed under it; since
-  finding 233 the box's other peek windows share the new file); not seen.
-- The window confirm-close opens for a box kept running (finding 70) has no `render_unfocused`, so
-  `shot` gets no frame from it while it is hidden (finding 90). The host could give it one: a Lua
-  `window.open` hook matching the box's client, then `set_prop` and a re-check. Untried (→ #81).
-- A jailed agent's `--plugin`, `--theme-dir`, `--omarchy` or `--hyprland` inside a project the jail
-  hides a path in, and an `--overlay` of one, are still refused (finding 292): the broker reads them
-  on the host, and an overlay's covers cannot be checked. Reading through the jail's own mounts
-  (`/proc/PID/root`, no link followed, as jail_verify walks) would allow the first four.

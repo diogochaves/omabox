@@ -6,8 +6,9 @@ screenshot apps and shell plugins **without touching the user's real desktop**.
 If `.local/AGENTS.md` exists, read it first: this checkout's private notes (git-ignored; its rules
 add to the ones here).
 
-Read first: the module you are changing, then look up the findings it cites in `NOTES.md` (finding 926 is
-`grep -n '^926\.' NOTES.md`; search the file, never read it whole).
+Read first: the module you are changing, then look up the findings it cites in `NOTES.md` (finding 926
+whole: `awk '/^([0-9]+\.|##) /{p=/^926\. /} p' NOTES.md`; search the file, never read it whole), and
+`docs/architecture.md` if you touch how a box starts.
 `bin/omabox` is the CLI: a tracked link to `build/omabox`, the binary built from `crates/omabox` (Rust, #324)
 by `install.sh` and the suite (run `bin/omabox` or `build/omabox`; cargo's own `target/release/omabox` works too
 since #459: the binary finds its checkout from where it is); `share/` runs inside the box, `tools/` holds the C helpers (pointer,

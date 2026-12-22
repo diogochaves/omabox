@@ -20,6 +20,12 @@ What is untested, and what a box does differently from your desktop. Back to the
   box has no shell). Its config binds only SUPER+RETURN (a terminal) and SUPER+W: none of Omarchy's
   binds or menus (nor its `omarchy-*` commands where Omarchy is not installed), and `--plugin`,
   `--theme`, `--stock`, `dnd` and `dock` are refused.
+- A desk box (`--desktop desk`) is asked for each time: `omabox config desktop` does not take `desk`,
+  and an agent inside ai-jail cannot start one. Its HOME is at the path `$HOME` says; where that goes
+  through a link (`/home` to `/var/home`), a shell that saved the resolved path does not find it.
+- Inside ai-jail, a project with a path the jail hides (its own `.ai-jail` is hidden by default) goes
+  into the box with those hidden, but `--overlay` of it, and `--plugin`, `--omarchy`, `--hyprland` and
+  `--quickshell` of a folder in it, are refused.
 - Headless boxes on NVIDIA and confirm-close need aquamarine's fix (PR #415, in aquamarine 0.16.0;
   for an older system aquamarine built into `build/prefix` by `install.sh`, `omabox setup
   --aquamarine`, unless your system's package is patched with it); without it `up` refuses them,
@@ -35,7 +41,8 @@ What is untested, and what a box does differently from your desktop. Back to the
 - On Hyprland 0.57 a monitor turned by half (180°) or flipped comes out turned in `shot --burst`
   and `record` (a quarter turn is right on 0.56 and 0.57): 0.57 hands its frames over upright with
   nothing saying so. omabox never turns a monitor that way itself; only a Hyprland line of yours can.
-- The file chooser portal was checked (xdg-desktop-portal-gtk); other portals are untested.
+- The file chooser portal was checked (xdg-desktop-portal-gtk). ScreenCast in an
+  `--audio` box is untested, and what a portal itself prints is not kept.
 - Apps that need system services over the system bus (GNOME Disks/udisks, NetworkManager, bluetooth,
   power) open with errors or not at all: a box has no system bus, by design.
 - Omarchy's app launching goes through a stand-in for `uwsm-app` in every box, `--systemd` or not
