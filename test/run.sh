@@ -24356,7 +24356,7 @@ HTML
 # (#602, #603, #604): a page with no controls, an app that hangs, a tree past the 4000-node limit, a
 # --gone wait whose reads are cut at their deadline, and a secret (--text -) in plain fields.
 t_press_answers() {
-  local B=$P-pra H D out err rc n secret='sk-Live 9f3a77' W='title:^Answers' WB='title:^Big tree$'
+  local B=$P-pra H D out err rc n secret='sk-Live 9f3a77' WA='title:^Answers' WB='title:^Big tree$'
   if ! python3 -c 'import gi; gi.require_version("Gtk", "4.0")' >/dev/null 2>&1; then
     skip "press: its answers" "no python3-gobject with GTK 4 here"; return
   fi
@@ -24407,10 +24407,10 @@ def build(app):
 app = Gtk.Application(application_id="org.omabox.Big"); app.connect("activate", build); app.run(None)
 PY
   ob run -b "$B" -d -- python3 /home/sbx/answers.py >/dev/null 2>&1
-  ob wait -b "$B" --timeout 20s window "$W" >/dev/null
+  ob wait -b "$B" --timeout 20s window "$WA" >/dev/null
 
   # #604: the text given on stdin, in the filled field, in one the app copies it to, in the title.
-  n=$(ob controls -b "$B" --window "$W" --json 2>/dev/null | jq -r '[.[] | select(.name == "API key")][0].n' 2>&1)
+  n=$(ob controls -b "$B" --window "$WA" --json 2>/dev/null | jq -r '[.[] | select(.name == "API key")][0].n' 2>&1)
   rc=0; out=$(printf %s "$secret" | ob press -b "$B" "$n" --text - 2>"$err") || rc=$?
   check_match "press --text - in a plain field: filled, its new value by its length" \
     "^0 filled: $n text .*changed: $n text.* → \"\\(hidden: ${#secret} characters\\)\"" "$rc $(one "$out")"
@@ -24423,27 +24423,27 @@ PY
   rc=0; out=$(printf %s "$secret-2" | ob press -b "$B" "$n" --text - 2>"$err") || rc=$?
   check_match "...given again, the field holding it already: the first line by its length" "^0 filled: $n text.*=\"\\(hidden: [0-9]+ characters\\)\"" "$rc $(one "$out")"
   check_fails "...the text in no output" grep -qF "$secret-2" <<<"$out$(cat "$err")"
-  rc=0; out=$(printf %s "sk-Absent" | ob press -b "$B" Red --window "$W" --text - 2>&1) || rc=$?
+  rc=0; out=$(printf %s "sk-Absent" | ob press -b "$B" Red --window "$WA" --text - 2>&1) || rc=$?
   check_match "...on a combo box without that option: exit 3, the text by its length" '^3 .*no option named \(hidden: 9 characters\).*"Red", "sk-Green", "Blue"' "$rc $(one "$out")"
   check_fails "...not said" grep -qF "sk-Absent" <<<"$out"
-  rc=0; out=$(printf %s "sk-Green" | ob press -b "$B" Red --window "$W" --text - 2>&1) || rc=$?
+  rc=0; out=$(printf %s "sk-Green" | ob press -b "$B" Red --window "$WA" --text - 2>&1) || rc=$?
   check_match "...an option it has: chosen" '^0 chose \(hidden: 8 characters\)' "$rc $(one "$out")"
   check_fails "...not said" grep -qF "sk-Green" <<<"$out"
   check_fails "...none of them in the command log" grep -qE 'sk-(Live|Green|Absent)' <<<"$(ob log commands -b "$B" --json 2>&1)"
 
   # #602: the read after the press fails.
-  rc=0; out=$(ob press -b "$B" Hang --window "$W" 2>/dev/null) || rc=$?
+  rc=0; out=$(ob press -b "$B" Hang --window "$WA" 2>/dev/null) || rc=$?
   check_match "a press after which the app answers nothing: said as pressed first, then not listed and why, exit 0" \
     '^0 pressed by action click: [0-9]+ button "Hang".* not listed after the press: .*did not answer' "$rc $(one "$out")"
-  until_ok 40 bash -c "'$CLI' controls -b '$B' --window '$W' --find Continue >/dev/null 2>&1" || true
-  rc=0; out=$(ob press -b "$B" Continue --window "$W" 2>/dev/null) || rc=$?
+  until_ok 40 bash -c "'$CLI' controls -b '$B' --window '$WA' --find Continue >/dev/null 2>&1" || true
+  rc=0; out=$(ob press -b "$B" Continue --window "$WA" 2>/dev/null) || rc=$?
   check_match "a press that leads to a page with no controls: the same, exit 0" \
     '^0 pressed by action click: [0-9]+ button "Continue".* not listed after the press: .*publishes no controls' "$rc $(one "$out")"
   ob run -b "$B" -- pkill -f /home/sbx/answers.py >/dev/null 2>&1 || true
-  ob wait -b "$B" --timeout 10s window "$W" --gone >/dev/null 2>&1
+  ob wait -b "$B" --timeout 10s window "$WA" --gone >/dev/null 2>&1
   ob run -b "$B" -d -- python3 /home/sbx/answers.py >/dev/null 2>&1
-  ob wait -b "$B" --timeout 20s window "$W" >/dev/null
-  rc=0; out=$(ob press -b "$B" Continue --window "$W" --json 2>/dev/null) || rc=$?
+  ob wait -b "$B" --timeout 20s window "$WA" >/dev/null
+  rc=0; out=$(ob press -b "$B" Continue --window "$WA" --json 2>/dev/null) || rc=$?
   check_eq "...--json: the press, and that nothing was read" "0 action none true null null false" \
     "$rc $(jq -r '"\(.how.way) \(.read) \(.read_why | test("publishes no controls")) \(.gone) \(.unchanged) \(.closed)"' <<<"$out" 2>&1)"
   ob run -b "$B" -- pkill -f /home/sbx/answers.py >/dev/null 2>&1 || true
