@@ -1632,8 +1632,7 @@ HOME, `*` a glob in one part) adds to it, --all shows everything. --seed starts 
 {box, from, to, changes: [{path, change, type, area, what, target, inside}], left_out, cut}.
 @+ exit-codes help
 Exit codes, the same in every command:
-  0         done, or the condition held (wait, events --until; check run: nothing changed); press:
-            sent, also when the window could not be listed after it (said)
+  0         done, or the condition held (wait, events --until; check run: nothing changed); press: sent
   1         it ran and failed, or the answer is no: no such box up, a refusal, wait's "unknown" (the
             box went down), tree or controls finding nothing, which's "not in a box"; check: a
             checkpoint changed; check wants: none of its IDs taken this run; ask --wait: dismissed
