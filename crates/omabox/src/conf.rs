@@ -89,6 +89,7 @@ pub const KEYS: &[&str] = &[
     "shot-fit",
     "protect-ports",
     "desktop",
+    "update-check",
 ];
 
 /// conf_default KEY: None for a key there is not. protect-ports' is empty: no port protected.
@@ -102,6 +103,7 @@ pub fn default(key: &[u8]) -> Option<&'static [u8]> {
         b"shot-fit" => b"off",
         b"protect-ports" => b"",
         b"desktop" => b"auto",
+        b"update-check" => b"on",
         _ => return None,
     })
 }
@@ -111,7 +113,7 @@ pub fn default(key: &[u8]) -> Option<&'static [u8]> {
 pub fn check(key: &[u8], v: &[u8]) -> Option<Vec<u8>> {
     match key {
         b"workspace" => crate::deskwin::ws_check(v),
-        b"confirm-close" => confirm_check(v),
+        b"confirm-close" | b"update-check" => confirm_check(v),
         b"bar-icon" => matches!(v, b"auto" | b"always").then(|| v.to_vec()),
         b"gpu" => crate::gpu::conf_gpu(v),
         b"shot-fit" => crate::shots::fit_check(v),
@@ -141,11 +143,14 @@ pub fn help(key: &[u8]) -> &'static str {
         b"desktop" => {
             "auto (the default: Omarchy's where Omarchy is installed, plain where it is not), omarchy or plain; up --desktop wins"
         }
+        b"update-check" => {
+            "on (the default: doctor asks GitHub, at most once a day, whether a newer omabox is out) or off"
+        }
         _ => "",
     }
 }
 
-/// confirm-close's values: on (on, true, yes, 1) or off (off, false, no, 0).
+/// confirm-close's and update-check's values: on (on, true, yes, 1) or off (off, false, no, 0).
 pub fn confirm_check(v: &[u8]) -> Option<Vec<u8>> {
     match v {
         b"on" | b"true" | b"yes" | b"1" => Some(b"on".to_vec()),

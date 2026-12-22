@@ -53,6 +53,45 @@ What a machine needs, what `install.sh` does, updating and removing. Back to the
 
 ## Install and update
 
+### On Arch and Omarchy: the package
+
+Each release since 1.17.0 has a ready package on [its page](https://github.com/diogochaves/omabox/releases/latest):
+nothing to compile, no Rust. In an empty folder, with the version you want:
+
+```bash
+v=1.17.0; at=https://github.com/diogochaves/omabox/releases/download/v$v
+curl -fLO $at/omabox-$v-1-x86_64.pkg.tar.zst -O $at/SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS                # must say OK
+sudo pacman -U ./omabox-$v-1-x86_64.pkg.tar.zst         # and what it needs from your repositories
+omabox setup                                            # as each user: the skill, the bar widget, the guard (asked)
+omabox doctor --smoke                                   # what this machine still lacks, then a box, a shot, down
+```
+
+It has to be a file on your disk: `pacman -U https://...` fails, since pacman wants a signature for a
+remote file and this package has none (its checksum is what you check). It is built in a container
+from the release's tarball, with the libraries Omarchy's stable channel has, so it runs there and on
+an Arch up to date. Programs only some commands need (`record`, `shot --changed`, a shell in a plain
+box) are optional dependencies: `omabox doctor` names what is missing, with the line that installs it.
+
+**Interactive boxes** work with your system's aquamarine; omabox's own fixes for them (above) are in a
+build no package carries, as it has to match your Hyprland. `omabox setup --aquamarine` compiles it for
+you into `~/.local/share/omabox` in a minute or two. It is the one thing that needs a compiler:
+`sudo pacman -S --needed git cmake ninja hyprwayland-scanner base-devel` first (no Rust).
+
+**Update.** No repository has the package, so neither `pacman -Syu` nor `omarchy update` brings the next
+one: `omabox doctor` says when a newer release is out, with these commands for it. Install it over the
+old one, and start your boxes again. To ask, `doctor` makes one request to omabox's releases page on
+GitHub, at most once a day, which says nothing of you or your machine (as any request, it comes from
+your address); with no network it says nothing. `omabox config update-check off` ends it.
+
+**From a checkout to the package:** `omabox setup --remove` in the checkout, install the package, then
+`omabox setup` (and `omabox setup --aquamarine` for the build above). If you forget the first, the package's `setup` points the skill and the widget at
+itself, finds the checkout's `~/.local/bin/omabox` (which most PATHs find first) and offers to remove it;
+`omabox guard on` then moves the guard. **Back to a checkout:** `omabox setup --remove`,
+`sudo pacman -Rns omabox`, then `./install.sh` in the checkout.
+
+### From source, on any distribution
+
 ```bash
 git clone https://github.com/diogochaves/omabox && cd omabox
 ./install.sh                            # packages (on Arch, sudo only if some are missing; elsewhere the command to run), tools, omabox, aquamarine's fix, links
@@ -77,10 +116,7 @@ from Rust: `install.sh` installs Arch's `rust` (elsewhere it names your distribu
 toolchain), and the first build fetches its crates. **Update** with `git pull && ./install.sh` in one go
 (until it has run, `bin/omabox` links to a binary not built yet);
 run it after a Hyprland upgrade too: a private aquamarine whose soname Hyprland no longer links is
-skipped for the system's (`omabox --version` says which one boxes use). **From a checkout to the
-package** (once Omarchy's repository has it): `omabox setup --remove` in the checkout first; if you
-forget, the package's `omabox setup` finds the checkout's `~/.local/bin/omabox` and offers to remove
-it. After an upgrade the bar runs the old widget until the shell restarts; its panel says so. Boxes
+skipped for the system's (`omabox --version` says which one boxes use). After an upgrade the bar runs the old widget until the shell restarts; its panel says so. Boxes
 already up keep the Hyprland config they started with: `omabox reload` gives one
 the new one, or `down` and `up`.
 
@@ -100,6 +136,14 @@ Quickshell bar.
 ```bash
 test/distros.sh --boxes                                 # all three
 test/distros.sh --boxes docker.io/library/debian:sid    # one
+```
+
+`--package FILE` installs a release's package with `pacman -U` instead of running `install.sh`, in a
+clean Arch container with no Rust and no compiler; `--mirror https://stable-mirror.omarchy.org` with it
+takes the system from what Omarchy's stable channel has.
+
+```bash
+test/distros.sh --boxes --package dist/omabox-1.17.0-1-x86_64.pkg.tar.zst
 ```
 
 `test/distros-vm.sh [--suite] [--keep] [arch|fedora|tumbleweed|debian]` does the same in a throwaway
@@ -135,7 +179,8 @@ saves. Run it before you delete omabox: once it is gone there is no `guard off` 
 run. A guard left behind applies nothing in Claude Code and says so; in Codex its values stay, and
 its hook says which lines of `~/.codex/config.toml` to delete.
 
-Then delete the clone (its `build/` holds the aquamarine build). The guard leaves one backup of each
+Then `sudo pacman -Rns omabox` if you installed the package (each user's `setup --remove` first), or
+delete the clone (its `build/` holds the aquamarine build). The guard leaves one backup of each
 file it changed, its newest, next to it (`~/.claude/settings.json.bak-<time>`, and the same for
 `~/.codex/config.toml` and `~/.codex/hooks.json`); `setup --remove` names them. The packages `install.sh` added stay; it printed them as `missing:` if there were any
 (`labwc`, `passt` and the build tools are the likely ones): `sudo pacman -Rns` those you do not use

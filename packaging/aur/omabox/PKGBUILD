@@ -21,6 +21,7 @@ depends=('bash' 'glibc' 'libgcc' 'hyprland>=0.56' 'labwc' 'wlr-randr' 'bubblewra
          'wayland' 'libxkbcommon' 'pixman' 'libpng' 'at-spi2-core' 'glib2' 'systemd-libs'
          'coreutils' 'diffutils' 'findutils' 'gawk' 'grep' 'procps-ng' 'sed' 'tar')
 makedepends=('pkgconf' 'cargo' 'qt6-declarative')
+checkdepends=('git')
 optdepends=("quickshell: a shell in a box (Omarchy's bar in Omarchy boxes; plain boxes with --shell)"
             "qt6-declarative: the bar's text in tree --layer and look plugin (omabox-qtext)"
             'gtk3: GTK settings in Omarchy boxes'
@@ -32,6 +33,7 @@ optdepends=("quickshell: a shell in a box (Omarchy's bar in Omarchy boxes; plain
             "mesa-utils: up and ls say when a box's apps render in software"
             'wf-recorder: omabox record (videos of a box)'
             'ffmpeg: omabox record'
+            'perl: omabox record'
             'pipewire: omabox up --audio (a box with sound of its own)'
             'wireplumber: omabox up --audio'
             'git: omabox setup --aquamarine (headless NVIDIA boxes, confirm-close)'

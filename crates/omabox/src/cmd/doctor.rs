@@ -6,7 +6,8 @@
 //! for, no sudo, nothing reaches the desktop; what it runs is a program's --version, `ldd`, `unshare
 //! -U true` and a bwrap that runs `true` (both in namespaces of their own, as `up` does to see the
 //! same), pkg-config --exists, `systemctl --user show-environment`, and pacman -Q for Omarchy's
-//! version. --smoke starts a headless box, takes a shot (kept, its path said) and takes the box down.
+//! version. One thing leaves the machine and one file is written: whether a newer omabox is out,
+//! asked of GitHub at most once a day (newer.rs, #605; `omabox config update-check off`). --smoke starts a headless box, takes a shot (kept, its path said) and takes the box down.
 //! The checks reuse up's and setup's own (aq_resolve, render_node, unshare_ok, aq_note_text). Exit
 //! 1 when a check (or the smoke box) fails, else 0, warnings included.
 
@@ -211,6 +212,17 @@ const PKGS: &[(&str, [&str; 5])] = &[
     (
         "ffmpeg",
         ["ffmpeg", "ffmpeg", "ffmpeg-free", "ffmpeg", "ffmpeg"],
+    ),
+    // (its Time::HiRes, which Fedora packages apart)
+    (
+        "perl",
+        [
+            "perl",
+            "perl",
+            "perl-interpreter perl-Time-HiRes",
+            "perl",
+            "perl",
+        ],
     ),
     // tools/ (C; wayland-scanner, pkg-config's modules: the Makefiles')
     (
@@ -575,6 +587,7 @@ const SOME_PROGS: &[(&str, &str)] = &[
     ("wl-copy", "clip"),
     ("wf-recorder", "record"),
     ("ffmpeg", "record"),
+    ("perl", "record's clock"),
 ];
 
 fn box_progs_check(root: &[u8], fam: Option<Family>) -> Check {
@@ -1299,6 +1312,41 @@ fn session_path() -> Option<Vec<u8>> {
     }
 }
 
+/// Whether a newer omabox is out (#605): LATEST as newer::latest has it, none when it is not known
+/// (no network, or turned off), which is no line. FIX: how this one is updated, and how loud that is:
+/// a warning, or information where the system's own update brings it.
+fn release_check(
+    mine: &str,
+    latest: Option<&str>,
+    fix: impl FnOnce(&str) -> (St, Vec<String>),
+) -> Option<Check> {
+    let v = latest?;
+    let order = crate::install::version_cmp(mine.as_bytes(), v.as_bytes());
+    Some(match order {
+        std::cmp::Ordering::Less => {
+            let (st, lines) = fix(v);
+            check(
+                "release",
+                st,
+                format!("omabox {v} is out, this is {mine}: its release notes say what it fixes"),
+                lines,
+            )
+        }
+        std::cmp::Ordering::Equal => check(
+            "release",
+            St::Ok,
+            format!("omabox {mine}, the latest release"),
+            Vec::new(),
+        ),
+        std::cmp::Ordering::Greater => check(
+            "release",
+            St::Ok,
+            format!("omabox {mine}, later than the latest release ({v})"),
+            Vec::new(),
+        ),
+    })
+}
+
 /// Every check, on this machine.
 fn gather(ctx: &Ctx, os: &OsRelease) -> Vec<Check> {
     let fam = os.family();
@@ -1326,7 +1374,14 @@ fn gather(ctx: &Ctx, os: &OsRelease) -> Vec<Check> {
         ),
     });
     let aq_fixed = aq.as_ref().is_some_and(|a| a.fixed);
-    v.push(aq_check(aq.as_ref(), &so, &why));
+    let mut a = aq_check(aq.as_ref(), &so, &why);
+    if a.fix.iter().any(|f| f.ends_with(crate::cmd::setup::AQ_CMD)) {
+        // (what that build needs first, a line of its own before it: a package brings no compiler, #605)
+        if !crate::cmd::setup::aq_tools_missing().is_empty() {
+            a.fix.splice(0..0, install_here(&["aquamarine-build"]));
+        }
+    }
+    v.push(a);
     v.push(prog_check(root, fam, "labwc", "labwc", None));
     v.push(quickshell_check(root, fam, omarchy));
     v.push(prog_check(
@@ -1377,6 +1432,21 @@ fn gather(ctx: &Ctx, os: &OsRelease) -> Vec<Check> {
         &me,
         kind,
         crate::install::omarchy_at(root),
+    ));
+    v.extend(release_check(
+        &s(&crate::cmd::version::version_text()),
+        crate::newer::latest().as_deref(),
+        |v| {
+            use crate::newer::{How, how, update_lines};
+            let co = crate::paths::root();
+            let how = how(&co);
+            let st = if matches!(how, How::Repo | How::System) {
+                St::Info
+            } else {
+                St::Warn
+            };
+            (st, update_lines(how, v, &s(&co), omarchy))
+        },
     ));
     v
 }
@@ -1495,7 +1565,7 @@ fn text(os: &OsRelease, checks: &[Check], smoke: bool) -> Res<()> {
         )
     } else if warn > 0 {
         format!(
-            "{warn} {}: boxes can start here; the warnings say what will not work{}\n",
+            "{warn} {}: boxes can start here; the warnings say what will not work or is out of date{}\n",
             w(warn),
             if smoke { "" } else { " (--smoke starts one)" }
         )
@@ -1618,6 +1688,25 @@ mod tests {
         let c = old_boxes_check(&["a".into(), "b".into()]).unwrap();
         assert_eq!((c.id, c.st), ("old-boxes", St::Warn));
         assert_eq!(c.fix, ["omabox down a b, then start them again"]);
+    }
+
+    #[test]
+    fn a_newer_release_is_a_warning() {
+        let fix = |v: &str| (St::Warn, vec![format!("get {v}")]);
+        assert!(release_check("1.16.0", None, fix).is_none());
+        let c = release_check("1.9.0", Some("1.16.0"), fix).unwrap();
+        assert_eq!((c.st, c.fix), (St::Warn, vec!["get 1.16.0".to_string()]));
+        assert!(c.found.starts_with("omabox 1.16.0 is out, this is 1.9.0"));
+        for (mine, said) in [
+            ("1.16.0", "omabox 1.16.0, the latest release"),
+            (
+                "1.17.0",
+                "omabox 1.17.0, later than the latest release (1.16.0)",
+            ),
+        ] {
+            let c = release_check(mine, Some("1.16.0"), fix).unwrap();
+            assert_eq!((c.st, c.found.as_str(), c.fix.len()), (St::Ok, said, 0));
+        }
     }
 
     #[test]
@@ -1877,6 +1966,7 @@ mod tests {
             "wl-copy",
             "wf-recorder",
             "ffmpeg",
+            "perl",
         ] {
             prog(&d, p, "true");
         }
@@ -1889,7 +1979,7 @@ mod tests {
             assert_eq!(c.st, St::Ok, "{}", c.found);
             assert_eq!(
                 c.found,
-                "wlr-randr, ip, python3, magick, wl-copy, wf-recorder, ffmpeg in /usr/bin; nft in /usr/sbin"
+                "wlr-randr, ip, python3, magick, wl-copy, wf-recorder, ffmpeg, perl in /usr/bin; nft in /usr/sbin"
             );
             std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o777)).unwrap();
             let c = some_progs_check(&r, arch);
@@ -1909,7 +1999,7 @@ mod tests {
         let c = some_progs_check(&r, arch);
         assert_eq!(
             c.found,
-            "wlr-randr, ip, nft, python3, magick, wl-copy, wf-recorder, ffmpeg in /usr/bin"
+            "wlr-randr, ip, nft, python3, magick, wl-copy, wf-recorder, ffmpeg, perl in /usr/bin"
         );
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -2014,6 +2104,7 @@ mod tests {
             "wl-copy",
             "wf-recorder",
             "ffmpeg",
+            "perl",
             "tools-build",
             "aquamarine-build",
         ];

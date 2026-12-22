@@ -167,7 +167,7 @@ omabox: a contained, invisible Hyprland desktop for agents, Omarchy's or plain.
   omabox diff SNAP [SNAP2] [-b NAME] [--ignore PATH]... [--all] [--json]   what was added, changed or
                                                          removed in the box HOME from SNAP to now (or SNAP2)
   omabox diff --seed [SNAP2] [-b NAME] [...]             the same from what up seeded
-  omabox config [--json | KEY [VALUE | default]]         settings: workspace, confirm-close, bar-icon, gpu, shot-fit, protect-ports, desktop
+  omabox config [--json | KEY [VALUE | default]]         settings: workspace, confirm-close, bar-icon, gpu, shot-fit, protect-ports, desktop, update-check
   omabox guard [on|off [claude|codex]]                   the agent guard: show, add, remove
   omabox guard exec -- AGENT [ARG...]                    run any other agent under the guard
   omabox host -- CMD [ARG...]                            one command on your real desktop (when asked for)
@@ -1337,6 +1337,10 @@ any of the host's addresses (an isolated box's --allow refuses them; `default` r
 needs nft).
 `omabox config desktop plain` (or omarchy) is the desktop of a box up gets without --desktop; auto,
 the default, is Omarchy's where Omarchy is installed and plain where it is not.
+@ config doctor
+`omabox config update-check off` keeps `doctor` from asking GitHub whether a newer omabox is out (on
+by default: one request to its releases page, at most once a day; the answer is kept in
+~/.local/state/omabox/latest-release).
 @ up setup --version
 aquamarine's fix for nested Wayland outputs (hyprwm/aquamarine#415, until the system's has it: a
 release, or a package patched with it; omabox looks for what the fix added, not the version): a
@@ -1367,7 +1371,8 @@ Omarchy and your theme (without Omarchy: information, plain boxes only), Hyprlan
 aquamarine boxes would use (with or without #415), labwc, quickshell (needed on Omarchy only), bwrap (0.11+), pasta, grim (-T), the programs a box runs, omabox's
 C tools, user namespaces, no_new_privs, /dev/net/tun, the render nodes (driver, software-only) and
 the one a box uses, socket path length, and which omabox your shell's PATH and your desktop
-session's find (agents started from the desktop get the latter). A check that fails or warns has a
+session's find (agents started from the desktop get the latter), and whether a newer omabox is out,
+with how to update this one (nothing said when GitHub cannot be asked). A check that fails or warns has a
 fix line: the install command for your distribution's family (/etc/os-release's ID, else ID_LIKE:
 Arch, Debian and Ubuntu, Fedora, openSUSE, NixOS; Arch's package names for any other). It installs, builds
 and asks for nothing. Exit 1 when a check fails, 0 otherwise (warnings too). --json: {ok, os {id,

@@ -2324,7 +2324,7 @@ t_unit_config() {
   local -x XDG_RUNTIME_DIR=$TMP/conf-rt; mkdir -m 700 "$XDG_RUNTIME_DIR"
   cfg() { HOME=$h "$CLI" config "$@" 2>&1; }
   # (protect-ports: the Rust half's key, finding 480; bash's half lists the first five)
-  local dflt="workspace=9 confirm-close=off bar-icon=always gpu=auto shot-fit=off protect-ports= desktop=auto"
+  local dflt="workspace=9 confirm-close=off bar-icon=always gpu=auto shot-fit=off protect-ports= desktop=auto update-check=on"
   check_eq "defaults" "$dflt" "$(cfg | tr '\n' ' ' | sed 's/ $//')"
   check_eq "set a workspace" workspace=4 "$(cfg workspace 4)"
   # Omarchy 4.5's scratchpad is its Quake console (#292, finding 423): `special` still works (#312
@@ -18046,9 +18046,12 @@ t_throwaway_dead() {
 # (doctor.rs's tests). WAYLAND_DISPLAY unset: the front marks the guard's runtime dir otherwise.
 t_unit_doctor() {
   local h=$TMP/$P-doctor j rc ids deep
-  rm -rf "$h"; mkdir -p "$h/home" "$h/rt"; chmod 700 "$h/rt"
+  rm -rf "$h"; mkdir -p "$h/home" "$h/rt" "$h/bin"; chmod 700 "$h/rt"
+  # GitHub (#605) is a stand-in curl: where $h/latest leads, or no network (curl's 6) without that file.
+  printf '#!/bin/sh\necho "$*" >> "%s/asked"\n[ -f "%s/latest" ] || exit 6\nprintf %%s "$(cat "%s/latest")"\n' "$h" "$h" "$h" > "$h/bin/curl"
+  chmod +x "$h/bin/curl"
   _doctor_env() {
-    env -u WAYLAND_DISPLAY HOME="$h/home" XDG_CONFIG_HOME="$h/home/.config" XDG_CACHE_HOME="$h/home/.cache" \
+    env -u WAYLAND_DISPLAY PATH="$h/bin:$PATH" HOME="$h/home" XDG_CONFIG_HOME="$h/home/.config" XDG_CACHE_HOME="$h/home/.cache" \
       XDG_STATE_HOME="$h/home/.state" XDG_DATA_HOME="$h/home/.data" TMPDIR="$h/home/tmp" "$@"
   }
   rc=0; j=$(_doctor_env XDG_RUNTIME_DIR="$h/rt" "$CLI" doctor --json) || rc=$?
@@ -18076,7 +18079,9 @@ t_unit_doctor() {
     check_eq "...a HOME with no Omarchy theme, on a machine without Omarchy: information, no fix" "info 0" \
       "$(jq -r '.checks[] | select(.id == "theme") | "\(.status) \(.fix | length)"' <<<"$j")"
   fi
-  check_eq "...and it wrote nothing (HOME, XDG dirs, TMPDIR, runtime dir)" "" "$(command find "$h/home" "$h/rt" -mindepth 1)"
+  check_eq "...and it wrote nothing (HOME, XDG dirs, TMPDIR, runtime dir) but when to ask for a newer release again (#605)" \
+    "$h/home/.state/omabox/latest-release" "$(command find "$h/home" "$h/rt" -mindepth 1 -not -type d)"
+  _doctor_release
   # #247 (finding 646): a machine without Omarchy (its tree hidden here under a tmpfs, bwrap's): the
   # Omarchy and theme checks are information, plain boxes only, not failures; quickshell would be
   # information too (it is installed here).
@@ -18137,6 +18142,97 @@ t_unit_doctor() {
     "omabox: doctor takes no -b: it is not about one box 2|omabox: doctor: unknown option --bogus (omabox help doctor) 2" \
     "$(o=$("$CLI" -b x doctor 2>&1); echo "$o $?")|$(o=$("$CLI" doctor --bogus 2>&1); echo "$o $?")"
   rm -rf "$h"
+}
+
+# doctor's release line (#605; t_unit_doctor's $h, its stand-in curl and _doctor_env): a newer release,
+# the same one, no network, an answer that is no release's, asked once a day, and turned off.
+_doctor_release() {
+  local st=$h/home/.state/omabox/latest-release mine at=https://github.com/diogochaves/omabox/releases/tag o
+  mine=$("$CLI" --version | sed -n '1s/^omabox //p')
+  _rel() { _doctor_env XDG_RUNTIME_DIR="$h/rt" "$CLI" doctor --json 2>&1 | jq -r '.checks[] | select(.id == "release") | "\(.status) \(.found)"'; }
+  _asked() { wc -l < "$h/asked"; }
+  check_eq "doctor with no network: no release line, asked once" "|1" "$(_rel)|$(_asked)"
+  check_eq "...the request: to the releases page, curl's config unread, a User-Agent of omabox's, no version" \
+    "-qsI --proto =https --connect-timeout 2 --max-time 3 -A omabox -o /dev/null -w %{redirect_url} -- https://github.com/diogochaves/omabox/releases/latest" "$(head -n 1 "$h/asked")"
+  rm "$st"; printf %s "$at/v99.1.2" > "$h/latest"
+  o=$(_rel)
+  if [ "$INSTALLED" = 0 ]; then
+    check_eq "...a newer release: a warning" "warn omabox 99.1.2 is out, this is $mine: its release notes say what it fixes" "$o"
+    check_match "...how this one is updated" 'git pull && \./install\.sh|its \./install\.sh' \
+      "$(_doctor_env XDG_RUNTIME_DIR="$h/rt" "$CLI" doctor --json | jq -r '.checks[] | select(.id == "release") | .fix[]')"
+  else
+    check_match "...a newer release is said" "^(warn|info) omabox 99\.1\.2 is out, this is $mine" "$o"
+  fi
+  printf %s "$at/v$mine" > "$h/latest"
+  check_match "...asked once a day: the kept answer until then" "^(warn|info) omabox 99\.1\.2 is out.*\|2\$" "$(_rel)|$(_asked)"
+  rm "$st"
+  check_eq "...the same release" "ok omabox $mine, the latest release" "$(_rel)"
+  rm "$st"; printf %s "https://portal.example/login" > "$h/latest"
+  check_eq "...a captive portal's answer is none" "" "$(_rel)"
+  rm "$st"; printf %s "$at/v99.1.2" > "$h/latest"; : > "$h/asked"
+  mkdir -p "$h/home/.config/omabox"; echo update-check=off > "$h/home/.config/omabox/config"
+  check_eq "...update-check off: not asked, nothing kept, no line" "|0|" "$(_rel)|$(_asked)|$(ls "${st%/*}")"
+  rm -rf "$h/home/.config" "$h/home/.state" "$h/latest"
+}
+
+# release.sh (#527, #605) on a throwaway repository: origin a bare one behind a github.com URL, gh and
+# podman stand-ins (podman leaves a package of the recipe it was given). The package beside the
+# tarball, both in SHA256SUMS; what the release has already is not replaced.
+t_unit_release() {
+  if [ "$INSTALLED" != 0 ] || [ ! -f "$ROOT/packaging/package.sh" ]; then
+    skip "release.sh" "a checkout's: packaging/ is not in a release"; return
+  fi
+  local d=$TMP/$P-release r out rc
+  rm -rf "$d"; mkdir -p "$d/bin" "$d/rel" "$d/repo/packaging/aur"; r=$d/repo
+  cp "$ROOT/release.sh" "$r/"; cp "$ROOT/packaging/package.sh" "$r/packaging/"
+  cp -R "$ROOT/packaging/aur/omabox" "$r/packaging/aur/"
+  echo 'packaging/ export-ignore' > "$r/.gitattributes"; echo 1.2.3 > "$r/VERSION"; echo dist/ > "$r/.gitignore"
+  cat > "$d/bin/podman" <<'STUB'
+#!/bin/bash
+for a in "$@"; do case $a in *:/in:ro) in=${a%:/in:ro} ;; *:/out) out=${a%:/out} ;; NAME=*) n=${a#NAME=} ;; SOURCE_DATE_EPOCH=*) e=${a#*=} ;; esac; done
+[ ! -e "$STUB/nobuild" ] || exit 1
+{ echo "epoch=$e"; grep -E '^(pkgver|pkgrel|sha256sums)=' "$in/PKGBUILD"; LC_ALL=C ls "$in"; cat "$STUB/extra" 2>/dev/null; } > "$out/$n"
+exit 0
+STUB
+  cat > "$d/bin/gh" <<'STUB'
+#!/bin/bash
+echo "$*" >> "$STUB/gh.log"
+case "$1 $2" in
+  "release view") [[ $* != *--json* ]] || ls "$STUB/rel" ;;
+  "release download") cat "$STUB/rel/SHA256SUMS" ;;
+  "release upload") for a in "$@"; do [ ! -f "$a" ] || cp "$a" "$STUB/rel/"; done ;;
+esac
+STUB
+  chmod +x "$d/bin/podman" "$d/bin/gh"
+  _g() { git -C "$r" -c user.name=t -c user.email=t@t -c commit.gpgsign=false -c tag.gpgsign=false "$@" >/dev/null 2>&1; }
+  git init -q --bare "$d/origin.git"
+  _g init -b main; _g add -A; _g commit -m x; _g tag -a v1.2.3 -m x
+  _g remote add origin https://github.com/o/omabox.git; _g config "url.$d/origin.git.insteadOf" https://github.com/o/omabox.git
+  _g push origin main v1.2.3
+  _release() { rc=0; out=$(cd / && STUB=$d PATH="$d/bin:$PATH" "$r/release.sh" "$@" 2>&1) || rc=$?; }
+  local tgz=omabox-1.2.3.tar.gz pkg=omabox-1.2.3-1-x86_64.pkg.tar.zst
+  _release
+  check_eq "release.sh: the tarball and the package, both in SHA256SUMS, which checks out" "0 $tgz $pkg SHA256SUMS ok" \
+    "$rc $(awk '{ print $2 }' "$r/dist/SHA256SUMS" | paste -sd ' ') SHA256SUMS $(cd "$r/dist" && sha256sum -c --status SHA256SUMS && echo ok)" || echo "$out"
+  check_eq "...the package built from that tarball: the recipe's version, sum and commit time" \
+    "epoch=$(git -C "$r" log -1 --format=%ct)|pkgver=1.2.3|pkgrel=1|sha256sums=('$(sha256sum "$r/dist/$tgz" | cut -d' ' -f1)')|PKGBUILD|$tgz|omabox.install" \
+    "$(paste -sd '|' "$r/dist/$pkg")"
+  check_eq "...no upload without --upload" "" "$(cat "$d/gh.log" 2>/dev/null)"
+  _release --upload
+  check_eq "...--upload attaches the three" "0 $pkg $tgz SHA256SUMS" "$rc $(cd "$d/rel" && printf '%s\n' * | LC_ALL=C sort | paste -sd ' ' | sed "s/^SHA256SUMS \(.*\)/\1 SHA256SUMS/")"
+  : > "$d/gh.log"; _release --upload
+  check_match "...again, the same sums: nothing uploaded" "with these sums: nothing to upload$" "$out"
+  check_eq "...no upload asked of gh" "" "$(grep '^release upload' "$d/gh.log")"
+  echo other > "$d/extra"; _release --upload
+  check_match "...a package of another sum than the release's: refused" "already has $pkg with another sum" "$out"
+  _release --upload --force
+  check_eq "...--force replaces it" "0 $(sha256sum "$r/dist/$pkg" | cut -d' ' -f1)" "$rc $(sha256sum "$d/rel/$pkg" | cut -d' ' -f1)"
+  # A release of before #605 (or one whose package never got there): the package added to it.
+  rm "$d/rel/$pkg"; sed -i "/pkg.tar.zst/d" "$d/rel/SHA256SUMS"; _release --upload
+  check_eq "...a release with the tarball alone: the package added" "0 yes 2" "$rc $([ -f "$d/rel/$pkg" ] && echo yes) $(wc -l < "$d/rel/SHA256SUMS")"
+  : > "$d/nobuild"; : > "$d/gh.log"; _release --upload
+  check_eq "...a package that does not build: not released" "1 no package: not released |" "$rc $(tail -n 1 <<<"$out" | sed 's/^release.sh: //') |$(grep '^release upload' "$d/gh.log")"
+  rm -rf "$d"
 }
 
 # install.sh with a temporary HOME and stubs first on PATH (sudo refuses, so it never installs a
@@ -30045,7 +30141,7 @@ t_gpu_shared_nvidia() {
 # --- runner --------------------------------------------------------------------------------------
 
 UNIT=(t_unit_json t_unit_frames t_unit_fd_exposed t_unit_flag_forms t_unit_exit_codes t_unit_cli_contract t_unit_tree_layer t_unit_tree_controls t_unit_ns_fds t_unit_rec_ff t_unit_gdb_crashes t_unit_home_secrets t_unit_down_jail_race t_unit_calibrate t_unit_git_dirs t_unit_on_box_kill t_unit_monitors t_unit_agent_session t_unit_orphan t_unit_clip t_unit_keys_to_box t_unit_shot_hidden t_unit_config t_unit_shot_fit t_unit_bar_seed_note t_unit_bar_filter t_unit_wait t_unit_wait_facts t_unit_pixel t_unit_gpu t_unit_cpu t_unit_pointer t_unit_window_select t_unit_guard_exec_host t_unit_guard_omarchy_shell t_unit_guard_theme_set t_unit_guard_dispatcher t_unit_layout t_unit_parse_mode t_unit_record t_unit_scene t_unit_duration t_unit_deprecated t_unit_mount_rules t_unit_refusals t_unit_run_named_dead t_unit_cli t_unit_uwsm_guard t_unit_install t_unit_host_session t_unit_guard_settings t_unit_guard_codex_merge t_unit_theme_dir t_unit_plugin_cmd t_unit_plugin_link t_unit_shell_warnings t_unit_xwayland t_unit_desk_shell t_unit_no_seed t_unit_desk_fonts t_unit_version t_unit_skill_tools t_unit_bash_changes t_unit_omarchy_contract t_unit_omarchy45 t_unit_inotifywait t_unit_monitor_add_window t_unit_signal_cleanup t_unit_capture_errors t_unit_jailed_caller t_unit_broker_side t_unit_cli_opts t_unit_skill_opts t_unit_rust_ignored t_unit_saves t_unit_host_dispatch t_unit_bench_checks t_unit_mutants
-  t_unit_aquamarine t_unit_aq_runpath t_unit_theme_check t_unit_aq_worktree t_unit_setup t_unit_no_theme t_unit_hyprland t_unit_quickshell t_unit_registry t_unit_leak_scan t_unit_evidence t_unit_jail_policy t_unit_jail_covers t_unit_jail_paths t_unit_relay t_unit_broker_units t_unit_inspect t_unit_parallel t_unit_which t_unit_brief t_unit_run_job t_unit_replace_others t_unit_link_out t_unit_user_unit t_unit_run_cwd_note t_unit_check t_unit_standin_mounts t_unit_doctor t_unit_session_scan t_unit_desk_copy t_unit_autostart t_unit_desk_shell_lua t_unit_missing_hook t_unit_inbox_refusals)
+  t_unit_aquamarine t_unit_aq_runpath t_unit_theme_check t_unit_aq_worktree t_unit_setup t_unit_release t_unit_no_theme t_unit_hyprland t_unit_quickshell t_unit_registry t_unit_leak_scan t_unit_evidence t_unit_jail_policy t_unit_jail_covers t_unit_jail_paths t_unit_relay t_unit_broker_units t_unit_inspect t_unit_parallel t_unit_which t_unit_brief t_unit_run_job t_unit_replace_others t_unit_link_out t_unit_user_unit t_unit_run_cwd_note t_unit_check t_unit_standin_mounts t_unit_doctor t_unit_session_scan t_unit_desk_copy t_unit_autostart t_unit_desk_shell_lua t_unit_missing_hook t_unit_inbox_refusals)
 BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_dms t_desk_waybar t_up_pkg t_pkg_stamp t_aur_build t_aur_recipe t_aur_home t_aur_out t_pkg_caches t_pkg_tools t_tools_ns t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_ask t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_input t_record_hold t_record_frames_log t_frames t_gpu_shared t_record_shared t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_stock_bar t_saves t_save_killed t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
   t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_password t_controls t_controls_cmd t_act t_press t_press_text t_press_more t_press_answers t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
 

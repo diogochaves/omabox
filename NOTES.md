@@ -18789,6 +18789,27 @@ from them.
     stale for a later `press N` until listed again: its recorded name is hidden.
     Tests: `t_press_answers`, `hide.rs`'s; mutant `s2-press-stdin`.
 
+940. **The release's package is built on an old day of Arch, not on today's** (2026-12-22, #605). A program
+    runs on the library versions it was built against and later, not earlier, and Omarchy's stable
+    channel trails Arch: that day stable's newest package was of 2026-12-02 (glibc r78 against Arch's r95,
+    qt6-base 6.12.1-1 against -2). Nothing breaks between those two; a Qt minor would, as `omabox-qtext`
+    names the one it was built with (`qt_version_tag@Qt_6.12`), and glibc's symbols do the same. So
+    `packaging/package.sh` builds in a container of a fixed image and a fixed day of
+    archive.archlinux.org, at or before stable's newest package. The day is moved by hand and only for a
+    library that changed its soname; the fixed day also gives the same package from the same tarball
+    (measured: two builds, one sum).
+    **Rejected:** Omarchy's stable mirror itself as the source (it moves, so no build could be made
+    again); the maintainer's machine (rc channel, local builds); a static musl binary (the C tools link
+    Wayland, Qt, GLib and libsystemd anyway).
+    **Traps.** `makepkg` in a clean root ran our unit tests where nothing had: one needs `git` (now in
+    checkdepends), one read `/run/dbus`. A package's machine has only its dependencies: `record` timed its
+    first frame with `perl`, which came with `git` everywhere it had been tried, and failed without a word
+    of it; `test/distros.sh --package` installs only what `doctor` names. `git archive` leaves out
+    `packaging/` (.gitattributes), so release.sh takes the tag's recipe with `git show`.
+    `releases/latest` answers a HEAD with a redirect to the version: no API, whose limit is per address.
+    Tests: `t_unit_release`, `t_unit_doctor` (`_doctor_release`), newer.rs's; `test/distros.sh --boxes
+    --package FILE [--mirror URL]` by hand before a release.
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.

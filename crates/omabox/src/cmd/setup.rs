@@ -329,6 +329,12 @@ impl Setup {
         });
         if let Some((aq, so)) = aq {
             aq_note(&aq, &so)?;
+            // (a package brings no compiler: said where the build is named, not only when it fails)
+            if aq_note_text(&aq, &so).is_some_and(|t| t.ends_with(AQ_CMD.as_bytes()))
+                && let Some(l) = aq_tools_line()
+            {
+                out(format!("      {l}\n"))?;
+            }
         }
         Ok(())
     }
@@ -795,17 +801,7 @@ impl Setup {
         if !crate::install::aq_build_needed(&aq, force) {
             return Ok(());
         }
-        let missing: Vec<&str> = [
-            "git",
-            "cmake",
-            "ninja",
-            "hyprwayland-scanner",
-            "pkg-config",
-            "c++",
-        ]
-        .into_iter()
-        .filter(|t| !have(t.as_bytes()))
-        .collect();
+        let missing = aq_tools_missing();
         if !missing.is_empty() {
             return Err(ctx.die(format!(
                 "setup --aquamarine needs {}: {}",
@@ -1011,6 +1007,34 @@ pub fn aq_note(aq: &Aq, soname: &[u8]) -> Res<()> {
         Some(t) => out(cat!("note: ", t, "\n")),
         None => Ok(()),
     }
+}
+
+/// The command a note that asks for the build ends with.
+pub const AQ_CMD: &str = "omabox setup --aquamarine";
+
+/// The programs setup --aquamarine builds with that are not on PATH.
+pub fn aq_tools_missing() -> Vec<&'static str> {
+    [
+        "git",
+        "cmake",
+        "ninja",
+        "hyprwayland-scanner",
+        "pkg-config",
+        "c++",
+    ]
+    .into_iter()
+    .filter(|t| !have(t.as_bytes()))
+    .collect()
+}
+
+/// What that build needs first, when something is missing (#605: a package's user has no compiler).
+fn aq_tools_line() -> Option<String> {
+    (!aq_tools_missing().is_empty()).then(|| {
+        format!(
+            "(it is compiled here, which first needs: {})",
+            super::doctor::install_here(&["aquamarine-build"]).join("; ")
+        )
+    })
 }
 
 /// What the boxes' aquamarine lacks that `omabox setup --aquamarine` builds: #415, and omabox's own
