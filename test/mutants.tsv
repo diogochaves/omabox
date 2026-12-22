@@ -36,6 +36,7 @@ s5-forward-all-addresses	S5	cargo:pasta_opens_what_it_should	net.rs pasta_args: 
 s6-reused-pid	S6	t_stale_pid	boxes.rs box_pid: a recorded pid taken as the box's whatever its pid namespace (a reused pid killed)
 s7-box-file-follows-links	S7	cargo:box_files_open_no_fifo_no_link	boxes.rs open_box_file: a link the box planted is followed to a host file
 s7-ns-fds	S7	t_unit_ns_fds	exec.rs: a command entering a box's pid namespace no longer keeps only the fds it is given
+s7-aur-files-by-path	S7	t_aur_home	cmd/aur.rs give: the recipe and its sources written by path into the running box's HOME
 s8-session-script-check	S8	t_unit_inbox_refusals	crash-dialog.sh's check: /opt/omabox/share as a mount point no longer asked (a host with no system bus passes)
 s8-leak-scan-keys	S8	t_unit_leak_scan t_leak_control	the suite's leak scan: keys from a virtual keyboard on your Hyprland only a note
 s8-guard-omarchy	S8	t_unit_guard_dispatcher	share/guard/omarchy: `omarchy theme set` and the rest go to the real omarchy (#590)

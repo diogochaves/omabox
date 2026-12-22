@@ -7,6 +7,9 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
 ### Security
 
+- `aur build` could write outside the build box: it put the recipe and its sources into the running
+  box's home by path, where a process in the box (from an AUR package laid in as a dependency) could
+  have a link followed to a folder of yours. They now go in through a pipe, unpacked by the box.
 - `aur build` could build another recipe than the one you read: a source named `PKGBUILD`, or as any
   other file of the recipe, was downloaded over it. Such a source is refused. A recipe's
   `.gitattributes` can no longer change its files on their way into the build either.

@@ -18645,6 +18645,22 @@ from them.
     tree's, now turns both off. `git --attr-source=EMPTY_TREE` does not: archive reads the tree's still.
     Tests: `source_never_over_the_recipe`, `recipe_archived_as_it_is`, `t_aur_recipe`; mutants
     `s12-source-over-recipe`, `s12-archive-attributes`.
+934. **`aur build`'s files cross into the box, and the packages out, by no path the box controls**
+    (2026-12-22, SECURITY.md S7, S12). **In:** the host made `~/build` in the running box's HOME and ran
+    bsdtar, curl and git there by path. An AUR package laid over the build box's /usr as a dependency
+    runs in its session (it can ship the `ln` that session.sh calls), and has seconds to swap
+    `~/build` for a link: with a stand-in dependency and a 40 MB recipe the first try put the whole
+    recipe, its file names and contents the recipe's own, into a host folder of the dependency's choice.
+    A dot file or an autostart entry there is code run as the user. `create_dir` only guarded against
+    a link made earlier.
+    **Now** they are got in `.pkg/aur/build/.NAME-PID` (0700, in no box; one left by a build that a
+    signal ended is removed at the next), packed by bsdtar into the stdin of an `omabox run`, and
+    unpacked by the box's own bsdtar. A swap now leads the box's bsdtar inside the box, where the host's
+    folder is not. The box's code can still change what it is given: reading the dependency's recipe
+    is the gate for that, as before.
+    **Rejected:** writing into the HOME before `up` starts the box (up makes and seeds the HOME itself,
+    and refuses a folder of the cache); openat2 on the host, since curl, git and bsdtar take paths.
+    Tests: `t_aur_home`; mutant `s7-aur-files-by-path`.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

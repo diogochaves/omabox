@@ -1,0 +1,16 @@
+diff --git i/crates/omabox/src/cmd/aur.rs w/crates/omabox/src/cmd/aur.rs
+--- i/crates/omabox/src/cmd/aur.rs
++++ w/crates/omabox/src/cmd/aur.rs
+@@ -448,9 +448,10 @@
+ fn give(ctx: &Ctx, j: &Job) -> Res<()> {
+     let fail = |e: Vec<u8>| ctx.die(cat!("aur build: ", e));
+     let stage = stage_dir(j.name).map_err(fail)?;
+-    let r = prepare(ctx, j, &stage).and_then(|bd| send(ctx, &bd).map_err(fail));
+     crate::pkg::rm_tree(&stage);
+-    r
++    let home = cat!(crate::paths::homes(), "/", ctx.name, "/home");
++    let _ = send;
++    prepare(ctx, j, &home).map(|_| ())
+ }
+ 
+ /// The folder FROM of the host as `~/build` in the box: packed here, unpacked by a process of the

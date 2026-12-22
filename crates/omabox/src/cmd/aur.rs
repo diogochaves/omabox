@@ -416,28 +416,96 @@ struct Job<'a> {
     from_aur: &'a [Vec<u8>],
 }
 
-/// The build folder BD (in the box's HOME, made here): the recipe's files at the commit (git
-/// archive, no .git) and every source fetched by omabox (a file with curl, a git repository as
-/// makepkg clones it), never by the recipe.
-fn prepare(ctx: &Ctx, j: &Job, bd: &[u8]) -> Res<()> {
+/// This build's own folder beside the others in the cache, which no box sees (0700, made afresh).
+/// Those of builds of NAME that ended without removing theirs (a signal) go first.
+fn stage_dir(name: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
+    let d = cat!(aur::root(), "/build");
+    let lead = cat!(".", name, "-");
+    for f in std::fs::read_dir(shell::path(&d))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let f = f.file_name().as_encoded_bytes().to_vec();
+        let gone = f
+            .strip_prefix(lead.as_slice())
+            .filter(|p| !p.is_empty() && p.iter().all(u8::is_ascii_digit))
+            .is_some_and(|p| !shell::path(&cat!("/proc/", p)).exists());
+        if gone {
+            crate::pkg::rm_tree(&cat!(d, "/", f));
+        }
+    }
+    let stage = cat!(d, "/", lead, std::process::id().to_string());
+    crate::pkg::rm_tree(&stage);
+    std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
+        .create(shell::path(&stage))
+        .map_err(|e| cat!("cannot make ", stage, ": ", e.to_string()))?;
+    Ok(stage)
+}
+
+/// The recipe and its sources got on the host in STAGE, a folder no box sees, then put into the
+/// box's HOME from inside the box: the host writes at no path the box can change (S7, finding 934).
+fn give(ctx: &Ctx, j: &Job) -> Res<()> {
+    let fail = |e: Vec<u8>| ctx.die(cat!("aur build: ", e));
+    let stage = stage_dir(j.name).map_err(fail)?;
+    let r = prepare(ctx, j, &stage).and_then(|bd| send(ctx, &bd).map_err(fail));
+    crate::pkg::rm_tree(&stage);
+    r
+}
+
+/// The folder FROM of the host as `~/build` in the box: packed here, unpacked by a process of the
+/// box's, which alone names a path there. A `~/build` already there is refused (mkdir).
+fn send(ctx: &Ctx, from: &[u8]) -> Result<(), Vec<u8>> {
+    let mut pack = crate::sig::command("bsdtar");
+    pack.args(["--no-acls", "--no-xattrs", "--no-fflags", "-cf", "-", "-C"])
+        .arg(shell::path(from))
+        .arg(".")
+        .stdin(std::process::Stdio::null());
+    let mut run = crate::sig::omabox_cmd();
+    run.arg("run")
+        .arg("-b")
+        .arg(shell::path(&ctx.name))
+        .args([
+            "--",
+            "/usr/bin/sh",
+            "-c",
+            "cd && /usr/bin/mkdir build && exec /usr/bin/bsdtar -xf - -C build --no-same-owner",
+        ])
+        .current_dir(shell::path(&cat!(aur::root(), "/build")))
+        .stdin(std::process::Stdio::piped());
+    let r = crate::sig::teardown_forwarding(|| {
+        crate::sig::run_child(run, false, |ch| {
+            // (a box that takes no more ends the pack: its pipe closes with the run)
+            let to = ch.stdin.take()?;
+            let k = pack.stdout(to).spawn();
+            drop(pack);
+            k.and_then(|mut k| k.wait()).ok()
+        })
+    });
+    match r {
+        Ok((Some(packed), (0, _))) if packed.success() => Ok(()),
+        Ok(_) => {
+            Err(b"the recipe and its sources did not get into the box; nothing was built".to_vec())
+        }
+        Err(e) => Err(cat!("cannot run omabox: ", e.to_string())),
+    }
+}
+
+/// The build folder, made in STAGE and returned: the recipe's files at the commit (git archive, no
+/// .git) and every source fetched by omabox (a file with curl, a git repository as makepkg clones
+/// it), never by the recipe.
+fn prepare(ctx: &Ctx, j: &Job, stage: &[u8]) -> Res<Vec<u8>> {
     let (dir, commit, srcs) = (j.dir, j.commit, j.srcs);
-    // (a folder of its own, made now: nothing in the box made it, or a link there, first)
-    std::fs::create_dir(shell::path(bd))
+    let bd = cat!(stage, "/build");
+    std::fs::create_dir(shell::path(&bd))
         .map_err(|e| ctx.die(cat!("aur build: cannot make ", bd, ": ", e.to_string())))?;
     let fail = |e: Vec<u8>| ctx.die(cat!("aur build: ", e));
-    let tar = cat!(
-        aur::root(),
-        "/build/.",
-        j.name,
-        "-",
-        std::process::id().to_string(),
-        ".tar"
-    );
+    let tar = cat!(stage, "/recipe.tar");
     aur::archive(dir, commit, &tar).map_err(fail)?;
     let list = crate::pkg::bsdtar(&[b"-tf", &tar]);
     let r = list.and_then(|l| {
         crate::pkg::members_ok(&l)?;
-        crate::pkg::bsdtar(&[b"-xf", &tar, b"-C", bd, b"--no-same-owner"])
+        crate::pkg::bsdtar(&[b"-xf", &tar, b"-C", &bd, b"--no-same-owner"])
     });
     let _ = std::fs::remove_file(shell::path(&tar));
     r.map_err(fail)?;
@@ -465,7 +533,7 @@ fn prepare(ctx: &Ctx, j: &Job, bd: &[u8]) -> Res<()> {
             }
         }
     }
-    Ok(())
+    Ok(bd)
 }
 
 /// A box name for NAME's build: aur-NAME-PID, in a box name's letters.
@@ -485,7 +553,7 @@ fn box_name(name: &[u8]) -> Vec<u8> {
 }
 
 /// The build in a box of its own: plain, no shell, no network, the dependencies over its /usr; the
-/// recipe and its sources written into its HOME (prepare), makepkg run there as its user; the
+/// recipe and its sources put into its HOME (give), makepkg run there as its user; the
 /// packages it made copied out of its HOME into INCOMING before it goes down. Ok(None): the build
 /// failed (said).
 fn in_box(ctx: &mut Ctx, j: &Job, incoming: &[u8]) -> Res<Option<Vec<Made>>> {
@@ -531,16 +599,7 @@ fn in_box_steps(ctx: &mut Ctx, j: &Job, incoming: &[u8]) -> Res<Option<Vec<Made>
             "aur build: the build box did not start (its up said why, above); nothing was built",
         ));
     }
-    // (its HOME on the host: $HOMES/NAME/home, which <box dir>/home links to; a real folder of yours)
-    let home = cat!(crate::paths::homes(), "/", ctx.name, "/home");
-    let own = |m: std::fs::Metadata| {
-        use std::os::unix::fs::MetadataExt;
-        m.is_dir() && m.uid() == crate::procfs::uid()
-    };
-    if !std::fs::symlink_metadata(shell::path(&home)).is_ok_and(own) {
-        return Err(ctx.die(cat!("aur build: the box's HOME ", home, " is not a folder")));
-    }
-    prepare(ctx, j, &cat!(home, "/build"))?;
+    give(ctx, j)?;
     say(cat!(
         "aur build: makepkg in box '",
         ctx.name,
