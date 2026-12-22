@@ -2,7 +2,7 @@
 
 omabox is young, and it has only run on a couple of machines. You can help without writing any code:
 try it on a setup it has not seen (NVIDIA, another GPU, several monitors, a fresh Omarchy install,
-a distribution with Hyprland 0.56+ other than Arch, Debian sid and openSUSE Tumbleweed) and say what
+a distribution with Hyprland 0.56+ other than Arch, Fedora, Debian sid and openSUSE Tumbleweed) and say what
 happened. Bug reports, fixes, tests, docs and ideas are all welcome.
 
 ## Reporting a problem

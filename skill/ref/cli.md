@@ -20,6 +20,7 @@ The same in every command (`omabox help exit-codes`):
 | 2 | Called wrong: an unknown option or command (the nearest one is named: "did you mean --window?"), a value missing or not of its form, a word too many or too few. The message says which, and `omabox help CMD`: fix the call, do not retry it. Also `--window SEL` matching no window or several (they are listed), `which PID` for a process gone, every error of `check`'s. |
 | 3 | `press`: no control matched, several did (they are listed), or a number is stale or retired: list again with `omabox controls`; `press --text` on a combo box: no such option (they are listed); `controls --find --scroll`: several found. `check run`: the scenario itself failed. |
 | 4 | `check run`: no baseline to compare with. |
+| 75 | The box is lent to the user (`peek --take`, `ask`'s button): your input is refused, nothing sent. `omabox wait released` waits for it to be given back. |
 | 124 | Not in time: `wait`, `--wait` (keys, click, scroll, drag, `run -d`), `press` (the screen did not settle), `events --until`. |
 | 125 | `run`: omabox's own failure (no box, a bad option, a throwaway that did not start, the box going down while the command ran), never the command's. |
 | 126, 127 | `run`: the command could not be run / was not found in the box. |
