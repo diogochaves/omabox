@@ -441,19 +441,17 @@ fn no_proxy(c: &mut std::process::Command) {
 /// The most redirects a file's fetch follows, each hop checked again.
 const MAX_HOPS: usize = 10;
 
-/// URL fetched with curl to OUT (a `.part` renamed when whole): https or http, each hop pinned to
+/// URL fetched with curl to OUT, whole or not at all (pkg::Part): https or http, each hop pinned to
 /// the addresses checked for its host (pin_url; curl's `--resolve`, no proxy, no `.curlrc`), and the
 /// address curl reached checked to be one of them. curl follows no redirect itself: omabox follows
 /// it, https only, checking the new host as the first (up to MAX_HOPS). Nothing is run for a source
 /// refused.
 pub fn fetch_file(url: &[u8], out: &[u8], resolve: Resolver) -> Result<(), Vec<u8>> {
-    let part = cat!(out, ".part");
-    let gone = || {
-        let _ = std::fs::remove_file(crate::shell::path(&part));
-    };
+    let no = |e: std::io::Error| cat!("cannot write it: ", e.to_string());
     let mut url = url.to_vec();
     for hop in 0..=MAX_HOPS {
         let pin = pin_url(&url, resolve)?;
+        let part = crate::pkg::Part::new(out).map_err(no)?;
         let mut c = crate::sig::command("curl");
         no_proxy(&mut c);
         c.args([
@@ -472,28 +470,16 @@ pub fn fetch_file(url: &[u8], out: &[u8], resolve: Resolver) -> Result<(), Vec<u
             "%{http_code}\\n%{remote_ip}\\n%{redirect_url}",
             "--resolve",
         ])
-        .arg(crate::shell::path(&pin.entry()))
-        .arg("-o")
-        .arg(crate::shell::path(&part))
-        .arg("--")
-        .arg(crate::shell::path(&url))
-        .stdin(std::process::Stdio::null());
-        let (rc, said, err) = match run_both(c) {
-            Ok(r) => r,
-            Err(e) => {
-                gone();
-                return Err(cat!("cannot run curl: ", e.to_string()));
-            }
+        .arg(crate::shell::path(&pin.entry()));
+        part.curl_into(&mut c).map_err(no)?;
+        c.arg("--").arg(crate::shell::path(&url));
+        let (rc, said, err) = match crate::pkg::both_said(c) {
+            Ok(s) => (s.rc, s.out.unwrap_or_default(), s.err),
+            Err(e) => return Err(cat!("cannot run curl: ", e.to_string())),
         };
         if rc != 0 {
-            gone();
-            return Err(String::from_utf8_lossy(&err)
-                .lines()
-                .rfind(|l| !l.trim().is_empty())
-                .unwrap_or("curl failed")
-                .trim_start_matches("curl: ")
-                .as_bytes()
-                .to_vec());
+            let why = crate::pkg::last_line(&err, "curl failed");
+            return Err(why.strip_prefix(b"curl: ").unwrap_or(&why).to_vec());
         }
         let mut lines = said.split(|&c| c == b'\n');
         let code: u16 = lines
@@ -508,7 +494,6 @@ pub fn fetch_file(url: &[u8], out: &[u8], resolve: Resolver) -> Result<(), Vec<u
         });
         let next = lines.next().unwrap_or_default().to_vec();
         if !ip.is_some_and(|ip| pin.addrs.contains(&ip)) {
-            gone();
             return Err(cat!(
                 "curl reached ",
                 ip.map(|i| i.to_string())
@@ -518,7 +503,6 @@ pub fn fetch_file(url: &[u8], out: &[u8], resolve: Resolver) -> Result<(), Vec<u
             ));
         }
         if (300..400).contains(&code) {
-            gone();
             if next.is_empty() {
                 return Err(cat!(
                     "a redirect (",
@@ -535,33 +519,9 @@ pub fn fetch_file(url: &[u8], out: &[u8], resolve: Resolver) -> Result<(), Vec<u
             url = next;
             continue;
         }
-        return std::fs::rename(crate::shell::path(&part), crate::shell::path(out))
-            .map_err(|e| e.to_string().into_bytes());
+        return part.keep(out).map_err(no);
     }
-    gone();
     Err(cat!("more than ", MAX_HOPS.to_string(), " redirects"))
-}
-
-/// C run with its stdout and stderr read whole (small: curl's `-w` line and its error).
-fn run_both(mut c: std::process::Command) -> std::io::Result<(i32, Vec<u8>, Vec<u8>)> {
-    c.stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-    crate::sig::run_child(c, false, |ch| {
-        let o = ch.stdout.take();
-        let t = std::thread::spawn(move || {
-            let mut v = Vec::new();
-            if let Some(mut o) = o {
-                let _ = std::io::Read::read_to_end(&mut o, &mut v);
-            }
-            v
-        });
-        let mut err = Vec::new();
-        if let Some(mut e) = ch.stderr.take() {
-            let _ = std::io::Read::read_to_end(&mut e, &mut err);
-        }
-        (t.join().unwrap_or_default(), err)
-    })
-    .map(|((o, e), (rc, _))| (rc, o, e))
 }
 
 /// The git repository URL cloned as makepkg clones it (`git clone --mirror`) to DEST, with the git
@@ -580,17 +540,12 @@ pub fn clone_mirror(url: &[u8], dest: &[u8], resolve: Resolver) -> Result<(), Ve
         .args(["-c", "http.followRedirects=false", "-c", "http.proxy="])
         .args(["clone", "--mirror", "-q", "--"])
         .arg(crate::shell::path(url))
-        .arg(crate::shell::path(dest))
-        .stdout(std::process::Stdio::null());
-    match crate::sig::run_stderr(c) {
-        Ok((0, _)) => Ok(()),
-        Ok((_, e)) => {
-            let e = String::from_utf8_lossy(&e);
-            let last = e
-                .lines()
-                .rfind(|l| !l.trim().is_empty())
-                .unwrap_or("git failed")
-                .to_string();
+        .arg(crate::shell::path(dest));
+    match crate::pkg::both_said(c) {
+        Ok(s) if s.rc == 0 => Ok(()),
+        Ok(s) => {
+            let last = crate::pkg::last_line(&s.err, "git failed");
+            let e = String::from_utf8_lossy(&s.err);
             let hint = if e.contains("redirect") || e.contains(" 30") {
                 " (omabox follows no redirect of a git source: the recipe must name where it is)"
             } else {
@@ -681,15 +636,13 @@ pub fn plan_source(entry: &[u8]) -> Result<Src, Vec<u8>> {
 }
 
 /// The recipe's own name NAME, a fetched source's, would be written over: one of FILES (the top of
-/// its tree at the commit), PKGBUILD or .SRCINFO, in any case; NAME's `.part` too, which its fetch
-/// writes first.
+/// its tree at the commit), PKGBUILD or .SRCINFO, in any case.
 fn takes_recipe_file(name: &[u8], files: &[Vec<u8>]) -> Option<Vec<u8>> {
-    let part = cat!(name, ".part");
     files
         .iter()
         .map(Vec::as_slice)
         .chain([&b"PKGBUILD"[..], b".SRCINFO"])
-        .find(|f| f.eq_ignore_ascii_case(name) || f.eq_ignore_ascii_case(&part))
+        .find(|f| f.eq_ignore_ascii_case(name))
         .map(<[u8]>::to_vec)
 }
 
@@ -856,32 +809,22 @@ pub fn git() -> std::process::Command {
     c
 }
 
-/// `git ARGS` in DIR: its stdout, or Err with its stderr's last line.
+/// `git ARGS` in DIR: its stdout, or Err with its stderr's last line. A recipe chooses what git says of
+/// it: read as bsdtar's words are (pkg::both_said).
 pub fn git_out(dir: &[u8], args: &[&[u8]]) -> Result<Vec<u8>, Vec<u8>> {
     let mut c = git();
     c.arg("-C").arg(shell::path(dir));
     c.args(args.iter().map(|a| shell::path(a).as_os_str().to_owned()));
-    c.stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-    let r = crate::sig::run_child(c, false, |ch| {
-        let mut out = Vec::new();
-        let mut err = Vec::new();
-        if let Some(mut o) = ch.stdout.take() {
-            let _ = std::io::Read::read_to_end(&mut o, &mut out);
+    match crate::pkg::both_said(c) {
+        Ok(crate::pkg::Said { out: None, .. }) => {
+            Err(cat!("what git says of it is over ", crate::pkg::said_max()))
         }
-        if let Some(mut e) = ch.stderr.take() {
-            let _ = std::io::Read::read_to_end(&mut e, &mut err);
-        }
-        (out, err)
-    });
-    match r {
-        Ok(((out, _), (0, _))) => Ok(out),
-        Ok(((_, err), _)) => Err(String::from_utf8_lossy(&err)
-            .lines()
-            .rfind(|l| !l.trim().is_empty())
-            .unwrap_or("git failed")
-            .as_bytes()
-            .to_vec()),
+        Ok(crate::pkg::Said {
+            rc: 0,
+            out: Some(out),
+            ..
+        }) => Ok(out),
+        Ok(s) => Err(crate::pkg::last_line(&s.err, "git failed")),
         Err(e) => Err(cat!("cannot run git: ", e.to_string())),
     }
 }
@@ -1382,16 +1325,10 @@ pkgname = libfoo\n\tdepends = libbar\n\npkgname = foo-tools\n\tdepends = glib2\n
     /// Finding 933: no fetched source takes the name of a file of the recipe that was read.
     #[test]
     fn source_never_over_the_recipe() {
-        let files: Vec<Vec<u8>> = [
-            &b"PKGBUILD"[..],
-            b".SRCINFO",
-            b"x.install",
-            b"sub",
-            b"y.part",
-        ]
-        .iter()
-        .map(|f| f.to_vec())
-        .collect();
+        let files: Vec<Vec<u8>> = [&b"PKGBUILD"[..], b".SRCINFO", b"x.install", b"sub"]
+            .iter()
+            .map(|f| f.to_vec())
+            .collect();
         let plan = |src: &[u8], files: &[Vec<u8>]| {
             let s = SrcInfo {
                 sources: vec![src.to_vec()],
@@ -1410,7 +1347,6 @@ pkgname = libfoo\n\tdepends = libbar\n\npkgname = foo-tools\n\tdepends = glib2\n
             b"X.install::https://e.example/x",
             b"https://e.example/d/x.install",
             b"sub::https://e.example/x",
-            b"y::https://e.example/x",
             b"PKGBUILD::git+https://e.example/x.git",
             b"git+https://e.example/x.install.git#tag=1",
         ] {
@@ -1503,6 +1439,30 @@ pkgname = libfoo\n\tdepends = libbar\n\npkgname = foo-tools\n\tdepends = glib2\n
         }
         assert!(!base.join("r/junk").exists() && base.join("r/.git").is_dir());
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// What git says of a recipe (finding 935): more on stderr than a pipe holds hangs nothing, and
+    /// a file of any size is not taken whole.
+    #[test]
+    fn git_drained_and_capped() {
+        if !crate::exec::executable_on_path(b"git") {
+            return;
+        }
+        let d = std::env::temp_dir().join(format!("omabox-gitsaid-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let dir = shell::bytes(&d).to_vec();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let flood = b"alias.flood=!seq 100000 >&2; echo last >&2; exit 1";
+            let e = git_out(&dir, &[b"-c", flood, b"flood"]);
+            let z = b"alias.big=!head -c 70000000 /dev/zero";
+            tx.send((e, git_out(&dir, &[b"-c", z, b"big"]).map(|o| o.len())))
+        });
+        let r = rx.recv_timeout(std::time::Duration::from_secs(30));
+        let (e, big) = r.expect("git hangs on its stderr");
+        assert_eq!(e.unwrap_err(), b"last");
+        assert_eq!(big.unwrap_err(), b"what git says of it is over 64 MiB");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// The paths omabox writes a recipe's files at: never out of the folder, nor in its .git.

@@ -394,7 +394,8 @@ pub fn status_verdict(status: &[u8], rc: i32) -> Result<Vec<u8>, Vec<u8>> {
 
 /// A package file held open from before it is checked until it is unpacked (finding 935): what is
 /// checked, listed and unpacked are the same bytes, whatever another `up` puts under its name
-/// meanwhile. omabox writes a package under another name first, so the file held never changes.
+/// meanwhile. The bytes held never change either: omabox puts there only a file that was a Part, which
+/// nothing but its own curl, by then ended, could write (or its own copy of an AUR build).
 #[derive(Debug)]
 pub struct Held {
     path: Vec<u8>,
@@ -509,12 +510,91 @@ pub fn own_dir(d: &[u8]) -> Result<(), Vec<u8>> {
     Ok(())
 }
 
-/// `curl` URL to OUT (a `.part` renamed when whole; one left by an up that was killed, whose curl may
-/// still be writing it, is let go first). Under OUT's lock. Err: its words, or "404" for a file the mirror
-/// does not have.
+/// PID.NANOS: what this process adds to a name of its own that nobody had before it (a pid alone comes
+/// round again).
+pub fn own_suffix() -> Vec<u8> {
+    let t = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    format!("{}.{}", std::process::id(), t.as_nanos()).into_bytes()
+}
+
+/// A file on its way to OUT, made new by this process under a name of its own (`OUT.PID.NANOS.part`)
+/// and renamed OUT once whole; removed when dropped before. What fills it gets the file, never a name
+/// two could share: the curl of an `up` that was killed goes on, and may open what it writes late, but
+/// only its own (finding 935).
+pub struct Part {
+    path: Vec<u8>,
+    f: std::fs::File,
+    kept: bool,
+}
+
+impl Part {
+    pub fn new(out: &[u8]) -> std::io::Result<Part> {
+        let path = cat!(out, ".", own_suffix(), ".part");
+        let f = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(shell::path(&path))?;
+        Ok(Part {
+            path,
+            f,
+            kept: false,
+        })
+    }
+
+    /// curl C made to write into it: held as its stdin, which `-o` opens through /proc (that very
+    /// file, unlinked or not). Not its stdout: curl cannot start that over when it tries again, and
+    /// the bytes of both tries would stay.
+    pub fn curl_into(&self, c: &mut std::process::Command) -> std::io::Result<()> {
+        c.arg("-o")
+            .arg("/proc/self/fd/0")
+            .stdin(self.f.try_clone()?);
+        Ok(())
+    }
+
+    /// Whole: at OUT.
+    pub fn keep(mut self, out: &[u8]) -> std::io::Result<()> {
+        std::fs::rename(shell::path(&self.path), shell::path(out))?;
+        self.kept = true;
+        Ok(())
+    }
+}
+
+impl Drop for Part {
+    fn drop(&mut self) {
+        if !self.kept {
+            let _ = std::fs::remove_file(shell::path(&self.path));
+        }
+    }
+}
+
+/// The parts killed ups left in FILES removed, under FILE's lock: every one of FILE's (and its
+/// signature's), and another's once a day old (its own fetch may be on).
+fn clear_parts(files: &[u8], file: &[u8]) {
+    let day = std::time::Duration::from_secs(24 * 3600);
+    for e in std::fs::read_dir(shell::path(files))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let n = e.file_name().as_encoded_bytes().to_vec();
+        let old = || {
+            let t = e.metadata().and_then(|m| m.modified()).ok();
+            t.and_then(|t| t.elapsed().ok()).is_some_and(|a| a > day)
+        };
+        if n.ends_with(b".part") && (n.starts_with(&cat!(file, ".")) || old()) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+/// `curl` URL to OUT, whole or not at all (Part). Err: its words, or "404" for a file the mirror does
+/// not have.
 fn download(url: &[u8], out: &[u8]) -> Result<(), Vec<u8>> {
-    let part = cat!(out, ".part");
-    let _ = std::fs::remove_file(shell::path(&part));
+    let no = |e: std::io::Error| cat!("cannot write ", out, ": ", e.to_string());
+    let part = Part::new(out).map_err(no)?;
     let mut c = crate::sig::command("curl");
     c.args([
         "-fsSL",
@@ -526,27 +606,20 @@ fn download(url: &[u8], out: &[u8]) -> Result<(), Vec<u8>> {
         "2",
         "-w",
         "%{http_code}",
-        "-o",
-    ])
-    .arg(shell::path(&part))
-    .arg("--")
-    .arg(shell::path(url))
-    .stdin(std::process::Stdio::null())
-    .stderr(std::process::Stdio::null());
-    let r = crate::sig::run_output(c);
-    match r {
-        Ok((0, _)) => std::fs::rename(shell::path(&part), shell::path(out))
-            .map_err(|e| e.to_string().into_bytes()),
-        Ok((_, code)) => {
-            let _ = std::fs::remove_file(shell::path(&part));
-            Err(if code == b"404" {
-                b"404".to_vec()
-            } else if code.is_empty() || code == b"000" {
-                b"no answer (no network?)".to_vec()
-            } else {
-                cat!("HTTP ", code)
-            })
-        }
+    ]);
+    part.curl_into(&mut c).map_err(no)?;
+    c.arg("--")
+        .arg(shell::path(url))
+        .stderr(std::process::Stdio::null());
+    match crate::sig::run_output(c) {
+        Ok((0, _)) => part.keep(out).map_err(no),
+        Ok((_, code)) => Err(if code == b"404" {
+            b"404".to_vec()
+        } else if code.is_empty() || code == b"000" {
+            b"no answer (no network?)".to_vec()
+        } else {
+            cat!("HTTP ", code)
+        }),
         Err(e) => Err(cat!("cannot run curl: ", e.to_string())),
     }
 }
@@ -559,7 +632,9 @@ pub fn fetch(
     fetched: &mut Vec<Vec<u8>>,
 ) -> Result<(Held, Vec<u8>), Vec<u8>> {
     let held = |f: &[u8]| Held::open(f).map_err(|e| cat!("up: --pkg: ", e));
-    let _lock = lock(files, t.file()).map_err(|e| cat!("up: --pkg: ", e))?;
+    let _lock =
+        lock(files, t.file(), &cat!("fetching ", t.file())).map_err(|e| cat!("up: --pkg: ", e))?;
+    clear_parts(files, t.file());
     let f = cat!(files, "/", t.file());
     let s = cat!(f, ".sig");
     if shell::path(&f).is_file() && shell::path(&s).is_file() {
@@ -569,10 +644,9 @@ pub fn fetch(
     let pcs = cat!(pc, ".sig");
     if shell::path(&pc).is_file() && shell::path(&pcs).is_file() {
         let copy = |a: &[u8], b: &[u8]| {
-            let part = cat!(b, ".part");
-            let _ = std::fs::remove_file(shell::path(&part));
-            std::fs::copy(shell::path(a), shell::path(&part))
-                .and_then(|_| std::fs::rename(shell::path(&part), shell::path(b)))
+            let part = Part::new(b)?;
+            std::io::copy(&mut std::fs::File::open(shell::path(a))?, &mut &part.f)?;
+            part.keep(b)
         };
         if copy(&pcs, &s).is_ok() && copy(&pc, &f).is_ok() {
             return Ok((held(&f)?, s));
@@ -653,10 +727,38 @@ fn bsdtar_on(args: &[&[u8]], f: &Held) -> Result<Vec<u8>, Vec<u8>> {
 fn bsdtar_in(args: &[&[u8]], stdin: std::process::Stdio) -> Result<Vec<u8>, Vec<u8>> {
     let mut c = crate::sig::command("bsdtar");
     c.args(args.iter().map(|a| shell::path(a).as_os_str().to_owned()))
-        .stdin(stdin)
-        .stdout(std::process::Stdio::piped())
+        .stdin(stdin);
+    match both_said(c) {
+        Ok(Said { out: None, .. }) => Err(cat!("its list or .PKGINFO is over ", said_max())),
+        Ok(Said {
+            rc: 0,
+            out: Some(out),
+            ..
+        }) => Ok(out),
+        Ok(s) => Err(last_line(&s.err, "bsdtar failed")),
+        Err(e) => Err(cat!("cannot run bsdtar: ", e.to_string())),
+    }
+}
+
+/// SAID_MAX, for a refusal's words.
+pub fn said_max() -> String {
+    format!("{} MiB", SAID_MAX >> 20)
+}
+
+/// What a child said: its status, its stdout (None: over SAID_MAX, the child killed) and the end of
+/// its stderr.
+pub struct Said {
+    pub rc: i32,
+    pub out: Option<Vec<u8>>,
+    pub err: Vec<u8>,
+}
+
+/// C run, its stdout and stderr read at once and neither held whole past its cap: what they say can
+/// be a hostile package's, recipe's or server's (finding 935).
+pub fn both_said(mut c: std::process::Command) -> std::io::Result<Said> {
+    c.stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    let r = crate::sig::run_child(c, false, |ch| {
+    crate::sig::run_child(c, false, |ch| {
         use std::io::Read;
         let (o, e) = (ch.stdout.take(), ch.stderr.take());
         std::thread::scope(|sc| {
@@ -669,31 +771,32 @@ fn bsdtar_in(args: &[&[u8]], stdin: std::process::Stdio) -> Result<Vec<u8>, Vec<
             if over {
                 let _ = ch.kill();
             }
-            (out, over, err.join().unwrap_or_default())
+            ((!over).then_some(out), err.join().unwrap_or_default())
         })
-    });
-    match r {
-        Ok(((_, true, _), _)) => Err(cat!(
-            "its list or .PKGINFO is over ",
-            (SAID_MAX >> 20).to_string(),
-            " MiB"
-        )),
-        Ok(((out, ..), (0, _))) => Ok(out),
-        Ok(((.., err), _)) => Err(String::from_utf8_lossy(&err)
-            .lines()
-            .rfind(|l| !l.trim().is_empty())
-            .unwrap_or("bsdtar failed")
-            .as_bytes()
-            .to_vec()),
-        Err(e) => Err(cat!("cannot run bsdtar: ", e.to_string())),
-    }
+    })
+    .map(|((out, err), (rc, _))| Said { rc, out, err })
+}
+
+/// ERR's last line that says anything, or NONE.
+pub fn last_line(err: &[u8], none: &str) -> Vec<u8> {
+    String::from_utf8_lossy(err)
+        .lines()
+        .rfind(|l| !l.trim().is_empty())
+        .unwrap_or(none)
+        .as_bytes()
+        .to_vec()
 }
 
 /// E read to its end, its last 4 to 8 KiB kept.
-fn last_said(mut e: impl std::io::Read) -> Vec<u8> {
+pub fn last_said(mut e: impl std::io::Read) -> Vec<u8> {
     const KEEP: usize = 4096;
     let (mut v, mut b) = (Vec::new(), [0u8; KEEP]);
-    while let Ok(n @ 1..) = e.read(&mut b) {
+    loop {
+        let n = match e.read(&mut b) {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Ok(0) | Err(_) => break,
+            Ok(n) => n,
+        };
         if v.len() > KEEP {
             v.drain(..v.len() - KEEP);
         }
@@ -734,9 +837,9 @@ fn stamp_path(roots: &[u8], tree: &[u8]) -> Vec<u8> {
 }
 
 /// The lock on NAME in the cache's folder DIR (`.lock~NAME`, flock), waited for as long as another
-/// `up` holds it, and let go when the file is dropped or its holder ends: one at a time fetches a
+/// `up` holds it (said once, after a second: that one is DOING), and let go when the file is dropped or its holder ends: one at a time fetches a
 /// file, or looks at, replaces and vouches for a tree (finding 935).
-pub fn lock(dir: &[u8], name: &[u8]) -> Result<std::fs::File, Vec<u8>> {
+pub fn lock(dir: &[u8], name: &[u8], doing: &[u8]) -> Result<std::fs::File, Vec<u8>> {
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::OpenOptionsExt;
     let p = cat!(dir, "/", LOCK_PREFIX, name);
@@ -749,11 +852,21 @@ pub fn lock(dir: &[u8], name: &[u8]) -> Result<std::fs::File, Vec<u8>> {
         .custom_flags(libc::O_NOFOLLOW)
         .open(shell::path(&p))
         .map_err(no)?;
+    let since = std::time::Instant::now();
+    let mut said = false;
     // SAFETY: flock on a descriptor this function owns.
     while unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         let e = std::io::Error::last_os_error();
         if !matches!(e.raw_os_error(), Some(libc::EWOULDBLOCK | libc::EINTR)) {
             return Err(no(e));
+        }
+        if !said && since.elapsed() >= std::time::Duration::from_secs(1) {
+            said = true;
+            crate::exit::say(cat!(
+                "note: --pkg: another omabox is ",
+                doing,
+                ": waiting for it"
+            ));
         }
         crate::sig::sleep(std::time::Duration::from_millis(50));
     }
@@ -777,7 +890,8 @@ pub fn unpack(t: &Target, file: &Held, roots: &[u8], signer: &[u8]) -> Result<La
     let dest = cat!(roots, "/", t.tree());
     let sum = file.sha256();
     let stamp = stamp_path(roots, &t.tree());
-    let _lock = lock(roots, &t.tree()).map_err(|e| cat!("up: --pkg: ", e))?;
+    let _lock = lock(roots, &t.tree(), &cat!("unpacking ", t.file()))
+        .map_err(|e| cat!("up: --pkg: ", e))?;
     let line = |st: &[u8], k: &[u8]| -> Option<Vec<u8>> {
         st.split(|&c| c == b'\n')
             .find_map(|l| l.strip_prefix(&cat!(k, " ")[..]).map(<[u8]>::to_vec))
@@ -1651,7 +1765,7 @@ local 1-1 mine file:///srv/repo/local-1-1-any.pkg.tar.xz\n";
     }
 
     /// Two ups fetching one package at the same time (curl made slow): one fetches, the other waits
-    /// and takes its file; none writes in a `.part` another has open.
+    /// and takes its file.
     #[test]
     fn one_fetches_at_a_time() {
         if let Some((d, _)) = part() {
@@ -1672,6 +1786,190 @@ local 1-1 mine file:///srv/repo/local-1-1-any.pkg.tar.xz\n";
         let log = std::fs::read(shell::path(&cat!(d, "/log"))).unwrap();
         let n = log.split(|&c| c == b'\n').filter(|l| !l.is_empty()).count();
         assert_eq!(n, 2, "the signature and the package, once each");
+        rm_tree(&d);
+    }
+
+    /// This test binary's test NAME again as a process, its part W, at D (part()).
+    fn as_part(d: &[u8], name: &str, w: &str) -> std::process::Command {
+        let mut c = std::process::Command::new(std::env::current_exe().unwrap());
+        c.args(["--exact", "--nocapture", &format!("pkg::tests::{name}")])
+            .stdout(std::process::Stdio::null())
+            .env("OMABOX_T_DIR", shell::path(d))
+            .env("OMABOX_T_PART", w);
+        for v in ["http_proxy", "all_proxy", "ALL_PROXY"] {
+            c.env_remove(v);
+        }
+        c
+    }
+
+    /// WHAT true within 20 s.
+    fn within(what: &str, mut f: impl FnMut() -> bool) {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !f() {
+            assert!(std::time::Instant::now() < end, "never: {what}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    /// The curl of an up that was killed (finding 935): asked first and answered last, it opens the
+    /// file it writes only once the next up fetches the same package, and goes on after that one has
+    /// checked the signature. What was checked stays as it was, and the killed up's part goes.
+    #[test]
+    fn late_orphan_writes_nothing_checked() {
+        use std::io::{Read, Write};
+        let get = |d: &[u8]| -> Vec<u8> {
+            let port = std::fs::read(shell::path(&cat!(d, "/port"))).unwrap();
+            let mut t = fixture();
+            t.url = cat!("http://127.0.0.1:", port, "/", T_FILE);
+            let r = fetch(&t, &cat!(d, "/files"), &mut Vec::new());
+            let (f, s) = r.unwrap_or_else(|e| panic!("{}", String::from_utf8_lossy(&e)));
+            verify(
+                &f,
+                &s,
+                &std::fs::read(shell::path(&cat!(d, "/keys"))).unwrap(),
+            )
+            .unwrap();
+            let sum = f.sha256();
+            std::fs::write(shell::path(&cat!(d, "/checked")), b"").unwrap();
+            let late = shell::path(&cat!(d, "/late")).to_path_buf();
+            within("the orphan's end", || late.exists());
+            assert_eq!(f.sha256(), sum, "the file checked was written to since");
+            sum
+        };
+        if let Some((d, _)) = part() {
+            assert_eq!(get(&d), sha256(&cat!(FIX, "/", T_FILE)));
+            return;
+        }
+        let (Some(h), true) = (
+            keyring("latek", false),
+            crate::exec::executable_on_path(b"curl"),
+        ) else {
+            return;
+        };
+        let d = scratch("late");
+        let at = |n: &str| shell::path(&cat!(d, "/", n)).to_path_buf();
+        std::fs::create_dir(at("files")).unwrap();
+        std::fs::write(at("keys"), &h).unwrap();
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.set_nonblocking(true).unwrap();
+        std::fs::write(at("port"), l.local_addr().unwrap().port().to_string()).unwrap();
+        // (the next request: its connection and whether it is for the signature)
+        let ask = || {
+            let mut got = None;
+            within("the next request", || {
+                got = l.accept().ok();
+                got.is_some()
+            });
+            let (mut s, _) = got.unwrap();
+            s.set_read_timeout(Some(std::time::Duration::from_secs(20)))
+                .unwrap();
+            let (mut q, mut b) = (Vec::new(), [0u8; 1024]);
+            while !q.contains_str(b"\r\n\r\n") {
+                let n = s.read(&mut b).unwrap();
+                assert!(n > 0);
+                q.extend_from_slice(&b[..n]);
+            }
+            let sig = q.contains_str(b".sig HTTP");
+            (s, sig)
+        };
+        let head = |s: &mut std::net::TcpStream, n: usize| {
+            let h = format!("HTTP/1.1 200 OK\r\nContent-Length: {n}\r\nConnection: close\r\n\r\n");
+            s.write_all(h.as_bytes()).unwrap();
+        };
+        let whole = |mut s: std::net::TcpStream, f: &str| {
+            let b = std::fs::read(shell::path(&cat!(FIX, "/", f))).unwrap();
+            head(&mut s, b.len());
+            s.write_all(&b).unwrap();
+        };
+        let sig = format!("{T_FILE}.sig");
+        let evil = [b'x'; 4096];
+        let name = "late_orphan_writes_nothing_checked";
+        let mut a = as_part(&d, name, "killed").spawn().unwrap();
+        let (s, is_sig) = ask();
+        assert!(is_sig);
+        whole(s, &sig);
+        let (mut orphan, is_sig) = ask();
+        assert!(!is_sig);
+        head(&mut orphan, evil.len());
+        a.kill().unwrap();
+        a.wait().unwrap();
+        let mut b = as_part(&d, name, "next").spawn().unwrap();
+        // (the signature the killed one got is fetched again: a pair counts only whole)
+        let (s, is_sig) = ask();
+        assert!(is_sig);
+        whole(s, &sig);
+        let (s, is_sig) = ask();
+        assert!(!is_sig);
+        // (now the orphan has its first byte, so opens its file; the next up's is there already)
+        orphan.write_all(&evil[..1]).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        whole(s, T_FILE);
+        within("the signature checked", || {
+            at("checked").exists() || b.try_wait().unwrap_or(None).is_some()
+        });
+        orphan.write_all(&evil[1..]).unwrap();
+        // (curl closes the connection once it has written the file)
+        let _ = orphan.read(&mut [0u8; 1]);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        std::fs::write(at("late"), b"").unwrap();
+        assert!(b.wait().unwrap().success());
+        let left: Vec<_> = std::fs::read_dir(at("files"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .filter(|n| n.as_encoded_bytes().ends_with(b".part"))
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+        rm_tree(&d);
+    }
+
+    /// Parts left by killed ups go at the next fetch: the package's own (an older omabox's name too),
+    /// another's only once a day old.
+    #[test]
+    fn parts_cleared() {
+        let d = scratch("parts");
+        let p = |n: &str| shell::path(&cat!(d, "/", n)).to_path_buf();
+        for n in [
+            "a.zst",
+            "a.zst.part",
+            "a.zst.sig.1.2.part",
+            "b.part",
+            "c.part",
+        ] {
+            std::fs::write(p(n), b"").unwrap();
+        }
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(25 * 3600);
+        let c = std::fs::File::options().write(true).open(p("c.part"));
+        c.unwrap().set_modified(old).unwrap();
+        clear_parts(&d, b"a.zst");
+        let mut left = shell::glob(&shell::path(&d), false);
+        left.sort();
+        assert_eq!(left, [b"a.zst".to_vec(), b"b.part".to_vec()]);
+        rm_tree(&d);
+    }
+
+    /// A lock another omabox holds: what it is waited for is said, once, and not for a short wait.
+    #[test]
+    fn says_what_it_waits_for() {
+        if let Some((d, _)) = part() {
+            lock(&d, b"x", b"fetching x").unwrap();
+            return;
+        }
+        let d = scratch("waits");
+        for (held_ms, n) in [(300, 0), (2500, 1)] {
+            let l = lock(&d, b"x", b"").unwrap();
+            let c = as_part(&d, "says_what_it_waits_for", "waits")
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(held_ms));
+            drop(l);
+            let o = c.wait_with_output().unwrap();
+            let e = String::from_utf8_lossy(&o.stderr).into_owned();
+            let line = "note: --pkg: another omabox is fetching x: waiting for it\n";
+            assert!(o.status.success());
+            assert_eq!(e.matches(line).count(), n, "{e}");
+        }
         rm_tree(&d);
     }
 

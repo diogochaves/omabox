@@ -18687,34 +18687,33 @@ from them.
     (2026-12-22, SECURITY.md S11).
     **A package's tool.** The caches' tools (finding 904) run from the packages' `/usr`, so a package can
     bring one. bwrap ends when its first child does, a little before the rest of its pid namespace is
-    dead, and `copy_files` looked at each file and then opened it by path, on the host. A stand-in
-    package whose `gio-querymodules` left processes swapping files for links got the text of a mode 600
-    file outside the cache into the box in the first `up` (1 or 2 of 496 files). Waiting for bwrap's stderr
-    does not cover it: its init closes that before the kernel kills the others. **Now** the tool is pid 1
-    itself (`--as-pid-1`): bwrap then waits for that pid, which the kernel gives back only once the whole
-    namespace is dead. The walk opens each folder from its parent's fd and each file goes through
-    `copy_beneath`, 1 GiB a tool (the tool's modes not kept).
-    **Two ups of two builds of one version.** The stamp's folder was read after the rename: with a sleep
-    injected there, A's stamp named B's tree, and a later up of A ran B. By reading: a stamp could also
-    land beside a tree half deleted by another up. **Now** a lock per tree (`.lock~TREE`, flock) covers
-    looking at the stamp, replacing the tree and writing the stamp, for the caches' tree too, and the
-    folder's id is taken before the rename. The second up of a package now finds the first's tree and
-    keeps it. (The empty lock files stay: removing one would let two ups each hold "the" lock.)
-    **The file checked and the file unpacked.** gpg, sha256sum and each bsdtar opened the file by path:
-    with a stand-in gpg that replaces it once it has said good, an unsigned figlet ran in
-    the box, said as signed. **Now** the file is held open and is each tool's stdin. An open fd alone would not do: two ups also shared
-    `FILE.part`, so one could go on writing into the inode the other had renamed and checked. A fetch
-    is under a lock of the file's, into a new `.part` (a killed up's curl may still write the old one).
-    **bsdtar.** Its stdout was read to the end, then its stderr: 3000 hard links to nothing (over a
-    pipe's 64 KiB of complaints) hung `up --pkg`, and 6000 bad pax paths `aur build`, for good; a
-    .PKGINFO of 3 GiB took 3 GiB of memory. Both are drained at once; over 64 MiB is refused.
-    **Rejected:** one lock for the whole cache (a mirror that stalls would hold every `--pkg` up);
-    renaming the old tree aside with no lock (two ups' renames then fail each other, and the second
-    still replaces a tree the first's box may have mounted, #577).
-    Tests: `no_swapped_link_followed`, `tool_left_nothing_running`, `one_unpacks_at_a_time`,
-    `one_fetches_at_a_time`, `unpacks_what_was_checked`, `bsdtar_drained_and_capped`; mutants
-    `s11-cache-by-path`, `s11-cache-tool-alive`, `s11-cache-unlocked`, `s11-file-reopened`,
-    `s11-bsdtar-uncapped`.
+    dead, and `copy_files` opened each file by path, on the host: a stand-in whose `gio-querymodules`
+    left processes swapping files for links got a mode 600 file's text into the box in the first `up`.
+    **Now** the tool is pid 1 itself (`--as-pid-1`), which the kernel gives back only once the whole
+    namespace is dead; the walk opens each folder from its parent's fd, each file goes through
+    `copy_beneath`, 1 GiB a tool.
+    **Two ups of two builds of one version.** The stamp's folder was read after the rename: A's stamp
+    could name B's tree. **Now** a lock per tree (`.lock~TREE`, flock) covers looking at the stamp,
+    replacing the tree and writing the stamp, the caches' tree too, and the folder's id is taken before
+    the rename. (The empty lock files stay: removing one would let two ups each hold "the" lock.) One
+    after the other, two builds still replace each other's tree, a box's of the first included (#577).
+    **The file checked and the file unpacked.** gpg, sha256sum and each bsdtar opened the file by path.
+    **Now** it is held open and is each tool's stdin. That alone would not do: ups shared the name
+    `FILE.part`, and curl opens `-o NAME` at the first body byte, so a killed up's curl (a signal to
+    its pid leaves it running) opened the next up's part, whatever was removed or locked first, and an
+    unsigned package was laid in. Each part is now made by omabox (create_new, `FILE.PID.NANOS.part`)
+    and curl gets it as its stdin, `-o /proc/self/fd/0`: as its stdout, a retry would append to the
+    first try's bytes. AUR sources too; a recipe is cloned at a path of the build's own.
+    **What tools say.** bsdtar's stdout was read to its end, then its stderr: 3000 hard links to nothing
+    (over a pipe's 64 KiB of complaints) hung `up --pkg` for good; a .PKGINFO of 3 GiB took 3 GiB of
+    memory. git on a recipe had both faults, and a package's tool's stderr was kept whole. Now both are
+    drained at once, 64 MiB of stdout at most, the end of stderr.
+    **Not bounded:** what a package's tool writes in its overlay's upper folder, and its time; a mirror
+    that stalls (an up that waits for it says so).
+    **Rejected:** one lock for the whole cache (a stalled mirror would hold every `--pkg` up); renaming
+    the old tree aside with no lock (two ups' renames then fail each other).
+    Tests and mutants: SECURITY.md S11's row, `parts_cleared`, `says_what_it_waits_for`; `s11-cache-*`,
+    `s11-file-reopened`, `s11-part-shared`, `s11-bsdtar-uncapped`.
 
 936. **What omabox runs in a box from outside its pid namespace is never the box's to choose**
     (2026-12-22, SECURITY.md S5-S7).

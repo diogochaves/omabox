@@ -313,28 +313,28 @@ fn fetch_recipe(ctx: &Ctx, name: &[u8], dir: &[u8], quiet_ok: bool) -> Res<Vec<u
             say(cat!("note: ", line));
         }
     } else {
-        let part = cat!(dir, ".part");
-        crate::pkg::rm_tree(&part);
+        // (cloned at a path no other build's git writes in, one left by a killed one included)
+        let part = own_path(&cat!(aur::root(), "/git"), name);
         let mut c = aur::git();
         c.args(["clone", "-q", "--no-checkout", "--"])
             .arg(shell::path(&url))
-            .arg(shell::path(&part))
-            .stdout(std::process::Stdio::null());
-        let r = crate::sig::run_stderr(c);
-        if !matches!(r, Ok((0, _))) {
+            .arg(shell::path(&part));
+        let r = crate::pkg::both_said(c);
+        if !matches!(&r, Ok(s) if s.rc == 0) {
             crate::pkg::rm_tree(&part);
             let why = match r {
-                Ok((_, e)) => String::from_utf8_lossy(&e)
-                    .lines()
-                    .rfind(|l| !l.trim().is_empty())
-                    .unwrap_or("git failed")
-                    .to_string(),
-                Err(e) => e.to_string(),
+                Ok(s) => crate::pkg::last_line(&s.err, "git failed"),
+                Err(e) => e.to_string().into_bytes(),
             };
             return Err(ctx.die(cat!("aur: cannot clone ", url, ": ", why)));
         }
-        std::fs::rename(shell::path(&part), shell::path(dir))
-            .map_err(|e| ctx.die(cat!("aur: cannot keep the clone: ", e.to_string())))?;
+        if let Err(e) = std::fs::rename(shell::path(&part), shell::path(dir)) {
+            crate::pkg::rm_tree(&part);
+            // (another build of NAME cloned it meanwhile: that one, then)
+            if !shell::path(&cat!(dir, "/.git")).is_dir() {
+                return Err(ctx.die(cat!("aur: cannot keep the clone: ", e.to_string())));
+            }
+        }
     }
     // (an AUR name with no package clones as an empty repository)
     for r in [
@@ -414,12 +414,11 @@ struct Job<'a> {
     from_aur: &'a [Vec<u8>],
 }
 
-/// This build's own folder beside the others in the cache, which no box sees (0700, made afresh).
-/// Those of builds of NAME that ended without removing theirs (a signal) go first.
-fn stage_dir(name: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
-    let d = cat!(aur::root(), "/build");
+/// A path in D of this build's own, for NAME (`.NAME-PID.NANOS`, which no package is called and
+/// nothing had before). Those of builds of NAME that ended without removing theirs (a signal) go first.
+fn own_path(d: &[u8], name: &[u8]) -> Vec<u8> {
     let lead = cat!(".", name, "-");
-    for f in std::fs::read_dir(shell::path(&d))
+    for f in std::fs::read_dir(shell::path(d))
         .into_iter()
         .flatten()
         .flatten()
@@ -427,14 +426,19 @@ fn stage_dir(name: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
         let f = f.file_name().as_encoded_bytes().to_vec();
         let gone = f
             .strip_prefix(lead.as_slice())
-            .filter(|p| !p.is_empty() && p.iter().all(u8::is_ascii_digit))
-            .is_some_and(|p| !shell::path(&cat!("/proc/", p)).exists());
+            .filter(|p| p.iter().all(|c| c.is_ascii_digit() || *c == b'.'))
+            .and_then(|p| p.split(|&c| c == b'.').next())
+            .is_some_and(|p| !p.is_empty() && !shell::path(&cat!("/proc/", p)).exists());
         if gone {
             crate::pkg::rm_tree(&cat!(d, "/", f));
         }
     }
-    let stage = cat!(d, "/", lead, std::process::id().to_string());
-    crate::pkg::rm_tree(&stage);
+    cat!(d, "/", lead, crate::pkg::own_suffix())
+}
+
+/// This build's own folder beside the others in the cache, which no box sees (0700, made afresh).
+fn stage_dir(name: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
+    let stage = own_path(&cat!(aur::root(), "/build"), name);
     std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
         .create(shell::path(&stage))
         .map_err(|e| cat!("cannot make ", stage, ": ", e.to_string()))?;

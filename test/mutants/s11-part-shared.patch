@@ -1,0 +1,28 @@
+diff --git i/crates/omabox/src/pkg.rs w/crates/omabox/src/pkg.rs
+index 098f60e..d759ad4 100644
+--- i/crates/omabox/src/pkg.rs
++++ w/crates/omabox/src/pkg.rs
+@@ -531,11 +531,12 @@ pub struct Part {
+ 
+ impl Part {
+     pub fn new(out: &[u8]) -> std::io::Result<Part> {
+-        let path = cat!(out, ".", own_suffix(), ".part");
++        let path = cat!(out, ".part");
+         let f = std::fs::OpenOptions::new()
+             .read(true)
+             .write(true)
+-            .create_new(true)
++            .create(true)
++            .truncate(true)
+             .open(shell::path(&path))?;
+         Ok(Part {
+             path,
+@@ -549,7 +550,7 @@ impl Part {
+     /// the bytes of both tries would stay.
+     pub fn curl_into(&self, c: &mut std::process::Command) -> std::io::Result<()> {
+         c.arg("-o")
+-            .arg("/proc/self/fd/0")
++            .arg(shell::path(&self.path))
+             .stdin(self.f.try_clone()?);
+         Ok(())
+     }

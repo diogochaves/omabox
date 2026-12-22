@@ -318,11 +318,11 @@ fn run_job(layers: &[Vec<u8>], up: &[u8], work: &[u8], tool: &str, j: &Job) -> R
     .stdout(std::process::Stdio::null())
     .stderr(std::process::Stdio::piped());
     let r = crate::sig::run_child(c, false, |ch| {
-        let mut err = Vec::new();
-        if let Some(mut e) = ch.stderr.take() {
-            let _ = std::io::Read::read_to_end(&mut e, &mut err);
-        }
-        err
+        // (the tool may be a package's: it can say any amount)
+        ch.stderr
+            .take()
+            .map(crate::pkg::last_said)
+            .unwrap_or_default()
     });
     match r {
         Ok((_, (0, _))) => Ok(()),
@@ -451,7 +451,11 @@ pub fn build(laid: &[Laid], roots: &[u8]) -> Option<Caches> {
     let dest = cat!(roots, "/", TREE_PREFIX, &hash[..20]);
     c.root = dest.clone();
     // (another up building the same waits here, then takes this one's: finding 935)
-    let _lock = match crate::pkg::lock(roots, &cat!(TREE_PREFIX, &hash[..20])) {
+    let _lock = match crate::pkg::lock(
+        roots,
+        &cat!(TREE_PREFIX, &hash[..20]),
+        b"building these packages' caches",
+    ) {
         Ok(l) => l,
         Err(e) => {
             fail_all(&mut c, &String::from_utf8_lossy(&e));
@@ -798,6 +802,29 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         assert!(copied > 0);
         assert_eq!(leaked, 0, "of {copied} copied, held the host's text");
+    }
+
+    /// A tool that says any amount on its stderr (finding 935): its end alone is kept.
+    #[test]
+    fn tool_said_capped() {
+        if !std::path::Path::new("/usr/bin/bwrap").is_file() {
+            eprintln!("skipped: no bwrap here");
+            return;
+        }
+        let d = std::env::temp_dir().join(format!("omabox-pkgsaid-{}", std::process::id()));
+        for s in ["pkg/usr", "up", "work"] {
+            std::fs::create_dir_all(d.join(s)).unwrap();
+        }
+        let mut j = jobs(&p(&["share/mime/packages/x.xml"]), &|_| true).remove(0);
+        j.args = p(&["-c", "head -c 50000000 /dev/zero | tr '\\0' x >&2; exit 3"]);
+        let b = |s: &str| shell::bytes(&d.join(s)).to_vec();
+        let e = run_job(&[b("pkg/usr")], &b("up"), &b("work"), "sh", &j).unwrap_err();
+        crate::pkg::rm_tree(shell::bytes(&d));
+        if e.starts_with(b"bwrap: ") {
+            eprintln!("skipped: bwrap cannot make an overlay here");
+            return;
+        }
+        assert!(e.ends_with(b"xxx") && e.len() <= 8192, "{} bytes", e.len());
     }
 
     /// Once a tool has ended, nothing it left running is alive (finding 935): its background

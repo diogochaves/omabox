@@ -18,11 +18,13 @@ share one version (`omabox --version`). Update with `git pull && ./install.sh`.
   build the icon, schema and module caches could leave a process swapping what it had written for a
   link, which omabox then followed. The tool and all it started are now dead first, and no link is followed.
 - `up --pkg` could lay in another package than the one whose signature it had checked, when a second
-  `up` fetched the same package at that moment from a mirror serving a different file. The file checked is
-  now the one unpacked. Two `up`s of one package no longer mix up or replace each other's files: the
-  second waits, then uses the first's.
+  `up`, or a download left running by one that was killed, fetched the same package at that moment
+  from a mirror serving a different file. The file checked is now the one unpacked, and nothing else
+  can write to it. Two `up`s of the same package file no longer mix up each other's files: the second
+  waits, says so after a second, then uses the first's. (Two different builds of one version, as of an
+  AUR recipe built again, still take each other's place in the cache.)
 - `up --pkg` and `aur build` could hang for good, or use any amount of memory, on a hostile package's
-  file list, errors or `.PKGINFO`.
+  file list, errors or `.PKGINFO`, on what a tool it brings says, or on what git says of a recipe.
 - `aur build` could take its package from a folder of yours, stop for good, or copy a file of any
   size, when the box left a link, a pipe or a huge file in place of what it had built. It reads only
   regular files in the box's own folder, 16 GiB in all at most.
