@@ -18847,20 +18847,6 @@ from them.
       may hold it too, and DRM master, or another user's process, cannot be read without root. It would
       also take the node from a headless machine with no compositor, which 909 gives it to.
     - **A probe of our own** opens the card node or writes sysfs as root: never.
-
-## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
-
-- Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.
-- Docker: user not in `docker` group (= root); image drift vs host packages.
-- Qt offscreen: Qt-only, no shell/tray, clicks don't deliver.
-- sway / weston / cage as the parent compositor: protocol versions (finding 2).
-- Keeping labwc's lazy Xwayland off the host's abstract X11 sockets without a network namespace
-  (finding 89): `WLR_XWAYLAND=/bin/false` or a missing path still binds the sockets, and host X11
-  clients then hang or fail; copying the host's `/tmp/.X*-lock` files into the box does not hold
-  them, since their pids look stale from the box's pid namespace.
-
-The spike installed sway, weston and cage to try them as the parent compositor; omabox needs none
-of them, nor wayvnc (finding 34). It needs labwc.
 953. **Omarchy's later aquamarine patches do not need another build; a Hyprland patched further does**
     (2026-12-22, #625). #625 expected interactive boxes to lose omabox's fixes as Omarchy added
     patches to its aquamarine after `0.16.0-1.3`. Measured with the packages themselves: stable and rc
@@ -18877,3 +18863,17 @@ of them, nor wayvnc (finding 34). It needs labwc.
     that source with omabox's 0001, 0003 and 0004 on top, into `build/prefix`, `.omabox-commit` naming
     it between the commit and omabox's tags (`b77d6764+omarchy+NAME+keys+cursor+appid`), which
     `aq_build_current` takes as current. The same three tests on one: 72 passed.
+
+## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
+
+- Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.
+- Docker: user not in `docker` group (= root); image drift vs host packages.
+- Qt offscreen: Qt-only, no shell/tray, clicks don't deliver.
+- sway / weston / cage as the parent compositor: protocol versions (finding 2).
+- Keeping labwc's lazy Xwayland off the host's abstract X11 sockets without a network namespace
+  (finding 89): `WLR_XWAYLAND=/bin/false` or a missing path still binds the sockets, and host X11
+  clients then hang or fail; copying the host's `/tmp/.X*-lock` files into the box does not hold
+  them, since their pids look stale from the box's pid namespace.
+
+The spike installed sway, weston and cage to try them as the parent compositor; omabox needs none
+of them, nor wayvnc (finding 34). It needs labwc.
