@@ -10,6 +10,12 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
   Hyprland package with the one library your system lacks beside it was refused. The folder's
   libraries are used now, after omabox's own aquamarine
   ([#626](https://github.com/diogochaves/omabox/issues/626)).
+- **A wait lost its box when the idle limit was under 30 s**: `wait`, `events` and the like count as use
+  from their first moment now, often enough for the box's own limit
+  ([#619](https://github.com/diogochaves/omabox/issues/619)).
+- **An interactive `--home-ram` box lost its HOME, seen from your desktop, when the command that started
+  it ended with its systemd unit**: `path --home` and `save` keep working
+  ([#618](https://github.com/diogochaves/omabox/issues/618)).
 - `omabox doctor` and `setup` called an aquamarine built with all of omabox's patches "older" when it
   was made for a Hyprland patched further than Omarchy's. They take it as current now
   ([#625](https://github.com/diogochaves/omabox/issues/625)).

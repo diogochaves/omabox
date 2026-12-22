@@ -5,7 +5,7 @@
 //! desktop did meanwhile (#274: desk_snap before the input, desk_facts and desk_target after). As
 //! bin/omabox's SETTLE_* globals and functions, one struct here.
 
-use crate::boxes::{BoxSys, RealBox, touch};
+use crate::boxes::{BoxSys, RealBox};
 use crate::boxmeta::BoxMeta;
 use crate::cat;
 use crate::desk::{Target, desk_facts, desk_snap, desk_target_with};
@@ -844,7 +844,7 @@ impl Settle {
         if line.starts_with(b"ready") {
             line.clear();
             let mut part = Vec::new();
-            let mut used = std::time::Instant::now();
+            let mut used = crate::whose::Waiting::start(ctx);
             if let Some(tool) = self.tool.as_mut() {
                 loop {
                     match tool.lines.read(Duration::from_secs(1)) {
@@ -875,10 +875,7 @@ impl Settle {
                         }
                     }
                     // Waiting is using the box (idle expiry, finding 59).
-                    if used.elapsed() >= std::time::Duration::from_secs(30) {
-                        touch(&ctx.at("used"));
-                        used = std::time::Instant::now();
-                    }
+                    used.tick(ctx);
                 }
             }
         }

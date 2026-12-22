@@ -9275,6 +9275,21 @@ t_idle() {
   until_ok 40 bash -c "! '$CLI' ls --json | jq -e '.[] | select(.name == \"$B\")'"
   held "$B" check_fails "...it went down by itself all the same" bash -c "'$CLI' ls --json | jq -e '.[] | select(.name == \"$B\")'"
   ob down "$B" >/dev/null 2>&1
+  # (#619: a wait longer than a short limit is use all through; each kind on a box of its own, together.
+  # 22 s: past the limit and the reaper's 5 s look, before the 30 s a wait once took to its first mark)
+  local w=(for log until events) k pids=()
+  for k in "${w[@]}"; do ob up "$P-idw-$k" --idle 10s --no-shell --net isolated >/dev/null 2>&1 & pids+=($!); done
+  wait "${pids[@]}"; pids=()
+  ob wait -b "$P-idw-for" for 22s >/dev/null 2>&1 & pids+=($!)
+  ob wait -b "$P-idw-log" log hyprland never-logged --timeout 22s >/dev/null 2>&1 & pids+=($!)
+  ob wait -b "$P-idw-until" window never.there --timeout 22s >/dev/null 2>&1 & pids+=($!)
+  ob events -b "$P-idw-events" --until never-sent --timeout 22s >/dev/null 2>&1 & pids+=($!)
+  wait "${pids[@]}"
+  for k in "${w[@]}"; do
+    check_eq "--idle 10s: 22 s of $([ "$k" = events ] && echo events || echo "wait $k") keeps the box" up \
+      "$(ob ls --json | jq -r --arg n "$P-idw-$k" '[.[] | select(.name == $n) | .state][0] // "gone"')"
+    ob down "$P-idw-$k" >/dev/null 2>&1
+  done
 }
 
 # #321 step 5 (finding 704): a desk box holds its idle off (tools/idlehold: one idle inhibitor on a
@@ -16435,6 +16450,23 @@ t_home_ram_interactive() {
     "$("${in[@]}" sh -c 'ls -A /dev/shm; ls -A /dev/shm/omabox-*' 2>&1 | tr '\n' ' ')"
   check_eq "...no holder running" 0 "$("${in[@]}" sh -c 'ps -eo args= | grep -c "^[^ ]* _homeram "' 2>&1)"
   check_eq "...its window gone" "$wins0" "$(ob hyprctl -b "$B" -j clients | jq length)"
+  # (#618: the holder in a scope of its own, as its box is the host Hyprland's and not the caller's.
+  # The stand-in has no user manager, so systemd-run here records what it is asked and runs it; the real
+  # one, its caller's scope stopped, is t_home_ram's --systemd box. Then one that cannot make a scope.)
+  # shellcheck disable=SC2016 # the stand-in's shell expands them
+  ob run -b "$B" -- sh -c 'mkdir -p /tmp/sdr /tmp/sdf
+    printf "%s\n" "#!/bin/sh" "echo \"\$*\" >> /tmp/sdr/asked" "while [ \"\$1\" != -- ]; do shift; done; shift; exec \"\$@\"" > /tmp/sdr/systemd-run
+    printf "%s\n" "#!/bin/sh" "echo no user manager >&2; exit 1" > /tmp/sdf/systemd-run; chmod +x /tmp/sd?/systemd-run'
+  # shellcheck disable=SC2016
+  local up_with='PATH="$0:$PATH" exec "$@"' p
+  for p in sdr sdf; do
+    out=$("${in[@]}" sh -c "$up_with" "/tmp/$p" "$CLI" up ir --interactive --no-shell --home-ram 64M 2>&1) || no "up with $p's systemd-run" "$out"
+    [ "$p" = sdf ] || check_match "...the holder of an interactive box is started in a scope of its own" \
+      "--user --scope .*--unit omabox-ir-home-[0-9]+ -- setsid -f .* _homeram " "$(ob run -b "$B" -- cat /tmp/sdr/asked 2>&1)"
+    [ "$p" = sdr ] || check_match "...with no user manager to make one: started all the same" "^tmpfs " \
+      "$("${inb[@]}" findmnt -no FSTYPE -T /home/sbx 2>&1) "
+    "${in[@]}" "$CLI" down ir >/dev/null 2>&1
+  done
   "${in[@]}" "$CLI" down --all >/dev/null 2>&1
   ob down "$B" >/dev/null
 }

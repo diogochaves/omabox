@@ -6,7 +6,7 @@
 //! fixed time, said as one. One line on stdout (or --json); 0 satisfied, 124 not in time, 1 unknown.
 
 use crate::args::{optarg, unexpected, unknown_opt, unknown_word};
-use crate::boxes::{box_alive, need_box, touch};
+use crate::boxes::{box_alive, need_box};
 use crate::cat;
 use crate::cmd::find::{self, Finder, Frame, NoFrame};
 use crate::cmd::wait_log::{LogWait, for_wait, log_wait};
@@ -462,7 +462,7 @@ fn poll_until(
 ) -> Res<()> {
     // (the monotonic clock: finding 450)
     let t0 = mono_ms();
-    let mut used = std::time::Instant::now();
+    let mut used = crate::whose::Waiting::start(ctx);
     let (mut yes, mut detail) = (0u32, Vec::new());
     let mut bell = probe_bell(ctx, &probe);
     let mut now: i64;
@@ -559,10 +559,7 @@ fn poll_until(
             };
             break;
         }
-        if used.elapsed() >= std::time::Duration::from_secs(30) {
-            touch(&ctx.at("used"));
-            used = std::time::Instant::now();
-        }
+        used.tick(ctx);
         // (the last ask at most POLL_STEP past the deadline, as before)
         let left = Duration::from_millis(u64::try_from(tmo - now).unwrap_or(0));
         if yes > 0 || !bell.armed() {
@@ -1669,7 +1666,7 @@ impl Base {
     /// wait still --like: a new frame every 200 ms until one looks like the shot (0), or --timeout
     /// (124, saying the last difference).
     fn like(&mut self, ctx: &Ctx, tmo: i64, json: bool) -> Res<()> {
-        let mut used = std::time::Instant::now();
+        let mut used = crate::whose::Waiting::start(ctx);
         loop {
             let c = self.compare(ctx)?;
             let now = ms_s((mono_ms() - self.t0).to_string());
@@ -1689,10 +1686,7 @@ impl Base {
                 }
                 Err(_) => {}
             }
-            if used.elapsed() >= Duration::from_secs(30) {
-                touch(&ctx.at("used"));
-                used = std::time::Instant::now();
-            }
+            used.tick(ctx);
             crate::sig::sleep(Duration::from_millis(200));
         }
     }

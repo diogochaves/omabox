@@ -443,7 +443,7 @@ than the RAM free when the HOME is about to be made (MemAvailable; an `up` of a 
 memory. Not faster for ordinary use (the kernel buffers writes anyway); not for a HOME you'd inspect
 after a reboot. On the host it is /dev/shm/omabox-UID/NAME/home, a link into the tmpfs (`path
 --home`, a script writing into it, `log` after a crash work until `down`, which frees it; `ls` shows
-what it holds). With --systemd its holder runs in a scope of its own (omabox-NAME-home-PID), so the
+what it holds). With --systemd or --interactive its holder runs in a scope of its own (omabox-NAME-home-PID), so the
 box keeps its HOME when the caller's unit ends. Filler that only takes room can go in the box's /tmp
 or /dev/shm, RAM in every box. Not for an agent inside ai-jail.
 @ up run check

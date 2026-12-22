@@ -4,7 +4,7 @@
 //! -f follows, --until waits for the first event that matches (124 at --timeout).
 
 use crate::args::{optarg, unexpected, unknown_opt};
-use crate::boxes::{BoxPid, box_alive, box_pid, need_box, touch};
+use crate::boxes::{BoxPid, box_alive, box_pid, need_box};
 use crate::cat;
 use crate::cmd::log::{Kind, LOG_CAP, Reading, live, tail_lines};
 use crate::desk::events_log;
@@ -657,7 +657,7 @@ fn wait_until(ctx: &Ctx, sh: &Show, lr: &mut LineReader, until: &[u8], tmo: i64)
     };
     let ts_re = Re::new(r"^[0-9]+\.[0-9]{3}$");
     let t0 = crate::settle::mono_ms();
-    let mut used = Instant::now();
+    let mut used = crate::whose::Waiting::start(ctx);
     let mut part = Vec::new();
     loop {
         let left = tmo - (crate::settle::mono_ms() - t0);
@@ -701,10 +701,7 @@ fn wait_until(ctx: &Ctx, sh: &Show, lr: &mut LineReader, until: &[u8], tmo: i64)
             }
             Line::Timeout(l) => {
                 part.extend_from_slice(&l);
-                if used.elapsed() >= Duration::from_secs(30) {
-                    touch(&ctx.at("used"));
-                    used = Instant::now();
-                }
+                used.tick(ctx);
             }
             Line::Eof(_) => {
                 say(cat!("box '", ctx.name, "' went down"));

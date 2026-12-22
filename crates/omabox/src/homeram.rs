@@ -203,7 +203,7 @@ fn is_holder_cmd(c: &[u8], d: &[u8]) -> bool {
 }
 
 /// make NAME D SIZE SCOPE: box NAME's RAM HOME (for box dir D, capped at SIZE bytes), its holder
-/// started (in a systemd scope of its own when SCOPE, as a `--systemd` box is) and DIR/home linked to
+/// started (in a systemd scope of its own when SCOPE: a `--systemd` or interactive box) and DIR/home linked to
 /// it. Err: why not.
 pub fn make(name: &[u8], d: &[u8], size: u64, scope: bool) -> Result<(), Vec<u8>> {
     let root = root();
@@ -414,9 +414,19 @@ pub fn jump(done: &[u8], a: &[u8], b: &[u8], c: &[u8]) -> Option<Vec<u8>> {
 /// The holder for box NAME's DIR started (`setsid -f omabox _homeram DIR SIZE`): its pid once its
 /// tmpfs is mounted, which it says on its stdout (the line ends when it fails). With SCOPE in a
 /// transient systemd scope of its own (`omabox-NAME-home-PID`): a `--systemd` box lives in a scope of
-/// its own, so a holder left in the caller's cgroup died when that ended (a harness's unit stopped)
-/// and left a healthy box whose HOME the host could no longer reach (finding 824).
+/// its own, and an interactive one in the host Hyprland's cgroup (#618), so a holder left in the
+/// caller's cgroup died when that ended (a harness's unit stopped) and left a healthy box whose HOME
+/// the host could no longer reach (finding 824). Without a user manager to make one, as without SCOPE.
 fn start_holder(name: &[u8], d: &[u8], size: u64, scope: bool) -> Result<Vec<u8>, Vec<u8>> {
+    if scope && let Some(r) = run_holder(name, d, size, true) {
+        return r;
+    }
+    run_holder(name, d, size, false)
+        .unwrap_or_else(|| Err(b"could not start its holder (setsid)".to_vec()))
+}
+
+/// start_holder's one try; None when what starts it (systemd-run, setsid) could not.
+fn run_holder(name: &[u8], d: &[u8], size: u64, scope: bool) -> Option<Result<Vec<u8>, Vec<u8>>> {
     use std::io::Read;
     let mut c = if scope {
         let mut c = crate::sig::command("systemd-run");
@@ -440,9 +450,7 @@ fn start_holder(name: &[u8], d: &[u8], size: u64, scope: bool) -> Result<Vec<u8>
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    let mut ch = c
-        .spawn()
-        .map_err(|e| cat!("could not start its holder: ", e.to_string()))?;
+    let mut ch = c.spawn().ok()?;
     let (mut out, mut err) = (Vec::new(), Vec::new());
     if let Some(mut s) = ch.stdout.take() {
         let _ = s.read_to_end(&mut out);
@@ -450,20 +458,24 @@ fn start_holder(name: &[u8], d: &[u8], size: u64, scope: bool) -> Result<Vec<u8>
     if let Some(mut s) = ch.stderr.take() {
         let _ = s.read_to_end(&mut err);
     }
-    let _ = ch.wait();
+    // (setsid -f forks the holder off and exits 0, whatever becomes of it)
+    let started = ch.wait().is_ok_and(|s| s.success());
     let pid = shell::strip_nl(&out);
     if let Some(p) = pid.strip_prefix(b"ok ")
         && !p.is_empty()
         && p.iter().all(u8::is_ascii_digit)
     {
-        return Ok(p.to_vec());
+        return Some(Ok(p.to_vec()));
+    }
+    if !started {
+        return None;
     }
     let why = shell::strip_nl(&err);
-    Err(cat!(
+    Some(Err(cat!(
         "its holder could not mount a tmpfs for it",
         if why.is_empty() { "" } else { ": " },
         why
-    ))
+    )))
 }
 
 /// remove NAME: box NAME's RAM HOME gone: its holder killed (the memory freed once no box has the

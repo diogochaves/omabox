@@ -230,7 +230,7 @@ pub fn log_wait(ctx: &mut Ctx, w: &LogWait, tmo: i64, json: bool) -> Res<()> {
         )
     };
     let t0 = mono_ms();
-    let mut used = Instant::now();
+    let mut used = crate::whose::Waiting::start(ctx);
     let mut alive_at = Instant::now();
     let extra = |off: Option<i64>, rec: Option<Value>| {
         let mut v = vec![
@@ -307,10 +307,7 @@ pub fn log_wait(ctx: &mut Ctx, w: &LogWait, tmo: i64, json: bool) -> Res<()> {
                     extra(None, None),
                 );
             }
-            if used.elapsed() >= Duration::from_secs(30) {
-                touch(&ctx.at("used"));
-                used = Instant::now();
-            }
+            used.tick(ctx);
         }
     }
     // A file: where the wait starts (its end now, or --since), what was there before it.
@@ -422,10 +419,7 @@ pub fn log_wait(ctx: &mut Ctx, w: &LogWait, tmo: i64, json: bool) -> Res<()> {
                 extra(Some(off), None),
             );
         }
-        if used.elapsed() >= Duration::from_secs(30) {
-            touch(&ctx.at("used"));
-            used = Instant::now();
-        }
+        used.tick(ctx);
         // (a host log is read without the box: whether it is still up, once a second)
         if kind == Kind::Host && alive_at.elapsed() >= Duration::from_secs(1) {
             if !box_alive(ctx)? {
@@ -447,18 +441,19 @@ pub fn log_wait(ctx: &mut Ctx, w: &LogWait, tmo: i64, json: bool) -> Res<()> {
 pub fn for_wait(ctx: &Ctx, ms: i64, json: bool) -> Res<()> {
     let up = box_alive(ctx).unwrap_or(false);
     let t0 = mono_ms();
-    let mut used = Instant::now();
+    let mut used = up.then(|| crate::whose::Waiting::start(ctx));
     loop {
         let left = ms - (mono_ms() - t0);
         if left <= 0 {
             break;
         }
-        crate::sig::sleep(Duration::from_millis(
-            u64::try_from(left.min(1000)).unwrap_or(1),
-        ));
-        if up && used.elapsed() >= Duration::from_secs(30) {
-            touch(&ctx.at("used"));
-            used = Instant::now();
+        let nap = u64::try_from(left.min(1000)).unwrap_or(1);
+        crate::sig::sleep(
+            used.as_ref()
+                .map_or(Duration::from_millis(nap), |u| u.nap(nap)),
+        );
+        if let Some(u) = &mut used {
+            u.tick(ctx);
         }
     }
     let t = mono_ms() - t0;

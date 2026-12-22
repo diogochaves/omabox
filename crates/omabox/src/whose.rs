@@ -15,6 +15,7 @@ use crate::exit::Ctx;
 use crate::jail::in_jail;
 use crate::shell;
 use std::io::Write;
+use std::time::{Duration, Instant};
 
 /// A use this recent of a box makes taking it down for another caller worth a warning.
 const RECENT_S: u64 = 600;
@@ -200,6 +201,46 @@ pub fn mark_used(ctx: &Ctx) {
     // (renamed over it, never truncated in place: a `down` reading it meanwhile saw it empty, #526)
     if crate::boxes::state_write(&p, &line(&me())).is_err() {
         touch(&p);
+    }
+}
+
+/// A wait's use of its box (#619): marked when the wait starts and often enough while it runs that the
+/// box's own idle limit does not end it: every 30 s, or a quarter of a limit under 2 min. (A limit of
+/// 1 s is below what the reaper counts in, whole seconds.)
+pub struct Waiting {
+    every: Duration,
+    last: Instant,
+}
+
+impl Waiting {
+    pub fn start(ctx: &Ctx) -> Self {
+        let idle = crate::boxmeta::BoxMeta::load(&ctx.d).idle;
+        touch(&ctx.at("used"));
+        Self {
+            every: mark_every(shell::test_int(&idle).unwrap_or(0)),
+            last: Instant::now(),
+        }
+    }
+
+    /// Called at each turn of the wait's loop.
+    pub fn tick(&mut self, ctx: &Ctx) {
+        if self.last.elapsed() >= self.every {
+            touch(&ctx.at("used"));
+            self.last = Instant::now();
+        }
+    }
+
+    /// How long the loop may sleep, at most MS.
+    pub fn nap(&self, ms: u64) -> Duration {
+        self.every.min(Duration::from_millis(ms))
+    }
+}
+
+/// How often a wait marks a box whose idle limit is IDLE seconds (0: none).
+fn mark_every(idle: i64) -> Duration {
+    match u64::try_from(idle) {
+        Ok(s) if s > 0 => Duration::from_millis(s.saturating_mul(250).min(30_000)),
+        _ => Duration::from_secs(30),
     }
 }
 
@@ -787,5 +828,17 @@ mod tests {
             "a box from before: no line"
         );
         std::fs::remove_dir_all(&b).unwrap();
+    }
+
+    // #619: a wait's marks fit the box's own limit, whole seconds apart at least one to spare.
+    #[test]
+    fn a_wait_marks_within_the_limit() {
+        assert_eq!(mark_every(0), Duration::from_secs(30));
+        assert_eq!(mark_every(-1), Duration::from_secs(30));
+        assert_eq!(mark_every(7200), Duration::from_secs(30));
+        assert_eq!(mark_every(120), Duration::from_secs(30));
+        assert_eq!(mark_every(10), Duration::from_millis(2500));
+        assert_eq!(mark_every(2), Duration::from_millis(500));
+        assert_eq!(mark_every(i64::MAX), Duration::from_secs(30));
     }
 }
