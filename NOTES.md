@@ -18912,6 +18912,19 @@ from them.
     those past the 20 shown too (41 of 300 SHOWING, down to the window's edge), and the same after the list
     is scrolled. So the place of an option is believed only in a list of 20 or fewer.
     Test: `t_press_text`'s `popt`.
+950. **`--pkg` still builds no dconf database, no `ld.so.cache` and no GTK 2 cache: looked at, not worth it**
+    (2026-12-22, #577; follows 894, 904). Counted in the file lists of core, extra and Omarchy's repository
+    (16,078 packages). **GTK 2 modules:** none, and `gtk2` itself is gone; the pixbuf loaders it uses are
+    gdk-pixbuf's, built already. **`/etc/dconf/db/*.d`:** two besides dconf: ibus, whose database only ibus's
+    own profile reads, and libcontentaction, whose database no profile names. **`ld.so.conf.d`:** 21.
+    perf, dovecot, octave, R and fakechroot, tried in a box, run as they are (dovecot by RUNPATH, R and
+    fakechroot by their launchers' LD_LIBRARY_PATH); CUDA's, ROCm's, Intel's, magma's and ROOT's were not
+    tried. What is left is a program that links such a library with no path of its own (`libR.so` from
+    outside R): one variable for one command.
+    **The price:** dconf's and the linker's go in `/etc`, where omabox's caches lay nothing today: a layer
+    more over the box's `/etc`, made by tools a package can bring. An `ld.so.cache` decides what code every
+    program of the box loads, and only 936's `cover()` would keep omabox's tools from it.
+    To look at again if a package someone tries needs one.
 952. **A stale `disconnected` has no fix proven yet; what was weighed** (2026-12-22, #582; follows 910).
     Why it goes stale, read in nvidia-drm 620.85.02's source: it probes every connector once at load; a
     hotplug then only marks the connector dirty and sends a uevent, and the re-probe hangs on
