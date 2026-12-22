@@ -39,12 +39,28 @@ sed -i -e "s/^pkgver=.*/pkgver=$v/" -e 's/^pkgrel=.*/pkgrel=1/' -e "s/^sha256sum
 
 # As the container's root: the snapshot's packages, the recipe's dependencies, then makepkg as a user
 # (the tarball lies beside the PKGBUILD, so nothing of omabox's is downloaded; cargo fetches the
-# crates Cargo.lock names). The package is then installed there and must say its version.
+# crates Cargo.lock names, five tries each). The archive stalls at times, and pacman then gives up at once:
+# each set of packages is downloaded first (-w), three tries of 15 minutes at most, a try keeping what the
+# one before it got, and installed from that. The package is then installed there and must say its version.
 # shellcheck disable=SC2016 # expanded in the container
 inner='
 set -euo pipefail
+again() {
+  local n
+  for n in 1 2 3; do
+    "$@" && return 0
+    echo "package.sh: try $n of 3 failed: $*" >&2
+    [ "$n" = 3 ] || sleep $((n * 10))
+  done
+  return 1
+}
+fetch() {
+  rm -f /var/lib/pacman/db.lck
+  timeout -s INT -k 10 900 pacman "$@" -w --noconfirm --noprogressbar
+}
 echo "Server = https://archive.archlinux.org/repos/$SNAPSHOT/\$repo/os/\$arch" > /etc/pacman.d/mirrorlist
-pacman -Syyuu --noconfirm --noprogressbar
+again fetch -Syyuu
+pacman -Suu --noconfirm --noprogressbar
 useradd -m build
 cp -r /in /home/build/omabox && chown -R build:build /home/build/omabox
 cat >> /etc/makepkg.conf <<CONF
@@ -52,8 +68,9 @@ PACKAGER="omabox release <https://github.com/diogochaves/omabox>"
 OPTIONS+=(!debug)
 COMPRESSZST=(zstd -c -T0 --ultra -20 -)
 CONF
-as_build() { runuser -u build -- env -C /home/build/omabox HOME=/home/build SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" "$@"; }
+as_build() { runuser -u build -- env -C /home/build/omabox HOME=/home/build CARGO_NET_RETRY=5 SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" "$@"; }
 mapfile -t deps < <(as_build makepkg --printsrcinfo | sed -nE "s/^\s*(make|check)?depends = //p")
+again fetch -S --needed "${deps[@]}"
 pacman -S --needed --noconfirm --noprogressbar "${deps[@]}"
 as_build makepkg --noconfirm
 pacman -U --noconfirm --noprogressbar "/home/build/omabox/$NAME"
