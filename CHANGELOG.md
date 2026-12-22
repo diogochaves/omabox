@@ -3,93 +3,105 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update: [docs/install.md](docs/install.md).
 
-## Unreleased
+## 1.17.0 — 2026-12-22
+
+omabox now comes as a ready package for Arch and Omarchy: download it, check it, install it. There
+is nothing to compile and no Rust to install. [docs/install.md](docs/install.md) has the commands,
+and how to move from a checkout to the package. Building from source works as before.
+
+`omabox press` is more exact: it clicks the part of a control that shows, refuses a number whose row
+now holds something else, and finds options in long lists.
+
+**Start your boxes again after the update.** In a box started before it, `press --text` is refused
+until you do: `omabox down NAME`, then `omabox up` as before. A box started before 1.16.1 also keeps
+the security problem fixed there.
 
 ### Security
-
-- `press NAME --text -` on a combo box gave the option to its helper in the box as an argument, where the
-  box's programs and other users of the machine could read it in the process list while it ran. It goes on
-  stdin now, as a field's text did. A box started before the update has the old helper: `press --text` says
-  to start it again.
+- **`press NAME --text -` on a combo box put the text on a command line**
+  ([GHSA-33h8-crcm-cjcq](https://github.com/diogochaves/omabox/security/advisories/GHSA-33h8-crcm-cjcq)).
+  While the option was being chosen, programs in the box and other users of the machine could read
+  it in the process list. Text for a field was not affected. It goes on stdin now, as a field's text
+  does. 1.16.0 and 1.16.1 are affected.
 
 ### Added
-
-- A ready package for Arch and Omarchy on each release, `omabox-X.Y.Z-1-x86_64.pkg.tar.zst`: download it,
-  check its sum against `SHA256SUMS`, `sudo pacman -U ./FILE`, `omabox setup`. Nothing to compile and no
-  Rust ([docs/install.md](docs/install.md), [#605](https://github.com/diogochaves/omabox/issues/605)).
-- `omabox config update-check on`: `omabox doctor` says when a newer omabox is out, with the way to update
-  the one you have (no system update brings a package installed by hand). It asks GitHub's releases page
-  at most once a day. Off by default: `doctor` then asks nobody, and says where the releases are
-  ([#605](https://github.com/diogochaves/omabox/issues/605)).
-- `press --name 3`: the control named 3, such as a bar's workspace, where `press 3` is the control numbered 3
-  ([#600](https://github.com/diogochaves/omabox/issues/600)).
+- A ready package for Arch and Omarchy on each release, `omabox-X.Y.Z-1-x86_64.pkg.tar.zst`:
+  download it, check its sum against `SHA256SUMS`, `sudo pacman -U ./FILE`, `omabox setup`. Nothing
+  to compile and no Rust ([docs/install.md](docs/install.md),
+  [#605](https://github.com/diogochaves/omabox/issues/605)).
+- `omabox config update-check on`: `omabox doctor` says when a newer omabox is out, with the way to
+  update the one you have (no system update brings a package installed by hand). It asks GitHub's
+  releases page at most once a day. Off by default: `doctor` then asks nobody, and says where the
+  releases are ([#605](https://github.com/diogochaves/omabox/issues/605)).
+- `press --name 3`: the control named 3, such as a bar's workspace, where `press 3` is the control
+  numbered 3 ([#600](https://github.com/diogochaves/omabox/issues/600)).
 
 ### Changed
-
 - `omabox doctor` names a missing `eglinfo` with its package (Arch's `mesa-utils`), and `install.sh`
   installs it: without it `up` and `ls` cannot say that a box's apps render in software
   ([#605](https://github.com/diogochaves/omabox/issues/605)).
-- `up --pkg` clears omabox's cache of unpacked packages no box uses, and says what it freed: those not used
-  for 30 days, a day for a build with a newer one, and everything unpacked by omabox 1.16.1 or older, once.
-  Nothing was ever removed before ([#577](https://github.com/diogochaves/omabox/issues/577)).
+- `up --pkg` clears omabox's cache of unpacked packages no box uses, and says what it freed: those
+  not used for 30 days, a day for a build with a newer one, and everything unpacked by omabox 1.16.1
+  or older, once. Nothing was ever removed before
+  ([#577](https://github.com/diogochaves/omabox/issues/577)).
 
 ### Fixed
-
-- The skill and the guard's refusal said Omarchy's coming `agent computer` and `agent browser` use your real
-  session. Omarchy's development branch runs them on a hidden desktop, still as you and in your real HOME:
-  the text is true for both now ([#596](https://github.com/diogochaves/omabox/issues/596)).
-- `omabox record` lost its timing (`--cut-idle` exit 1, `--monitor all` no video) on a system without
-  `perl`, which nothing named: `doctor`, `install.sh` and the packages now do.
-- `omabox setup` and `doctor` say what `setup --aquamarine` needs installed first, before you run it.
-- A box could stay up with no idle limit: when the program that started a `--systemd` or interactive box
-  was itself a systemd unit and was stopped, what watches the box went with it. It outlives that now, and
-  the next command on a box starts it again if it is gone
+- `press` by the pointer clicked the middle of a control even where a scrolled list showed only its
+  edge, and so hit what was below the list. It clicks the part that shows (`visible` in
+  `controls --json`) ([#609](https://github.com/diogochaves/omabox/issues/609)).
+- `press N` refuses a number whose row holds other data now (exit 3): a list that keeps a row's
+  "Delete" and changes the row under it had the new row deleted. A row that changes is in the
+  answer's `changed:` too ([#609](https://github.com/diogochaves/omabox/issues/609)).
+- `press --text OPTION`: an option past the 200th of a page's list, or below what an open list
+  shows, was "no option named ...". The list is read whole, and scrolled to the option
+  ([#610](https://github.com/diogochaves/omabox/issues/610)).
+- `press --text`: a field the app makes read-only once it is full ended in "reading the tree failed
+  (status 139)"; it is read back, and `--enter` works after it. A tab, or a newline in a one-line
+  field, is refused where the text goes by keys: they were typed as Tab and Return, which left the
+  field or submitted it ([#610](https://github.com/diogochaves/omabox/issues/610)).
+- `press --text OPTION` on a Qt Widgets combo box could take the option above the one asked for on a
+  busy machine. It waits until the compositor has placed the list; a choice that fails says what the
+  combo box shows now ([#617](https://github.com/diogochaves/omabox/issues/617)).
+- `controls` said `(out of view)` of the options of an open combo box, so `press --pointer` and
+  `click --find` refused them; in GTK 3 the pointer could take another option than the one named.
+  They have their place now, but for a page's `<select>` of more than 20 options, whose place
+  Chromium does not say ([#600](https://github.com/diogochaves/omabox/issues/600)).
+- `omabox record` lost its timing (`--cut-idle` exit 1, `--monitor all` no video) on a system
+  without `perl`, which nothing named: `doctor`, `install.sh` and the packages now do.
+- `omabox setup` and `doctor` say what `setup --aquamarine` needs installed first, before you run
+  it.
+- A box could stay up with no idle limit: when the program that started a `--systemd` or interactive
+  box was itself a systemd unit and was stopped, what watches the box went with it. It outlives that
+  now, and the next command on a box starts it again if it is gone
   ([#607](https://github.com/diogochaves/omabox/issues/607)).
-- A box no longer goes down for being idle while an `omabox ask` waits for you, nor when a command used it
-  just as its limit ran out. `ask --wait` says so when its box is taken down (exit 1; it ended with 143 and
-  no words) ([#607](https://github.com/diogochaves/omabox/issues/607)).
-- `omabox save` keeps the box paused for its whole copy: processes the box started just before the pause
-  went on writing, and a second save of the same box under another name let it run again under the first.
-  A second save now waits ([#608](https://github.com/diogochaves/omabox/issues/608)).
-- `omabox peek --take` just after you gave the box back could fail to open, or open a box the agent could
-  still type in ([#613](https://github.com/diogochaves/omabox/issues/613)).
-- `up --pkg` with a package built again at the same version removed the first build's files from under a
-  box that had it. Each build has its own folder in omabox's cache now, never changed once there
-  ([#577](https://github.com/diogochaves/omabox/issues/577)).
-- `up --pkg` refused a package that pacman's cache holds without its signature file, as an install image
-  leaves it, with "no answer (no network?)": both are fetched from the repository's server now
+- A box no longer goes down for being idle while an `omabox ask` waits for you, nor when a command
+  used it just as its limit ran out. `ask --wait` says so when its box is taken down (exit 1; it
+  ended with 143 and no words) ([#607](https://github.com/diogochaves/omabox/issues/607)).
+- `omabox save` keeps the box paused for its whole copy: processes the box started just before the
+  pause went on writing, and a second save of the same box under another name let it run again under
+  the first. A second save now waits ([#608](https://github.com/diogochaves/omabox/issues/608)).
+- `omabox peek --take` just after you gave the box back could fail to open, or open a box the agent
+  could still type in ([#613](https://github.com/diogochaves/omabox/issues/613)).
+- `up --pkg` with a package built again at the same version removed the first build's files from
+  under a box that had it. Each build has its own folder in omabox's cache now, never changed once
+  there ([#577](https://github.com/diogochaves/omabox/issues/577)).
+- `up --pkg` refused a package that pacman's cache holds without its signature file, as an install
+  image leaves it, with "no answer (no network?)": both are fetched from the repository's server now
   ([#612](https://github.com/diogochaves/omabox/issues/612)).
-- `press` by the pointer clicked the middle of a control even where a scrolled list showed only its edge, and
-  so hit what was below the list. It clicks the part that shows (`visible` in `controls --json`)
-  ([#609](https://github.com/diogochaves/omabox/issues/609)).
-- `press N` refuses a number whose row holds other data now (exit 3): a list that keeps a row's "Delete" and
-  changes the row under it had the new row deleted. A row that changes is in the answer's `changed:` too
-  ([#609](https://github.com/diogochaves/omabox/issues/609)).
-- `press --text OPTION`: an option past the 200th of a page's list, or below what an open list shows, was
-  "no option named ...". The list is read whole, and scrolled to the option
-  ([#610](https://github.com/diogochaves/omabox/issues/610)).
-- `press --text`: a field the app makes read-only once it is full ended in "reading the tree failed (status
-  139)"; it is read back, and `--enter` works after it. A tab, or a newline in a one-line field, is refused
-  where the text goes by keys: they were typed as Tab and Return, which left the field or submitted it
-  ([#610](https://github.com/diogochaves/omabox/issues/610)).
-- `press --text OPTION` on a Qt Widgets combo box could take the option above the one asked for on a busy
-  machine. It waits until the compositor has placed the list; a choice that fails says what the combo box
-  shows now ([#617](https://github.com/diogochaves/omabox/issues/617)).
-- An icon, schema or module cache that failed to build once for `up --pkg` stayed "not built": the next `up`
-  tries it again ([#612](https://github.com/diogochaves/omabox/issues/612)).
-- `controls` said `(out of view)` of the options of an open combo box, so `press --pointer` and `click
-  --find` refused them; in GTK 3 the pointer could take another option than the one named. They have their
-  place now, but for a page's `<select>` of more than 20 options, whose place Chromium does not say
-  ([#600](https://github.com/diogochaves/omabox/issues/600)).
-- `shot --changed` compared a new window with the last shot of a closed one, where Hyprland had given it the
-  same address and the size was the same: a crop, or "nothing changed". It is a first shot now, whole
+- An icon, schema or module cache that failed to build once for `up --pkg` stayed "not built": the
+  next `up` tries it again ([#612](https://github.com/diogochaves/omabox/issues/612)).
+- `shot --changed` compared a new window with the last shot of a closed one, where Hyprland had
+  given it the same address and the size was the same: a crop, or "nothing changed". It is a first
+  shot now, whole ([#611](https://github.com/diogochaves/omabox/issues/611)).
+- `tree --layer` listed a text the layer shows in two places once (a calendar's "30" of two months),
+  and `click --layer NAME --find 30` clicked the first. Both are listed, and the click asks for
+  `--index` ([#611](https://github.com/diogochaves/omabox/issues/611)).
+- `record stop` with marks that cannot be written ended with no word of the video, which was whole.
+  It names the video and makes the sheet, says the marks are missing, and exits 1
   ([#611](https://github.com/diogochaves/omabox/issues/611)).
-- `tree --layer` listed a text the layer shows in two places once (a calendar's "30" of two months), and
-  `click --layer NAME --find 30` clicked the first. Both are listed, and the click asks for `--index`
-  ([#611](https://github.com/diogochaves/omabox/issues/611)).
-- `record stop` with marks that cannot be written ended with no word of the video, which was whole. It names
-  the video and makes the sheet, says the marks are missing, and exits 1
-  ([#611](https://github.com/diogochaves/omabox/issues/611)).
+- The skill and the guard's refusal said Omarchy's coming `agent computer` and `agent browser` use
+  your real session. Omarchy's development branch runs them on a hidden desktop, still as you and in
+  your real HOME: the text is true for both now
+  ([#596](https://github.com/diogochaves/omabox/issues/596)).
 
 ## 1.16.1 — 2026-12-22
 
