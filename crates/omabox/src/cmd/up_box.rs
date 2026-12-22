@@ -1733,6 +1733,10 @@ fn bwrap_args(
     }
     // The box's journal (#234): a tmpfs of its own, never the host's /run/systemd/journal.
     b.words(&[b"--tmpfs", b"/run/systemd/journal"]);
+    // The stand-in authority's helper socket (#258): its folder, since the box's /run is read-only.
+    if u.polkit {
+        b.words(&[b"--tmpfs", b"/run/polkit"]);
+    }
     // DNS (finding 52): a connected box gets the host's resolver file when it links into /run; a
     // host one too (#313), whose stub resolver is the host's own.
     if matches!(u.net.as_slice(), b"connected" | b"host")
@@ -1766,6 +1770,10 @@ fn bwrap_args(
         }
         b.words(&[b"--block-fd", b"4"]);
     }
+    // The box's own root (a tmpfs of ours) read-only once every mount point is made (S7, finding 936):
+    // else a process of the box moves /opt or the /lib64 link aside, and what it puts there is run
+    // by omabox's next tool, outside the box's pid namespace.
+    b.words(&[b"--remount-ro", b"/"]);
     let mut hypr_env: Vec<(&[u8], Vec<u8>)> = Vec::new();
     if !u.hyprland.is_empty() {
         hypr_env.push((b"OMABOX_HYPRLAND", u.hyprland.clone()));
