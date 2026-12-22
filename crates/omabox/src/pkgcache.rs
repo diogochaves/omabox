@@ -17,7 +17,8 @@ use crate::shell;
 const VERSION: &str = "omabox-pkg-caches 1";
 /// A cache tree's name in the cache's root: `~` is in no package name, as aur~'s.
 pub const TREE_PREFIX: &str = "cache~";
-/// The record a cache tree holds: its key, then what was built.
+/// The record a cache tree holds: its key, then what was built. In the tree, unlike a package's
+/// (finding 932): omabox makes this one, and all it copies in goes under its `usr`.
 const STAMP: &str = ".omabox-pkg";
 
 /// One cache to build: what it is (said), the tool (and another that does the same), its words in
@@ -398,15 +399,9 @@ pub fn build(laid: &[Laid], roots: &[u8]) -> Option<Caches> {
             ..Caches::default()
         });
     }
-    let stamp_sum = |l: &Laid| {
-        let st = std::fs::read(shell::path(&cat!(l.root, "/", STAMP))).unwrap_or_default();
-        st.split(|&c| c == b'\n')
-            .find_map(|x| x.strip_prefix(b"sha256 ").map(<[u8]>::to_vec))
-            .unwrap_or_default()
-    };
     let trees: Vec<(Vec<u8>, Vec<u8>)> = with_usr
         .iter()
-        .map(|l| (l.t.tree(), stamp_sum(l)))
+        .map(|l| (l.t.tree(), l.sum.clone()))
         .collect();
     let key = key_text(&trees, &jobs);
     let mut c = Caches {
@@ -733,7 +728,6 @@ mod tests {
             r#"<schemalist><schema id="org.omabox.t575" path="/org/omabox/t575/"><key name="owl" type="b"><default>true</default></key></schema></schemalist>"#,
         )
         .unwrap();
-        std::fs::write(shell::path(&cat!(tree, "/", STAMP)), "sha256 abc\n").unwrap();
         let l = Laid {
             t: crate::pkg::Target {
                 name: b"t575".to_vec(),
@@ -743,6 +737,7 @@ mod tests {
             },
             root: tree.clone(),
             usr: true,
+            sum: b"abc".to_vec(),
             ..Laid::default()
         };
         let host_before = std::fs::metadata("/usr/share/glib-2.0/schemas/gschemas.compiled")

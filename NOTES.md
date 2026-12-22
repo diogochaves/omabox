@@ -17447,7 +17447,7 @@ from them.
     unpacked). A package and its `.sig` found together in pacman's cache are copied from there (no
     network: an installed or once-downloaded version), else fetched with curl from the URL pacman gave
     (https, http or file; the signature is what is trusted, not the transport). Each up checks every
-    signature again; a tree is reused while its stamp (`.omabox-pkg`, beside its usr) names the
+    signature again; a tree is reused while its stamp (`.stamp~STEM`, beside the tree since finding 932) names the
     sha256 of the verified file, else unpacked afresh into a temporary folder renamed into place (a
     half-made tree is never laid in). Refused as root, and when a cache folder is not the user's. A
     404 from the mirror means the sync databases are older than it: up says so with the databases'
@@ -18597,6 +18597,34 @@ from them.
     a pressed notification, how they show `…` and the escaped text, and whether they send the
     signals to the sender alone or to everyone were not measured; nor a server started by D-Bus
     activation (refused today as no server).
+
+932. **A package's tree is the package's: omabox's stamp beside it, never in it** (2026-12-21,
+    SECURITY.md S11). `up --pkg` wrote its record of an unpacked package (`.omabox-pkg`: the file's
+    sha256, version, signer) into the tree it had just unpacked, by path. A package holding a link of
+    that name chose where the write went: with a hand-made archive as a stand-in AUR build, `up --pkg
+    aur/NAME` replaced the text of a file outside the cache with the record. It took a hostile AUR
+    recipe built and then laid in, or a hostile package signed by a trusted packager. `members_ok`
+    looks at names, and the name was fine. The read had the same fault: a tree was reused on what a
+    file in it said.
+    **Now** the stamp is `root/.stamp~TREE`, beside the tree (a dot name: no tree has one, `aur~` and
+    `cache~` included). It is written to a temporary name and renamed, last, once the tree is whole and
+    in place; it is removed before its tree is, so a stop in between leaves a tree with no stamp, which
+    is unpacked again. It also names the folder it is for (device and inode): an older omabox run on the
+    same cache replaces a tree and knows no stamp beside it, and two ups of two builds of one version
+    could leave one's stamp by the other's tree. A cache restored from a copy is unpacked again for the
+    same reason. Trees from before have no stamp beside them, so each is unpacked again once, at its
+    next `up --pkg`; what is inside them is never asked. The caches' key (finding 904) takes the hash from
+    `unpack`, not from a file.
+    **The caches' own stamp** (`cache~HASH/.omabox-pkg`) stays in its tree: omabox makes that tree, and
+    what the tools wrote is copied only under its `usr`, regular files alone, no link followed.
+    **Rejected:** refusing a member of that name, or opening it with O_NOFOLLOW and O_EXCL: each keeps
+    a name of omabox's in a namespace the package fills. The stamp and the tree in one folder of
+    omabox's (`TREE/stamp`, `TREE/tree`): a tree unpacked by an older omabox has that name and could
+    hold both, the second a link.
+    **The rest of the unpack, tried with bsdtar 3.8.11**: a hard link to an absolute path or through
+    `..`, a file or a hard link through a link of the archive's own, and a link in place of `.` are
+    each refused by bsdtar itself (it fails, so the up does), the file outside untouched.
+    Tests: `stamp_never_in_the_tree`, `t_pkg_stamp`; mutant `s11-stamp-in-tree`.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

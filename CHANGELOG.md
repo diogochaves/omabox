@@ -3,6 +3,15 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update with `git pull && ./install.sh`.
 
+## Unreleased
+
+### Security
+
+- `up --pkg` could write over a file of yours: a hostile package (an AUR build, most likely) holding a
+  link named as the record omabox kept in the package's unpacked tree had that record written through
+  the link. The record is now kept beside the tree, and nothing in the tree is trusted. Packages
+  unpacked by an older omabox are unpacked again at their next `up --pkg`.
+
 ## 1.16.0 — 2026-12-21
 
 Work a window's controls by name: `omabox controls` lists what can be pressed, numbered, and `omabox
