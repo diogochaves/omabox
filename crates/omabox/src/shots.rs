@@ -1029,10 +1029,10 @@ pub fn shot_record(
     Ok(())
 }
 
-/// shot_ref_save FILE KEY SHOT MODE GEOMETRY POINTER: the last whole frame of each thing shot
-/// ($D/changed/KEY.png, KEY.tsv: the shot, the mode, "LWxLH IWxIH", the pointer then, when in ms), for
-/// a later --changed; the 8 latest kept.
-pub fn shot_ref_save(ctx: &Ctx, file: &[u8], key: &[u8], v: [&[u8]; 4]) -> Res<()> {
+/// shot_ref_save FILE KEY WIN SHOT MODE GEOMETRY POINTER: the last whole frame of each thing shot
+/// ($D/changed/KEY.png, KEY.tsv: the shot, the mode, "LWxLH IWxIH", the pointer then, when in ms, and
+/// which window, WIN's id field), for a later --changed; the 8 latest kept.
+pub fn shot_ref_save(ctx: &Ctx, file: &[u8], key: &[u8], win: &[u8], v: [&[u8]; 4]) -> Res<()> {
     let [shot, mode, geo, ptr] = v;
     let dir = cat!(ctx.d, "/changed");
     if !mkdir_p(&dir) {
@@ -1057,6 +1057,7 @@ pub fn shot_ref_save(ctx: &Ctx, file: &[u8], key: &[u8], v: [&[u8]; 4]) -> Res<(
         ptr,
         "\t",
         crate::settle::now_ms().to_string(),
+        crate::shotcmp::ident_field(win),
         "\n"
     );
     write_rec(&tsv, &line, false)?;

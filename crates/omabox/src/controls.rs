@@ -302,6 +302,25 @@ impl Numbers {
 
 /// Numbers LISTED, the whole listing of W: a control W listed before with that identity keeps its
 /// number, any other gets the next one. When WHOLE (the walk was not cut short), W's numbers not
+/// The numbers W's text items had, retired where LISTED holds more or fewer items of the same words
+/// (#611): only their order tells those apart, so which one went or came is not known.
+fn retire_alike(numbers: &mut Numbers, w: &Win, listed: &[Control]) {
+    for c in listed.iter().filter(|c| c.path.is_empty()) {
+        let now = listed
+            .iter()
+            .filter(|x| x.same(&c.bus, &c.path, &c.role, &c.name))
+            .count();
+        let mut had: Vec<&mut Entry> = numbers
+            .entries
+            .iter_mut()
+            .filter(|e| !e.retired && e.of(w) && c.same(&e.bus, &e.path, &e.role, &e.name))
+            .collect();
+        if had.len() != now {
+            had.iter_mut().for_each(|e| e.retired = true);
+        }
+    }
+}
+
 /// listed now are retired. Returns the listing numbered, in its order.
 pub fn renumber(
     numbers: &mut Numbers,
@@ -314,6 +333,7 @@ pub fn renumber(
     numbers.next = numbers
         .next
         .max(numbers.entries.iter().map(|e| e.n + 1).max().unwrap_or(1));
+    retire_alike(numbers, w, &listed);
     for c in listed {
         let kept = numbers.entries.iter().find(|e| {
             !e.retired
@@ -993,6 +1013,26 @@ mod tests {
             ),
             (7.into(), "/1".into(), "click".into())
         );
+    }
+
+    #[test]
+    fn text_items_of_the_same_words_keep_their_order_or_no_number() {
+        let mut nb = Numbers::default();
+        let mut w = win("0xa");
+        w.kind = Kind::Layer;
+        let t = |n: &str| {
+            Control::text_item(&serde_json::json!({"role": "text", "name": n, "states": []}))
+                .unwrap()
+        };
+        let mut ns = |names: &[&str]| -> Vec<u64> {
+            let v = names.iter().map(|n| t(n)).collect();
+            renumber(&mut nb, &w, v, true).iter().map(|x| x.n).collect()
+        };
+        assert_eq!(ns(&["30", "1", "30"]), [1, 2, 3]);
+        assert_eq!(ns(&["30", "1", "30"]), [1, 2, 3], "nothing moved");
+        assert_eq!(ns(&["1", "30"]), [2, 4], "one went: which is not known");
+        assert_eq!(ns(&["1", "30", "30"]), [2, 5, 6], "one came");
+        assert_eq!(ns(&["30", "30"]), [5, 6]);
     }
 
     #[test]

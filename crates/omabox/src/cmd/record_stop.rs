@@ -643,7 +643,8 @@ struct Done {
     copied: bool,
     info: Vec<u8>,
     sp: Vec<u8>,
-    flog_failed: bool,
+    /// The marks or the frames log could not be written (said).
+    side_failed: bool,
 }
 
 fn stop_in(ctx: &mut Ctx, rec: &mut Rec, so: &StopOpts, tmps: &mut Tmps) -> Res<()> {
@@ -830,8 +831,15 @@ fn finish(ctx: &mut Ctx, rec: &mut Rec, st: &Stop, tmps: &mut Tmps, left: &mut L
     let base = rec.file.strip_suffix(b".mp4").unwrap_or(&rec.file).to_vec();
     let out_file = put_out(ctx, rec, so, tmps, st.in_records)?;
     left.out = true;
-    put_marks(ctx, so, tmps, &tk.take, out_file.as_ref(), &base)?;
-    // (#523: a log that cannot be written now, its folder gone, read-only or full since start, is
+    let marks_failed = put_marks(ctx, so, tmps, &tk.take, out_file.as_ref(), &base).is_err();
+    if marks_failed {
+        say(cat!(
+            "record: the marks are missing (the video is at ",
+            rec.file,
+            ")"
+        ));
+    }
+    // (#523, and the marks: #611: a log that cannot be written now, its folder gone, read-only or full since start, is
     // said and the stop goes on, as a sheet that fails does: the sheet, the box's clean-up and the
     // answer still come, then exit 1)
     let flog_failed = flog.is_some_and(|l| !put_flog(&so.flog, &l, &rec.file));
@@ -845,7 +853,7 @@ fn finish(ctx: &mut Ctx, rec: &mut Rec, st: &Stop, tmps: &mut Tmps, left: &mut L
         copied,
         info,
         sp,
-        flog_failed,
+        side_failed: flog_failed || marks_failed,
     })
 }
 
@@ -1415,7 +1423,7 @@ fn sheet_of(
 }
 
 /// The answer: the video's size, length and how it was made, what shared the GPU, then its path and
-/// the sheet's (or --json's object); exit 1 when the sheet or the frames log failed.
+/// the sheet's (or --json's object); exit 1 when the sheet, the marks or the frames log failed.
 fn answer(
     rec: &Rec,
     so: &StopOpts,
@@ -1482,7 +1490,7 @@ fn answer(
             out(cat!(sp, "\n"))?;
         }
     }
-    if (so.sheet && sp.is_empty()) || done.flog_failed {
+    if (so.sheet && sp.is_empty()) || done.side_failed {
         return Err(Exit(1));
     }
     Ok(())
@@ -1885,6 +1893,9 @@ fn record_marks(
     if !r.ok() {
         return Err(ctx.die(cat!("record: cannot write ", tsv)));
     }
+    // (an earlier take's would pass for this one's when these cannot be written)
+    tsvf.remove();
+    vttf.remove();
     if let Err(m) = tsvf.put(&mut tsv_text.as_slice()) {
         say(cat!("record: ", m));
         return Err(ctx.die(cat!("record: cannot write ", tsv)));

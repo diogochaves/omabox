@@ -1151,7 +1151,7 @@ fn capture(ctx: &mut Ctx, s: &mut Shot, _long: i64, lw: i64, lh: i64, scaled: bo
             let p = crate::exit::muted(|| cursor_now(ctx).ok().filter(|p| !p.is_empty()));
             (s.ref_key(), p.unwrap_or(b"-".to_vec()))
         };
-        shot_ref_save(ctx, &s.file, &key, [&s.out, &mode, &geo, &ptr])?;
+        shot_ref_save(ctx, &s.file, &key, &s.win, [&s.out, &mode, &geo, &ptr])?;
     }
     // One line on stderr when image pixels are not screen pixels (cropped or scaled).
     let mut k = Vec::new();

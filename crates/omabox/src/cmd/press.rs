@@ -826,7 +826,16 @@ fn resolve(ctx: &mut Ctx, o: &Opts) -> Res<(Numbered, Listed, Place)> {
         let (sels, layer) = place.args();
         let l = list_numbered(ctx, o, &sels, &layer)?;
         let cs: Vec<controls::Control> = l.all.iter().map(|x| x.c.clone()).collect();
-        let i = match controls::stale_check(&e, &cs, l.r.whole) {
+        // (a text item is known by its text, which another may have: the one that kept the number)
+        let checked = controls::stale_check(&e, &cs, l.r.whole).and_then(|i| {
+            if e.path.is_empty() {
+                let kept = l.all.iter().position(|x| x.n == e.n);
+                kept.ok_or(controls::Stale::Gone)
+            } else {
+                Ok(i)
+            }
+        });
+        let i = match checked {
             Ok(i) => i,
             Err(s) => {
                 say(format!(

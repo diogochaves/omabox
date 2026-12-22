@@ -13683,13 +13683,21 @@ t_shell_qtext() {
   [ -x "$ROOT/tools/qtext/omabox-qtext" ] || { skip "a --shell Quickshell bar's text" "no omabox-qtext built (Qt 6 Quick's headers)"; return; }
   local base=$TMP/$P-sqt B=$P-sqt out pid
   rm -rf "$base"; mkdir -p "$base/bar" "$base/bin"
-  printf 'import QtQuick\nimport Quickshell\nimport Quickshell.Wayland\nPanelWindow {\n  WlrLayershell.namespace: "t569"\n  anchors { top: true; left: true; right: true }\n  implicitHeight: 30\n  color: "#336699"\n  Text { text: "t569 says " + [6, 7].reduce((a, b) => a * b, 1) }\n}\n' > "$base/bar/shell.qml"
+  printf 'import QtQuick\nimport Quickshell\nimport Quickshell.Wayland\nPanelWindow {\n  WlrLayershell.namespace: "t569"\n  anchors { top: true; left: true; right: true }\n  implicitHeight: 30\n  color: "#336699"\n  Text { text: "t569 says " + [6, 7].reduce((a, b) => a * b, 1) }\n  Text { x: 200; text: "30" }\n  Text { x: 300; text: "30" }\n  Text { x: 401; y: 1; text: "shade" }\n  Text { x: 400; text: "shade" }\n}\n' > "$base/bar/shell.qml"
   printf '#!/bin/sh\nexec qs -p %s/bar\n' "$base" > "$base/bin/t569-bar"; chmod +x "$base/bin/t569-bar"
   up_ok "$B" --desktop plain --net isolated --ro-bind "$base" --shell "env T569=1 qs -p $base/bar" ||
     { no "up --desktop plain --shell 'env T569=1 qs -p BAR'" "$UP_OUT"; return; }
   check "up --desktop plain --shell 'env T569=1 qs -p BAR'" ob wait -b "$B" --timeout 10s layer t569
   check_match "tree --layer: the bar's text, worked out at run time" '^text "t569 says 42"' \
     "$(ob tree -b "$B" --layer t569 --find 't569 says' 2>&1)"
+  # #611: a calendar's "30" of two months: both listed, and a click asks which; a shadow is no second one.
+  check_eq "...a text drawn in two places: twice" 2 "$(ob tree -b "$B" --layer t569 2>&1 | grep -c 'text "30"')"
+  check_match "...click --find: exit 2, both numbered" '^2 .*2 in view are named "30": pick one with --index N' \
+    "$(rc=0; out=$(ob click -b "$B" --layer t569 --find 30 2>&1) || rc=$?; echo "$rc $out")"
+  out=$(ob controls -b "$B" --layer t569 --json 2>&1)
+  pid=$(jq -r '[.[] | select(.name == "30")] | max_by(.x).n' <<<"$out" 2>&1)
+  check_match "...the second's number: the second pressed" '^clicked at 3[0-9][0-9],' "$(ob press -b "$B" "$pid" --no-changes 2>&1)"
+  check_eq "...one over the other (a shadow): once" 1 "$(ob tree -b "$B" --layer t569 2>&1 | grep -c 'text "shade"')"
   pid=$(ob hyprctl -b "$B" -j layers | jq -r '[.. | objects | select(.namespace? == "t569")][0].pid')
   check_match "...its process started with the reader" 'LD_PRELOAD=(.*:)?/opt/omabox/bin/omabox-qtext$' \
     "$(ob run -b "$B" -- sh -c 'tr "\0" "\n" < /proc/$1/environ | grep "^LD_PRELOAD="' sh "$pid" 2>&1)"
@@ -26452,6 +26460,13 @@ t_window() {
   disp "hl.dsp.window.move({ workspace = '8', follow = false, window = 'address:$sa' })"
   until_ok 5 bash -c "[ \"\$('$CLI' windows -b '$B' --json | jq -r '.[] | select(.title == \"S\") | \"\(.size[0]) x \(.size[1])\"')\" = '$rs' ]"
   ws=$(ob hyprctl -b "$B" -j activeworkspace | jq .id)
+  # #611: R's shot is no earlier shot of S.
+  if [ "$sa" = "$ra" ]; then
+    check_match "shot --changed of a window at a closed one's address: its first shot, whole" "no earlier shot of it to compare with: a whole shot of window" \
+      "$(ob shot -b "$B" --changed -w 'title:^S$' -o "$o/s-chg.png" 2>&1)"
+    check_match "...and from then on its own" "nothing changed in window .* since $o/s-chg\.png" \
+      "$(ob shot -b "$B" --changed -w 'title:^S$' -o "$o/s-chg2.png" 2>&1)"
+  else skip "shot --changed at a closed window's address" "S took $sa, not $ra"; fi
   out=$(ob click -b "$B" --in "$o/r.png" 5 5 2>&1); rc=$?
   if [ "$sa" = "$ra" ]; then
     check_match "click --in a shot of a closed window whose address another took ($sa, $(size S) as $rs): refused, exit 1" \
@@ -30481,7 +30496,19 @@ t_record_frames_log() {
   check "...the JSON answer still names the video and its sheet ($js)" jq -e --arg v "$v" '.file == $v and (.sheet | type == "string")' <<<"$js"
   check "...and the sheet is made" test -s "${v%.mp4}.sheet.png"
   check "...the box's raw.mkv and out.mp4 removed" ob run -b "$B" -- sh -c '! ls ~/.cache/omabox-record/raw.mkv ~/.cache/omabox-record/out.mp4 2>/dev/null'
-  rm -rf "$real" "$sub" "$TMP/$P-rfl-link" "$TMP/$P-rfl.err"
+  # #611: marks that cannot be written (a folder put at their name since start): said, and the same.
+  local mv=$TMP/$P-rflm.mp4
+  ob record -b "$B" start -o "$mv" --fps 30 >/dev/null 2>&1
+  ob record -b "$B" mark one >/dev/null 2>&1
+  mkdir "${mv%.mp4}.marks.tsv"; echo old > "${mv%.mp4}.vtt"
+  ob record -b "$B" hold 1s >/dev/null 2>&1
+  rc=0; js=$(ob record -b "$B" stop --sheet --json 2>"$TMP/$P-rfl.err") || rc=$?
+  check_eq "stop with a marks file that cannot be written: exit 1" "1" "$rc"
+  check_match "...said, naming the video" "the marks are missing \(the video is at $mv\)" "$(cat "$TMP/$P-rfl.err")"
+  check "...the JSON answer names the video and its sheet ($js)" jq -e --arg v "$mv" '.file == $v and (.sheet | type == "string")' <<<"$js"
+  check "...both there" test -s "$mv" -a -s "${mv%.mp4}.sheet.png"
+  check_fails "...an earlier take's captions gone" test -e "${mv%.mp4}.vtt"
+  rm -rf "$real" "$sub" "$TMP/$P-rfl-link" "$TMP/$P-rfl.err" "${mv%.mp4}.marks.tsv"
   check "down" ob down "$B"
 }
 

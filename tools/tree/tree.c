@@ -48,7 +48,8 @@
 // windows (size, whether active, the layer's namespace) and the text drawn in it. The layer's window
 // there is the one --namespace NS names, else the one of its size (--active as above); its text items
 // are printed as `text "WORDS" @x,y wxh` lines one level under the frame, after whatever AT-SPI has
-// (a text AT-SPI already said is not said again), and --find and --click take them as any node. With
+// (a text AT-SPI already said is not said again; one drawn twice is, but for a copy over the other, as
+// a shadow is), and --find and --click take them as any node. With
 // nothing on AT-SPI (no bus, no frame, an empty one), the frame's line is the window's.
 //
 // --click TEXT (#318): instead of the tree, where `omabox click --find TEXT` clicks: the middle of the
@@ -1465,6 +1466,23 @@ static int qtext_load(long pid) {
     return rc;
 }
 
+// B's middle inside A.
+static int middle_in(const int a[4], const int b[4]) {
+    int x = b[0] + b[2] / 2, y = b[1] + b[3] / 2;
+    return x >= a[0] && x < a[0] + a[2] && y >= a[1] && y < a[1] + a[3];
+}
+
+// Whether item I is a copy of one before it drawn over the other: the same words, each one's middle in
+// the other (a shadow or an outline made of a second Text).
+static int qtext_copy(guint i) {
+    struct qitem *it = &g_array_index(qwin.items, struct qitem, i);
+    for (guint k = 0; k < i; k++) {
+        struct qitem *o = &g_array_index(qwin.items, struct qitem, k);
+        if (!strcmp(o->text, it->text) && middle_in(o->b, it->b) && middle_in(it->b, o->b)) return 1;
+    }
+    return 0;
+}
+
 // The layer's text items, one level under its frame: as emit prints a node, or as --click weighs one.
 static void qtext_emit(void) {
     GPtrArray *none = g_ptr_array_new(), *cut = g_ptr_array_new();
@@ -1473,8 +1491,7 @@ static void qtext_emit(void) {
     for (guint i = 0; i < qwin.items->len; i++) {
         struct qitem *it = &g_array_index(qwin.items, struct qitem, i);
         char *s = clean(it->text, FULL), *key = g_utf8_casefold(s, -1);
-        if (*s && !g_hash_table_contains(said, key)) {
-            g_hash_table_add(said, g_strdup(key));
+        if (*s && !g_hash_table_contains(said, key) && !qtext_copy(i)) {
             GPtrArray *st = it->cut ? cut : none;
             if (click) {
                 int vis[4], in_view = meet(it->b, whole, vis);

@@ -3,6 +3,8 @@
 
 use super::*;
 
+const NO_EARLIER: &[u8] = b"no earlier shot of it to compare with";
+
 /// shot --changed (#145, finding 243): the whole frame just taken against the last whole shot of the
 /// same window or screen, or --since's; the image is the box around what differs, 16 px more each
 /// side, recorded as a -g crop for --in. Not changes: where the pointer was (when it moved since),
@@ -116,9 +118,9 @@ pub(super) fn changed(ctx: &mut Ctx, s: &mut Shot, lw: i64, lh: i64) -> Res<()> 
     } else if shell::path(&cat!(dir, "/", key, ".png")).is_file()
         && shell::path(&cat!(dir, "/", key, ".tsv")).is_file()
     {
-        // `IFS=$'\t' read -r rshot rmode rgeo rptr rt < KEY.tsv`
+        // `IFS=$'\t' read -r rshot rmode rgeo rptr rt ident < KEY.tsv`
         let line = std::fs::read(shell::path(&cat!(dir, "/", key, ".tsv"))).unwrap_or_default();
-        let r = shell::read_ifs(&line, 5, b"\t");
+        let r = shell::read_ifs(&line, 6, b"\t");
         let (rmode, rgeo);
         [rshot, rmode, rgeo, rptr, rt] = [
             r[0].clone(),
@@ -128,7 +130,11 @@ pub(super) fn changed(ctx: &mut Ctx, s: &mut Shot, lw: i64, lh: i64) -> Res<()> 
             r[4].clone(),
         ];
         rfile = cat!(dir, "/", key, ".png");
-        if rmode != mode {
+        let (_, ident) = crate::shotcmp::rec_extras(&r[5..]);
+        if crate::shotcmp::ident_differs(&ident, &s.win) {
+            // (a closed window's address goes to the next one at once: #611)
+            why = NO_EARLIER.to_vec();
+        } else if rmode != mode {
             why = cat!("the box's mode was ", rmode, " at the last shot of it");
         } else if rgeo != geo {
             let a = rgeo
@@ -139,7 +145,7 @@ pub(super) fn changed(ctx: &mut Ctx, s: &mut Shot, lw: i64, lh: i64) -> Res<()> 
             why = cat!("it was ", a, " at the last shot of it");
         }
     } else {
-        why = b"no earlier shot of it to compare with".to_vec();
+        why = NO_EARLIER.to_vec();
         // Shots the shot-fit setting scales leave none (#188).
         let sf = crate::exit::muted(|| shot_fit_default().unwrap_or_default());
         if !sf.is_empty() {
@@ -188,7 +194,7 @@ pub(super) fn changed(ctx: &mut Ctx, s: &mut Shot, lw: i64, lh: i64) -> Res<()> 
         shot_record(ctx, &s.out, &mode, &s.where_, &rgeo, &rec)?;
         let o = s.out.clone();
         s.layout_save(ctx, &o, &rec);
-        shot_ref_save(ctx, &s.file, &key, [&s.out, &mode, &geo, &ptr])?;
+        shot_ref_save(ctx, &s.file, &key, &s.win, [&s.out, &mode, &geo, &ptr])?;
         rmf(&s.file);
         say(cat!(
             "--changed: ",
@@ -331,7 +337,7 @@ pub(super) fn changed(ctx: &mut Ctx, s: &mut Shot, lw: i64, lh: i64) -> Res<()> 
     )?;
     let o = s.out.clone();
     s.layout_save(ctx, &o, &rec);
-    shot_ref_save(ctx, &s.file, &key, [&s.out, &mode, &geo, &ptr])?;
+    shot_ref_save(ctx, &s.file, &key, &s.win, [&s.out, &mode, &geo, &ptr])?;
     // Changes far apart make one big box: each named when they would be much smaller.
     let (mut places, mut cnt, mut area) = (Vec::new(), 0i64, 0i64);
     if cw * ch > 40_000 {

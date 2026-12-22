@@ -72,6 +72,15 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
   shows now ([#617](https://github.com/diogochaves/omabox/issues/617)).
 - An icon, schema or module cache that failed to build once for `up --pkg` stayed "not built": the next `up`
   tries it again ([#612](https://github.com/diogochaves/omabox/issues/612)).
+- `shot --changed` compared a new window with the last shot of a closed one, where Hyprland had given it the
+  same address and the size was the same: a crop, or "nothing changed". It is a first shot now, whole
+  ([#611](https://github.com/diogochaves/omabox/issues/611)).
+- `tree --layer` listed a text the layer shows in two places once (a calendar's "30" of two months), and
+  `click --layer NAME --find 30` clicked the first. Both are listed, and the click asks for `--index`
+  ([#611](https://github.com/diogochaves/omabox/issues/611)).
+- `record stop` with marks that cannot be written ended with no word of the video, which was whole. It names
+  the video and makes the sheet, says the marks are missing, and exits 1
+  ([#611](https://github.com/diogochaves/omabox/issues/611)).
 
 ## 1.16.1 — 2026-12-22
 
