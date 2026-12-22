@@ -1,32 +1,112 @@
 # How omabox works
 
-The process tree of a box, the repo's layout and where a box keeps its files. Back to the
-[README](../README.md).
+The process tree of a box, what is mounted in it, how the host drives it, where it keeps its files,
+and the repo's layout. Back to the [README](../README.md).
+
+A number in parentheses is a finding of [NOTES.md](../NOTES.md), the reason a thing is as it is
+(`grep -n '^89\.' NOTES.md`). This page was checked against the code on 2026-12-22, without starting a
+box; what only a running box could show is marked *not rechecked*.
+
+## The process tree
 
 ```
-[pasta]                        boxes behind pasta: connected (default), or isolated (--allow ports)
-└ bwrap (pid/ipc/uts namespaces, fake HOME, private /run/user/$UID and /tmp)
-  └ share/session.sh           the session: private bus (dbus-daemon), keyring, PATH, env
-    ├ [systemd --user]         --systemd only (in its own delegated cgroup scope)
-    ├ [pipewire, wireplumber]  --audio only (and pipewire-pulse): a null sink, a silent mic
-    └ labwc, headless          invisible parent compositor
-      └ Hyprland, nested       Omarchy's config, or a plain box's own; screen = a headless output of any size
-        ├ quickshell           the Omarchy shell (not with --no-shell), or a plain box's --shell CMD
-        └ your app             via `omabox run` (nsenter into the box)
+[systemd-run --user --scope]      --systemd only: a delegated cgroup the box's user manager owns (61)
+└ [pasta]                         the box's own network: connected (default) or isolated (44, 45, 89);
+  │                               none for --net host (706), nor for a connected box
+  │                               started inside another box
+  └ [wlfd]                        interactive only: one connection to your compositor, passed as an fd
+    └ bwrap                       user, pid, ipc and uts namespaces; its init is the box's PID 1
+      └ share/session.sh          the session: PATH, env, and in this order
+        ├ share/journal.py        the journal's sockets, written to ~/journal.log
+        ├ [systemd --user]        --systemd only; it then runs the session bus
+        ├ dbus-daemon             the private session bus
+        ├ omabox-notices          records what reaches the notification server (680)
+        ├ gnome-keyring-daemon    a throwaway keyring
+        ├ [pipewire, wireplumber] --audio only (and pipewire-pulse): a null sink, a silent mic
+        ├ [omabox-polkit]         --polkit only, on a system bus of the box's own (627)
+        └ labwc -S, headless      the invisible parent compositor, one output; ends with Hyprland
+          └ Hyprland, nested      share/start-hyprland.sh, on a copy of share/hyprland.lua
+            ├ omabox-events       the box's events, to ~/events.log (108)
+            ├ keyboard, pointer   --hold: idle devices, so focus changes work (41); headless only
+            ├ the shell           share/shell.sh: Omarchy's Quickshell, --shell CMD, or a desk box's own;
+            │                     none with --no-shell or in a plain box without --shell
+            └ your app            `omabox run`, or whatever the desktop starts
 ```
 
-In interactive mode, labwc is left out: Hyprland runs inside your Hyprland through a single
-Wayland connection.
+**The screen.** On AMD and Intel it is `HEADLESS-2`, an output Hyprland makes itself, and the
+`WAYLAND-1` it starts with is disabled. On NVIDIA it is `WAYLAND-1`, a window on labwc, whose own
+output is resized to `--size` (*not rechecked* on a card).
 
-A box is Omarchy's or plain (`--desktop`; plain where Omarchy is not installed). The same
-`share/hyprland.lua` runs in both: Omarchy's bootstrap, the box HOME's Hyprland modules and toggles
-on Omarchy, `share/plain.lua` (Hyprland's defaults, your keyboard layout, a terminal and a close
-bind) on plain, then what every box needs. A plain box sees an empty `/usr/share/omarchy`, and its
-shell, if any, is the command `--shell` names. A desk box (`--desktop desk`) is a plain one
-whose fake HOME is mounted at your HOME's own path instead of `/home/sbx`, so settings that name
-files by absolute path find them; its folder on the host is the same as any box's
-(`~/.cache/omabox/NAME/home`), and none of your HOME's files are in it. `--hyprland DIR` runs another
-Hyprland version from a folder: its libraries first, its `hyprctl` bound over the box's.
+**Interactive boxes** leave labwc out: Hyprland nests in yours through the one connection `wlfd`
+passes (`WAYLAND_SOCKET`), so no socket of your session is in the box. Your Hyprland launches it by an
+exec rule, silent and without focus, on the configured workspace (9 by default). `WAYLAND-1` is its
+screen.
+
+**The desktop.** A box is Omarchy's or plain (`--desktop`; plain where Omarchy is not installed). The
+same `share/hyprland.lua` runs in both: Omarchy's bootstrap, the box HOME's Hyprland modules and
+toggles on Omarchy, `share/plain.lua` (Hyprland's defaults, your keyboard layout, a terminal and a
+close bind) on plain, then what every box needs (645, 656). A plain box sees an empty
+`/usr/share/omarchy`. A desk box (`--desktop desk`) brings a copy of your own Hyprland config and
+shell (`share/desk.lua`), over a plain base or Omarchy's (708), with its fake HOME mounted at your
+HOME's own path instead of `/home/sbx`, so settings that name files by absolute path find them (700).
+
+## What is mounted
+
+- `/usr`, `/etc` and `/sys` of the host, read-only; `/usr` and `/etc` under the packages of `up --pkg`,
+  and `/etc` with a few files of the box's own where it needs them.
+- The box's HOME, `/run/user/$UID`, `/tmp` and `/var/tmp`: its own, and all it can write.
+- One GPU render node, with its NVIDIA render-side nodes on NVIDIA; an interactive box gets every
+  render node (95). Never a card, `/dev/input`, the system bus or your runtime dir.
+- The repo you started it from and each `--ro-bind`, read-only at their own paths, with the
+  toolchains mise installed (47); `--overlay` folders, whose writes are thrown away; `--plugin`
+  folders at `~/.config/omarchy/plugins/ID`; a `--hyprland`, `--quickshell` or `--omarchy` folder
+  (116, 358, 135).
+- omabox's own: `share/` at `/opt/omabox/share`, its tools at `/opt/omabox/bin`, and the aquamarine it
+  built, when the box uses one, at `/opt/omabox/lib` (125).
+
+`crates/omabox/src/bwrap.rs` is the only place `up` writes a mount (`plugin add` makes its own in a
+running box, `latemount.rs`): each source and destination is checked there and by `refuse_src` and
+`refuse_dest` (63). The rules it holds are S1 to S4 of [SECURITY.md](../SECURITY.md#the-rules).
+
+## How the host drives a box
+
+The `omabox` binary enters the box's namespaces itself (`enter.rs`: `setns` through a pidfd of the box's
+PID 1, 490). There are two ways in (`exec.rs`):
+
+- **omabox's own tools** (`on_box`: `hyprctl`, `grim`, the keyboard, the pointer, `still`, `tree`) join
+  every namespace of the box but its pid one (307), its network included (936). So they see only
+  the box's sockets, and nothing in the box can signal them. They run the host's programs by full path.
+- **Your commands** (`box_exec`: `omabox run`) join all of them, with Hyprland's environment.
+
+The keyboard, pointer and `still` refuse to run outside a box, where they would drive your real
+desktop (177). `wtype` is not used: Hyprland reads its keys as other keys (13).
+
+A box ends by a SIGKILL of its PID 1, which takes everything in its pid namespace, then its pasta. Behind
+pasta, bwrap's `child-pid` is in pasta's numbering, so `boxes.rs`'s `box_pid` keeps the host's in the
+file `pid`. A detached reaper (`cmd/reap.rs`) takes a box down when it is idle past its limit.
+
+## Where a box keeps its files
+
+`$XDG_RUNTIME_DIR/omabox/NAME/` is the box's folder (`omabox path`), of which the box can reach
+only `run/` and its HOME:
+
+| File | What |
+|---|---|
+| `box.json` | its options, network mode and pid namespace |
+| `launch.sh`, `box.log` | the command that started it, and what that printed |
+| `info.json`, `pasta.pid`, `pid` | bwrap's pids; pasta's and PID 1's on the host, for a box behind pasta |
+| `run/` | the box's runtime dir, its `/run/user/$UID` (`omabox path --run`; the host's own is your real session's) |
+| `home` | a link to its HOME (below) |
+| `used`, `reaper.pid`, `reap.log` | the idle clock; the process that takes it down when idle (the next command starts another when it is gone); what it did |
+| `shots.tsv`, `layouts.tsv` | what each shot is of, for `click --in` (81); the desktop and pointer at a screen shot (592) |
+| `controls.json` | the numbers `omabox controls` gave (928) |
+| `marks`, `events.marks` | what peek draws over the box (85); `omabox events --mark` |
+
+The HOME (`omabox path --home`) is on disk in `~/.cache/omabox/NAME/home`, or in RAM with `--home-ram`
+(794). It is removed on `down`. It holds the logs of what runs inside (`hyprland.log`, `labwc.log`,
+`shell.log`, `events.log`, `notifications.log`), readable from the host.
+
+## The repo
 
 | Path | What |
 |---|---|
@@ -42,62 +122,14 @@ Hyprland version from a folder: its libraries first, its `hyprctl` bound over th
 | `tools/events` | records a box's Hyprland events, stamped, from its start (`omabox events`) |
 | `tools/notices` | records what reaches a box's notification server, from its start (`omabox log notifications`, `wait notification`) |
 | `tools/idlehold` | holds a desk box's idle off (one idle inhibitor on a bare surface with no role, which Hyprland counts as always seen), so your shell's idle timeouts never lock or blank it under an agent |
+| `tools/polkit` | the stand-in polkit authority of `up --polkit`, on a system bus of the box's own, and its session shim |
+| `tools/qtext` | preloaded into the box's shell: writes what it draws as text, for `omabox tree --layer` and `look plugin` (built where Qt 6 Quick's headers are) |
 | `tools/relay` | carries an omabox command from inside ai-jail to the broker outside (`omabox broker`) |
+| `tools/fixture` | the suite's own client: plain windows that log the input they get |
 | `skill/` | the agent skill (Claude Code, Codex, OpenCode, pi, Hermes) that sends agents here |
 | `skill-feedback/` | opt-in: the `omabox-feedback` skill, to report what omabox got wrong in your sessions ([CONTRIBUTING](../CONTRIBUTING.md#reporting-a-problem)) |
 | `plugin/` | the bar widget |
 | `test/run.sh` | the regression suite: real boxes, never the real desktop (`test/run.sh unit` is fast) |
-| `NOTES.md` | design notes: architecture, findings (cited in the code as "finding N"), dead ends |
+| `test/docs.sh`, `test/mutants.sh` | the documents' links, citations and sizes; the security tests proven to fail without their checks |
+| `NOTES.md` | the findings the code cites as "finding N", and dead ends: a file to search, not to read through |
 | `spike/` | the original proof of concept |
-
-Boxes live in `$XDG_RUNTIME_DIR/omabox/<name>/` (`omabox path`): `box.json` (its options),
-`info.json` (bwrap's pids; `pid` and `pasta.pid` for a box behind pasta), `run/` (the box's runtime
-dir, its `/run/user/$UID`: `omabox path --run`; the host's own is your real session's), `used` (idle clock), `reaper.pid` (the process that takes it down when idle; the next command starts another when it is gone), `events.marks` (`omabox events --mark`), `reap.log`, `box.log`. The box's HOME (`home/`, `omabox path --home`, on disk in
-`~/.cache/omabox/<name>/home`, removed on `down`) and logs are readable from the host.
-
-## Architecture
-
-```
-$XDG_RUNTIME_DIR/omabox/<name>/   box dir: run/ (the box's /run/user/$UID), home/ (-> ~/.cache/omabox/<name>/home),
-                                  box.json (options, net, pidns), info.json (bwrap child-pid), pid + pasta.pid
-                                  (boxes behind pasta), used (idle clock), launch.sh, box.log, reap.log,
-                                  shots.tsv (what each shot is of, for click --in: 81), layouts.tsv (a
-                                  screen shot's desktop and pointer then: 592)
-[systemd-run --user --scope]      --systemd only: a delegated cgroup the box's user manager owns (61)
-[pasta]                           top-level boxes: own netns, connected (default) or isolated (44, 45, 89);
-                                  none for --net host (the host's netns, asked for by name: 706);
-                                  a nested connected box gets bwrap's --unshare-net instead (net: none)
-bwrap sandbox            fake HOME=/home/sbx, private /run/user/$UID and /tmp, pid/ipc/uts namespaces
-│                        binds: /usr /etc /sys ro, the repo + ro-bind file + --ro-bind ro, mise installs ro,
-│                        --hyprland's and --quickshell's folders ro (116, 358),
-│                        one render node (plus its NVIDIA render-side nodes on NVIDIA);
-│                        an interactive box every render node (95),
-│                        share/ → /opt/omabox/share, a private aquamarine (125) →
-│                        /opt/omabox/lib, keyboard/pointer → /opt/omabox/bin, --plugin dirs ro →
-│                        ~/.config/omarchy/plugins/<id>, --overlay dirs (discarded writes); every source
-│                        and DEST checked (refuse_src/refuse_dest, finding 63)
-└ share/session.sh       the session (bwrap's init is PID 1): private session bus (dbus-daemon, or
-  │                      systemd's dbus.service with --systemd), omabox-notices on it (680),
-  │                      gnome-keyring, PATH, env, then:
-  ├ [systemd --user]     --systemd only
-  └ labwc -S (headless)  invisible parent compositor (WLR_BACKENDS=headless, 1 output); ends with Hyprland
-    └ Hyprland (nested)  real Omarchy config minus autostart, or a plain box's plain.lua (645, 656);
-      │                  LD_LIBRARY_PATH → patched aquamarine when one is used (finding 125);
-      │                  /usr/bin/Hyprland, or --hyprland's build or folder (116, 644)
-      ├ HEADLESS-2       screen on AMD/Intel; WAYLAND-1 bootstrap disabled
-      │ WAYLAND-1        screen on NVIDIA; labwc's private headless output is resized to --size
-      ├ quickshell       the Omarchy shell (bar, menu, tray host, notifications): share/shell.sh;
-      │                  on a plain box only `--shell CMD`, all CMD starts (652, 659);
-      │                  not with --no-shell; /usr/bin/quickshell, or --quickshell's build (358)
-      ├ keyboard, pointer --hold: idle devices so focus changes work (41)
-      └ apps             `omabox run [-d]` (nsenter into the namespaces, Hyprland's env)
-interactive: no labwc; Hyprland nests in the host Hyprland through one fd (tools/wlfd, WAYLAND_SOCKET),
-             launched by the host's hl.exec_cmd with rules → workspace 9 silent; WAYLAND-1 is the screen
-```
-
-Driving it from the host is `omabox` (`omabox help`): `hyprctl`, `grim` (shot), the keyboard, the
-pointer and `omabox-still` (`wait`, finding 82) all run inside the box's mount namespace (`nsenter -U -m`), so they only ever see the box's
-sockets (finding 63). The spike's manual way (a symlinked runtime dir, `wtype`, the pointer run from a
-host shell) is history and unsafe: `wtype` sends the wrong keys (13), and a tool run from a host shell
-drives the real desktop; both tools now refuse to run outside a box (where `/opt/omabox/share` is
-no mount point, or the system bus is there: finding 177).
