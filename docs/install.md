@@ -74,7 +74,7 @@ Each release since 1.17.0 has a ready package on [its page](https://github.com/d
 nothing to compile, no Rust. In an empty folder, with the version you want:
 
 ```bash
-v=1.17.0; at=https://github.com/diogochaves/omabox/releases/download/v$v
+v=1.18.0; at=https://github.com/diogochaves/omabox/releases/download/v$v
 curl -fLO $at/omabox-$v-1-x86_64.pkg.tar.zst -O $at/SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS                # must say OK
 sudo pacman -U ./omabox-$v-1-x86_64.pkg.tar.zst         # and what it needs from your repositories
@@ -179,7 +179,7 @@ clean Arch container with no Rust and no compiler; `--mirror https://stable-mirr
 takes the system from what Omarchy's stable channel has.
 
 ```bash
-test/distros.sh --boxes --package dist/omabox-1.17.0-1-x86_64.pkg.tar.zst
+test/distros.sh --boxes --package dist/omabox-1.18.0-1-x86_64.pkg.tar.zst
 ```
 
 `test/distros-vm.sh [--suite] [--keep | --bare] [arch|fedora|tumbleweed|debian]` does the same in a throwaway

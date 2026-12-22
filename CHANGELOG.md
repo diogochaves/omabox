@@ -3,7 +3,13 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update: [docs/install.md](docs/install.md).
 
-## Unreleased
+## 1.18.0 — 2026-12-22
+
+Eight fixes, most of them for a box that runs on its own for a while: waits keep it alive, `save` copies
+it whole, and it keeps its HOME when the command that started it ends.
+
+**Start your boxes again after the update**: `omabox down NAME`, then `omabox up` as before. A box started
+before it works on, but without the fixes in how a box starts.
 
 ### Changed
 - `up --pkg` removes package files it downloaded that no `up` asked for in 30 days, or in a day once a
