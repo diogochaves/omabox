@@ -1,8 +1,22 @@
 # Using omabox
 
-Every everyday command, testing that touches the desktop, plain boxes, shell plugins, a Hyprland or
-Omarchy change, several monitors. Agents get the same from the skill and `omabox help`. Back to the
+Every everyday command, tests that touch the desktop, plain boxes, a copy of your desktop, shell plugins, a
+Hyprland or Omarchy change, several monitors. For a pull request, see [testing-a-pr.md](testing-a-pr.md). Agents get the same from the skill and `omabox help`. Back to the
 [README](../README.md).
+
+## Look in one call
+
+`omabox look` opens something in a box and prints a screenshot's path, what it looked at and the problems
+it logged. It exits 0 when it found none, 1 when it did. With no box up it starts a throwaway one; with
+yours up it uses that, so the same line again checks your next build.
+
+```bash
+omabox look app -- ./build/app         # a program: its window, its errors
+omabox look plugin ./my-widget --open  # an Omarchy bar plugin: the bar, and its panel
+omabox look theme ./my-theme           # an Omarchy theme: the desktop, a terminal, its contrast
+omabox look page index.html            # a page or a URL in Chromium: its console's errors
+omabox look                            # the box that is up, as it is now
+```
 
 ## Everyday commands
 
@@ -128,6 +142,27 @@ there: for tests that write into the tree, `omabox down` first. The command gets
 environment, not your shell's; `--pass NAME` hands it one of your variables, a password too, through
 a pipe, never on a command line, and `--env-file dev.env` a whole file of them.
 
+## Visual checks
+
+<p><img src="media/check-report.webp" alt="A check report: 1 of 1 changed, tree: moved +0,+6 button Save, the baseline beside this run with the Save button 6 pixels lower" width="480"></p>
+
+An agent scripts a visual pass once; every later build runs it in a clean box and gets "same", or the
+regions that changed and the button that moved, by how many pixels (`omabox check`, above). To compare
+two shots you already have: `omabox check diff before.png after.png --report report.png`.
+
+## Agents
+
+`omabox setup` links the skill where each agent looks for skills. When a project's own instructions say
+"run the app", "screenshot with grim" or "run ctest", the skill has the agent do that in a box. To make
+it a rule rather than the agent's judgement, add a line to your agent's global instructions
+(`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.config/opencode/AGENTS.md`, ...):
+
+> Never launch, screenshot or drive GUI apps on my desktop, and never run tests that touch the desktop
+> session there. Use omabox (see the omabox skill).
+
+[The guard](guard.md) makes a slip fail. When an agent needs something only you can do in its box (a
+sign-in, a choice), `omabox ask MESSAGE` sends you one notification, whose button lends you the box.
+
 ## Plain boxes
 
 ```bash
@@ -153,6 +188,30 @@ outside the repo needs `--ro-bind DIR`; `--quickshell PATH` makes a build of you
 needs Omarchy (`--plugin`, `--theme`, `--stock`, `--desk-shell`, `--omarchy`, `dnd`, `dock`,
 `plugin`) is refused on a plain box, saying why the box is plain; `omabox ls` says `desktop: plain`
 (and the shell) under its line.
+
+## A copy of your own desktop
+
+```bash
+omabox up --desktop desk               # your Hyprland config, shell and wallpaper, copied into a box
+omabox log autostart                   # what your config starts, and what the box left out
+```
+
+Try a keybind, a layout or a bar change on the copy while you keep working in yours. Edits go to the
+copy; your files are never written. It needs your config in Lua (`hyprland.lua`). Files that look like
+they hold a key stay out, and `up` says which. Details: `omabox help up --long`.
+
+## Packages you have not installed
+
+On Arch, `--pkg` lays repository packages over a box's `/usr` and installs nothing on your system:
+
+```bash
+omabox up --desktop plain --pkg waybar --shell waybar   # try a shell
+omabox aur build NAME                  # an AUR recipe: shows it, and builds nothing yet
+omabox aur build NAME --reviewed COMMIT   # once you have read it: builds that commit, in a box
+omabox up --pkg aur/NAME               # then lays it in
+```
+
+Signatures are checked as pacman checks them; an AUR build has none, and omabox says so.
 
 ## Shell plugins
 
@@ -212,6 +271,8 @@ after `omabox restart-shell` (the shell) or `omabox hyprctl reload` (the config)
 `omarchy dev link`: without `--omarchy` it runs the packaged Omarchy.
 
 ## Several monitors with one
+
+<p><img src="media/monitors.webp" alt="One box with three monitors: the Omarchy menu on a 1920x1080, an app on a 2560x1440 at scale 1.6 below it, and hyprctl monitors on a portrait 1080x1920 beside them" width="800"></p>
 
 A headless box can have as many virtual monitors as a test needs, at any size, scale and place, so a
 plugin or app can be tried on a desk you do not have: a bar on each screen, windows moving between

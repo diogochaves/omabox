@@ -32,6 +32,8 @@ Peek, interactive boxes, the clipboard, the bar widget and its settings. Back to
 
 <p><img src="media/widget.png" alt="The widget's panel with no boxes up and its New interactive box button, and its Settings face: where windows open, confirm before closing, always show in the bar" width="800"></p>
 
+<p><img src="media/interactive.webp" alt="An interactive box as a window on your desktop, the app running in it, next to the agent's terminal rebuilding and replacing the app" width="800"></p>
+
 ## Settings, and the widget's keys
 
 Settings live in `~/.config/omabox/config`: `omabox config` lists them, the widget's gear changes

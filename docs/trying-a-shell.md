@@ -5,7 +5,7 @@ runs from its own folder, on a desktop that is not yours, and you look at it wit
 `omabox peek`. This page is about that one use. For developing apps and plugins, see
 [usage.md](usage.md).
 
-omabox is still **not a sandbox** (the [README](../README.md) says why). What follows is what a box
+omabox is still **not a sandbox** ([what a box can touch](what-a-box-can-touch.md) says why). What follows is what a box
 happens to block for this use, and, just as plainly, what it does not.
 
 ## How
@@ -41,7 +41,7 @@ it.
   every start.
 - **The shared kernel and GPU.** A box is processes on your machine, not a VM.
 - **Code you did not read.** A shell's QML can start any process. Read it first, or run the agent
-  and its boxes under [ai-jail](../README.md#with-ai-jail). For code you do not trust at all, use a
+  and its boxes under [ai-jail](ai-jail.md). For code you do not trust at all, use a
   VM.
 - **Its install script.** Never run it, in a box or out of one.
 

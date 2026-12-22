@@ -3,6 +3,10 @@
 What is untested, and what a box does differently from your desktop. Back to the
 [README](../README.md).
 
+- Some things still need your real machine: your real data and services, desktop integration outside a
+  session (.desktop files, URL handlers, autostart; systemd user units only in a `--systemd` box, and
+  never with journald or logind), real monitors (their modes, HDR, VRR, a real hotplug), idle and
+  suspend, a real password at the lock screen, and final release acceptance.
 - Other NVIDIA models and drivers are untested. Of the agents the skill is installed for, Claude
   Code and OpenCode were checked end to end; Codex, pi and Hermes find the skill, but no run of
   theirs reached a model here.

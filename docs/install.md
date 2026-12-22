@@ -5,51 +5,66 @@ What a machine needs, what `install.sh` does, updating and removing. Back to the
 
 ## What you need
 
-- **Hyprland 0.56 or later**, with its Lua config. 0.57.2 is tested (Omarchy 4.6's); a
+- **Hyprland 0.56 or later**. 0.57.2 is tested (Omarchy 4.6's); a
   box runs the installed one, or another version from a folder (`up --hyprland DIR`, `OMABOX_HYPRLAND`).
+  Your own config can stay a `hyprland.conf`: an agent's box does not use it. Peek, interactive boxes,
+  sending keys to a box and `--desktop desk` need yours in Lua (`hyprland.lua`).
 - **Omarchy 4.5 or later** on Arch: boxes are Omarchy's desktop. Omarchy 4.0 runs no Omarchy box
   since 1.8.0, a month after 4.5 reached Omarchy's stable channel
   ([#312](https://github.com/diogochaves/omabox/issues/312)): `up` refuses it and `setup` says so;
   `omarchy update` brings 4.5, and plain boxes (`--desktop plain`) still run there.
-- **Or another Linux with Hyprland 0.56+** ([#247](https://github.com/diogochaves/omabox/issues/247)):
-  Arch without Omarchy, Fedora 45, Debian sid and openSUSE Tumbleweed are tested (`install.sh` and
-  real boxes, each in a VM and a container, [below](#checking-other-distributions); plain Arch also
-  runs the whole suite). There `install.sh` checks your distribution's packages under their own
-  names and, if some are missing, prints the command that installs them (`sudo apt install …`,
-  `sudo dnf install …`, `sudo zypper install …`) and stops: run it, then `./install.sh` again (on
-  Arch without Omarchy it installs them itself, as on Omarchy). No package for Arch without Omarchy
-  yet: install from a clone or a release's tarball. Fedora has Hyprland only from a COPR (pm4rcin/
-  Hyprland builds 0.57 for Fedora 45). Debian sid's Hyprland 0.57.0 disconnects every GPU app and
-  shell in a box as it starts (a dmabuf bug fixed in 0.57.1; `omabox doctor` warns). On a machine
-  with no one logged in on its screen (an SSH-only box host), the render node may be the `render`
-  group's alone (Tumbleweed): `omabox doctor` says to join it. NixOS is not supported yet: a box looks for
-  its programs in `/usr/bin` (`install.sh` says what it would need). Ubuntu 26.04 LTS, Alpine and
-  Void ship no Hyprland with the Lua config. Without Omarchy, boxes are plain Hyprland (no Omarchy
-  bar, theme or plugins; `--shell CMD` runs a shell of yours), `setup` links no bar widget, and
-  `omabox doctor` says so as information, not failures. A plain box's SUPER+RETURN opens your
-  terminal (foot, alacritty, kitty or ghostty; `install.sh` installs none), which needs a font (a
-  desktop has one; the test containers get DejaVu).
+- **Or another Linux with Hyprland 0.56+**
+  ([#247](https://github.com/diogochaves/omabox/issues/247)): Arch without Omarchy, Fedora 45,
+  Debian sid and openSUSE Tumbleweed are tested (`install.sh` and real boxes, each in a VM and all
+  but Fedora in a container too, [below](#checking-other-distributions); plain Arch also runs the
+  whole suite, on a virtual GPU and on a real NVIDIA card). From source, `install.sh` checks your
+  distribution's packages under their own names and, if some are missing, prints the command that
+  installs them (`sudo apt install …`, `sudo dnf install …`, `sudo zypper install …`) and stops: run
+  it, then `./install.sh` again (on Arch without Omarchy it installs them itself, as on Omarchy).
+  Fedora has Hyprland only from a COPR (pm4rcin/Hyprland, 0.57.2 for Fedora 45, checked in its VM
+  for every release). Debian sid's Hyprland 0.57.0 disconnects every GPU app and shell in a box as
+  it starts (a dmabuf bug fixed in 0.57.1; `omabox doctor` warns). On a machine with no one logged
+  in on its screen (an SSH-only box host), the render node may be the `render` group's alone
+  (Tumbleweed): `omabox doctor` says to join it. NixOS is not supported yet: a box looks for its
+  programs in `/usr/bin` (`install.sh` says what it would need). Ubuntu 26.04 LTS, Alpine and Void
+  ship no Hyprland with the Lua config. Without Omarchy, boxes are plain Hyprland (no Omarchy bar,
+  theme or plugins; `--shell CMD` runs a shell of yours), `setup` links no bar widget, and `omabox
+  doctor` says so as information, not failures. A plain box's SUPER+RETURN opens your terminal
+  (foot, alacritty, kitty or ghostty; `install.sh` installs none), which needs a font (a desktop has
+  one; the test containers get DejaVu).
 - **A GPU render node** (`/dev/dri/renderD*`). Tested on AMD and Intel iGPUs, an NVIDIA RTX 4070
   SUPER (driver 615.71.09) and an RTX 5070 Ti (610.57.04, open kernel module). A headless box takes
   the first usable node, or the GPU `omabox config gpu` names (`OMABOX_RENDER_NODE` overrides); an
   interactive box renders on the GPU your desktop renders on.
-- For headless boxes on NVIDIA and for confirm-close: aquamarine's fix (Hyprland's backend library),
-  until a release ships [PR #415](https://github.com/hyprwm/aquamarine/pull/415) (a system copy
-  patched with it counts: omabox looks for the fix, not the version). Everything else
-  runs on your system's aquamarine. `install.sh` builds it privately into `build/prefix`
-  (`omabox setup --aquamarine`); your system's copy is not touched. That build also carries fixes
-  of omabox's for interactive boxes: a key held when the box's window loses focus is released, in a
-  monitor's window your pointer lands on that monitor and your cursor stays shown, and each
-  monitor's window has a class of its own, which keeps it off your workspace (since 1.0; monitors
-  on an interactive box need it). No system aquamarine has those, so `omabox setup --aquamarine`
-  builds them even when yours has PR #415 (enough on its own for headless NVIDIA boxes and
-  confirm-close, not for those). It builds the version your Hyprland links: aquamarine 0.15.1 with
-  the fix for Hyprland 0.56, 0.16.0 for Hyprland 0.57 (Arch, openSUSE), and 0.16.0 on Omarchy's
-  own aquamarine patches for a Hyprland built against them (Omarchy 4.6). A build whose ABI does not
-  match the aquamarine your Hyprland loads (one patched downstream under the same soname) is skipped:
-  boxes run on the system's, and `setup --aquamarine` and `doctor` say no omabox build fits. For a
-  Hyprland newer than this omabox knows, or when the build fails, `install.sh` goes on: boxes run on
-  your system's aquamarine, and it says what interactive boxes go without.
+- For headless boxes on NVIDIA and for confirm-close: a fix in aquamarine (Hyprland's backend
+  library), [PR #415](https://github.com/hyprwm/aquamarine/pull/415). Aquamarine 0.16.0 has it; an
+  older one needs omabox's build (a system copy patched with it counts: omabox looks for the fix,
+  not the version). Everything else runs on your system's aquamarine. `install.sh` builds one
+  privately into `build/prefix` (`omabox setup --aquamarine`); your system's copy is not touched.
+  That build also carries fixes of omabox's for interactive boxes: a key held when the box's window
+  loses focus is released, in a monitor's window your pointer lands on that monitor and your cursor
+  stays shown, and each monitor's window has a class of its own, which keeps it off your workspace
+  (since 1.0; monitors on an interactive box need it). No system aquamarine has those, so `omabox
+  setup --aquamarine` builds them even when yours has PR #415 (enough on its own for headless NVIDIA
+  boxes and confirm-close, not for those). It builds the version your Hyprland links: aquamarine
+  0.15.1 with the fix for Hyprland 0.56, 0.16.0 for Hyprland 0.57 (Arch, openSUSE), and 0.16.0 on
+  Omarchy's own aquamarine patches for a Hyprland built against them (Omarchy 4.6). A build whose
+  ABI does not match the aquamarine your Hyprland loads (one patched downstream under the same
+  soname) is skipped: boxes run on the system's, and `setup --aquamarine` and `doctor` say no omabox
+  build fits. For a Hyprland newer than this omabox knows, or when the build fails, `install.sh`
+  goes on: boxes run on your system's aquamarine, and it says what interactive boxes go without.
+
+### Which versions stay supported
+
+Two floors, which move on their own:
+
+- **Omarchy**: the release on Omarchy's stable channel. When a new one reaches stable, the one
+  before it keeps working for one more month with a `deprecated:` line, and the first omabox
+  release after that month drops it.
+- **Hyprland**, everywhere (with or without Omarchy): the oldest Hyprland that a supported Omarchy
+  or Arch's `extra` repository still ships, and never older than 0.56 (the first whose Lua config a
+  box can use). The floor rises only when keeping the older version costs something, and never past what
+  either ships. `omabox doctor` warns about known-bad builds.
 
 ## Install and update
 
