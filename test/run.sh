@@ -30811,7 +30811,8 @@ t_gpu_shared_nvidia() {
   check "gpu --json on NVIDIA: shared gives the other box pmon's sampled % ($(jq -c .shared <<<"$js" 2>&1))" \
     jq -e --arg s "$slot" --arg b "$B2" --arg me "$B" '.source == "nvidia-smi pmon" and .shared.gpu == $s and .shared.counted == false and .shared.sampled == true and .shared.source == "nvidia-smi pmon" and ([.shared.boxes[] | select(.box == $b and .percent > 0)] | length) == 1 and ([.shared.boxes[] | select(.box == $me)] | length) == 0' <<<"$js"
   out=$(ob gpu -b "$B" 2 2>&1)
-  check_match "...as text, said as sampled, not engine time" "shared the GPU \($slot\) over the [0-9.]+s: .*box '$B2' [0-9.]+% .*\(% of the GPU as NVIDIA's driver samples it each second, nvidia-smi pmon: SM, encoders, decoders; not engine time\)" "$(paste -sd ' ' <<<"$out")"
+  # (a comma after the figure when another box on the card sorts after this one)
+  check_match "...as text, said as sampled, not engine time" "shared the GPU \($slot\) over the [0-9.]+s: .*box '$B2' [0-9.]+%,? .*\(% of the GPU as NVIDIA's driver samples it each second, nvidia-smi pmon: SM, encoders, decoders; not engine time\)" "$(paste -sd ' ' <<<"$out")"
   js=$(ob frames -b "$B" 1s --json 2>&1)
   check "frames --json on NVIDIA: the other box named, no figure (null), no pmon run ($(jq -c .shared <<<"$js" 2>&1))" \
     jq -e --arg b "$B2" '.shared.sampled == false and .shared.source == null and ([.shared.boxes[] | select(.box == $b and .percent == null)] | length) == 1' <<<"$js"
