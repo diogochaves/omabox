@@ -606,7 +606,7 @@ pub fn since(all: &[u8], was: Option<u64>) -> &[u8] {
 
 /// up NAME for a look: its own process, its errors the caller's; --owner and no idle limit unless
 /// the box is kept; EXTRA (a plugin's --plugin DIR) before the caller's UP OPTIONS. Its warnings are
-/// problems.
+/// problems, its line on a seeded file the box never loads (#633) a note.
 fn start(ctx: &Ctx, a: &App, name: &[u8], me: u32, extra: &[&[u8]], l: &mut Look) -> Res<Vec<u8>> {
     if a.own {
         return Ok(Vec::new());
@@ -624,6 +624,7 @@ fn start(ctx: &Ctx, a: &App, name: &[u8], me: u32, extra: &[&[u8]], l: &mut Look
         return Err(ctx.die("look: the box did not start"));
     }
     warnings(&r.err, &mut l.problems);
+    l.notes.extend(crate::cmd::reload::unloaded_said(&r.err));
     Ok(r.err)
 }
 

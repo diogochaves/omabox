@@ -10386,16 +10386,25 @@ t_seed_unloaded() {
   cp /etc/skel/.config/hypr/hyprland.lua "$d/hypr/"
   out=$(ob up "$B" --no-shell --seed "$d/hypr:.config/hypr" 2>&1) || { no "up" "$out"; return; }
   check_eq "up --seed of a folder with autostart.lua: one line, not for the stock hyprland.lua" \
-    "omabox: ~/.config/hypr: autostart.lua is never loaded in a box: put its lines in bindings.lua there" \
+    "omabox: note: ~/.config/hypr: autostart.lua is never loaded in a box: put its lines in bindings.lua there" \
     "$(grep 'never loaded' <<<"$out")"
   H=$(ob path "$B")/home
   check_fails "...it did not run" test -e "$H/started"
   check_eq "hyprctl reload: not said again" "ok" "$(ob hyprctl -b "$B" reload 2>&1)"
   echo 'hl.config({ general = { gaps_out = 33 } })' >> "$H/.config/hypr/hyprland.lua"
-  local note="omabox: ~/.config/hypr: hyprland.lua is never loaded in a box: put its lines in bindings.lua there"
+  local note="omabox: note: ~/.config/hypr: hyprland.lua is never loaded in a box: put its lines in bindings.lua there"
   check_eq "a line added to hyprland.lua: hyprctl reload says it" "ok"$'\n'"$note" "$(ob hyprctl -b "$B" reload 2>&1)"
   check_eq "...omabox reload too" "$note" "$(ob reload -b "$B" 2>&1 | grep 'never loaded')"
   ob down "$B" >/dev/null
+  # ...and by the commands whose box is their own, which keep most of its up's lines to themselves
+  local seed=(--no-shell --seed "$d/hypr/autostart.lua:.config/hypr/autostart.lua") said
+  said="note: ~/.config/hypr: autostart.lua is never loaded in a box: put its lines in bindings.lua there"
+  check_eq "a throwaway run --seed says it" "omabox: $said" \
+    "$(cd "$(tmp_repo sut)" && env -u OMABOX "$CLI" run "${seed[@]}" -- true 2>&1)"
+  check_match "look app --seed: a note" $'\n'"$(re_q "$said")" "$(ob look app "${seed[@]}" -- foot 2>&1)"
+  # (a scenario that fails: one box, no baseline)
+  out=$(OMABOX_CHECK_NAME=$P-suc ob check run --approve --base "$d/base" -o "$d/chk" "${seed[@]}" -- false 2>&1)
+  check_eq "check run --seed says it" "omabox: $said" "$(grep 'never loaded' <<<"$out")"
   echo "$start" > "$d/bindings.lua"
   out=$(ob up "$B" --no-shell --seed "$d/bindings.lua:.config/hypr/bindings.lua" 2>&1) || { no "up" "$out"; return; }
   check_fails "the lines seeded in bindings.lua: nothing said" grep -q 'never loaded' <<<"$out"
@@ -10423,7 +10432,7 @@ t_user_hypr() {
   printf '\nio.open("%s/ran-autostart", "w"):close()\n' "$c" >> "$H/.config/hypr/autostart.lua"
   out=$(ob hyprctl -b "$B" reload 2>&1)
   # #633: the two files that did nothing are named, on every reload while they differ from up's
-  local note="omabox: ~/.config/hypr: autostart.lua and monitors.lua are never loaded in a box: put their lines in bindings.lua there (the box's screen is up --size's, --monitor's and omabox mode's)"
+  local note="omabox: note: ~/.config/hypr: autostart.lua and monitors.lua are never loaded in a box: put their lines in bindings.lua there (the box's screen is up --size's, --monitor's and omabox mode's)"
   check_eq "hyprctl reload after the edits: ok, and the files a box never loads" "ok"$'\n'"$note" "$out"
   check_eq "looknfeel.lua's gaps_out applies" "33 33 33 33" "$(ob hyprctl -b "$B" -j getoption general:gaps_out | jq -r .css)"
   check_eq "bindings.lua's bind is there" "1" \

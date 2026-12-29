@@ -6,8 +6,9 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 ## Unreleased
 
 ### Added
-- `up --seed`, `reload` and `hyprctl reload` say when a file of the box's `~/.config/hypr` is one a box
-  never loads (`autostart.lua`, `hyprland.lua`, `monitors.lua`) and where its lines go: `bindings.lua`.
+- `--seed` (of `up`, `run`, `look` and `check run`), `reload` and `hyprctl reload` say when a file of the
+  box's `~/.config/hypr` is one a box never loads (`autostart.lua`, `hyprland.lua`, `monitors.lua`) and
+  where its lines go: `bindings.lua`.
   They were taken without a word and did nothing
   ([#633](https://github.com/diogochaves/omabox/issues/633)).
 - `status` is another name for `ls`, as `list` is
