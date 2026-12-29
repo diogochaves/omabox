@@ -486,7 +486,8 @@ fn ago_text(s: u64) -> String {
 
 /// What a `down` by ME says before it takes the box selected down, when it may be another agent's:
 /// used in the last 10 minutes, and started or last used by another caller (another agent session,
-/// none, or this one in another directory: a subagent's, or this agent's after a `cd`). Never
+/// none, or this one in another directory: a subagent's, or this agent's after a `cd`). When only one
+/// side names its agent, it says that instead. Never
 /// refused (1.x keeps `down` as it was): the agent is told, and the box's next command says who took
 /// it (taken_note). None for a box from before, a jailed caller's, or one this caller alone used.
 pub fn down_warning(ctx: &Ctx, me: &Caller) -> Option<Vec<u8>> {
@@ -496,10 +497,20 @@ pub fn down_warning(ctx: &Ctx, me: &Caller) -> Option<Vec<u8>> {
     let st = started(&ctx.d)?;
     let ago = used_ago(&ctx.d).filter(|&s| s <= RECENT_S)?;
     let last = last_user(&ctx.d);
+    // (one session, and only one side names its agent: no telling, #638)
+    let unsaid = |c: &Caller| c.session == me.session && c.agent.is_some() != me.agent.is_some();
+    let guess = [Some(&st), last.as_ref()]
+        .into_iter()
+        .flatten()
+        .all(|c| same(c, me) || unsaid(c));
     let mut m = cat!(
         "box '",
         ctx.name,
-        "' may be another agent's: started ",
+        if guess {
+            "' was started "
+        } else {
+            "' may be another agent's: started "
+        },
         describe(&st, me),
         ", used ",
         ago_text(ago),
@@ -507,6 +518,13 @@ pub fn down_warning(ctx: &Ctx, me: &Caller) -> Option<Vec<u8>> {
     );
     if let Some(l) = last.filter(|l| !same(l, &st)) {
         m.extend(cat!(" ", describe(&l, me)));
+    }
+    if guess {
+        m.extend_from_slice(if me.agent.is_none() {
+            b"; this command does not say which agent it is, so the box may be its own"
+        } else {
+            b"; which agent did is not said, so the box may be this one's"
+        });
     }
     m.extend_from_slice(b"; taking it down (its next command will say who did)");
     Some(m)
@@ -943,6 +961,56 @@ mod tests {
             said(down_warning(&ctx, &me)),
             "none",
             "unused for over 10 minutes: none"
+        );
+        std::fs::remove_dir_all(&b).unwrap();
+    }
+
+    /// #638: one session, and only one side names its agent: said so, not guessed. Both named, or
+    /// another session: another agent's, as before.
+    #[test]
+    fn a_down_with_one_side_unnamed_says_so() {
+        let b = tmp("unnamed");
+        let ctx = ctx_in(&b);
+        let s = "1a2b3c4d";
+        let start = |agent: &str| {
+            std::fs::write(
+                format!("{b}/b/box.json"),
+                format!(r#"{{"name":"b","dir":"/a","session":"{s}"{agent}}}"#),
+            )
+            .unwrap()
+        };
+        let used = |who: &Caller| std::fs::write(format!("{b}/b/used"), line(who)).unwrap();
+        start(r#","agent_id":"main""#);
+        used(&ca(s, "/a", "main"));
+        assert_eq!(
+            said(down_warning(&ctx, &c(Some(s), "/b"))),
+            "box 'b' was started in /a (this agent session, the main agent), used 0s ago; this command does not say which agent it is, so the box may be its own; taking it down (its next command will say who did)"
+        );
+        assert_eq!(said(down_warning(&ctx, &c(Some(s), "/a"))), "none");
+        assert_eq!(said(down_warning(&ctx, &ca(s, "/b", "main"))), "none");
+        assert!(
+            said(down_warning(&ctx, &ca(s, "/a", "a04f"))).starts_with(
+                "box 'b' may be another agent's: started in /a (this agent session, the main agent), used 0s ago;"
+            ),
+            "a sibling's: warned"
+        );
+        start("");
+        used(&c(Some(s), "/a"));
+        assert_eq!(
+            said(down_warning(&ctx, &ca(s, "/b", "a04f"))),
+            "box 'b' was started in /a (this agent session), used 0s ago; which agent did is not said, so the box may be this one's; taking it down (its next command will say who did)"
+        );
+        used(&ca(s, "/a", "main"));
+        assert!(
+            said(down_warning(&ctx, &ca(s, "/b", "a04f")))
+                .starts_with("box 'b' may be another agent's:"),
+            "last used by a sibling that is named: warned"
+        );
+        used(&c(Some("0000beef"), "/a"));
+        assert!(
+            said(down_warning(&ctx, &ca(s, "/b", "a04f")))
+                .starts_with("box 'b' may be another agent's:"),
+            "...or by another session"
         );
         std::fs::remove_dir_all(&b).unwrap();
     }

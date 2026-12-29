@@ -7611,6 +7611,14 @@ t_unit_agent_session() {
     "was taken down at [0-9:]{8} by an omabox down in $tdir \\(this agent\\);" \
     "$(se "" "$TMP" env OMABOX_AGENT=main "$CLI" windows -b "$own")"
   rm -f "$sr/omabox/.taken-"*
+  # #638: only one side names its agent (a script that outlived its tool call): said so, not guessed.
+  standin
+  jq -n --arg d "$HOME/code/proj" --arg s "$sid" '{dir: $d, session: $s, agent_id: "main"}' > "$sr/omabox/$own/box.json"
+  printf '%s\t%s\tagent=main\n' "$sid" "$HOME/code/proj" > "$sr/omabox/$own/used"
+  check_match "a down that does not say its agent: it says that (#638)" \
+    "warning: box '$own' was started in ~/code/proj \\(this agent session, the main agent\\), used [0-9]+s ago; this command does not say which agent it is, so the box may be its own; taking it down" \
+    "$(se "$own" "$TMP" "$CLI" down -b "$own")"
+  rm -f "$sr/omabox/.taken-"*
   kill "$su" 2>/dev/null; wait "$su" 2>/dev/null
   rm -f "$sr/omabox/.down-"*
 }

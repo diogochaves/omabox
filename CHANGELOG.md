@@ -14,6 +14,8 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 - **The guard's agent mark was added to commands that only mention omabox** (`grep 'omabox log' notes.txt`,
   a commit message), which Claude Code's auto mode then sometimes refused. Only a command that runs
   omabox gets it now ([#639](https://github.com/diogochaves/omabox/issues/639)).
+- `down` warned that a box "may be another agent's" when either the box or the command did not say which
+  agent it was. It says that now ([#638](https://github.com/diogochaves/omabox/issues/638)).
 
 ## 1.18.0 — 2026-12-22
 
