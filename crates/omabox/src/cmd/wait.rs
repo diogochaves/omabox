@@ -442,7 +442,7 @@ fn notice_re(
     let re = notew.unwrap_or_default();
     if re.is_empty() {
         return Err(ctx.die(if cond == b"badge" {
-            "wait badge: for which? a regular expression (grep -E) its line matches, as log notifications has it: wait badge 'app.desktop: 3'"
+            "wait badge: for which? a regular expression (grep -E) its line matches, as log notifications has it: wait badge '^app.desktop: 3$'"
         } else {
             "wait notification: for which? a regular expression (grep -E) its summary or body matches: wait notification RE"
         }));

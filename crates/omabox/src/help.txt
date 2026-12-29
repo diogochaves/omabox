@@ -1202,8 +1202,8 @@ One sent before the wait does not count, and a 124 says one that was there (`--s
 whole log; --json's offset is the next wait's --since). One sent with no server counts too: its line
 says `(no id) ... -- not shown: WHY`.
 `wait badge RE [-i]` (#634): the same for an app's unread count: RE is matched against what `log
-notifications` prints after `badge` (`wait badge '^app.desktop: 3$'`, `'app.desktop: hidden'`); --json
-adds the record (`badge`). Neither is satisfied by the other's.
+notifications` prints, from `badge` on or just after it (`wait badge '^app.desktop: 3$'`,
+`'app.desktop: hidden'`); --json adds the record (`badge`). Neither is satisfied by the other's.
 `wait for DURATION`: that long, then "satisfied: waited ..., a fixed time": for a time that is the
 point (a timer under test), where a foreground sleep is blocked. Not to let an app settle: wait for
 what it does (still, change, window, job, log, until).

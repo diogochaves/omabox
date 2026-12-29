@@ -282,15 +282,15 @@ fn texts(v: &Value) -> [Vec<u8>; 2] {
 }
 
 /// `wait notification` and `wait badge` (COND): the first Notify in DATA (whole lines) whose summary or
-/// body RE matches, or the first badge whose text it matches (grep -E, ICASE: -i), with the byte just
-/// past its line.
+/// body RE matches, or the first badge whose text it matches, `badge` before it or not (grep -E, ICASE:
+/// -i), with the byte just past its line.
 pub fn first(cond: &str, re: &[u8], icase: bool, data: &[u8]) -> Option<(usize, Value)> {
     let mut found = Vec::new();
     let mut lines = Vec::new();
     for (at, v) in records(data) {
         let texts = match (cond, s(&v, "event")) {
             ("notification", "notify") => texts(&v).to_vec(),
-            ("badge", "badge") => vec![badge(&v).into_bytes()],
+            ("badge", "badge") => vec![badge(&v).into_bytes(), detail(&v)],
             _ => continue,
         };
         for t in texts {
@@ -411,6 +411,9 @@ mod tests {
         assert_eq!(v["time"], 2.0);
         assert_eq!(detail(&v), b"badge app.desktop: hidden");
         assert!(first("notification", b".", false, B).is_none());
+        // the line as printed is taken too, `badge` and all
+        let (_, v) = first("badge", b"^badge app.desktop: hidden$", false, B).unwrap();
+        assert_eq!(detail(&v), b"badge app.desktop: hidden");
         assert!(first("badge", b"Hello", false, LOG).is_none());
     }
 

@@ -9860,6 +9860,8 @@ for i in range(2000):
 c.flush_sync()' "$m-many"
   check_eq "wait badge: the last of 2000 at once" 0 \
     "$(ob wait -b "$B" --timeout 10s --since 0 badge "^$m-many: 1999$" >/dev/null 2>&1; echo $?)"
+  check_eq "...and by its line as printed" 0 \
+    "$(ob wait -b "$B" --timeout 10s --since 0 badge "^badge $m-many: 1999$" >/dev/null 2>&1; echo $?)"
   check_eq "...each recorded" 2000 "$(ob log -b "$B" notifications -n 3000 --grep "badge $m-many" | wc -l)"
   out=$(ob log -b "$B" notifications --grep "$m-(part|type|prog|last)|Update" 2>&1 | cut -d' ' -f2-)
   check_eq "a count alone, wrong types and escapes said as they are, no count no line, other arguments a note" \
