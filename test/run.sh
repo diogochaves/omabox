@@ -29531,6 +29531,20 @@ PY
   check_fails "...nor the hint of a command that ends" grep -q "needs no -d" <<<"$out"
   check_match "...by its interpreter too" "also runs on your desktop" "$(ob run -b "$B" -d -- python3 "$app" "$port" again 2>&1)"
   check_fails "...another script of that interpreter: not said" grep -q "on your desktop" <<<"$(ob run -b "$B" -d -- python3 -c pass 2>&1)"
+  check_match "...the script named, not its interpreter" "omabox: single\.py also runs" "$(ob run -b "$B" -d -- python3 "$app" "$port" again2 2>&1)"
+  check_fails "...a command that only reads it: not said" grep -q "on your desktop" <<<"$(ob run -b "$B" -d -- sh -c 'cat "$0" >/dev/null' "$app" 2>&1)"
+  # A binary of the same name at another path is another program; a launcher script's is only named so.
+  local srv='import socket, time; l = socket.create_server(("127.0.0.1", 0)); print("up", flush=True); time.sleep(300)'
+  mkdir -p "$d/p1" "$d/p2" "$d/p3"; cp /usr/bin/python3 "$d/p1/devsrv"; cp /usr/bin/true "$d/p2/devsrv"
+  printf '#!/bin/sh\nexit 0\n' > "$d/p3/devsrv"; chmod +x "$d/p3/devsrv"
+  "$d/p1/devsrv" -c "$srv" > "$d/devsrv.log" 2>&1 & SERVERS+=($!)
+  if until_ok 5 grep -q up "$d/devsrv.log"; then
+    out=$(ob run -b "$B" -d -- "$d/p2/devsrv" 2>&1)
+    check_match "a binary with only the name of one on the host: the plain hint" "a command that ends needs no -d" "$out"
+    check_fails "...no hand-over said" grep -q "on your desktop" <<<"$out"
+    check_match "...a launcher script: said as a program of that name" "a program named devsrv runs on your desktop, " "$(ob run -b "$B" -d -- "$d/p3/devsrv" 2>&1)"
+    check_match "...the same binary: said" "omabox: devsrv also runs on your desktop, " "$(ob run -b "$B" -d -- "$d/p1/devsrv" -c pass 2>&1)"
+  else skip "a binary with only the name of one on the host" "a copy of /usr/bin/python3 does not run here"; fi
   ob down "$B" >/dev/null 2>&1
   up_ok "$B" --desktop plain --net isolated --ro-bind "$d" || { no "up --net isolated" "$UP_OUT"; return; }
   out=$(ob run -b "$B" -d -- "$app" "$port" isolated 2>&1)
