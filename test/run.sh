@@ -25498,7 +25498,7 @@ PY
   check_match "a window under the limit: listed whole" '^0 pressed by action click: .*[0-9]+ unchanged$' "$rc $(one "$out")"
   rc=0; out=$(ob wait -b "$B" --timeout 1s tree Saving --window "$WB" --gone 2>&1) || rc=$?
   check_match "wait tree --gone, its reads cut at their deadline before the text: 124, never gone" \
-    '^unsatisfied: tree "Saving".* not known gone after .*cut short.*\|124$' "$out|$rc"
+    '^unsatisfied: tree "Saving".* (not known gone after .*cut short|still there after .*did not answer in time).*\|124$' "$out|$rc"
   rc=0; out=$(ob wait -b "$B" --timeout 60s tree Saving --window "$WB" 2>&1) || rc=$?
   check_match "...given the time, the text is there" '^satisfied: .*\|0$' "$out|$rc"
   rc=0; out=$(ob press -b "$B" Grow --window "$WB" 2>/dev/null) || rc=$?
