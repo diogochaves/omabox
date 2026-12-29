@@ -63,6 +63,9 @@ BAD = re.compile(
 QUOTED = re.compile(r"""["']omabox["']\s*,""")
 SCRIPT = re.compile(r"^[\w./~${}-]*(/[\w.-]+|\.(sh|bash|py))$")
 SAYS = re.compile(r"^omabox: ", re.M)
+# ...and not a program of the system's, nor a language's own.
+SYSTEM = re.compile(r"^(/usr(/local)?)?/s?bin/|(^|/)(python[\d.]*|node|ruby|perl|bash|sh|env)$")
+CAT = re.compile(r"(?:cd \S+ *(?:&&|;) *)?cat (?:-n )?([^\s;|&<>]+)")
 
 
 def commands(cmd):
@@ -107,12 +110,14 @@ def find_wrappers(path):
                 elif b.get("type") == "tool_result" and b.get("tool_use_id") in calls:
                     name, inp = calls.pop(b["tool_use_id"])
                     out = result_text(b, e)
-                    if name == "Read":
-                        script, text = inp.get("file_path", ""), re.sub(r"(?m)^\s*\d+[\t→]", "", out)
+                    cat = CAT.fullmatch(inp.get("command", "").strip())
+                    if name == "Read" or cat:
+                        script = cat[1].strip("\"'") if cat else inp.get("file_path", "")
+                        text = re.sub(r"(?m)^\s*\d+[\t→]", "", out)
                     elif SAYS.search(out):
                         # (a script by its path or extension: not the cat or grep that showed the line)
                         ran = commands(inp.get("command", ""))
-                        found |= {os.path.basename(w) for w in ran if SCRIPT.match(w) and "bin/" not in w}
+                        found |= {os.path.basename(w) for w in ran if SCRIPT.match(w) and not SYSTEM.search(w)}
                 if QUOTED.search(text) or any(os.path.basename(w) == "omabox" for w in commands(text)):
                     found.add(os.path.basename(script))
     return found

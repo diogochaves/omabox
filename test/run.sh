@@ -3023,11 +3023,15 @@ t_unit_version() {
   calls "$dg/s1/subagents/agent-a1.jsonl" Bash '{"command":"ls -la"}' "x"
   calls "$dg/s1/subagents/workflows/wf_9/agent-b2.jsonl" Bash '{"command":"cd x && bash tools/look.sh main"}' "ok" \
     Bash '{"command":"./drive.py a"}' "omabox: box 'x' down" Bash '{"command":"./drive.py b"}' "fine" Bash '{"command":"./third a"}' "fine"
+  calls "$dg/s1/subagents/agent-d4.jsonl" Bash '{"command":"bin/shoot a"}' "omabox: note: x" \
+    Bash '{"command":"cat tools/view"}' $'#!/bin/bash\nomabox up' Bash '{"command":"tools/view a"}' "fine" \
+    Bash '{"command":"/usr/bin/tail log"}' "omabox: note: x" Bash '{"command":".venv/bin/python x"}' "omabox: note: x"
   : > "$dg/s1/subagents/deep/er/agent-c3.jsonl"
   out=$(python3 -I "$ROOT/skill-feedback/digest.py" --project "$dg" --out "$dg/out")
   check_match "digest.py reads a workflow's agents, their scripts that drive omabox counted (#637)" $'\n''wf_9/b2 +3 ' "$out"
   check_match "...the session's own cat of a line of omabox's is no call" $'\n''session +0 ' "$out"
   check_match "...nor a subagent's other commands" $'\n''a1 +0 ' "$out"
+  check_match "...a script in a bin/ and one read with cat are; a system's program and python are not" $'\n''d4 +2 ' "$out"
   check_match "...an agent's transcript it did not read is named" "not read[^"$'\n'"]*/deep/er/agent-c3.jsonl" "$out"
   check "...the digest under the workflow's id" grep -q 'tools/look.sh main' "$dg/out/wf_9-b2.txt"
   check_match "...--wrapper names one more" $'\n''wf_9/b2 +4 ' \
