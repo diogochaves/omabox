@@ -107,6 +107,7 @@ omabox: a contained, invisible Hyprland desktop for agents, Omarchy's or plain.
                | tree TEXT [--window SEL | --layer SEL] [--gone] [--shot FILE]
                | log LOG (RE | --grep RE) [-i] [--since OFFSET]   a new line in a box log: shell, hyprland, ...
                | notification RE [-i] [--since OFFSET]   a notice whose summary or body RE matches
+               | badge RE [-i] [--since OFFSET]   an app's unread count, as log notifications has it
                | released   a box lent to the user (peek --take) given back (--timeout: 2m by default)
   omabox wait [-b NAME] [--json] for DURATION            a fixed time, said as one (no box needed)
   omabox hyprctl [-b NAME] ARGS...
@@ -1200,6 +1201,9 @@ not its app name), printed with it; --json adds the record (`notification`: its 
 One sent before the wait does not count, and a 124 says one that was there (`--since 0` counts the
 whole log; --json's offset is the next wait's --since). One sent with no server counts too: its line
 says `(no id) ... -- not shown: WHY`.
+`wait badge RE [-i]` (#634): the same for an app's unread count: RE is matched against what `log
+notifications` prints after `badge` (`wait badge '^app.desktop: 3$'`, `'app.desktop: hidden'`); --json
+adds the record (`badge`). Neither is satisfied by the other's.
 `wait for DURATION`: that long, then "satisfied: waited ..., a fixed time": for a time that is the
 point (a timer under test), where a foreground sleep is blocked. Not to let an app settle: wait for
 what it does (still, change, window, job, log, until).
@@ -1247,9 +1251,12 @@ hints (urgency, category, desktop-entry, ...), actions and timeout, the id its s
 (`(no id)` and why when none did: no server, no reply in 5 s; one that comes later, up to 25 s, is
 joined: `notify #ID (replied after 6.0 s)`); `close #ID` (an app's
 CloseNotification), `closed #ID expired|dismissed|closed by CloseNotification` and `action #ID KEY`
-(the server's). GTK's GNotification is recorded too (GLib sends it as a Notify in a box). --json:
+(the server's); `badge APP.desktop: 3` or `badge APP.desktop: hidden`, an app's unread count (#634:
+the com.canonical.Unity.LauncherEntry.Update signal, Electron's setBadgeCount; `(no count-visible)`
+when the app left that out, and docks may then show none). GTK's GNotification is recorded too (GLib sends it as a Notify in a box). --json:
 one JSON object a record (time, event, id, error, serial, sender, app_name, replaces_id, app_icon,
-summary, body, actions, hints, expire_timeout; reply_time when the id came late). -n and --grep
+summary, body, actions, hints, expire_timeout; reply_time when the id came late; a badge's app, count,
+visible). -n and --grep
 count records, --grep matching the text line. Texts are cut at 16 KiB; the log stops at 16 MB.
 `log commands` (#447): every omabox command that named the box, a line each once it ended, read after
 `down` too: `HH:MM:SS.mmm COMMAND WORDS (read; exit RC, S s; pid PID, session ID): ERROR` (read: one

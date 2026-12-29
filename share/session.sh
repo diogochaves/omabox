@@ -81,7 +81,8 @@ echo "$DBUS_SESSION_BUS_ADDRESS" > "$XDG_RUNTIME_DIR/dbus-address"
 
 # What reaches the box's notification server (#430, finding 680): omabox-notices monitors this bus
 # (BecomeMonitor, on the box's own bus only) and writes each Notify with the id it got, each close and
-# action to ~/notifications.log (`omabox log notifications`, `wait notification`). Before anything
+# action, and apps' unread counts (#634), to ~/notifications.log (`omabox log notifications`, `wait
+# notification`, `wait badge`). Before anything
 # else of the session joins the bus, so an app's first notice is seen whatever server takes it (the
 # shell's, a plain box's, none yet): up to 2 s for the bus to make it a monitor. A box without the tool
 # (not built) records none, said in box.log.

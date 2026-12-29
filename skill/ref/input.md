@@ -136,7 +136,7 @@ Sections:
   [--since SHOT] [-g GEOM | --window SEL] [--ignore GEOM]...`, `window SEL [--gone | --focused]`,
   `layer NAMESPACE [--gone] [--monitor NAME]` (`omarchy-menu`, `omarchy-notifications`, ...), `job
   [PID] [--gone]` (a `run -d` job's end), `log [PID] RE [-i]` (a line in its log), `log LOG RE [-i]
-  [--since OFFSET]` (a new line in a box log: shell, hyprland, ...), `tree TEXT [--window SEL |
+  [--since OFFSET]` (a new line in a box log: shell, hyprland, ...), `notification RE`, `badge RE`, `tree TEXT [--window SEL |
   --layer SEL] [--gone] [--shot FILE]`, `until -- CMD` (exit 0 inside the box); `wait for DURATION`
   is a fixed time.
   Options go before or after COND. `window SEL` is satisfied by any window SEL matches, and the line
@@ -194,6 +194,7 @@ Sections:
   the box has. Only one sent after the wait began counts (`--since 0` counts the whole log; `--json`'s
   `offset` is the next wait's `--since`, `notification` the record: id, hints, actions). Trigger it
   first, then wait; a 124 says one that came before the wait. ref: Toasts and dock in shell.md.
+  Its unread count: `omabox wait badge '^app.desktop: 3$'`, matched as `log notifications` prints it.
 - A time that really is fixed (a timer under test, a debounce of 2 s): `omabox wait for 2s`, where a
   foreground `sleep` is blocked. Its line says it was a fixed time; not for letting an app settle.
 - Time that is part of a video is the only time you let pass, and never with a sleep: `omabox record

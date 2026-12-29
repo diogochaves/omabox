@@ -406,7 +406,7 @@ pub const BELL_CEILING: Duration = Duration::from_millis(250);
 pub const POLL_STEP: Duration = Duration::from_millis(100);
 
 /// wait's conditions, for the nearest to a word that is none (#591: released).
-const CONDS: [&str; 12] = [
+const CONDS: [&str; 13] = [
     "still",
     "change",
     "window",
@@ -415,11 +415,56 @@ const CONDS: [&str; 12] = [
     "job",
     "log",
     "notification",
+    "badge",
     "tree",
     "until",
     "released",
     "for",
 ];
+
+/// `wait notification`'s and `wait badge`'s RE (COND's): the word or --grep's, one of them, one grep reads.
+fn notice_re(
+    ctx: &Ctx,
+    cond: &[u8],
+    mut notew: Option<Vec<u8>>,
+    grep: Option<Vec<u8>>,
+) -> Res<Vec<u8>> {
+    if let Some(g) = grep {
+        if notew.is_some() {
+            return Err(ctx.die(cat!(
+                "wait ",
+                cond,
+                ": RE once: --grep RE or a word, not both"
+            )));
+        }
+        notew = Some(g);
+    }
+    let re = notew.unwrap_or_default();
+    if re.is_empty() {
+        return Err(ctx.die(if cond == b"badge" {
+            "wait badge: for which? a regular expression (grep -E) its line matches, as log notifications has it: wait badge 'app.desktop: 3'"
+        } else {
+            "wait notification: for which? a regular expression (grep -E) its summary or body matches: wait notification RE"
+        }));
+    }
+    let st = crate::sig::command("grep")
+        .arg("-E")
+        .arg("-e")
+        .arg(std::ffi::OsStr::from_bytes(&re))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    if st.as_ref().map_or(true, |s| s.code() == Some(2)) {
+        return Err(ctx.die(cat!(
+            "wait ",
+            cond,
+            ": RE is a regular expression (grep -E), got ",
+            re
+        )));
+    }
+    Ok(re)
+}
 
 /// wait released's options (#591): none but --timeout and --json (ALONE); its timeout 2m unless
 /// --timeout said (SET): the user needs longer than a screen does.
@@ -621,7 +666,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     let (mut grep, mut since, mut tmo_set, mut dur): (Option<Vec<u8>>, Option<i64>, bool, Vec<u8>) =
         (None, None, false, Vec::new());
     let (mut imgw, mut sim): (Vec<u8>, Option<f64>) = (Vec::new(), None);
-    // wait notification RE (#430)
+    // wait notification RE (#430), wait badge RE (#634)
     let mut notew: Option<Vec<u8>> = None;
     let mut masks: Vec<Vec<u8>> = Vec::new();
     // --since SHOT (change) or --like SHOT (still): the screen against an earlier shot (#344).
@@ -772,7 +817,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
                     dur = a.clone();
                 } else if cond == b"image" && imgw.is_empty() {
                     imgw = a.clone();
-                } else if cond == b"notification" && notew.is_none() {
+                } else if (cond == b"notification" || cond == b"badge") && notew.is_none() {
                     notew = Some(a.clone());
                 } else {
                     return Err(unexpected(ctx, cat!("wait ", cond), a, ""));
@@ -782,10 +827,15 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         i += 1;
     }
     let none = geom.is_empty() && quiet.is_empty();
-    let logish = cond == b"log" || cond == b"notification";
+    let notice = match cond.as_slice() {
+        b"notification" => Some("notification"),
+        b"badge" => Some("badge"),
+        _ => None,
+    };
+    let logish = cond == b"log" || notice.is_some();
     if icase && !logish {
         return Err(ctx.die(
-            "wait: -i goes with log and notification (wait log [JOB] RE -i, wait notification RE -i)",
+            "wait: -i goes with log, notification and badge (wait log [JOB] RE -i, wait notification RE -i)",
         ));
     }
     if sim.is_some() && cond != b"image" {
@@ -815,7 +865,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         (base, base_opt) = (Vec::new(), "");
     }
     if !logish && grep.is_some() {
-        return Err(ctx.die("wait: --grep goes with log and notification"));
+        return Err(ctx.die("wait: --grep goes with log, notification and badge"));
     }
     // wait log's source (#330): none, a job's pid or `run` (a run -d job's log, #299), or a box log.
     let mut boxlog: Option<Vec<u8>> = None;
@@ -924,38 +974,11 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
                 )));
             }
         }
-        b"notification" => {
+        b"notification" | b"badge" => {
             if !want.is_empty() || !plain {
-                return Err(ctx.die("wait notification: only -i and --since OFFSET"));
+                return Err(ctx.die(cat!("wait ", cond, ": only -i and --since OFFSET")));
             }
-            if let Some(g) = grep.take() {
-                if notew.is_some() {
-                    return Err(
-                        ctx.die("wait notification: RE once: --grep RE or a word, not both")
-                    );
-                }
-                notew = Some(g);
-            }
-            let re = notew.clone().unwrap_or_default();
-            if re.is_empty() {
-                return Err(ctx.die(
-                    "wait notification: for which? a regular expression (grep -E) its summary or body matches: wait notification RE",
-                ));
-            }
-            let st = crate::sig::command("grep")
-                .arg("-E")
-                .arg("-e")
-                .arg(std::ffi::OsStr::from_bytes(&re))
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status();
-            if st.as_ref().map_or(true, |s| s.code() == Some(2)) {
-                return Err(ctx.die(cat!(
-                    "wait notification: RE is a regular expression (grep -E), got ",
-                    re
-                )));
-            }
+            notew = Some(notice_re(ctx, &cond, notew.take(), grep.take())?);
         }
         b"tree" => {
             if text.as_deref().is_none_or(<[u8]>::is_empty) {
@@ -1026,7 +1049,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         }
         b"" => {
             return Err(ctx.die(
-                "wait: for what? still, change, window SEL, layer NAMESPACE, image FILE, job [JOB], log [JOB | LOG] RE, notification RE, tree TEXT, until -- CMD, released or for DURATION (omabox help)",
+                "wait: for what? still, change, window SEL, layer NAMESPACE, image FILE, job [JOB], log [JOB | LOG] RE, notification RE, badge RE, tree TEXT, until -- CMD, released or for DURATION (omabox help)",
             ));
         }
         _ => {
@@ -1035,7 +1058,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
                 "wait",
                 "condition",
                 &cond,
-                "(still, change, window SEL, layer NAMESPACE, image FILE, job [JOB], log [JOB | LOG] RE, notification RE, tree TEXT, until -- CMD, released or for DURATION)",
+                "(still, change, window SEL, layer NAMESPACE, image FILE, job [JOB], log [JOB | LOG] RE, notification RE, badge RE, tree TEXT, until -- CMD, released or for DURATION)",
                 &CONDS,
             ));
         }
@@ -1114,19 +1137,19 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             re: logw.pop().unwrap_or_default(),
             icase,
             since,
-            notice: false,
+            notice: None,
         };
         return log_wait(ctx, &w, tmo, json);
     }
-    // (#430: the notifications log's next Notify, read as `wait log` reads a box log)
-    if cond == b"notification" {
+    // (#430, #634: the notifications log's next Notify or badge, read as `wait log` reads a box log)
+    if notice.is_some() {
         crate::helpers::warn_stale(ctx);
         let w = LogWait {
             log: b"notifications".to_vec(),
             re: notew.unwrap_or_default(),
             icase,
             since,
-            notice: true,
+            notice,
         };
         return log_wait(ctx, &w, tmo, json);
     }

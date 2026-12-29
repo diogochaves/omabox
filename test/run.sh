@@ -9721,6 +9721,7 @@ t_wait_log() {
 # #430 (finding 680): the box records what reaches its notification server from its start (tools/notices,
 # a monitor on its own bus): `log notifications` (--json) has each Notify with the id its server gave,
 # each close, closed and action; `wait notification RE` waits for one whose summary or body RE matches.
+# An app's unread count (LauncherEntry's Update, #634) is in it too, and `wait badge RE` waits for one.
 # A box with no shell and a stand-in server of the test's (python's gi), so whatever the server is.
 t_notifications() {
   local B=$P-notif out rc err m=t430-$RANDOM D off
@@ -9825,6 +9826,48 @@ EOF
     "$(ob wait -b "$B" --timeout 1s --since 0 notification '^t430app$' >/dev/null 2>&1; echo $?)"
   rc=0; ob wait -b "$B" --timeout 1s notification "never-$m" >/dev/null 2>&1 || rc=$?
   check_eq "wait notification: none in time, 124" 124 "$rc"
+  # #634: LauncherEntry's Update, as Electron's setBadgeCount sends it.
+  local badge=(ob run -b "$B" -- busctl --user emit /x com.canonical.Unity.LauncherEntry Update)
+  "${badge[@]}" 'sa{sv}' "application://$m.desktop" 2 count x 3 count-visible b true
+  "${badge[@]}" 'sa{sv}' "application://$m.desktop" 2 count x 0 count-visible b false
+  check_eq "log notifications: a badge, then hidden" "badge $m.desktop: 3|badge $m.desktop: hidden" \
+    "$(ob log -b "$B" notifications --grep "badge $m" 2>&1 | cut -d' ' -f2- | paste -sd '|')"
+  check "...--json: its fields" jq -e -s --arg a "$m.desktop" \
+    'length == 2 and .[0].event == "badge" and .[0].app == $a and .[0].count == 3 and .[0].visible == true
+     and .[1].visible == false and (.[0].sender | startswith(":")) and (.[0].time | type) == "number"' \
+    <<<"$(ob log -b "$B" notifications --json --grep "badge $m" 2>&1)"
+  rc=0; ob wait -b "$B" --timeout 1s --since 0 notification "$m\.desktop" >/dev/null 2>&1 || rc=$?
+  check_eq "...no notification to wait notification: 124" 124 "$rc"
+  rc=0; ob wait -b "$B" --timeout 1s --since 0 badge "$m later|notify" >/dev/null 2>&1 || rc=$?
+  check_eq "...nor a notification a badge to wait badge: 124" 124 "$rc"
+  ob run -b "$B" -d -q -- sh -c "sleep 1; busctl --user emit /x com.canonical.Unity.LauncherEntry Update 'sa{sv}' application://$m.desktop 2 count x 7 count-visible b true"
+  out=$(ob wait -b "$B" --timeout 10s --json badge "^$m\.desktop: 7$"); rc=$?
+  check_eq "wait badge: one sent during the wait, its record" "0 satisfied badge 7 badge $m.desktop: 7" \
+    "$rc $(jq -r '"\(.result) \(.condition) \(.badge.count) \(.detail)"' <<<"$out")"
+  # What an app may get wrong: a field missing or of another type, control characters, a long id, other
+  # arguments, no count at all (a download's progress: no badge), many at once. The recorder lives on.
+  "${badge[@]}" 'sa{sv}' "$m-part" 1 count i 4
+  "${badge[@]}" 'sa{sv}' "$m-type"$'\e[2J\n' 2 count s five count-visible as 1 x
+  "${badge[@]}" 'sa{sv}' "$m-prog" 2 progress d 0.5 progress-visible b true
+  "${badge[@]}" 'sa{sv}' "$m-long$(printf 'x%.0s' {1..20000})" 1 count x 1
+  "${badge[@]}" s "$m-sig"
+  "${badge[@]}" 'sa{sv}' "$m-last" 0
+  ob run -b "$B" -- python3 -Ic 'import sys
+from gi.repository import Gio, GLib
+c = Gio.bus_get_sync(Gio.BusType.SESSION)
+for i in range(2000):
+    c.emit_signal(None, "/x", "com.canonical.Unity.LauncherEntry", "Update", GLib.Variant("(sa{sv})", (sys.argv[1], {"count": GLib.Variant("x", i), "count-visible": GLib.Variant("b", True)})))
+c.flush_sync()' "$m-many"
+  check_eq "wait badge: the last of 2000 at once" 0 \
+    "$(ob wait -b "$B" --timeout 10s --since 0 badge "^$m-many: 1999$" >/dev/null 2>&1; echo $?)"
+  check_eq "...each recorded" 2000 "$(ob log -b "$B" notifications -n 3000 --grep "badge $m-many" | wc -l)"
+  out=$(ob log -b "$B" notifications --grep "$m-(part|type|prog|last)|Update" 2>&1 | cut -d' ' -f2-)
+  check_eq "a count alone, wrong types and escapes said as they are, no count no line, other arguments a note" \
+    "badge $m-part: 4 (no count-visible)
+badge \"$m-type\\u001b[2J\\n\": \"five\" (count-visible=as)
+omabox: a LauncherEntry Update that could not be read: its arguments are not sa{sv}?" "$out"
+  check "...a long id cut" jq -e '.app | length == 1025 and endswith("…")' \
+    <<<"$(ob log -b "$B" notifications --json --grep "badge $m-long")"
   # A reply later than the recorder's 5 s (D-Bus waits 25 s): the notify goes out without an id, then
   # its id comes as a line of its own, which log joins to it (finding 688).
   ob run -b "$B" -d -q -- gdbus call --session --timeout 20 --dest org.freedesktop.Notifications \
@@ -30287,6 +30330,8 @@ t_unit_inspect() {
   check_match "...a regular expression" "RE is a regular expression \(grep -E\), got \(" "$(ob wait -b "$P-x" notification '(' 2>&1)"
   check_match "...no --gone" "wait notification: only -i and --since OFFSET" "$(ob wait -b "$P-x" notification x --gone 2>&1)"
   check_match "...--since an offset" "--since takes a byte offset" "$(ob wait -b "$P-x" notification x --since 1x 2>&1)"
+  check_match "wait badge: RE wanted (#634)" "wait badge: for which\?" "$(ob wait -b "$P-x" badge 2>&1)"
+  check_match "...only its options" "wait badge: only -i and --since OFFSET" "$(ob wait -b "$P-x" badge x --gone 2>&1)"
   # The suite's fixture client (#336) too: on the host it would open windows on the real desktop.
   rc=0; out=$(bwrap --ro-bind / / --dev /dev --proc /proc --unshare-pid --unshare-net --tmpfs /opt --tmpfs /tmp \
         --ro-bind "$ROOT" "$ROOT" --die-with-parent env -i "$ROOT/tools/fixture/omabox-fixture" 2>&1) || rc=$?

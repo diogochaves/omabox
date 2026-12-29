@@ -5,6 +5,12 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 
 ## Unreleased
 
+### Added
+- **An app's unread count is recorded**: `log notifications` has a line for each badge an app sets
+  (`badge app.desktop: 3`, `badge app.desktop: hidden`), and `wait badge RE` waits for one. A box started
+  before the update records none until you start it again
+  ([#634](https://github.com/diogochaves/omabox/issues/634)).
+
 ### Changed
 - `run -d` says when an app that ended at once may have handed over to a copy of it open on your desktop,
   which a box reaches on 127.0.0.1, and names `up --net isolated`

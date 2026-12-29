@@ -530,9 +530,9 @@ warnings), `windows`' table and the windows a selector refusal lists (a window's
 workspace's name), wait's window words, what changed and what got the input (`--wait`'s line,
 `click`'s target), a hang's warning (the app's class and title), a box's logs and events as `log`
 and `events` print them (with `-f` too, and the programs `log missing` names from them; finding 755;
-their colour codes, SGR, dropped whole, finding 758), an app's notifications (`log notifications`,
-`wait notification`: each line read as JSON and written again by omabox, never passed on as the box
-wrote it) have every control character but newline and tab, and every byte that is no UTF-8, as `?`,
+their colour codes, SGR, dropped whole, finding 758), an app's notifications and badges (`log
+notifications`, `wait notification`, `wait badge`: each line read as JSON and written again by omabox,
+never passed on as the box wrote it) have every control character but newline and tab, and every byte that is no UTF-8, as `?`,
 capped; `--json` is escaped as JSON.
 
 A shot, a recording (its video, marks, captions and contact sheet) or look's contact sheet written
