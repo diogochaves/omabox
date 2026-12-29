@@ -1309,7 +1309,7 @@ t_unit_exit_codes() {
     "omabox: look: unknown option --shot: every look takes a shot (its report's screenshot: line); -o FILE says where: omabox look -o FILE (omabox help look)|2" \
     "$(ob look --shot 2>&1 | tr -d '\n'; echo "|${PIPESTATUS[0]}")"
   # #648: bwrap's and docker's words for a mount, on each command that takes --ro-bind; still refused
-  local ro="(a folder goes in with --ro-bind DIR[:DEST], read-only; one the app writes to: copy it into the box HOME, omabox path --home)"
+  local ro="(a folder goes in with --ro-bind DIR[:DEST], read-only; one the app writes to is copied into the box HOME: --seed DIR:DEST, or omabox path --home of a box that is up)"
   check_eq "up --bind: --ro-bind, and how a folder to write to gets in" "omabox: up: unknown option --bind $ro (omabox help up)|2" \
     "$(ob up --bind /x 2>&1 | tr -d '\n'; echo "|${PIPESTATUS[0]}")"
   check_eq "...run --mount=DIR (125)" "omabox: run: unknown option --mount=/x $ro (omabox help run)|125" \

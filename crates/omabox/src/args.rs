@@ -270,7 +270,7 @@ pub fn unknown_opt(ctx: &Ctx, label: &str, opt: &[u8]) -> Exit {
 
 /// What bwrap, docker and mount call a mount (#648), where --ro-bind is what a box has.
 const MOUNT_WORDS: [&str; 3] = ["--bind", "--mount", "--volume"];
-const RO_BIND_HINT: &str = " (a folder goes in with --ro-bind DIR[:DEST], read-only; one the app writes to: copy it into the box HOME, omabox path --home)";
+const RO_BIND_HINT: &str = " (a folder goes in with --ro-bind DIR[:DEST], read-only; one the app writes to is copied into the box HOME: --seed DIR:DEST, or omabox path --home of a box that is up)";
 
 /// unknown_opt, the message ending in HINT (when there is one); for one of MOUNT_WORDS, where the
 /// command takes --ro-bind, that alone.
