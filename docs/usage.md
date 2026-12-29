@@ -163,6 +163,26 @@ it a rule rather than the agent's judgement, add a line to your agent's global i
 [The guard](guard.md) makes a slip fail. When an agent needs something only you can do in its box (a
 sign-in, a choice), `omabox ask MESSAGE` sends you one notification, whose button lends you the box.
 
+### Omarchy's agent tools in a box
+
+On an Omarchy that ships these commands, start a box with `omabox up`. To inspect the same desktop
+as `omabox shot`, run `omabox run -- omarchy agent computer windows --foreground`. Keep
+`--foreground` on subsequent computer commands **inside the box**. Without `omabox run --`,
+`--foreground` targets your real desktop.
+
+Without the flag, `agent computer` can start another Hyprland inside the box. Its windows then
+appear on that desktop's screenshots. Setting `OMARCHY_AGENT_DESKTOP=0` inside the box keeps
+the agent on a hidden workspace, where it can fill accessible fields but cannot move the pointer.
+
+`ask`, `borrow` and `--confirm` send notifications to the box. A confirmation left there expires
+and the command refuses the action. Use `omabox ask MESSAGE` from outside the box to reach the
+person at the keyboard.
+
+For a web page, `omabox run -- omarchy agent browser open URL` keeps the browser profile and
+downloads in the box. If Chrome's launcher in `/usr/bin` needs its program under `/opt/google/chrome`,
+start the box with `omabox up --ro-bind /opt/google/chrome`. Chromium installed under `/usr` needs
+no extra mount.
+
 ## Plain boxes
 
 ```bash
