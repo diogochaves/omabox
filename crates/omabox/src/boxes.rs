@@ -140,10 +140,10 @@ fn pasta_pid(d: &[u8]) -> bool {
     let Some(pasta) = box_pasta(d) else {
         return false;
     };
-    let Some(bw) = procfs::children(&pasta).into_iter().next() else {
+    let Some(bw) = pasta_command(&pasta) else {
         return false;
     };
-    // pasta -> bwrap -> the box's PID 1, whose pid in pasta's ns is the child-pid.
+    // bwrap -> the box's PID 1, whose pid in pasta's ns is the child-pid.
     for p in procfs::children(&bw) {
         if procfs::status(&p, "NSpid", 3).is_some_and(|v| v == inner) {
             let _ = std::fs::write(at(d, "pid"), cat!(p, "\n"));
@@ -151,6 +151,30 @@ fn pasta_pid(d: &[u8]) -> bool {
         }
     }
     false
+}
+
+fn pasta_comm(comm: &[u8]) -> bool {
+    let named = |n: &[u8]| comm == n || comm.starts_with(&cat!(n, "."));
+    named(b"pasta") || named(b"passt")
+}
+
+/// The command PASTA runs, a box's outer bwrap: its child, or since passt 2026_12_23 that child's,
+/// a pasta too, which stays as its pid namespace's init (#654). That one is non-dumpable: its
+/// namespaces can be neither read nor entered, the command's can.
+pub fn pasta_command(pasta: &[u8]) -> Option<Vec<u8>> {
+    pasta_command_in(pasta, procfs::children, |p| procfs::read(p, "comm"))
+}
+
+fn pasta_command_in(
+    pasta: &[u8],
+    children: impl Fn(&[u8]) -> Vec<Vec<u8>>,
+    comm: impl Fn(&[u8]) -> Option<Vec<u8>>,
+) -> Option<Vec<u8>> {
+    let kid = children(pasta).into_iter().next()?;
+    if pasta_comm(&comm(&kid)?) {
+        return children(&kid).into_iter().next();
+    }
+    Some(kid)
 }
 
 /// The pid in pasta.pid while it is still this box's pasta: a pasta (its comm: pasta re-execs itself
@@ -161,9 +185,7 @@ pub fn box_pasta(d: &[u8]) -> Option<Vec<u8>> {
         .ok()
         .map(|v| strip_nl(&v))
         .filter(|v| !v.is_empty())?;
-    let comm = procfs::read(&pasta, "comm")?;
-    let named = |n: &[u8]| comm == n || comm.starts_with(&cat!(n, "."));
-    if !named(b"pasta") && !named(b"passt") {
+    if !pasta_comm(&procfs::read(&pasta, "comm")?) {
         return None;
     }
     let cmdline: Vec<u8> = std::fs::read(shell::path(&cat!("/proc/", pasta, "/cmdline")))
@@ -1303,6 +1325,42 @@ mod tests {
 
     /// #526: a state file is replaced whole: a reader meanwhile never sees it empty, and a link at
     /// its name is replaced, not written through.
+    /// #654: pasta's command with and without an init of pasta's between them, and none yet.
+    #[test]
+    fn pastas_command_in_both_layouts() {
+        let find = |tree: &[(&str, &str, &str)]| {
+            pasta_command_in(
+                b"10",
+                |p| {
+                    let of = |t: &&(&str, &str, &str)| t.1.as_bytes() == p;
+                    let kids = tree.iter().filter(of);
+                    kids.map(|t| t.0.as_bytes().to_vec()).collect()
+                },
+                |p| {
+                    let me = tree.iter().find(|t| t.0.as_bytes() == p);
+                    me.map(|t| t.2.as_bytes().to_vec())
+                },
+            )
+            .map(|p| String::from_utf8(p).unwrap())
+        };
+        let old = [("11", "10", "bwrap"), ("12", "11", "bwrap")];
+        assert_eq!(find(&old).as_deref(), Some("11"), "up to 2026_12_04");
+        for init in ["pasta", "pasta.avx2", "passt.avx2"] {
+            let new = [
+                ("11", "10", init),
+                ("12", "11", "bwrap"),
+                ("13", "12", "bwrap"),
+            ];
+            assert_eq!(
+                find(&new).as_deref(),
+                Some("12"),
+                "since 2026_12_23: {init}"
+            );
+            assert_eq!(find(&new[..1]), None, "{init}: its command not there yet");
+        }
+        assert_eq!(find(&[]), None, "no child");
+    }
+
     #[test]
     fn state_write_never_shows_an_empty_file() {
         let d = std::env::temp_dir().join(format!("omabox-statew-{}", std::process::id()));

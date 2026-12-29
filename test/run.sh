@@ -8962,10 +8962,10 @@ while True:
   # An address the host gains after up: the box's reaper puts it in the rule as it comes. (sets: the
   # rule's addresses, read where pasta's shell set them, in pasta's namespaces through its child, by
   # the nft omabox runs: off the user's PATH on openSUSE, #439)
-  local pp kid nftp
+  local kid nftp
   nftp=$(host_nft) || nftp=nft
-  pp=$(cat "$XDG_RUNTIME_DIR/omabox/$B/pasta.pid" 2>/dev/null) || pp=""
-  kid=$(pgrep -P "${pp:-0}" | head -1) || kid=""
+  # (pasta's command, the outer bwrap: the box's PID 1's parent, whatever pasta keeps between, #654)
+  kid=$(awk '/^PPid:/ { print $2 }' "/proc/$(cat "$XDG_RUNTIME_DIR/omabox/$B/pid" 2>/dev/null)/status" 2>/dev/null) || kid=""
   local rlog=$XDG_RUNTIME_DIR/omabox/$B/reap.log
   sets() { nsenter -t "${kid:-0}" -U -n --preserve-credentials "$nftp" list table inet omabox 2>&1; }
   # rule_has IN|OUT REGEX: the rule's sets hold (or not) REGEX; when not, they and reap.log said
@@ -9037,7 +9037,7 @@ EOF
       _ "$f/nft" "$nftp" "$(id -u)" "$(id -g)" env HOME="$h" "$CLI" up "$B2" --no-shell "${look[@]}" 2>&1); then
     no "up with a stand-in nft for its reaper" "$UP_OUT"; return
   fi
-  kid2=$(pgrep -P "$(cat "$XDG_RUNTIME_DIR/omabox/$B2/pasta.pid" 2>/dev/null || echo 0)" | head -1) || kid2=""
+  kid2=$(awk '/^PPid:/ { print $2 }' "/proc/$(cat "$XDG_RUNTIME_DIR/omabox/$B2/pid" 2>/dev/null)/status" 2>/dev/null) || kid2=""
   rlog2=$XDG_RUNTIME_DIR/omabox/$B2/reap.log
   sets2() { nsenter -t "${kid2:-0}" -U -n --preserve-credentials "$nftp" list table inet omabox 2>&1; }
   # in2 REGEX: the second box's rule holds REGEX (when not: it, and reap.log's end)

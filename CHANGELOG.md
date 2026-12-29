@@ -32,6 +32,9 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
   your desktop ([#650](https://github.com/diogochaves/omabox/issues/650)).
 
 ### Fixed
+- **No box started with passt 2026_12_23** (Arch and Debian sid have it): `up` said "died while starting"
+  after 10 s, for a box that was fine
+  ([#654](https://github.com/diogochaves/omabox/issues/654)).
 - **A Vulkan app (Godot, vkcube) opened no window in a box on an NVIDIA card with a screen connected, and
   nothing said why**: `run -d --wait`, `wait window` and `look app` now do, with the GPU to start a box on
   ([#643](https://github.com/diogochaves/omabox/issues/643)).

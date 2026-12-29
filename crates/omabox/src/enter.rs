@@ -168,16 +168,13 @@ impl Entry {
     }
 
     /// The namespaces pasta made for the box in D (its user and network ones: root there, the
-    /// network the box's), through pasta's child, pinned: the protected ports' rule is changed there
+    /// network the box's), through pasta's command, pinned: the protected ports' rule is changed there
     /// (#399), where pasta's shell set it and the box's processes have no capability. Err when the
-    /// box has no pasta of its own, or that child is not in a network namespace other than ours.
+    /// box has no pasta of its own, or that command is not in a network namespace other than ours.
     pub fn pasta(d: &[u8]) -> Result<Entry, Vec<u8>> {
         let esrch = || cat!(FAIL, errno_text(libc::ESRCH), "\n");
         let pasta = crate::boxes::box_pasta(d).ok_or_else(esrch)?;
-        let kid = crate::procfs::children(&pasta)
-            .into_iter()
-            .next()
-            .ok_or_else(esrch)?;
+        let kid = crate::boxes::pasta_command(&pasta).ok_or_else(esrch)?;
         let n: libc::pid_t = std::str::from_utf8(&kid)
             .ok()
             .and_then(|p| p.parse().ok())
@@ -192,12 +189,12 @@ impl Entry {
         let low = unsafe { OwnedFd::from_raw_fd(fd) };
         let pidfd = crate::exec::dup_hi(low.as_raw_fd()).map_err(|_| esrch())?;
         drop(low);
-        // Pinned, still that pasta's child (a pid reused before the pidfd was opened is not), in a
+        // Pinned, still that pasta's command (a pid reused before the pidfd was opened is not), in a
         // network namespace that is not ours.
         let net =
             |p: &[u8]| std::fs::read_link(crate::shell::path(&cat!("/proc/", p, "/ns/net"))).ok();
         if crate::boxes::box_pasta(d).as_ref() != Some(&pasta)
-            || !crate::procfs::children(&pasta).contains(&kid)
+            || crate::boxes::pasta_command(&pasta).as_ref() != Some(&kid)
             || net(&kid).is_none()
             || net(&kid) == net(b"self")
         {
