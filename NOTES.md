@@ -18875,6 +18875,16 @@ from them.
       screen's, so each is given that one, a dropped one too when it comes back after a `mode`.
     - Not taken: 60 kept in Hyprland with `frames` alone corrected (apps that pace themselves by
       `wl_output` would still be told a rate nothing runs at); a wlroots or aquamarine build with a finer timer.
+963. **wf-recorder's own conversion to yuv slides the picture right** (2026-12-29, #632; follows 312). Its
+    filter graph sets `scale_sws_opts` to `flags=fast_bilinear` (0.6.0, `frame-writer.cpp`), and swscale's
+    fast bilinear steps a little over a source pixel for each one it writes, at an unchanged size too. Black
+    and white stripes against a shot, the same on AMD and NVIDIA: 0.05 px at x 130, 0.55 at 1800, 1.0 at
+    3310, whatever the screen's width. Plain ffmpeg with that flag, no box, does the same; the fps pass and
+    the layout's `scale` (default flags) do not. With `-F scale=flags=area:out_range=full` its converter
+    has nothing left to do: 0.00 px at every width. Measured at 3440x1440, CPU time for 210 frames:
+    - `area`: 1.76 s, as `fast_bilinear` (1.75); luma exact, greys neutral, chroma the mean of its two pixels.
+    - `bilinear`: as fast, but greys come out 127,127: white is 253,253,251 in the video.
+    - `bilinear+accurate_rnd`: the values of `area`, 2.55 s.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

@@ -33,12 +33,14 @@ pub const START_SH: &str = r###"
       libopenh264) q=(-p rc_mode=quality -p qmin="$c" -p qmax="$c") ;;
       *) e=libx264 q=(-p preset=ultrafast -p crf="$c") ;;
     esac
+    # Its own conversion to yuv is swscale's fast_bilinear, which steps a little over a pixel at a time:
+    # the picture slid left to right, 1 px at x 3431 (#632, finding 963). Ours, given as its filter.
     while [ $# -ge 2 ]; do
       d=$1 o=$2; shift 2
       case $d in */m[0-9]*) rm -rf "$d" ;; esac
       mkdir -p "$d" && rm -f "$d"/raw.mkv "$d"/out.mp4 "$d"/first-frame "$d"/last-frame "$d"/frames || exit 125
       (exec >"$d/wf-recorder.log" 2>&1 3>&-; trap - INT QUIT; export WAYLAND_DEBUG=client
-        exec setsid -- wf-recorder -y -D -o "$o" -c "$e" -x yuvj420p "${q[@]}" -f "$d/raw.mkv" 2> >(first "$d")) &
+        exec setsid -- wf-recorder -y -D -o "$o" -c "$e" -x yuvj420p -F scale=flags=area:out_range=full "${q[@]}" -f "$d/raw.mkv" 2> >(first "$d")) &
       echo "$!" >&3
     done"###;
 pub const ALIVE_SH: &str = r###"for i in 1 2 3 4 5; do sleep 0.1; for p; do kill -0 "$p" 2>/dev/null || exit 1; done; done"###;

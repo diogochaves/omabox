@@ -17,6 +17,9 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
   frame: it now gets the nearest such rate, and `up`, `ls`, `mode`, `frames` and the box's apps are told that
   one (`@58.82` for 60, `@142.85` for 144), every monitor at the main screen's
   ([#636](https://github.com/diogochaves/omabox/issues/636)).
+- **`record`'s picture slid to the right across the screen**, 1 px at the right edge of a 3440 px wide one
+  (half that at 1920), and blurred thin vertical lines: each pixel is now where `shot` has it
+  ([#632](https://github.com/diogochaves/omabox/issues/632)).
 - **`press` said nothing of a dialog that opened without the focus, or that another app's window took it
   from**: it now lists the window the control's app opened either way (`opened, not focused: WINDOW:`,
   `opened_not_focused` in `--json`), and one that got a closed window's address is no longer read as
