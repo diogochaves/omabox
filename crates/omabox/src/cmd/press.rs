@@ -1262,7 +1262,8 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         .iter()
         .find(|w| place.kind == Kind::Window && w.address == place.address);
     let mut st = None;
-    if !o.no_changes && !o.sa.pauses() {
+    // (--no-changes waits for nothing but its --shot)
+    if o.sa.settles() || !(o.no_changes || o.sa.pauses()) {
         let mut s = Settle::default();
         s.quiet = true;
         s.begin(ctx, &[b"settle".to_vec()])?;
@@ -1296,13 +1297,12 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         };
         emit(&o, &a)?;
         o.sa.pause();
-        return o.sa.take(ctx);
+        let late = st.and_then(|st| settled(ctx, st));
+        o.sa.take(ctx)?;
+        return in_time(late, false);
     }
     o.sa.pause();
-    let late = match st {
-        Some(st) => settled(ctx, st),
-        None => None,
-    };
+    let late = st.and_then(|st| settled(ctx, st));
     // From here nothing ends the command before its answer (#602).
     let is_up = |ctx: &Ctx| match acted_on {
         // (its address alone may be the next window's by now: #649)
@@ -1393,19 +1393,25 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     };
     emit(&o, &a)?;
     o.sa.take(ctx)?;
-    if let Some(m) = late {
-        say(cat!(
-            "press: the screen did not settle (",
-            m,
-            if a.diff.is_some() {
-                "): the difference above is as it stood then"
-            } else {
-                "): the press went out all the same"
-            }
-        ));
-        return Err(Exit(124));
-    }
-    Ok(())
+    in_time(late, a.diff.is_some())
+}
+
+/// The end of a press: exit 124 with LATE, why the screen did not settle, when it did not. DIFF: a
+/// difference was said.
+fn in_time(late: Option<Vec<u8>>, diff: bool) -> Res<()> {
+    let Some(m) = late else {
+        return Ok(());
+    };
+    say(cat!(
+        "press: the screen did not settle (",
+        m,
+        if diff {
+            "): the difference above is as it stood then"
+        } else {
+            "): the press went out all the same"
+        }
+    ));
+    Err(Exit(124))
 }
 
 /// Number N in ALL.

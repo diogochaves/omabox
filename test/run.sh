@@ -24775,6 +24775,7 @@ def build(app):
     def inc(*_):
         n[0] += 1; label.set_text("count %d" % n[0]); return True
     x = Gtk.Button(label="Add"); x.connect("clicked", inc); b.append(x)
+    b.append(Gtk.Button(label="Nothing"))
     k = Gtk.EventControllerKey(); k.connect("key-pressed", lambda c, v, *_: v == Gdk.KEY_a and inc())
     w.add_controller(k)
     # a film: every frame another
@@ -24814,6 +24815,9 @@ PY
   timed press -b "$B" Add --window "$WM" --after 700ms --no-changes
   check_match "press --after --no-changes: the first line, then the pause ($ms ms)" '^0 pressed by action click: [^|]*\|$' "$rc $(tr '\n' '|' <<<"$out")"
   check "...paused" test "$ms" -ge 700
+  rc=0; out=$(ob press -b "$B" Nothing --window "$WM" --no-changes --shot "$o/n.png" 2>/dev/null) || rc=$?
+  check_match "press --no-changes --shot: waits as --wait, 124 in a film, the shot all the same" \
+    "^124 pressed by action click: [^|]*\|$o/n.png\|\$" "$rc $(tr '\n' '|' <<<"$out")"
   timed keys -b "$B" --window "$WM" --after 700ms a
   check_eq "keys --after alone: a pause, nothing said" "0 " "$rc $out"
   check "...paused ($ms ms)" test "$ms" -ge 700
@@ -24831,6 +24835,36 @@ PY
   check "...neither counted" counted 5
   ob run -b "$B" -- pkill -f /home/sbx/moving.py >/dev/null 2>&1 || true
   ob wait -b "$B" --timeout 10s window "$WM" --gone >/dev/null 2>&1
+  # A change that takes its time: from red to green in steps, 900 ms (each well within --quiet).
+  cat > "$H/slow.py" <<'PY'
+import gi
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk, GLib
+def build(app):
+    w = Gtk.ApplicationWindow(application=app, title="Slow")
+    b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    c = [1, 0, 0]
+    area = Gtk.DrawingArea(vexpand=True)
+    def draw(_, cr, wd, h): cr.set_source_rgb(*c); cr.paint()
+    area.set_draw_func(draw)
+    n = [0]
+    def turn():
+        n[0] += 1; c[:] = [1 - n[0] / 9, n[0] / 9, 0]; area.queue_draw(); return n[0] < 9
+    x = Gtk.Button(label="Turn"); x.connect("clicked", lambda _: GLib.timeout_add(100, turn) and None)
+    b.append(x); b.append(area)
+    w.set_child(b); w.present()
+app = Gtk.Application(application_id="org.omabox.Slow")
+app.connect("activate", build)
+app.run(None)
+PY
+  ob run -b "$B" -d --wait -- python3 /home/sbx/slow.py >/dev/null 2>&1
+  rc=0; out=$(ob press -b "$B" Turn --window 'title:^Slow$' --no-changes --shot "$o/s.png" 2>/dev/null) || rc=$?
+  check_match "press --no-changes --shot, a change of 900 ms: the first line, then the path" \
+    "^0 pressed by action click: [^|]*\"Turn\"[^|]*\|$o/s.png\|\$" "$rc $(tr '\n' '|' <<<"$out")"
+  check_eq "...the shot has its end (green, no longer red)" "0,255,0" \
+    "$(magick "$o/s.png" -gravity center -crop 1x1+0+0 -format '%[fx:round(255*u.r)],%[fx:round(255*u.g)],%[fx:round(255*u.b)]' info: 2>&1)"
+  ob run -b "$B" -- pkill -f /home/sbx/slow.py >/dev/null 2>&1 || true
+  ob wait -b "$B" --timeout 10s window 'title:^Slow$' --gone >/dev/null 2>&1
   # A window that does settle: satisfied, the shot after.
   if command -v foot >/dev/null; then
     ob run -b "$B" -d --wait -- foot -o cursor.blink=no -T Quiet sh -c 'read -r x; sleep 60' >/dev/null 2>&1

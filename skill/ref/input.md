@@ -114,7 +114,8 @@ Sections:
   `clicked at X,Y: ...` (no action to take, or `--pointer`). Then what changed, by number: `new:`,
   `changed:` (old -> new), `gone:`, `N unchanged`, `focus moved to WINDOW:` with its listing (a
   dialog of its own; `opened, not focused: WINDOW:` for one its app opened without the focus, or that
-  another app's window took it from: it is there, waiting), or `closed`. `read in part ...` (over 4000 nodes, a busy app): what was not
+  another app's window took it from: it is there, waiting; of several only one is listed: `omabox windows`), or `closed`.
+  `read in part ...` (over 4000 nodes, a busy app): what was not
   reached is not said as new or gone, and may still be there. `not listed after the press: WHY` (a
   page with no controls, a busy app): exit 0, it was pressed: look, never press again. A number whose control is gone, or whose name or row is no longer what was printed, is
   refused (exit 3): list again. Several matching a name: exit 3, listed; say it by number.

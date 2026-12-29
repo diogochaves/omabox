@@ -997,13 +997,14 @@ coordinates; `(sent, not answered)` when the app took longer than the call), the
 `changed:` (name, value, states or row, old -> new), `gone:`, `N unchanged`; `focus moved to WINDOW:`
 and that window's listing when another window of the box took the focus (a dialog). A window the
 control's app opened since is the one listed whatever has the focus: `opened, not focused: WINDOW:`
-when it opened without it, or another app's window took it. `closed` when
+when it opened without it, or another app's window took it (of several, the one with the focus, else the
+last: `omabox windows` lists the others). `closed` when
 the window is gone, then `focus now on WINDOW` (one line) where the app opened none. A change of `focused` alone is no change.
 A read cut short (4000 nodes, its time) says `read in part before/after the press: ...`: what it
 did not reach is never said as new or gone. A window that cannot be read after the press (a page
 with no controls, a busy app) says `not listed after the press: WHY`: exit 0, the press went out, so
 do not press again. Exit 1 is a press that failed or was refused.
---no-changes: the first line only, nothing waited for. --json: one object `how {way, did, answered,
+--no-changes: the first line only, nothing waited for but --shot's settling. --json: one object `how {way, did, answered,
 at, enter}, control, new, changed, gone, unchanged, read, read_why, focus_moved {window, address,
 controls, whole}, opened_not_focused (the same), closed` (`read`: whole, part or none; `new` or `gone` null when a cut read cannot tell, both with none). Exit 3: no control matched, several did (listed), a number stale or retired; 124: the
 screen did not settle (the difference as it stood then).
