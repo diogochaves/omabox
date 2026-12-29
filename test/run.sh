@@ -22327,6 +22327,7 @@ t_unit_guard_settings() {
   check_eq "...no permission decision: the rules still decide" null "$(hk 'omabox ls' | jq -c '.hookSpecificOutput.permissionDecision')"
   check_eq "...any other command: nothing" "" "$(hk 'ls -la' a04f)"
   check_eq "...another tool: nothing" "" "$(hk 'omabox ls' "" Read)"
+  check_eq "...one that only has the word in a string: nothing (#639)" "" "$(hk "grep -n 'omabox log' notes.txt")"
   check_eq "...one already marked: nothing" "" "$(hk $'omabox ls\n# omabox-agent=x')"
   check_eq "...an id that is not one: nothing" "" "$(hk 'omabox ls' "a b'")"
   check_eq "...with omabox gone: nothing, and no failure" "0:" \

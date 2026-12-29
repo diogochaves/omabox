@@ -130,20 +130,190 @@ pub fn hook_output(input: &[u8]) -> Option<Vec<u8>> {
     serde_json::to_vec(&o).ok()
 }
 
-/// Whether CMD runs omabox: the word `omabox` as a command word, at the start or after a blank,
-/// `;`, `|`, `&`, `(`, a quote or a backtick, or as the last part of a path (`bin/omabox`), and
-/// followed by a blank, the end, or one of those. A path that only passes through a folder of that
-/// name (`cat crates/omabox/src/x.rs`) is not one: marking it made auto mode refuse the call once.
+/// Whether CMD runs omabox: the word `omabox`, or a path to it (`bin/omabox`), where a command
+/// starts (#639): not in an argument, a quoted string, a comment, a heredoc's body or a path through
+/// a folder of that name (#526), for a mark there made auto mode refuse the call. Reads just enough
+/// shell for that; an odd shape it misses only leaves the agent a guess, by directory.
 fn names_omabox(cmd: &str) -> bool {
-    let b = cmd.as_bytes();
-    let w = b"omabox";
-    let before = |c: u8| c.is_ascii_whitespace() || b";|&(\"'`/".contains(&c);
-    let after = |c: u8| c.is_ascii_whitespace() || b";|&)\"'`".contains(&c);
-    (0..b.len().saturating_sub(w.len() - 1)).any(|i| {
-        b[i..].starts_with(w)
-            && (i == 0 || before(b[i - 1]))
-            && b.get(i + w.len()).is_none_or(|&c| after(c))
-    })
+    let mut s = Scan {
+        b: cmd.as_bytes(),
+        i: 0,
+        depth: 0,
+        found: false,
+    };
+    s.commands(None);
+    s.found
+}
+
+/// What the next word of a command is.
+#[derive(Clone, Copy, PartialEq)]
+enum Next {
+    /// The command itself, or what may come before it (`A=1`, `then`, a wrapper).
+    Command,
+    /// After a wrapper (`timeout 5`): the same, or an option or number of the wrapper's.
+    Wrapped,
+    /// The value of a wrapper's option.
+    Value,
+    /// An argument of `bash` or `sh`; the one after its `-c` is a command line.
+    Shell,
+    Line,
+    Argument,
+}
+
+struct Scan<'a> {
+    b: &'a [u8],
+    i: usize,
+    depth: u8,
+    found: bool,
+}
+
+impl Scan<'_> {
+    /// Reads commands up to END (`)` or a backtick), or to the end; ends at the first omabox.
+    fn commands(&mut self, end: Option<u8>) {
+        let (mut next, mut parens, mut heredocs) = (Next::Command, 0, Vec::new());
+        self.depth += 1;
+        if self.depth > 16 {
+            self.i = self.b.len();
+        }
+        while let Some(&c) = self.b.get(self.i).filter(|_| !self.found) {
+            let rest = &self.b[self.i..];
+            if Some(c) == end && parens == 0 {
+                break;
+            } else if rest.starts_with(b"&>") || matches!(c, b'<' | b'>') {
+                // (a redirection and its target; a heredoc's body starts at the next line)
+                let n = rest.iter().take_while(|c| b"<>&|".contains(c)).count();
+                self.i += n;
+                let tabs = &rest[..n] == b"<<" && rest.get(n) == Some(&b'-');
+                self.i += usize::from(tabs);
+                while matches!(self.b.get(self.i), Some(b' ' | b'\t')) {
+                    self.i += 1;
+                }
+                let target = self.word(end);
+                if &rest[..n] == b"<<" {
+                    heredocs.push((target, tabs));
+                }
+            } else if b"\n;|&()".contains(&c) {
+                self.i += 1;
+                next = Next::Command;
+                match c {
+                    b'(' => parens += 1,
+                    b')' => parens = (parens - 1).max(0),
+                    b'\n' => heredocs.drain(..).for_each(|(e, tabs)| self.body(&e, tabs)),
+                    _ => {}
+                }
+            } else if c.is_ascii_whitespace() {
+                self.i += 1;
+            } else if c == b'#' {
+                self.i += rest.iter().position(|&c| c == b'\n').unwrap_or(rest.len());
+            } else {
+                let w = self.word(end);
+                if !w.is_empty() {
+                    next = self.after(next, &w);
+                }
+            }
+        }
+        self.depth -= 1;
+    }
+
+    /// Past a heredoc's body, to the line after the one that is E.
+    fn body(&mut self, e: &[u8], tabs: bool) {
+        while self.i < self.b.len() {
+            let l = self.b[self.i..]
+                .split(|&c| c == b'\n')
+                .next()
+                .unwrap_or(b"");
+            self.i = (self.i + l.len() + 1).min(self.b.len());
+            let t = l.iter().take_while(|&&c| tabs && c == b'\t').count();
+            if &l[t..] == e {
+                break;
+            }
+        }
+    }
+
+    /// The word at i without its quotes, each `$(...)` in it read as commands and left as a `$`.
+    fn word(&mut self, end: Option<u8>) -> Vec<u8> {
+        let (mut w, mut quote) = (Vec::new(), None);
+        while let Some(&c) = self.b.get(self.i).filter(|_| !self.found) {
+            let sub = match c {
+                b'`' if end != Some(b'`') => Some((1, b'`')),
+                b'$' if self.b.get(self.i + 1) == Some(&b'(') => Some((2, b')')),
+                _ => None,
+            };
+            if quote.is_none() && (c.is_ascii_whitespace() || b";|&()<>".contains(&c))
+                || c == b'`' && sub.is_none() && quote != Some(b'\'')
+            {
+                break;
+            }
+            self.i += 1;
+            match (c, quote) {
+                (_, Some(q)) if c == q => quote = None,
+                (_, Some(b'\'')) => w.push(c),
+                (b'\'' | b'"', None) => quote = Some(c),
+                (b'\\', _) => {
+                    w.extend(self.b.get(self.i).filter(|&&c| c != b'\n'));
+                    self.i += 1;
+                }
+                _ => match sub {
+                    Some((n, close)) => {
+                        self.i += n - 1;
+                        self.commands(Some(close));
+                        self.i += 1;
+                        w.push(b'$');
+                    }
+                    None => w.push(c),
+                },
+            }
+        }
+        w
+    }
+
+    /// What comes after the word W, which was NEXT.
+    fn after(&mut self, next: Next, w: &[u8]) -> Next {
+        let name = w.rsplit(|&c| c == b'/').next().unwrap_or(w);
+        let assigned = w.iter().position(|&c| c == b'=').is_some_and(|n| {
+            w[..n]
+                .iter()
+                .all(|c| c.is_ascii_alphanumeric() || *c == b'_')
+        });
+        match next {
+            Next::Command | Next::Wrapped if assigned => next,
+            Next::Wrapped if w[0] == b'-' => match w {
+                // (those of env, exec, timeout and xargs whose value is no number)
+                [_, b'u' | b's' | b'a' | b'I' | b'C' | b'd' | b'E'] => Next::Value,
+                _ => next,
+            },
+            Next::Wrapped if w[0].is_ascii_digit() => next,
+            Next::Value => Next::Wrapped,
+            Next::Command | Next::Wrapped => match name {
+                b"omabox" => {
+                    self.found = true;
+                    next
+                }
+                b"if" | b"then" | b"elif" | b"else" | b"while" | b"until" | b"do" | b"!" | b"{" => {
+                    Next::Command
+                }
+                b"env" | b"exec" | b"time" | b"nice" | b"ionice" | b"timeout" | b"xargs"
+                | b"nohup" | b"setsid" | b"stdbuf" => Next::Wrapped,
+                b"bash" | b"sh" | b"dash" | b"zsh" => Next::Shell,
+                b"eval" => Next::Line,
+                _ => Next::Argument,
+            },
+            Next::Shell if w[0] == b'-' && w.get(1) != Some(&b'-') && w.contains(&b'c') => {
+                Next::Line
+            }
+            Next::Line => {
+                let mut s = Scan {
+                    b: w,
+                    i: 0,
+                    ..*self
+                };
+                s.commands(None);
+                self.found = s.found;
+                Next::Argument
+            }
+            Next::Shell | Next::Argument => next,
+        }
+    }
 }
 
 /// `omabox _agent-hook`: hook_output for the input on stdin; always exits 0 (a hook that fails only
@@ -500,6 +670,14 @@ mod tests {
         );
     }
 
+    /// The hook reads any command: nesting without end stops, it does not run out of stack.
+    #[test]
+    fn a_command_nested_without_end() {
+        for c in ["$(", "\"$(", "`\"", "bash -c \"$("] {
+            assert!(!names_omabox(&c.repeat(200_000)), "{c}");
+        }
+    }
+
     /// The hook's mark, as the command line of the shell that runs the command has it.
     #[test]
     fn the_mark_read_from_a_command_line() {
@@ -558,6 +736,21 @@ mod tests {
             "ls ~/.cache/omabox-x",
             "cd /w/omabox-site && ls",
             "grep -r omaboxes .",
+            // nor is the word in a string, an argument, a comment or a heredoc's body (#639)
+            "grep -n 'omabox log' notes.txt",
+            "git commit -m \"fix omabox note\"",
+            "git commit -m \"One\n\nomabox up now; omabox down too (omabox ls)\" && git push",
+            "git commit -F - <<'EOF'\nOne\n\nomabox up now\nEOF",
+            "git commit -m \"$(cat <<'EOF'\nOne (it's)\n\nomabox up now\nEOF\n)\"",
+            "cat > x.sh <<-EOF\n\tomabox up\n\tEOF\nls",
+            "gh issue create --title 'a' --body 'x\nomabox up'",
+            "ls # then omabox up",
+            "command -v omabox; which omabox",
+            "[ -x bin/omabox ] && echo omabox",
+            "echo \"use \\`omabox up\\`\" | cat",
+            "rg 'a|omabox' x; cd ~/code/omabox",
+            "ls 2>/dev/null >omabox &>omabox",
+            "bash x.sh omabox",
         ] {
             assert!(
                 run(serde_json::json!({"tool_name": "Bash", "tool_input": {"command": c}}))
@@ -572,6 +765,34 @@ mod tests {
             "a=$(omabox path)",
             "bash -c 'omabox ls'",
             "true|omabox",
+            "bash -c 'cd x; omabox ls'",
+            "bash -lc \"cd $(pwd) && omabox ls\"",
+            "sh -euc 'omabox ls'",
+            "timeout 60 bash -c 'omabox ls'",
+            "timeout -k 5 10 omabox up",
+            "timeout -s KILL 5 omabox up",
+            "nice -n 19 ionice -c3 omabox up",
+            "env -u X A=1 omabox up",
+            "A='x y' B=2 exec omabox up",
+            "time bin/omabox up",
+            "ls | xargs -I {} omabox down {}",
+            "! omabox ls",
+            "if omabox ls; then echo; fi",
+            "for b in a b; do omabox down $b; done",
+            "while true; do if x; then omabox ls; else omabox up; fi; done",
+            "f() { omabox run -- \"$@\"; }; f x",
+            "(cd x && omabox up)",
+            "echo \"at $(omabox path) now\"",
+            "echo `omabox path`",
+            "x &\nomabox ls",
+            "cd x && \\\n  omabox up",
+            "ls 2>&1 | omabox run -- cat",
+            "cat <<EOF >x\nit's\nEOF\nomabox ls",
+            "cat <<<\"it's\"; omabox ls",
+            "echo a # it's\nomabox ls",
+            "\"$HOME/bin/omabox\" ls",
+            "\"$(dirname \"$x\")/omabox\" ls",
+            "'omabox' ls",
         ] {
             assert!(
                 run(serde_json::json!({"tool_name": "Bash", "tool_input": {"command": c}}))

@@ -93,9 +93,10 @@ click` (#590).
   shell`, `hyprctl reload`, a theme switch) in your own terminal, or ask the agent to use `omabox
   host`. If omabox is gone (deleted without `guard off`), the hook applies nothing
   and says so in one line. Beside it, a `PreToolUse` hook on Bash (`omabox _agent-hook`, ~1 ms)
-  tells omabox which agent runs a command: a command that runs omabox as a command word (`omabox
-  ...`, `bin/omabox ...`, after `;`, `|`, `&`, `(` or a quote; not a path through a folder of that
-  name, `cat crates/omabox/...`) gets a comment line `#
+  tells omabox which agent runs a command: a command that runs omabox (`omabox ...`, `bin/omabox
+  ...`, after `;`, `|`, `&`, `(`, `do` and the like, `timeout 5`, or in the string of a `bash -c`; not
+  one that only has the word in an argument, a quoted string, a heredoc or a path, `grep 'omabox log'
+  notes.txt`) gets a comment line `#
   omabox-agent=ID` (the subagent's id, `main` for the main agent), which omabox reads from the shell
   that runs it, so subagents of one session are told apart (who started a box, whose `down` it was).
   It sets no permission: Claude Code's rules decide on the command as before (they read past the
