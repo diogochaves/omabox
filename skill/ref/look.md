@@ -73,7 +73,9 @@ output:
   `run -d` log) naming an error, a crash or a QML file and line (`error`, `critical`, `fatal`,
   `traceback`, `panicked`, `exception`, `segmentation fault`, `core dumped`, `aborted`, `Foo.qml:42`).
   A warning is not one. A file or folder among the program's arguments that the host has and the box
-  does not is one too, though its window opened: the note under it has the option that mounts it. What a terminal runs inside it goes to the terminal, not here.
+  does not is one too, though its window opened: the note under it has the option that mounts it.
+  (An output path the host already has is listed the same, unless the program wrote that file during
+  the look.) What a terminal runs inside it goes to the terminal, not here.
 - **Output**: the first 40 lines, each cut at 200 characters.
 - **Exit**: 0 nothing found, 1 problems, an error of omabox's as its other commands give.
 - `--keep-box`: the box stays up (its name printed) for a follow-up; take it down after.

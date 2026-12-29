@@ -29623,7 +29623,7 @@ look_exit_checks() {
   mkdir -p "$proj-out/data"; : > "$proj-out/old.log"
   out=$(cd "$proj" && ob look app -- foot -T data sh -c 'ls -d "$0"; exec sleep 30' "$proj-out/data" 2>&1); rc=$?
   check_match "a window opened without a folder of its arguments: a problem, exit 1 (#647)" \
-    "^1 .*"$'\n''window: foot "data" .*'$'\n''problems:'$'\n'"  the box does not have its argument $proj-out/data"$'\n' "$rc $out"
+    "^1 .*"$'\n''window: foot "data" .*'$'\n''problems:'$'\n'"  the box did not have its argument $proj-out/data when it started"$'\n' "$rc $out"
   check_match "...what mounts it as a note" \
     $'\n'"note: $proj-out/data is not in box 'look-[0-9]+' \(a box sees [^)]*\): --ro-bind $proj-out/data on the look mounts it"$'\n' "$out"
   out=$(cd "$proj" && ob look app --ro-bind "$proj-out/data" -- foot -T data sh -c 'exec sleep 30' "$proj-out/data" /usr/bin 2>&1); rc=$?
@@ -29638,7 +29638,25 @@ look_exit_checks() {
   rmdir "$proj-nogit/foot"
   out=$(cd "$proj-nogit" && env -u OMABOX "$CLI" look app -- foot -T rel sh -c 'exec sleep 30' ./data 2>&1); rc=$?
   check_match "...one relative to a folder the box lacks: a problem, --overlay on the look" \
-    "^1 .*"$'\n''problems:'$'\n''  the box does not have its argument \./data'$'\n'"note: \./data is relative to $proj-nogit, which box .*--overlay $proj-nogit -- .* mounts it"$'\n' "$rc $out"
+    "^1 .*"$'\n''problems:'$'\n''  the box did not have its argument \./data when it started'$'\n'"note: \./data is relative to $proj-nogit, which box .*--overlay $proj-nogit -- foot -T rel sh -c 'exec sleep 30' \./data mounts it"$'\n' "$rc $out"
+  # ...a shot (the last look's), and a folder by the box HOME's host path: run's other wordings.
+  local B=$P-lookx h i; t=$(sed -n 's/^screenshot: \([^ ]*\).*/\1/p' <<<"$out")
+  check "a look's shot, to open" test -s "$t"
+  out=$(cd "$proj" && ob look app -- foot -T shot sh -c 'exec sleep 30' "$t" 2>&1); rc=$?
+  check_match "...a shot: a problem, --ro-bind on the look" \
+    "^1 .*"$'\n''problems:'$'\n'"  the box did not have its argument $t when it started"$'\n'"note: $t is a shot, .*: --ro-bind $t on the look mounts it"$'\n' "$rc $out"
+  out=$(cd "$proj" && ob look app --ro-bind "$t" -- foot -T shot sh -c 'exec sleep 30' "$t" 2>&1); rc=$?
+  check_match "...which mounts it: no problems" "^0 .*"$'\n''problems: none' "$rc $out"
+  rm -f "$t"
+  for i in 1 2 3 4 5; do mkdir -p "$proj-out/m$i"; done
+  out=$(cd "$proj" && ob look app -- foot -T many sh -c 'exec sleep 30' "$proj-out"/m{1,2,3,4,5} 2>&1)
+  check_match "...five of them: three named, and how many more" $'\n''note: and 2 more host paths' "$out"
+  up_ok "$B" --desktop plain || { no "up" "$UP_OUT"; return; }
+  h=$(ob path --home -b "$B"); mkdir -p "$h/d1"
+  out=$(cd "$proj" && ob look app -b "$B" -- foot -T home sh -c 'exec sleep 30' "$h/d1" 2>&1); rc=$?
+  check_match "...a folder by the box HOME's host path: a problem, its path in the box" \
+    "^1 .*"$'\n''problems:'$'\n'"  the box did not have its argument $h/d1 when it started"$'\n'"note: $h/d1 is box '$B''s HOME .*: in the box it is /home/sbx/d1"$'\n' "$rc $out"
+  ob down "$B" >/dev/null 2>&1
 }
 
 # #461 (finding 719): look plugin, a plugin in one call: up --plugin in a throwaway box, its state, the
