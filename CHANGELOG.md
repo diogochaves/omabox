@@ -6,6 +6,9 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 ## Unreleased
 
 ### Fixed
+- **`record` could not copy its video out of the box under a `LANG` other than English**: it said that `out.mp4`
+  "is not a file", and left the video in the box
+  ([#629](https://github.com/diogochaves/omabox/issues/629)).
 - `up --plugin` and `restart-shell` could time out waiting for Omarchy's stock bar when a plugin
   had replaced it ([#631](https://github.com/diogochaves/omabox/issues/631)).
 
