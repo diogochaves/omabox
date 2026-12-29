@@ -23007,6 +23007,10 @@ t_unit_guard_dispatcher() {
   check_match "...naming omabox look page" \
     "^omabox guard: not running omarchy agent browser here: where this Omarchy has that command, it runs a browser as the user, in their real HOME \(on a hidden desktop too\), not a box's\. .*omabox look page URL.*omabox host -- omarchy agent browser open example\.com$" \
     "$("${gx[@]}" omarchy agent browser open example.com 2>&1)"
+  check_eq "omarchy agent desktop: refused, exit 4 (#650)" 4 "$("${gx[@]}" omarchy agent desktop claude --prompt hi >/dev/null 2>&1; echo $?)"
+  check_match "...that it opens an app on the user's desktop, one line, its words quoted" \
+    "^omabox guard: not running omarchy agent desktop here: where this Omarchy has that command, it opens a coding agent's app on the user's desktop, and may install it first\. .*omabox run -- APP\. Only when the user asked for that app on their desktop: omabox host -- omarchy agent desktop claude --prompt \"a b\"$" \
+    "$("${gx[@]}" omarchy agent desktop claude --prompt "a b" 2>&1)"
   check_eq "omarchy \"agent computer\" x: refused, x its word" "4|omabox host -- omarchy agent computer x" \
     "$("${gx[@]}" omarchy "agent computer" x >/dev/null 2>&1; echo $?)|$("${gx[@]}" omarchy "agent computer" x 2>&1 | sed 's/.*: omabox host/omabox host/')"
   check_eq "omarchy agent computer -- --help: the command's word, refused" 4 "$("${gx[@]}" omarchy agent computer -- --help >/dev/null 2>&1; echo $?)"
@@ -23017,8 +23021,11 @@ t_unit_guard_dispatcher() {
   check_eq "omarchy agent browser -h: the real omarchy" "real omarchy reached: [agent] [browser] [-h]" \
     "$("${gx[@]}" omarchy agent browser -h >/dev/null 2>&1; cat "$d/stub.log")"
   : > "$d/stub.log"
+  check_eq "omarchy agent desktop --help: the real omarchy" "real omarchy reached: [agent] [desktop] [--help]" \
+    "$("${gx[@]}" omarchy agent desktop --help >/dev/null 2>&1; cat "$d/stub.log")"
+  : > "$d/stub.log"
   local w
-  for w in "agent" "agent other" "agent computers" "phone status" "launch phone"; do
+  for w in "agent" "agent other" "agent computers" "agent desktops" "agent email" "phone status" "launch phone"; do
     # shellcheck disable=SC2086 # (the words, split)
     check_eq "omarchy $w: the real omarchy" "real omarchy reached: [${w// /] [}]" "$("${gx[@]}" omarchy $w >/dev/null 2>&1; cat "$d/stub.log")"
     : > "$d/stub.log"
@@ -23037,6 +23044,9 @@ t_unit_guard_dispatcher() {
   check_eq "...omarchy theme set refused all the same" "4|" "$("${gp[@]}" omarchy theme set x >/dev/null 2>&1; echo $?)|$(cat "$d/stub.log")"
   check_eq "...omarchy agent computer goes on to the real omarchy, words whole (#595)" "real omarchy reached: [agent] [computer] [type] [a b]" \
     "$("${gp[@]}" omarchy agent computer type "a b" >/dev/null 2>&1; cat "$d/stub.log")"
+  : > "$d/stub.log"
+  check_eq "...and omarchy agent desktop (#650)" "real omarchy reached: [agent] [desktop]" \
+    "$("${gp[@]}" omarchy agent desktop >/dev/null 2>&1; cat "$d/stub.log")"
   : > "$d/stub.log"
   # uinput injectors: refused whatever the display, each under its own name, with the box's ways.
   for n in ydotool ydotoold dotool dotoolc evemu-event evemu-play; do

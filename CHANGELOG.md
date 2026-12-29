@@ -9,6 +9,8 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 - `run -d` says when an app that ended at once may have handed over to a copy of it open on your desktop,
   which a box reaches on 127.0.0.1, and names `up --net isolated`
   ([#635](https://github.com/diogochaves/omabox/issues/635)).
+- The guard refuses `omarchy agent desktop` too, where an Omarchy has it: it opens a coding agent's app on
+  your desktop ([#650](https://github.com/diogochaves/omabox/issues/650)).
 
 ### Fixed
 - **A Vulkan app (Godot, vkcube) opened no window in a box on an NVIDIA card with a screen connected, and
