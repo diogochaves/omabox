@@ -586,9 +586,18 @@ pub fn slot_profile(ctx: &Ctx) -> Option<Profile> {
         return recognize(&m.shell_cmd, &ps).map(|(p, _)| p.clone());
     }
     let raw = crate::boxes::run_read(&ctx.d, crate::shellnote::DESK_SHELL_CMD)?;
-    recognize(&raw, &ps)
-        .map(|(p, _)| p.clone())
+    by_variable(&raw, &m.shell_guess, &ps)
+        .or_else(|| recognize(&raw, &ps).map(|(p, _)| p))
+        .cloned()
         .or_else(|| ps.iter().find(|p| p.name == m.shell_guess).cloned())
+}
+
+/// The profile GUESS of a command with a variable in it (`qs -c $qsConfig`, #627): its words alone fit
+/// only the general one, and the copy read the variable.
+fn by_variable<'a>(raw: &[u8], guess: &[u8], ps: &'a [Profile]) -> Option<&'a Profile> {
+    raw.contains(&b'$')
+        .then(|| ps.iter().find(|p| p.name == guess))
+        .flatten()
 }
 
 /// How `up` names profile P: `NAME profile, checked on TEXT` (or `NAME profile, unverified...`).
@@ -635,7 +644,11 @@ pub fn after_ready(ctx: &Ctx, u: &Up) -> Res<()> {
         .then_some(u.desk_copy.guess.as_ref())
         .flatten()
         .and_then(|g| ps.iter().find(|p| &p.name == g));
-    let name = guessed.or_else(|| profile_for(&raw, &ps)).map(said_name);
+    let copied = u.desk_copy.guess.as_deref().unwrap_or_default();
+    let name = guessed
+        .or_else(|| by_variable(&raw, copied, &ps))
+        .or_else(|| profile_for(&raw, &ps))
+        .map(said_name);
     let unit = guessed
         .filter(|_| u.desk_copy.from.as_deref() == Some(b"unit"))
         .map(|p| p.unit.clone());

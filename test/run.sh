@@ -13182,7 +13182,10 @@ t_race() {
   check_match "...then says no box when that up made none" "no box '$B'" "$(cat "$TMP/race-down")"
   # Earlier still, before the up has the lock: the down finds nothing, and the up cancels itself.
   local C=$P-race2 rc
-  ob up "$C" --no-shell > "$TMP/race-up" 2>&1 & a=$!
+  # (its process there first: under load a down was over before the up began, 1 run in 3, and a down
+  # before an up does not cancel it, below)
+  (exec "$CLI" up "$C" --no-shell > "$TMP/race-up" 2>&1) & a=$!
+  until_ok 5 grep -qx omabox "/proc/$a/comm" >/dev/null
   ob down "$C" >/dev/null 2>&1; wait "$a"; rc=$?
   if [ "$rc" = 0 ]; then
     check_eq "a down while its up starts: the box is gone (the down waited for it)" "" "$(ob ls --json | jq -r --arg n "$C" '.[] | select(.name == $n) | .name')"
@@ -14590,11 +14593,11 @@ t_desk_dms() {
 t_desk_source() {
   local base=$TMP/$P-dsrc B=$P-dsrc out D pid
   command -v qs >/dev/null || { skip "a desk box with a shell's own source" "no qs here"; return; }
-  local fh=$base/home rt=$base/rt c=$base/cache q=$base/home/.config/quickshell/t628
+  local fh=$base/home rt=$base/rt c=$base/cache q=$base/home/.config/quickshell/ii
   rm -rf "$base"; mkdir -p "$fh/.config/omabox" "$fh/.config/hypr" "$fh/.local/state" "$fh/.local/share" "$q/translations" "$rt" "$c"; chmod 700 "$rt"
   : > "$fh/.config/omabox/config"
-  printf 'hl.env("t628Conf", "t628")\nhl.on("hyprland.start", function()\n  hl.exec_cmd("qs -c $t628Conf")\nend)\n' > "$fh/.config/hypr/hyprland.lua"
-  printf 'import QtQuick\nimport Quickshell\nimport Quickshell.Wayland\nPanelWindow {\n  WlrLayershell.namespace: "t628"\n  anchors { top: true; left: true; right: true }\n  implicitHeight: 34\n  PasswordChars {}\n}\n' > "$q/shell.qml"
+  printf 'hl.env("t628Conf", "ii")\nhl.on("hyprland.start", function()\n  hl.exec_cmd("qs -c $t628Conf")\nend)\n' > "$fh/.config/hypr/hyprland.lua"
+  printf 'import QtQuick\nimport Quickshell\nimport Quickshell.Wayland\nPanelWindow {\n  WlrLayershell.namespace: "quickshell:bar"\n  anchors { top: true; left: true; right: true }\n  implicitHeight: 34\n  PasswordChars {}\n}\n' > "$q/shell.qml"
   printf 'import QtQuick\nItem { property string typed; property string password: typed.trim() }\n' > "$q/PasswordChars.qml"
   echo '{"Enter password": "Kata sandi", "password": "Passwort"}' > "$q/translations/id_ID.json"
   echo 'const apiKey = "t628t628t628t628t628"' > "$q/Planted.js"
@@ -14602,14 +14605,15 @@ t_desk_source() {
   out=$(cd "$base" && ds up "$B" --desktop desk --net isolated 2>&1) ||
     { no "up --desktop desk, a shell started through a variable" "$out"; ds down "$B" >/dev/null 2>&1; return; }
   ok "up --desktop desk, a shell started through a variable"
-  check_match "...found by its name in the variable" "its shell, first guessed: quickshell \(from config\)" "$out"
+  check_match "...found by its name in the variable" "its shell, first guessed: illogical-impulse \(from config\)" "$out"
+  check_match "...and said by its own profile" 'its shell: qs -c \$t628Conf \(illogical-impulse profile, ' "$out"
   D=$(ds path -b "$B")
   desk_guard "$B" "$D" "$fh" "$c" ds || { ds down "$B" >/dev/null 2>&1; return; }
   check_eq "...its source there, whatever its name or words" "PasswordChars.qml shell.qml translations translations/id_ID.json" \
-    "$(cd "$D/home/.config/quickshell/t628" 2>/dev/null && find . -mindepth 1 -printf '%P\n' | LC_ALL=C sort | paste -sd ' ')"
+    "$(cd "$D/home/.config/quickshell/ii" 2>/dev/null && find . -mindepth 1 -printf '%P\n' | LC_ALL=C sort | paste -sd ' ')"
   check_eq "...a key in its source left out, said" "it holds what looks like a key, token or password" \
-    "$(jq -r '.desk_copy.skipped[] | select(.path == ".config/quickshell/t628/Planted.js").why' "$D/box.json" 2>&1)"
-  check_match "...and it draws" "t628" "$(ds hyprctl -b "$B" -j layers 2>&1)"
+    "$(jq -r '.desk_copy.skipped[] | select(.path == ".config/quickshell/ii/Planted.js").why' "$D/box.json" 2>&1)"
+  check_match "...and it draws" "quickshell:bar" "$(ds hyprctl -b "$B" -j layers 2>&1)"
   ds down "$B" >/dev/null 2>&1
 }
 
