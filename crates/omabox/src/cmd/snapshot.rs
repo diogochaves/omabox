@@ -124,7 +124,7 @@ fn mounts_into_seed(seed: &mut Snap, now: &Snap, points: &[Vec<u8>]) {
 }
 
 /// Snapshot file NAME of the box, read back; None when there is none or it is not one.
-fn read_snap(ctx: &Ctx, name: &str) -> Option<Snap> {
+pub fn read_snap(ctx: &Ctx, name: &str) -> Option<Snap> {
     let f = crate::boxes::open_box_file(&ctx.at(&format!("snapshots/{name}")))?;
     let mut v = Vec::new();
     f.take(FILE_MAX).read_to_end(&mut v).ok()?;

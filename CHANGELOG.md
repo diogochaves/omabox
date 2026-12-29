@@ -5,12 +5,31 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 
 ## Unreleased
 
+### Added
+- `--seed` (of `up`, `run`, `look` and `check run`), `reload` and `hyprctl reload` say when a file of the
+  box's `~/.config/hypr` is one a box never loads (`autostart.lua`, `hyprland.lua`, `monitors.lua`) and
+  where its lines go: `bindings.lua`.
+  They were taken without a word and did nothing
+  ([#633](https://github.com/diogochaves/omabox/issues/633)).
+- `status` is another name for `ls`, as `list` is
+  ([#645](https://github.com/diogochaves/omabox/issues/645)).
+- `--bind`, `--mount` and `--volume`, refused, point to `--ro-bind DIR[:DEST]` and say how a folder the app
+  writes to gets in ([#648](https://github.com/diogochaves/omabox/issues/648)).
+
 ### Fixed
 - **`record` could not copy its video out of the box under a `LANG` other than English**: it said that `out.mp4`
   "is not a file", and left the video in the box
   ([#629](https://github.com/diogochaves/omabox/issues/629)).
 - `up --plugin` and `restart-shell` could time out waiting for Omarchy's stock bar when a plugin
   had replaced it ([#631](https://github.com/diogochaves/omabox/issues/631)).
+- **The guard's agent mark was added to commands that only mention omabox** (`grep 'omabox log' notes.txt`,
+  a commit message), which Claude Code's auto mode then sometimes refused. Only a command that runs
+  omabox gets it now ([#639](https://github.com/diogochaves/omabox/issues/639)).
+- `down` warned that a box "may be another agent's" when either the box or the command did not say which
+  agent it was. It says that now ([#638](https://github.com/diogochaves/omabox/issues/638)).
+- The `omabox-feedback` skill left out the agents a Claude Code workflow ran, and commands run through a
+  project's own script; `digest.py --wrapper NAME` names one it does not recognise
+  ([#637](https://github.com/diogochaves/omabox/issues/637)).
 
 ## 1.18.0 — 2026-12-22
 

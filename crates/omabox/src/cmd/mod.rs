@@ -127,7 +127,7 @@ pub fn by_name(name: &str) -> Option<Run> {
         "up" => Some(up::run),
         "down" => Some(down::run),
         "_reap" => Some(reap::run),
-        "ls" | "list" => Some(ls::run),
+        "ls" | "list" | "status" => Some(ls::run),
         "save" => Some(save::save),
         "saves" => Some(save::saves),
         "snapshot" => Some(snapshot::snapshot),

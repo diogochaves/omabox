@@ -196,7 +196,7 @@ pub fn text(args: &[Vec<u8>]) -> Result<Vec<u8>, ()> {
         b"-h" | b"--help" => return Ok(bare(false, false)),
         b"screenshot" => b"shot",
         b"logs" => b"log",
-        b"list" => b"ls",
+        b"list" | b"status" => b"ls",
         b"version" | b"-V" => b"--version",
         c => c,
     };
@@ -310,6 +310,7 @@ mod tests {
             "screenshot",
             "logs",
             "list",
+            "status",
             "-V",
             "--version",
             "exit-codes",

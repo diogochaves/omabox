@@ -1,4 +1,4 @@
-//! `omabox ls` (`list`): the boxes, a line each with what goes under it, or `--json` for the bar
+//! `omabox ls` (`list`, `status`): the boxes, a line each with what goes under it, or `--json` for the bar
 //! widget (plugin/): one array, a single pass, with peek state. Anything else is refused (#236): a
 //! -b or an unknown flag dropped here gave a script the table where it asked for JSON. Boxes in byte
 //! order, the same in every locale (finding 446; bash's glob followed the locale's collation).

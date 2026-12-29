@@ -47,11 +47,14 @@ python3 -I ~/.claude/skills/omabox-feedback/digest.py --out <scratch dir>/omabox
 ```
 
 It takes the newest session there (`--session ID` for another; `--help`) and writes one digest per
-transcript, `session.txt` the conversation itself: each command that ran omabox or a desktop tool,
+transcript, a workflow's agents' included (`WORKFLOW/AGENT` in its table), `session.txt` the
+conversation itself: each command that ran omabox, a script that drives it or a desktop tool,
 with its result (`FAILED?` when it looks failed, `GUARD` when the guard answered), and the agent's
 own words about the box, the guard or a workaround. It prints a table with each digest's size.
 `FAILED?` is a guess: many are the project's own test failures, an exit the docs promise, or an
-agent's slip. Read the context.
+agent's slip. Read the context. If agents drove omabox through a script of the project's and their
+digests are empty, name it: `--wrapper look.sh`. A `not read` line is a transcript the digest left out:
+read that one yourself.
 
 - **Under about 100 K in all:** read them yourself.
 - **More:** if your agent can run subagents, split the digests by size into at most four groups, one

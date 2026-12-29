@@ -407,6 +407,11 @@ pub(super) fn check_run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             " s"
         ));
         if k == 1 {
+            // (#633: a seeded file the box never loads; the rest of up's stderr stays in its log)
+            let err = std::fs::read(shell::path(&uplog)).unwrap_or_default();
+            if let Some(t) = crate::cmd::reload::unloaded_said(&err) {
+                say(cat!("note: ", t));
+            }
             let e = check_env(&bname);
             put(&cat!(outd, "/env.json"), &e)?;
         }

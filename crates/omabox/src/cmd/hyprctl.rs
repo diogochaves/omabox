@@ -129,8 +129,11 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     // A notification is drawn in a corner a shot of the screen's left misses (#359): said where.
     if rc == 0 {
         if let Some(a) = rest.iter().find(|a| !a.starts_with(b"-")) {
-            if a == b"reload" && !hypr_errors_note(ctx)? {
-                rc = 1;
+            if a == b"reload" {
+                super::reload::unloaded_since_up(ctx);
+                if !hypr_errors_note(ctx)? {
+                    rc = 1;
+                }
             }
             if a == b"notify" && said_ok {
                 notify_note(ctx);

@@ -18863,6 +18863,19 @@ from them.
     that source with omabox's 0001, 0003 and 0004 on top, into `build/prefix`, `.omabox-commit` naming
     it between the commit and omabox's tags (`b77d6764+omarchy+NAME+keys+cursor+appid`), which
     `aq_build_current` takes as current. The same three tests on one: 72 passed.
+954. **Where the agent mark goes, on real commands; and why a script left running has none** (2026-12-29,
+    #639, #638; amends 790). 5000 different Bash commands with the word omabox in them, from this
+    machine's transcripts: 790's rule (the word after a blank or a quote) marked 2716, whose.rs's `Scan`
+    1117, none of them new. The 1599 no longer marked were read by pattern, a sample by eye: greps,
+    commit messages, files written through a heredoc, commands sent to a VM. What it misses that did run
+    omabox: about 90 through a variable (`O=bin/omabox; $O ls`), and a runner of the project's own before
+    it (`tools/slot light omabox ...`). Those go by directory, as with no hook.
+    A script left running loses its agent: `bash x.sh &` has the mark only in the command line of the
+    shell that ran it, which ends with the tool call (`( ...; omabox up ) &` keeps it: the subshell has
+    that command line too). `up` cannot take the id from the environment, for nothing puts it there: the
+    script's was fixed before any omabox ran, and the hook cannot add it (an env prefix makes the
+    permission rules ask, 790). `OMABOX_AGENT=ID bash x.sh &`, set by who starts it, works. So `down`
+    says when one side does not name its agent instead of guessing (#638).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

@@ -6,12 +6,14 @@ its final report does. Claude Code keeps each whole transcript on disk, beside t
 
     ~/.claude/projects/<cwd, each non-alphanumeric as ->/<session id>.jsonl            the session
     ~/.claude/projects/<cwd, ...>/<session id>/subagents/agent-*.jsonl              each subagent
+    ~/.claude/projects/<cwd, ...>/<session id>/subagents/workflows/<id>/agent-*.jsonl   a workflow's
     (with agent-*.meta.json: its description, worktree, parent agent)
 
 ($CLAUDE_CONFIG_DIR instead of ~/.claude when it is set.) They can run to hundreds of MB, so this
 keeps only what the sweep needs: each command that ran omabox, a script that drives a box
-(*box.sh, *-walk.sh) or a desktop tool the guard is there for (hyprctl, grim, wtype, xdg-open, ...),
-with its result (longer when it looks failed: FAILED?); every shell command the guard answered
+(*box.sh, *-walk.sh, one whose text in a transcript calls omabox, one that printed an "omabox: "
+line, or one named with --wrapper) or a desktop tool the guard is there for (hyprctl, grim, wtype,
+xdg-open, ...), with its result (longer when it looks failed: FAILED?); every shell command the guard answered
 (GUARD); and the agent's own words where it talks about a box, the guard or a workaround. One
 digest file per transcript, and a summary table on stdout. Standard library only; run it with
 `python3 -I`.
@@ -35,7 +37,10 @@ RUNS = re.compile(
     r"|qs|omarchy-[\w-]+|xdg-open|notify-send|busctl|dbus-send|gdbus|secret-tool|qmltestrunner)$"
 )
 ENV = re.compile(r"\b(WAYLAND_DISPLAY|HYPRLAND_INSTANCE_SIGNATURE|DISPLAY)=")
-LEAD = re.compile(r"^(\w+=\S*\s+|timeout\s+(-\S+\s+)*\S+\s+|env\s+|exec\s+|sudo\s+|time\s+|nohup\s+|setsid\s+)+")
+LEAD = re.compile(
+    r"^(\w+=\S*\s+|timeout\s+(-\S+\s+)*\S+\s+|(bash|sh|python3?)\s+(-\S+\s+)*|env\s+"
+    r"|exec\s+|sudo\s+|time\s+|nohup\s+|setsid\s+)+"
+)
 # Words in an agent's own text that mean it is talking about the box rather than the code.
 # The guard speaking: its wrappers' "omabox guard: ..." line, or a program that failed on the
 # display the guard sets, as a program prints it (at most a prefix such as "qt.qpa.xcb: " before
@@ -54,15 +59,69 @@ BAD = re.compile(
 )
 
 
-def runs_box(cmd):
-    if ENV.search(cmd):
-        return True
+# omabox as a program another language starts: ["omabox", "up"].
+QUOTED = re.compile(r"""["']omabox["']\s*,""")
+SCRIPT = re.compile(r"^[\w./~${}-]*(/[\w.-]+|\.(sh|bash|py))$")
+SAYS = re.compile(r"^omabox: ", re.M)
+# ...and not a program of the system's, nor a language's own.
+SYSTEM = re.compile(r"^(/usr(/local)?)?/s?bin/|(^|/)(python[\d.]*|node|ruby|perl|bash|sh|env)$")
+CAT = re.compile(r"(?:cd \S+ *(?:&&|;) *)?cat (?:-n )?([^\s;|&<>]+)")
+
+
+def commands(cmd):
+    """The program each part of a shell command runs."""
     for part in re.split(r"\|\||&&|[;|\n]|\$\(|`", cmd):
         part = LEAD.sub("", part.strip())
-        word = part.split(None, 1)[0] if part else ""
-        if RUNS.match(os.path.basename(word)):
-            return True
-    return False
+        if part:
+            yield part.split(None, 1)[0].strip("\"'")
+
+
+def runs_box(cmd, wrappers=()):
+    if ENV.search(cmd):
+        return True
+    names = [os.path.basename(w) for w in commands(cmd)]
+    return any(RUNS.match(n) or n in wrappers for n in names)
+
+
+def find_wrappers(path):
+    """The names of the scripts in one transcript that drive omabox: their text, written or read
+    there, calls it, or their result has a line of omabox's own."""
+    found, calls = set(), {}
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for raw in f:
+            if '"tool_use"' not in raw and "omabox" not in raw:
+                continue
+            try:
+                e = json.loads(raw)
+            except ValueError:
+                continue
+            msg = e.get("message")
+            if not isinstance(msg, dict) or not isinstance(msg.get("content"), list):
+                continue
+            for b in msg["content"]:
+                if not isinstance(b, dict):
+                    continue
+                name, inp = b.get("name"), b.get("input") or {}
+                script, text = inp.get("file_path", ""), ""
+                if b.get("type") == "tool_use" and name in ("Bash", "Read"):
+                    calls[b.get("id")] = (name, inp)
+                elif b.get("type") == "tool_use" and name in ("Write", "Edit"):
+                    text = inp.get("content") or inp.get("new_string") or ""
+                elif b.get("type") == "tool_result" and b.get("tool_use_id") in calls:
+                    name, inp = calls.pop(b["tool_use_id"])
+                    out = result_text(b, e)
+                    cat = CAT.fullmatch(inp.get("command", "").strip())
+                    if name == "Read" or cat:
+                        script = cat[1].strip("\"'") if cat else inp.get("file_path", "")
+                        text = re.sub(r"(?m)^\s*\d+[\t→]", "", out)
+                    elif SAYS.search(out):
+                        # (a script by its path or extension: not the cat or grep that showed the line)
+                        ran = commands(inp.get("command", ""))
+                        found |= {os.path.basename(w) for w in ran if SCRIPT.match(w) and not SYSTEM.search(w)}
+                if QUOTED.search(text) or any(os.path.basename(w) == "omabox" for w in commands(text)):
+                    found.add(os.path.basename(script))
+    return found
+
 
 CMD_MAX = 400
 RESULT_OK_MAX = 300
@@ -105,7 +164,7 @@ def tool_input_text(name, inp):
     return ""
 
 
-def digest(path):
+def digest(path, wrappers):
     """Return (lines, stats) for one transcript."""
     pending = {}  # tool_use_id -> n, for the calls kept
     names = {}  # tool_use_id -> tool name, for every call
@@ -130,7 +189,7 @@ def digest(path):
                     cmd = tool_input_text(name, inp)
                     names[b.get("id")] = name
                     hit = (
-                        (name == "Bash" and runs_box(cmd))
+                        (name == "Bash" and runs_box(cmd, wrappers))
                         or (name == "Skill" and "omabox" in cmd)
                         or (name == "Edit" and "/omabox/" in cmd)
                         or (name.startswith("mcp__") or name == "Monitor") and "box" in cmd
@@ -177,6 +236,8 @@ def main():
     ap.add_argument("--out", type=Path, metavar="DIR",
                     help="where the digests go (default: omabox-feedback-<session id> in $TMPDIR or /tmp)")
     ap.add_argument("--no-main", action="store_true", help="skip the session's own transcript: its subagents only")
+    ap.add_argument("--wrapper", action="append", default=[], metavar="NAME",
+                    help="a script of the project's that drives omabox (look.sh), when its calls are missing; repeatable")
     a = ap.parse_args()
 
     if a.session:
@@ -191,7 +252,11 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
 
     todo = [] if a.no_main else [(main_t, {"description": "the session itself"})]
-    for t in sorted((a.project / sid / "subagents").glob("agent-*.jsonl"), key=lambda p: p.stat().st_mtime):
+    sub, unread = a.project / sid / "subagents", []
+    for t in sorted(sub.rglob("agent-*.jsonl"), key=lambda p: p.stat().st_mtime):
+        if t.parent != sub and t.parent.parent != sub / "workflows":
+            unread.append(t)
+            continue
         meta = t.with_suffix("").with_suffix(".meta.json")
         try:
             m = json.loads(meta.read_text())
@@ -200,10 +265,13 @@ def main():
         todo.append((t, m))
 
     rows = []
+    wrappers = {os.path.basename(w) for w in a.wrapper}.union(*(find_wrappers(t) for t, _ in todo))
     for t, m in todo:
-        lines, s = digest(t)
+        lines, s = digest(t, wrappers)
         name = "session" if t == main_t else t.stem.removeprefix("agent-")
-        d = out / f"{name}.txt"
+        if t != main_t and t.parent != sub:
+            name = f"{t.parent.name}/{name}"
+        d = out / f"{name.replace('/', '-')}.txt"
         head = [
             f"# {name}: {m.get('description', '')}",
             f"# transcript {t}",
@@ -216,9 +284,12 @@ def main():
         rows.append((name, m.get("description", ""), s, d.stat().st_size if lines else 0))
 
     print(f"session {sid}: {len(rows)} transcripts, digests in {out}")
-    print(f"{'transcript':<20} {'calls':>5} {'failed?':>7} {'remarks':>7} {'digest':>8}  description")
+    wide = max([20, *(len(r[0]) for r in rows)])
+    print(f"{'transcript':<{wide}} {'calls':>5} {'failed?':>7} {'remarks':>7} {'digest':>8}  description")
     for name, desc, s, size in rows:
-        print(f"{name:<20} {s['calls']:>5} {s['bad']:>7} {s['talk']:>7} {size // 1024:>6} K  {desc[:60]}")
+        print(f"{name:<{wide}} {s['calls']:>5} {s['bad']:>7} {s['talk']:>7} {size // 1024:>6} K  {desc[:60]}")
+    for t in unread:
+        print(f"not read (an unknown place): {t}")
     total = sum(r[3] for r in rows)
     print(f"total digest {total // 1024} K; transcripts with no omabox calls or remarks have empty digests")
 

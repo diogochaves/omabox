@@ -291,12 +291,14 @@ fn make_home(ctx: &mut Ctx, u: &mut Up) -> Res<Made> {
         };
         u.desk_copy = crate::deskcopy::Report::parse(&lines);
     }
+    let hypr_before = super::reload::unloaded_now(&d);
     for (src, rel) in &u.seeds {
         let dest = crate::seed::Dest::new(rel)
             .ok_or_else(|| ctx.die(cat!("--seed: DEST must be inside the box HOME, got ", rel)))?;
         crate::seed::seed_copy_in(ctx, &h, &crate::seed::Src::asked(src.clone()), &dest)
             .map_err(gone)?;
     }
+    super::reload::unloaded_note(&d, u.desktop.name().as_bytes(), hypr_before);
     // A plain box's --shell that a profile knows (#559): its first-run folder, its idle and lock off
     // in what the seeds brought, as a desk box's copy does.
     if u.desktop == Desktop::Plain && u.shell && !u.shell_cmd.is_empty() {

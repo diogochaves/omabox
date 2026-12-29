@@ -130,20 +130,203 @@ pub fn hook_output(input: &[u8]) -> Option<Vec<u8>> {
     serde_json::to_vec(&o).ok()
 }
 
-/// Whether CMD runs omabox: the word `omabox` as a command word, at the start or after a blank,
-/// `;`, `|`, `&`, `(`, a quote or a backtick, or as the last part of a path (`bin/omabox`), and
-/// followed by a blank, the end, or one of those. A path that only passes through a folder of that
-/// name (`cat crates/omabox/src/x.rs`) is not one: marking it made auto mode refuse the call once.
+/// Whether CMD runs omabox: the word `omabox`, or a path to it (`bin/omabox`), where a command
+/// starts (#639): not in an argument, a quoted string, a comment, a heredoc's body or a path through
+/// a folder of that name (#526), for a mark there made auto mode refuse the call. Reads just enough
+/// shell for that; an odd shape it misses only leaves the agent a guess, by directory.
 fn names_omabox(cmd: &str) -> bool {
-    let b = cmd.as_bytes();
-    let w = b"omabox";
-    let before = |c: u8| c.is_ascii_whitespace() || b";|&(\"'`/".contains(&c);
-    let after = |c: u8| c.is_ascii_whitespace() || b";|&)\"'`".contains(&c);
-    (0..b.len().saturating_sub(w.len() - 1)).any(|i| {
-        b[i..].starts_with(w)
-            && (i == 0 || before(b[i - 1]))
-            && b.get(i + w.len()).is_none_or(|&c| after(c))
-    })
+    let mut s = Scan {
+        b: cmd.as_bytes(),
+        i: 0,
+        depth: 0,
+        found: false,
+    };
+    s.commands(None);
+    s.found
+}
+
+/// What the next word of a command is.
+#[derive(Clone, Copy, PartialEq)]
+enum Next {
+    /// The command itself, or what may come before it (`A=1`, `then`, a wrapper).
+    Command,
+    /// After a wrapper (`timeout 5`): the same, or an option or number of the wrapper's.
+    Wrapped,
+    /// The value of a wrapper's option.
+    Value,
+    /// An argument of `bash` or `sh`; the one after its `-c` is a command line.
+    Shell,
+    /// The value of its `-o`.
+    ShellValue,
+    Line,
+    Argument,
+}
+
+struct Scan<'a> {
+    b: &'a [u8],
+    i: usize,
+    depth: u8,
+    found: bool,
+}
+
+impl Scan<'_> {
+    /// Reads commands up to END (`)` or a backtick), or to the end; ends at the first omabox.
+    fn commands(&mut self, end: Option<u8>) {
+        let (mut next, mut parens, mut heredocs) = (Next::Command, 0, Vec::new());
+        self.depth += 1;
+        if self.depth > 16 {
+            self.i = self.b.len();
+        }
+        while let Some(&c) = self.b.get(self.i).filter(|_| !self.found) {
+            let rest = &self.b[self.i..];
+            // (a backtick ends whatever is open: ``git commit -m "fix `foo(`"``)
+            if Some(c) == end && (parens == 0 || c == b'`') {
+                break;
+            } else if rest.starts_with(b"&>") || matches!(c, b'<' | b'>') {
+                // (a redirection and its target; a heredoc's body starts at the next line)
+                let n = rest.iter().take_while(|c| b"<>&|".contains(c)).count();
+                self.i += n;
+                let tabs = &rest[..n] == b"<<" && rest.get(n) == Some(&b'-');
+                self.i += usize::from(tabs);
+                while matches!(self.b.get(self.i), Some(b' ' | b'\t')) {
+                    self.i += 1;
+                }
+                let target = self.word(end);
+                if &rest[..n] == b"<<" {
+                    heredocs.push((target, tabs));
+                }
+            } else if b"\n;|&()".contains(&c) {
+                self.i += 1;
+                next = Next::Command;
+                match c {
+                    b'(' => parens += 1,
+                    b')' => parens = (parens - 1).max(0),
+                    b'\n' => heredocs.drain(..).for_each(|(e, tabs)| self.body(&e, tabs)),
+                    _ => {}
+                }
+            } else if c.is_ascii_whitespace() {
+                self.i += 1;
+            } else if c == b'#' {
+                self.i += rest.iter().position(|&c| c == b'\n').unwrap_or(rest.len());
+            } else {
+                let at = self.i;
+                let w = self.word(end);
+                if !w.is_empty() {
+                    next = self.after(next, &w);
+                }
+                // (always forward: a hook that loops holds the agent's call)
+                self.i = self.i.max(at + 1);
+            }
+        }
+        self.depth -= 1;
+    }
+
+    /// Past a heredoc's body, to the line after the one that is E.
+    fn body(&mut self, e: &[u8], tabs: bool) {
+        while self.i < self.b.len() {
+            let l = self.b[self.i..]
+                .split(|&c| c == b'\n')
+                .next()
+                .unwrap_or(b"");
+            self.i = (self.i + l.len() + 1).min(self.b.len());
+            let t = l.iter().take_while(|&&c| tabs && c == b'\t').count();
+            if &l[t..] == e {
+                break;
+            }
+        }
+    }
+
+    /// The word at i without its quotes, each `$(...)` in it read as commands and left as a `$`.
+    fn word(&mut self, end: Option<u8>) -> Vec<u8> {
+        let (mut w, mut quote) = (Vec::new(), None);
+        while let Some(&c) = self.b.get(self.i).filter(|_| !self.found) {
+            let sub = match c {
+                b'`' if end != Some(b'`') => Some((1, b'`')),
+                b'$' if self.b.get(self.i + 1) == Some(&b'(') => Some((2, b')')),
+                _ => None,
+            };
+            if quote.is_none() && (c.is_ascii_whitespace() || b";|&()<>".contains(&c))
+                || c == b'`' && sub.is_none() && quote != Some(b'\'')
+            {
+                break;
+            }
+            self.i += 1;
+            match (c, quote) {
+                (_, Some(q)) if c == q => quote = None,
+                (_, Some(b'\'')) => w.push(c),
+                (b'\'' | b'"', None) => quote = Some(c),
+                (b'\\', _) => {
+                    w.extend(self.b.get(self.i).filter(|&&c| c != b'\n'));
+                    self.i += 1;
+                }
+                _ => match sub {
+                    Some((n, close)) => {
+                        self.i += n - 1;
+                        self.commands(Some(close));
+                        self.i += 1;
+                        w.push(b'$');
+                    }
+                    None => w.push(c),
+                },
+            }
+        }
+        w
+    }
+
+    /// What comes after the word W, which was NEXT.
+    fn after(&mut self, next: Next, w: &[u8]) -> Next {
+        let name = w.rsplit(|&c| c == b'/').next().unwrap_or(w);
+        let assigned = w.iter().position(|&c| c == b'=').is_some_and(|n| {
+            w[..n]
+                .iter()
+                .all(|c| c.is_ascii_alphanumeric() || *c == b'_')
+        });
+        match next {
+            Next::Command | Next::Wrapped if assigned => next,
+            Next::Wrapped if w[0] == b'-' => match w {
+                // (those of env, exec, timeout and xargs whose value is no number)
+                [_, b'u' | b's' | b'a' | b'I' | b'C' | b'd' | b'E'] => Next::Value,
+                _ => next,
+            },
+            Next::Wrapped if w[0].is_ascii_digit() => next,
+            Next::Value => Next::Wrapped,
+            Next::Command | Next::Wrapped => match name {
+                b"omabox" => {
+                    self.found = true;
+                    next
+                }
+                b"if" | b"then" | b"elif" | b"else" | b"while" | b"until" | b"do" | b"!" | b"{" => {
+                    Next::Command
+                }
+                b"env" | b"exec" | b"time" | b"nice" | b"ionice" | b"timeout" | b"xargs"
+                | b"nohup" | b"setsid" | b"stdbuf" => Next::Wrapped,
+                b"bash" | b"sh" | b"dash" | b"zsh" => Next::Shell,
+                b"eval" => Next::Line,
+                _ => Next::Argument,
+            },
+            Next::Shell if w[0] == b'-' && w.get(1) != Some(&b'-') && w.contains(&b'c') => {
+                Next::Line
+            }
+            Next::Line => {
+                let mut s = Scan {
+                    b: w,
+                    i: 0,
+                    ..*self
+                };
+                s.commands(None);
+                self.found = s.found;
+                Next::Argument
+            }
+            Next::Shell if matches!(w[0], b'-' | b'+') => match w {
+                [_, b'-', ..] => next,
+                [.., b'o' | b'O'] => Next::ShellValue,
+                _ => next,
+            },
+            Next::ShellValue => Next::Shell,
+            // (a script's name: what follows is its own)
+            Next::Shell | Next::Argument => Next::Argument,
+        }
+    }
 }
 
 /// `omabox _agent-hook`: hook_output for the input on stdin; always exits 0 (a hook that fails only
@@ -316,7 +499,8 @@ fn ago_text(s: u64) -> String {
 
 /// What a `down` by ME says before it takes the box selected down, when it may be another agent's:
 /// used in the last 10 minutes, and started or last used by another caller (another agent session,
-/// none, or this one in another directory: a subagent's, or this agent's after a `cd`). Never
+/// none, or this one in another directory: a subagent's, or this agent's after a `cd`). When only one
+/// side names its agent, it says that instead. Never
 /// refused (1.x keeps `down` as it was): the agent is told, and the box's next command says who took
 /// it (taken_note). None for a box from before, a jailed caller's, or one this caller alone used.
 pub fn down_warning(ctx: &Ctx, me: &Caller) -> Option<Vec<u8>> {
@@ -326,10 +510,20 @@ pub fn down_warning(ctx: &Ctx, me: &Caller) -> Option<Vec<u8>> {
     let st = started(&ctx.d)?;
     let ago = used_ago(&ctx.d).filter(|&s| s <= RECENT_S)?;
     let last = last_user(&ctx.d);
+    // (one session, and only one side names its agent: no telling, #638)
+    let unsaid = |c: &Caller| c.session == me.session && c.agent.is_some() != me.agent.is_some();
+    let guess = [Some(&st), last.as_ref()]
+        .into_iter()
+        .flatten()
+        .all(|c| same(c, me) || unsaid(c));
     let mut m = cat!(
         "box '",
         ctx.name,
-        "' may be another agent's: started ",
+        if guess {
+            "' was started "
+        } else {
+            "' may be another agent's: started "
+        },
         describe(&st, me),
         ", used ",
         ago_text(ago),
@@ -337,6 +531,13 @@ pub fn down_warning(ctx: &Ctx, me: &Caller) -> Option<Vec<u8>> {
     );
     if let Some(l) = last.filter(|l| !same(l, &st)) {
         m.extend(cat!(" ", describe(&l, me)));
+    }
+    if guess {
+        m.extend_from_slice(if me.agent.is_none() {
+            b"; this command does not say which agent it is, so the box may be its own"
+        } else {
+            b"; which agent did is not said, so the box may be this one's"
+        });
     }
     m.extend_from_slice(b"; taking it down (its next command will say who did)");
     Some(m)
@@ -500,6 +701,17 @@ mod tests {
         );
     }
 
+    /// The hook reads any command: nesting without end stops, it does not run out of stack.
+    #[test]
+    fn a_command_nested_without_end() {
+        for c in ["$(", "\"$(", "`\"", "bash -c \"$(", "`("] {
+            assert!(!names_omabox(&c.repeat(200_000)), "{c}");
+        }
+        // (a `(` left open in backticks looped for ever)
+        assert!(!names_omabox("echo `(` omabox"));
+        assert!(names_omabox("echo `(`; omabox ls"));
+    }
+
     /// The hook's mark, as the command line of the shell that runs the command has it.
     #[test]
     fn the_mark_read_from_a_command_line() {
@@ -558,6 +770,24 @@ mod tests {
             "ls ~/.cache/omabox-x",
             "cd /w/omabox-site && ls",
             "grep -r omaboxes .",
+            // nor is the word in a string, an argument, a comment or a heredoc's body (#639)
+            "grep -n 'omabox log' notes.txt",
+            "git commit -m \"fix omabox note\"",
+            "git commit -m \"One\n\nomabox up now; omabox down too (omabox ls)\" && git push",
+            "git commit -F - <<'EOF'\nOne\n\nomabox up now\nEOF",
+            "git commit -m \"$(cat <<'EOF'\nOne (it's)\n\nomabox up now\nEOF\n)\"",
+            "cat > x.sh <<-EOF\n\tomabox up\n\tEOF\nls",
+            "gh issue create --title 'a' --body 'x\nomabox up'",
+            "ls # then omabox up",
+            "command -v omabox; which omabox",
+            "[ -x bin/omabox ] && echo omabox",
+            "echo \"use \\`omabox up\\`\" | cat",
+            "rg 'a|omabox' x; cd ~/code/omabox",
+            "ls 2>/dev/null >omabox &>omabox",
+            "bash x.sh omabox",
+            "bash x.sh -c 'omabox ls'",
+            "git commit -m \"omabox: fix `foo(` parsing\"",
+            "gh issue create --title \"omabox\" --body \"calls `print(` twice\"",
         ] {
             assert!(
                 run(serde_json::json!({"tool_name": "Bash", "tool_input": {"command": c}}))
@@ -572,6 +802,35 @@ mod tests {
             "a=$(omabox path)",
             "bash -c 'omabox ls'",
             "true|omabox",
+            "bash -c 'cd x; omabox ls'",
+            "bash -lc \"cd $(pwd) && omabox ls\"",
+            "sh -euc 'omabox ls'",
+            "bash --norc -euo pipefail -c 'omabox ls'",
+            "timeout 60 bash -c 'omabox ls'",
+            "timeout -k 5 10 omabox up",
+            "timeout -s KILL 5 omabox up",
+            "nice -n 19 ionice -c3 omabox up",
+            "env -u X A=1 omabox up",
+            "A='x y' B=2 exec omabox up",
+            "time bin/omabox up",
+            "ls | xargs -I {} omabox down {}",
+            "! omabox ls",
+            "if omabox ls; then echo; fi",
+            "for b in a b; do omabox down $b; done",
+            "while true; do if x; then omabox ls; else omabox up; fi; done",
+            "f() { omabox run -- \"$@\"; }; f x",
+            "(cd x && omabox up)",
+            "echo \"at $(omabox path) now\"",
+            "echo `omabox path`",
+            "x &\nomabox ls",
+            "cd x && \\\n  omabox up",
+            "ls 2>&1 | omabox run -- cat",
+            "cat <<EOF >x\nit's\nEOF\nomabox ls",
+            "cat <<<\"it's\"; omabox ls",
+            "echo a # it's\nomabox ls",
+            "\"$HOME/bin/omabox\" ls",
+            "\"$(dirname \"$x\")/omabox\" ls",
+            "'omabox' ls",
         ] {
             assert!(
                 run(serde_json::json!({"tool_name": "Bash", "tool_input": {"command": c}}))
@@ -722,6 +981,56 @@ mod tests {
             said(down_warning(&ctx, &me)),
             "none",
             "unused for over 10 minutes: none"
+        );
+        std::fs::remove_dir_all(&b).unwrap();
+    }
+
+    /// #638: one session, and only one side names its agent: said so, not guessed. Both named, or
+    /// another session: another agent's, as before.
+    #[test]
+    fn a_down_with_one_side_unnamed_says_so() {
+        let b = tmp("unnamed");
+        let ctx = ctx_in(&b);
+        let s = "1a2b3c4d";
+        let start = |agent: &str| {
+            std::fs::write(
+                format!("{b}/b/box.json"),
+                format!(r#"{{"name":"b","dir":"/a","session":"{s}"{agent}}}"#),
+            )
+            .unwrap()
+        };
+        let used = |who: &Caller| std::fs::write(format!("{b}/b/used"), line(who)).unwrap();
+        start(r#","agent_id":"main""#);
+        used(&ca(s, "/a", "main"));
+        assert_eq!(
+            said(down_warning(&ctx, &c(Some(s), "/b"))),
+            "box 'b' was started in /a (this agent session, the main agent), used 0s ago; this command does not say which agent it is, so the box may be its own; taking it down (its next command will say who did)"
+        );
+        assert_eq!(said(down_warning(&ctx, &c(Some(s), "/a"))), "none");
+        assert_eq!(said(down_warning(&ctx, &ca(s, "/b", "main"))), "none");
+        assert!(
+            said(down_warning(&ctx, &ca(s, "/a", "a04f"))).starts_with(
+                "box 'b' may be another agent's: started in /a (this agent session, the main agent), used 0s ago;"
+            ),
+            "a sibling's: warned"
+        );
+        start("");
+        used(&c(Some(s), "/a"));
+        assert_eq!(
+            said(down_warning(&ctx, &ca(s, "/b", "a04f"))),
+            "box 'b' was started in /a (this agent session), used 0s ago; which agent did is not said, so the box may be this one's; taking it down (its next command will say who did)"
+        );
+        used(&ca(s, "/a", "main"));
+        assert!(
+            said(down_warning(&ctx, &ca(s, "/b", "a04f")))
+                .starts_with("box 'b' may be another agent's:"),
+            "last used by a sibling that is named: warned"
+        );
+        used(&c(Some("0000beef"), "/a"));
+        assert!(
+            said(down_warning(&ctx, &ca(s, "/b", "a04f")))
+                .starts_with("box 'b' may be another agent's:"),
+            "...or by another session"
         );
         std::fs::remove_dir_all(&b).unwrap();
     }
