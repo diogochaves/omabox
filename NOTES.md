@@ -18920,6 +18920,15 @@ from them.
       does on a desktop.
     - Under `--systemd` it is a drop-in of xdg-document-portal.service, not a process of session.sh: masked,
       xdg-desktop-portal does not start (finding 61), and with a unit that starts the manager says `running`.
+965. **A GPUI app in a box** (2026-12-29; follows 341, which assumed AccessKit toolkits behave as egui does). A disk
+    treemap on GPUI 0.3 with wgpu, in a headless box on the AMD node: its toolbar and side panel are in the tree with
+    names, roles, states and places; `press` works them by action and prints the state that changed; `click --find`
+    lands. Not in the tree: what the app paints itself (the treemap, its selection) and its filter field, which
+    `controls` does not list while typing into it works. A disabled button is not said so, only `(pointer)`.
+    - The painted part: `keys --wait` says "nothing changed" for a key the app ignored, which is how its bug
+      showed (arrows dead after Enter), and `find --image` finds a crop at 1.000.
+    - With no driver it panics before a window: `run --wait` gives its exit status and the panic. On an NVIDIA node with a
+      screen on the card, #643's note names the node to use. No change to omabox came of it.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
