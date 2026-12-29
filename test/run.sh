@@ -24644,7 +24644,7 @@ QML
 # took the focus, one already open (not said again), another app's alone, the focus going back to a
 # window already there.
 t_press_opened() {
-  local B=$P-pro H rc out W='title:^Opens$'
+  local B=$P-pro H rc out WO='title:^Opens$'
   python3 -c 'import gi; gi.require_version("Gtk", "4.0")' >/dev/null 2>&1 || { skip "press: a window it opened" "no python3-gobject with GTK 4 here"; return; }
   up_ok "$B" --no-shell --net isolated || { no "up" "$UP_OUT"; return; }
   H=$(ob path -b "$B" --home)
@@ -24704,24 +24704,24 @@ PY
   ob hyprctl -b "$B" eval 'hl.window_rule({ match = { title = "^Quiet one$" }, no_initial_focus = true })' >/dev/null
   ob run -b "$B" -d -- python3 /home/sbx/opens.py >/dev/null 2>&1
   ob run -b "$B" -d -- python3 /home/sbx/other.py >/dev/null 2>&1
-  ob wait -b "$B" --timeout 20s window "$W" >/dev/null
+  ob wait -b "$B" --timeout 20s window "$WO" >/dev/null
   ob wait -b "$B" --timeout 20s until -- test -e /home/sbx/other.up >/dev/null
   # (its first window takes it half a second: opened and closed once)
   ob run -b "$B" -- pkill -USR1 -f /home/sbx/other.py >/dev/null 2>&1
   ob wait -b "$B" --timeout 20s window 'title:^Other app$' >/dev/null
   other_gone
-  rc=0; out=$(ob press -b "$B" Quiet --window "$W" 2>&1) || rc=$?
+  rc=0; out=$(ob press -b "$B" Quiet --window "$WO" 2>&1) || rc=$?
   check_match "a window opened without the focus: said so, its controls listed" \
     '^0 pressed by action click: .*[0-9]+ unchanged opened, not focused: 0x[0-9a-f]+ .*"Quiet one": [0-9]+ button "Quiet OK"' "$rc $(one "$out")"
   check_fails "...no focus moved said" grep -q 'focus moved' <<<"$out"
-  rc=0; out=$(ob press -b "$B" Nothing --window "$W" 2>&1) || rc=$?
+  rc=0; out=$(ob press -b "$B" Nothing --window "$WO" 2>&1) || rc=$?
   check_fails "...a press after it, the window still open: not said again" grep -qE 'opened, not focused|focus moved' <<<"$out"
-  rc=0; out=$(ob press -b "$B" Other --window "$W" 2>&1) || rc=$?
+  rc=0; out=$(ob press -b "$B" Other --window "$WO" 2>&1) || rc=$?
   check_match "another app's window, none of this app's: focus moved to it, as before" \
     '^0 .*focus moved to 0x[0-9a-f]+ .*"Other app": [0-9]+ button "Elsewhere"' "$rc $(one "$out")"
   check_fails "...the open one not said" grep -q 'opened, not focused' <<<"$out"
   other_gone
-  rc=0; out=$(ob press -b "$B" Late --window "$W" --json 2>/dev/null) || rc=$?
+  rc=0; out=$(ob press -b "$B" Late --window "$WO" --json 2>/dev/null) || rc=$?
   check_match "another app's window over the app's new one, the focus taken: the app's own, --json" \
     '^0 .* "Late" Late OK true null$' \
     "$rc $(jq -r '.opened_not_focused as $o | "\($o.window) \($o.controls[0].name) \($o.whole) \(.focus_moved)"' <<<"$out" 2>&1)"
@@ -24729,11 +24729,11 @@ PY
   rc=0; out=$(ob press -b "$B" 'Quiet OK' --window 'title:^Quiet one$' 2>&1) || rc=$?
   check_match "its OK, which closes it: closed" '^0 .*"Quiet OK".* closed' "$rc $(one "$out")"
   check_fails "...the windows already there: no listing" grep -qE 'opened, not focused|focus moved' <<<"$out"
-  rc=0; out=$(ob press -b "$B" Plain --window "$W" 2>&1) || rc=$?
+  rc=0; out=$(ob press -b "$B" Plain --window "$WO" 2>&1) || rc=$?
   check_match "a window that took the focus: focus moved to it, as before" \
     '^0 .*focus moved to 0x[0-9a-f]+ .*"Plain": [0-9]+ button "Plain OK"' "$rc $(one "$out")"
   # A window closed by the press and another opened, which Hyprland may give the closed one's address.
-  ob press -b "$B" Pages --window "$W" --no-changes >/dev/null 2>&1
+  ob press -b "$B" Pages --window "$WO" --no-changes >/dev/null 2>&1
   local n was now same=0
   for n in 1 2 3; do
     ob wait -b "$B" --timeout 10s window "title:^Page $n\$" >/dev/null
@@ -24745,6 +24745,101 @@ PY
       "^0 .*\"Next $n\".* closed focus moved to $now .*\"Page $((n + 1))\": [0-9]+ button \"Next $((n + 1))\"" "$rc $(one "$out")"
   done
   check_eq "...one of them had the closed one's address" 1 "$same"
+  check "down" ob down "$B"
+}
+
+# --shot [FILE] and --after DURATION of keys, click and press (#640): the input, the wait or a fixed pause
+# in its place, then a shot, in a window that never stops changing; a FILE told from the command's own
+# words by its .png; what is refused before anything is sent; the "still changing" words naming them.
+t_shot_after() {
+  local B=$P-sha H o rc out t0 ms WM='title:^Moving$'
+  python3 -c 'import gi; gi.require_version("Gtk", "4.0")' >/dev/null 2>&1 || { skip "--shot and --after" "no python3-gobject with GTK 4 here"; return; }
+  o=$(mktemp -d "$TMP/sha.XXXXXX")
+  rc=0; out=$(ob keys -b "$P-x" --after 1s --wait a 2>&1) || rc=$?
+  check_match "--after with --wait: refused, exit 2" '^2 .*keys: --after or --wait, not both' "$rc $out"
+  rc=0; out=$(ob click -b "$P-x" --shot --wait --json 1 1 2>/dev/null) || rc=$?
+  check_match "--shot with --json: refused, exit 2" '^2 .*click: --shot or --json, not both' "$rc $out"
+  rc=0; out=$(ob keys -b "$P-x" --shot=a b 2>&1) || rc=$?
+  check_match "--shot=FILE not named .png: refused, never typed" "^2 .*keys: --shot's FILE is a name ending in .png, got --shot=a" "$rc $out"
+  up_ok "$B" --no-shell --net isolated || { no "up" "$UP_OUT"; return; }
+  H=$(ob path -b "$B" --home)
+  cat > "$H/moving.py" <<'PY'
+import gi
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk, GLib, Gdk
+def build(app):
+    w = Gtk.ApplicationWindow(application=app, title="Moving")
+    b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    n = [0, 0]
+    label = Gtk.Label(label="count 0"); b.append(label)
+    def inc(*_):
+        n[0] += 1; label.set_text("count %d" % n[0]); return True
+    x = Gtk.Button(label="Add"); x.connect("clicked", inc); b.append(x)
+    k = Gtk.EventControllerKey(); k.connect("key-pressed", lambda c, v, *_: v == Gdk.KEY_a and inc())
+    w.add_controller(k)
+    # a film: every frame another
+    film = Gtk.DrawingArea(vexpand=True)
+    def draw(_, c, wd, h):
+        c.set_source_rgb(n[1] % 7 / 7, n[1] % 5 / 5, n[1] % 3 / 3); c.paint()
+    film.set_draw_func(draw); b.append(film)
+    def tick():
+        n[1] += 1; film.queue_draw(); return True
+    GLib.timeout_add(60, tick)
+    w.set_child(b); w.present()
+app = Gtk.Application(application_id="org.omabox.Moving")
+app.connect("activate", build)
+app.run(None)
+PY
+  counted() { ob wait -b "$B" --timeout 5s tree "count $1" --window "$WM" >/dev/null 2>&1; }
+  png() { grep -q 'PNG image' <<<"$(file "$1" 2>&1)"; }
+  # timed ARGS: `ob ARGS`, its output in out, its status in rc, its time in ms.
+  timed() { t0=${EPOCHREALTIME/[.,]/}; rc=0; out=$(ob "$@" 2>&1) || rc=$?; ms=$(((${EPOCHREALTIME/[.,]/} - t0) / 1000)); }
+  ob run -b "$B" -d -- python3 /home/sbx/moving.py >/dev/null 2>&1
+  ob wait -b "$B" --timeout 20s window "$WM" >/dev/null
+  timed keys -b "$B" --window "$WM" --after 1s --shot "$o/k.png" a
+  check_eq "keys --after 1s --shot FILE KEY: exit 0, the path alone on stdout" "0 $o/k.png" "$rc $out"
+  check "...the shot is there" png "$o/k.png"
+  check "...the key was typed" counted 1
+  check "...after the pause, not the wait's 10 s ($ms ms)" test "$ms" -ge 1000 -a "$ms" -lt 6000
+  rc=0; out=$(cd "$o" && ob click -b "$B" --window "$WM" --after 300ms --shot 5 5 2>&1) || rc=$?
+  check_match "click --shot X Y: X no FILE, the shot named by omabox" '^0 /.*\.png$' "$rc $out"
+  check "...there" png "$out"
+  check_fails "...none named 5" test -e "$o/5"
+  timed press -b "$B" Add --window "$WM" --after 700ms --shot "$o/p.png"
+  check_match "press --after --shot: its answer first, what changed, the path last" \
+    "^0 pressed by action click: [^|]*\"Add\".*unchanged\|$o/p.png\|\$" "$rc $(tr '\n' '|' <<<"$out")"
+  check_fails "...not said unsettled" grep -q 'did not settle' <<<"$out"
+  check "...the shot is there" png "$o/p.png"
+  check "...pressed once" counted 2
+  timed press -b "$B" Add --window "$WM" --after 700ms --no-changes
+  check_match "press --after --no-changes: the first line, then the pause ($ms ms)" '^0 pressed by action click: [^|]*\|$' "$rc $(tr '\n' '|' <<<"$out")"
+  check "...paused" test "$ms" -ge 700
+  timed keys -b "$B" --window "$WM" --after 700ms a
+  check_eq "keys --after alone: a pause, nothing said" "0 " "$rc $out"
+  check "...paused ($ms ms)" test "$ms" -ge 700
+  rc=0; out=$(ob keys -b "$B" --window "$WM" --shot "$o/w.png" --timeout 1500ms a 2>/dev/null) || rc=$?
+  check_match "keys --shot alone waits as --wait: 124 in a film, --after and -s named, the shot all the same" \
+    "^124 unsatisfied: still changing .*--after 1s: a fixed pause in place of this wait, -s 1s: one between keys.*\|$o/w.png\|\$" "$rc $(tr '\n' '|' <<<"$out")"
+  check "...the shot is there" png "$o/w.png"
+  check "...typed" counted 5
+  echo text > "$o/t.png"
+  rc=0; out=$(ob keys -b "$B" --window "$WM" --after 1s --shot "$o/t.png" a 2>&1) || rc=$?
+  check_match "a FILE that is no image of its own: refused, nothing sent" '^1 .*t.png is there and is not a PNG.*\(nothing sent\)' "$rc $out"
+  rc=0; out=$(ob press -b "$B" Add --window "$WM" --shot "$o/t.png" 2>&1) || rc=$?
+  check_match "...press too" '^1 .*t.png is there and is not a PNG.*\(nothing sent\)' "$rc $out"
+  sleep 1
+  check "...neither counted" counted 5
+  ob run -b "$B" -- pkill -f /home/sbx/moving.py >/dev/null 2>&1 || true
+  ob wait -b "$B" --timeout 10s window "$WM" --gone >/dev/null 2>&1
+  # A window that does settle: satisfied, the shot after.
+  if command -v foot >/dev/null; then
+    ob run -b "$B" -d --wait -- foot -o cursor.blink=no -T Quiet sh -c 'read -r x; sleep 60' >/dev/null 2>&1
+    rc=0; out=$(ob keys -b "$B" --window 'title:^Quiet$' --shot "$o/q.png" -t hello 2>/dev/null) || rc=$?
+    check_match "in a window that settles: satisfied, then the path; no word of --after" "^0 satisfied: settled[^|]*\|$o/q.png\|\$" "$rc $(tr '\n' '|' <<<"$out")"
+    check_fails "...no word of --after" grep -q -- '--after' <<<"$out"
+  else
+    skip "keys --shot in a window that settles" "no foot"
+  fi
   check "down" ob down "$B"
 }
 
@@ -30935,7 +31030,7 @@ t_gpu_shared_nvidia() {
 UNIT=(t_unit_json t_unit_frames t_unit_fd_exposed t_unit_flag_forms t_unit_exit_codes t_unit_cli_contract t_unit_tree_layer t_unit_tree_controls t_unit_ns_fds t_unit_rec_ff t_unit_gdb_crashes t_unit_home_secrets t_unit_down_jail_race t_unit_calibrate t_unit_git_dirs t_unit_on_box_kill t_unit_monitors t_unit_agent_session t_unit_orphan t_unit_clip t_unit_keys_to_box t_unit_shot_hidden t_unit_config t_unit_shot_fit t_unit_bar_seed_note t_unit_bar_filter t_unit_wait t_unit_wait_facts t_unit_pixel t_unit_gpu t_unit_cpu t_unit_pointer t_unit_window_select t_unit_guard_exec_host t_unit_guard_omarchy_shell t_unit_guard_theme_set t_unit_guard_dispatcher t_unit_layout t_unit_parse_mode t_unit_record t_unit_scene t_unit_duration t_unit_deprecated t_unit_mount_rules t_unit_refusals t_unit_run_named_dead t_unit_cli t_unit_uwsm_guard t_unit_install t_unit_host_session t_unit_guard_settings t_unit_guard_codex_merge t_unit_theme_dir t_unit_plugin_cmd t_unit_plugin_link t_unit_shell_warnings t_unit_xwayland t_unit_desk_shell t_unit_no_seed t_unit_desk_fonts t_unit_version t_unit_skill_tools t_unit_bash_changes t_unit_omarchy_contract t_unit_omarchy45 t_unit_inotifywait t_unit_monitor_add_window t_unit_signal_cleanup t_unit_capture_errors t_unit_jailed_caller t_unit_broker_side t_unit_cli_opts t_unit_skill_opts t_unit_rust_ignored t_unit_saves t_unit_host_dispatch t_unit_bench_checks t_unit_mutants
   t_unit_aquamarine t_unit_aq_runpath t_unit_theme_check t_unit_aq_worktree t_unit_setup t_unit_docs t_unit_release t_unit_package_retries t_unit_no_theme t_unit_hyprland t_unit_quickshell t_unit_registry t_unit_leak_scan t_unit_evidence t_unit_jail_policy t_unit_jail_covers t_unit_jail_paths t_unit_relay t_unit_broker_units t_unit_inspect t_unit_parallel t_unit_which t_unit_brief t_unit_run_job t_unit_replace_others t_unit_link_out t_unit_user_unit t_unit_run_cwd_note t_unit_check t_unit_standin_mounts t_unit_doctor t_unit_session_scan t_unit_desk_copy t_unit_autostart t_unit_desk_shell_lua t_unit_missing_hook t_unit_inbox_refusals)
 BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_home_linked t_desk_dms t_desk_waybar t_up_pkg t_pkg_stamp t_pkg_prune t_aur_build t_aur_recipe t_aur_home t_aur_out t_pkg_caches t_pkg_tools t_tools_ns t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_ask t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_input t_record_hold t_record_frames_log t_frames t_gpu_shared t_record_shared t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_reaper_kept t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_stock_bar t_saves t_save_killed t_save_paused t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
-  t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_password t_controls t_controls_cmd t_act t_press t_press_opened t_press_text t_press_more t_press_answers t_press_reach t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_bar t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_hyprland_folder_libs t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
+  t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_password t_controls t_controls_cmd t_act t_press t_press_opened t_shot_after t_press_text t_press_more t_press_answers t_press_reach t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_bar t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_hyprland_folder_libs t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
 
 # The tests of what only Omarchy has (#247): its shell, bar and widget, plugins, themes, the desk's
 # look, its Hyprland modules. Where Omarchy is not (omarchy_here) every box is plain and refuses what

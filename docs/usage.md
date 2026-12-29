@@ -56,6 +56,7 @@ omabox gdb [--watch]                   # backtraces of the box's Hyprland: a han
 omabox keys super+space                # key combos reach Hyprland binds and the focused app
 omabox keys -t 'hello world' Return    # type text, then press a key
 omabox keys --wait super+space         # ...and return once the screen has settled (no sleeps)
+omabox keys --after 1s --shot a.png space   # a fixed pause, then a shot: for a video, which never settles
 omabox wait window myapp               # or: still, change, layer NAMESPACE, until -- CMD (--gone too)
 omabox click 960 540 [right] [--double]
 omabox scroll 960 540 0 30 --source wheel   # sideways (DX), a wheel's notches or a touchpad's

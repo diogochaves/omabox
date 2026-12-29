@@ -57,6 +57,7 @@ pub mod save;
 pub mod scene;
 pub mod setup;
 pub mod shot;
+pub mod shot_after;
 pub mod snapshot;
 pub mod tray;
 pub mod tree;

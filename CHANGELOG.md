@@ -5,6 +5,12 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 
 ## Unreleased
 
+### Added
+- **`keys`, `click` and `press` take `--shot [FILE]`**, a shot once the screen settled, **and `--after
+  DURATION`**, a fixed pause in place of that wait for a window that never settles (a video). The "still
+  changing" message names them, and `keys -s` for a pause between keys
+  ([#640](https://github.com/diogochaves/omabox/issues/640)).
+
 ### Fixed
 - **`press` said nothing of a dialog that opened without the focus, or that another app's window took it
   from**: it now lists the window the control's app opened either way (`opened, not focused: WINDOW:`,

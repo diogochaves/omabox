@@ -1129,7 +1129,18 @@ impl Settle {
                         }
                     }
                 }
-                m
+                // (#640: a playing video never settles, whatever is left out)
+                match self.facts {
+                    "keys" => cat!(
+                        m,
+                        "; does it never stop (a video)? --after 1s: a fixed pause in place of this wait, -s 1s: one between keys"
+                    ),
+                    "click" => cat!(
+                        m,
+                        "; does it never stop (a video)? --after 1s: a fixed pause in place of this wait"
+                    ),
+                    _ => m,
+                }
             }
             _ => reason.clone(),
         };
@@ -1936,6 +1947,22 @@ mod tests {
             "unsatisfied: still changing after 10.00s (last change 9.99s at 1920,450 1080x900)\nrc 124",
             "...several monitors: a quarter of their own area (area=), not of the box around them"
         );
+        // #640: what goes in place of the wait, for the commands that take it.
+        let by = |facts: &'static str| {
+            let mut st = watch(
+                "ready 1920x1080",
+                &[
+                    "unsatisfied changing t=10000 first=10 last=9990 change=0,0,1920,1080 ignored=- why=- late=- frames=500\n",
+                ],
+                Duration::ZERO,
+            );
+            st.facts = facts;
+            ended(&mut st, &none, "settle", false, b"")
+        };
+        let (k, c) = (by("keys"), by("click"));
+        assert!(k.contains("--after 1s") && k.contains("-s 1s"), "{k}");
+        assert!(c.contains("--after 1s") && !c.contains("-s 1s"), "{c}");
+        assert!(!by("scroll").contains("--after"), "scroll has none");
     }
 
     // t_unit_wait (#307): a spot the tool took for a blinker is said on stderr (the last one, and how

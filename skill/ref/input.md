@@ -58,6 +58,11 @@ Sections:
   registers no other, QTBUG-112432): a Qt Quick `WheelHandler` at its default `acceptedDevices`
   (Mouse) never fires, in a box or on the desktop. Not omabox's to fix; for the app:
   `acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad`, or a `MouseArea`'s `onWheel`.
+- A look after an input, in one command: `keys`, `click` and `press` take `--shot [FILE.png]`, a shot of
+  the screen once it settled as `--wait` waits, its path the last line. A window that never stops
+  changing (a video) runs that wait to its 10 s: give `--after DURATION`, a fixed pause in its place
+  (`omabox keys --window app --after 1s --shot a.png space`), and `-s DURATION` between keys where the
+  next needs the last one's effect (`keys r -s 500ms -t text Return`: `r` opens a popup with a field).
 - `keys --pass VAR` types the value of a variable from your environment, shown nowhere: a secret
   never goes in `-t TEXT`, which the process list shows.
 - `keys -t TEXT` and `--pass VAR` type a newline as Return and a tab as Tab; any other control
@@ -102,7 +107,7 @@ Sections:
   the next, and none is given twice while the box lives, so a number names one control in one
   window. Read it again after anything changed before going by its number.
 - `omabox press N|NAME|--name NAME [--window SEL | --layer SEL] [--role ROLE] [--pointer] [--no-changes]
-  [--json]` presses one: by the number `controls` printed (no `--window`: a number names one control
+  [--after DURATION] [--shot [FILE] | --json]` presses one: by the number `controls` printed (no `--window`: a number names one control
   in one window), or by its name in the window (exact, or the one it starts; one named by digits, a bar's workspace:
   `--name 3`). Its first line says
   which way it went: `pressed by action click: 12 button "Approve"`, `selected: ...` (a row),

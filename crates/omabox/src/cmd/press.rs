@@ -1,5 +1,5 @@
 //! `omabox press [-b NAME] N|NAME [--window SEL | --layer SEL] [--role ROLE] [--pointer]
-//! [--no-changes] [--json]` (#597 step 4, NOTES finding 929): one control pressed, by the number
+//! [--no-changes] [--shot [FILE]] [--after DURATION] [--json]` (#597 step 4, NOTES finding 929): one control pressed, by the number
 //! `omabox controls` gave it or by its name, and what the press changed in its window.
 //!
 //! - A number names one control in one window (crate::controls, rule 10): its window is read again
@@ -28,6 +28,7 @@ use crate::boxes::need_box;
 use crate::cat;
 use crate::cmd::click;
 use crate::cmd::controls as cc;
+use crate::cmd::shot_after::ShotAfter;
 use crate::cmd::tree::{self, Reading};
 use crate::controls::{self, Changed, Diff, Entry, Kind, Lookup, Numbered};
 use crate::exit::{Ctx, Exit, Res, out, say};
@@ -56,6 +57,8 @@ struct Opts {
     text: Option<Vec<u8>>,
     stdin: bool,
     enter: bool,
+    /// --shot and --after (in place of the settling).
+    sa: ShotAfter,
     /// The text given on stdin, never said (#604); None for one on the command line.
     hide: Option<Hide>,
 }
@@ -116,6 +119,7 @@ fn parse(ctx: &Ctx, args: &[Vec<u8>]) -> Res<Option<Opts>> {
         text: None,
         stdin: false,
         enter: false,
+        sa: ShotAfter::new("press"),
         hide: None,
     };
     let mut word: Option<Vec<u8>> = None;
@@ -163,6 +167,7 @@ fn parse(ctx: &Ctx, args: &[Vec<u8>]) -> Res<Option<Opts>> {
             }
             b"--enter" => o.enter = true,
             b"--no-changes" => o.no_changes = true,
+            b"--shot" | b"--after" => i += o.sa.opt(ctx, &args[i..])? - 1,
             b"--json" => o.json = true,
             b"-h" | b"--help" => {
                 crate::args::usage("press")?;
@@ -1203,13 +1208,49 @@ fn followed(
     Some(f)
 }
 
+/// The screen let settle (rule 11), as ST watched it; no change begun within --start (a window not
+/// shown, a press that changed nothing on the screen) is no wait to the timeout: listed as it is. Why
+/// it did not settle, when it did not.
+fn settled(ctx: &Ctx, mut st: Settle) -> Option<Vec<u8>> {
+    let ended = tried(|| st.end(ctx, "settle", false, b""));
+    let (_, reason, msg) = st.said.clone().unwrap_or_default();
+    match ended {
+        Ok(0) => None,
+        Ok(124) if reason == b"nothing" => None,
+        Ok(124) if reason == b"changing" => Some(cat!(
+            msg,
+            "; does it never stop (a video)? --after 1s: a fixed pause in place of this wait"
+        )),
+        Ok(124) => Some(msg),
+        Err(why) => {
+            st.stop();
+            say(cat!(
+                "press: the screen could not be watched (",
+                why,
+                "): read at once"
+            ));
+            None
+        }
+        Ok(_) => {
+            say(cat!(
+                "press: the screen could not be watched (",
+                msg,
+                "): read at once"
+            ));
+            None
+        }
+    }
+}
+
 pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     let Some(o) = parse(ctx, args)? else {
         return Ok(());
     };
+    o.sa.check(ctx, false, o.json)?;
     select_box(ctx, &o.name)?;
     need_box(ctx)?;
     shell_note(ctx)?;
+    o.sa.writable(ctx)?;
     let (t, before, place) = resolve(ctx, &o)?;
     if let Some(m) = refused(&t) {
         say(m);
@@ -1221,7 +1262,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         .iter()
         .find(|w| place.kind == Kind::Window && w.address == place.address);
     let mut st = None;
-    if !o.no_changes {
+    if !o.no_changes && !o.sa.pauses() {
         let mut s = Settle::default();
         s.quiet = true;
         s.begin(ctx, &[b"settle".to_vec()])?;
@@ -1242,7 +1283,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             return Err(e);
         }
     };
-    let Some(mut st) = st else {
+    if o.no_changes {
         let a = Answer {
             how,
             control: &o.seen(&t, true),
@@ -1253,33 +1294,14 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             closed: None,
             focus: None,
         };
-        return emit(&o, &a);
-    };
-    // Settled (rule 11); no change begun within --start (a window not shown, a press that changed
-    // nothing on the screen) is no wait to the timeout: listed as it is.
-    let ended = tried(|| st.end(ctx, "settle", false, b""));
-    let (_, reason, msg) = st.said.clone().unwrap_or_default();
-    let late = match ended {
-        Ok(0) => None,
-        Ok(124) if reason == b"nothing" => None,
-        Ok(124) => Some(msg),
-        Err(why) => {
-            st.stop();
-            say(cat!(
-                "press: the screen could not be watched (",
-                why,
-                "): read at once"
-            ));
-            None
-        }
-        Ok(_) => {
-            say(cat!(
-                "press: the screen could not be watched (",
-                msg,
-                "): read at once"
-            ));
-            None
-        }
+        emit(&o, &a)?;
+        o.sa.pause();
+        return o.sa.take(ctx);
+    }
+    o.sa.pause();
+    let late = match st {
+        Some(st) => settled(ctx, st),
+        None => None,
     };
     // From here nothing ends the command before its answer (#602).
     let is_up = |ctx: &Ctx| match acted_on {
@@ -1370,6 +1392,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         focus,
     };
     emit(&o, &a)?;
+    o.sa.take(ctx)?;
     if let Some(m) = late {
         say(cat!(
             "press: the screen did not settle (",

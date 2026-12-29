@@ -2,6 +2,7 @@
 //! [--steps N | --glide DURATION] [--mod MODS]`, `omabox click ... --find TEXT [--window SEL | --layer
 //! SEL] [--index N] [BTN]`, `omabox click ... --image FILE [--similar S] [--offset DX,DY] [--window
 //! SEL] [--index N] [BTN]` and `omabox scroll ... X Y DY [DX] [--source ...]`
+//! and click's [--shot [FILE]] [--after DURATION] (crate::cmd::shot_after)
 //! (#134, finding 213): the pointer there, then a click or a scroll. X Y are screen pixels; with
 //! --window the window's own (finding 81), with --in a shot's image's. --steps travels there from
 //! where the pointer is (#38), --glide in that time (#176), --mod holds modifiers down (#25), --wait
@@ -15,6 +16,7 @@ use crate::boxes::need_box;
 use crate::cat;
 use crate::cmd::find;
 use crate::cmd::hyprctl::code;
+use crate::cmd::shot_after::ShotAfter;
 use crate::cmd::tree;
 use crate::exec::{ErrTo, Out, on_box};
 use crate::exit::{Ctx, Exit, Res, say};
@@ -282,6 +284,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     let (mut spec, mut offset) = (find::Spec::default(), None);
     let mut cell = None;
     let mut st = Settle::default();
+    let mut sa = ShotAfter::new("click");
     let mut i = 0;
     while i < args.len() {
         let a = &args[i];
@@ -368,6 +371,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
                 cell = Some(c);
                 i += 1;
             }
+            b"--shot" | b"--after" => i += sa.opt(ctx, &args[i..])? - 1,
             w if button(w) => btn = w.to_vec(),
             w if w == b"-g" || w.starts_with(b"--") => {
                 st.opt(ctx, &args[i..])?;
@@ -390,6 +394,8 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         }
         i += 1;
     }
+    sa.check(ctx, st.wait, st.json)?;
+    st.wait |= sa.settles();
     // --find without --window clicks in the active window: its coordinates, as --window's.
     let on_window = sels.len() + usize::from(!find.is_empty() && layer.is_empty());
     st.opts_check(ctx, on_window)?;
@@ -449,6 +455,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     select_box(ctx, &name)?;
     need_box(ctx)?;
     shell_note(ctx)?;
+    sa.writable(ctx)?;
     // A recording's glide (record start --glide) unless --steps says how to get there.
     if steps.is_none() && glide.is_none() {
         glide = rec_glide(ctx).and_then(|g| shell::dec(&g));
@@ -486,7 +493,8 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         let t0 = epoch_us();
         sh_e(with_mods(ctx, &mods, |c| pointer_tool(c, &ext, &seq))?)?;
         mark(ctx, &t0, false, &marks);
-        return Ok(());
+        sa.pause();
+        return sa.take(ctx);
     }
     ignore_cursor(ctx, &mut st, x, y)?;
     (st.expect_sels, st.expect_layer) = (sels, layer);
@@ -495,7 +503,11 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     sh_e(with_mods(ctx, &mods, |c| pointer_tool(c, &ext, &seq))?)?;
     mark(ctx, &t0, false, &marks);
     let json = st.json;
-    code(st.end(ctx, "settle", json, b"the click was sent")?)
+    let rc = st.end(ctx, "settle", json, b"the click was sent")?;
+    if rc != 1 {
+        sa.take(ctx)?;
+    }
+    code(rc)
 }
 
 /// The pointer tool's steps for a click of BTN at the screen's X Y (twice when DOUBLE).
