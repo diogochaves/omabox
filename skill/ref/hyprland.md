@@ -57,7 +57,8 @@ Sections:
   path)/home/.config/hypr/`) load as on a desktop: append a bind or a setting, `omabox hyprctl
   reload`, and it applies (a plugin's "add this to bindings.lua", its Set up button). A new box's are
   Omarchy's comment-only files, not your desktop's. Never loaded: `monitors.lua` (the screen is
-  `--size`/`--monitor`/`mode`'s), `autostart.lua`, and `hyprland.lua` itself. A file with an error
+  `--size`/`--monitor`/`mode`'s), `autostart.lua`, and `hyprland.lua` itself (`up --seed` and a reload
+  say so when one is yours): put the lines in `bindings.lua`. A file with an error
   does not stop the rest loading; `up`, `reload` and `hyprctl reload` print the config's errors
   (`omabox hyprctl configerrors`). A box draws no red "Your config has errors" bar
   (`debug:suppress_errors` is on, whatever `looknfeel.lua` says: drawing it can hang Hyprland 0.56):

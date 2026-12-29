@@ -61,6 +61,11 @@ fn fnv(data: &[u8], mut h: u64) -> u64 {
 }
 const FNV_START: u64 = 0xcbf2_9ce4_8422_2325;
 
+/// An Entry's hash, of a file's whole content.
+pub fn content_hash(data: &[u8]) -> u64 {
+    fnv(data, fnv(&(data.len() as u64).to_le_bytes(), FNV_START))
+}
+
 fn c_name(n: &[u8]) -> Option<CString> {
     CString::new(n).ok()
 }
@@ -158,7 +163,7 @@ impl Walk {
             return None;
         }
         self.hashed += buf.len() as u64;
-        Some(fnv(&buf, fnv(&(buf.len() as u64).to_le_bytes(), FNV_START)))
+        Some(content_hash(&buf))
     }
 
     fn dir(&mut self, fd: &OwnedFd, rel: &[u8], depth: usize) {

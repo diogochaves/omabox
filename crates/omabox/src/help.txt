@@ -1210,7 +1210,9 @@ A box's Hyprland runs a copy of omabox's config made at `up`, with autoreload of
 `up --autoreload`): updating omabox (a pull, an upgrade) leaves running boxes' config as it is (its
 other scripts in a box are the new ones from their next start: shell.sh at `restart-shell`). `reload`
 copies this omabox's config in (only when it differs) and reloads it; like any config reload, binds,
-rules and Lua state added since are gone.
+rules and Lua state added since are gone. The box HOME's ~/.config/hypr has its input.lua, bindings.lua
+and looknfeel.lua loaded, never its autostart.lua, monitors.lua or hyprland.lua (said when one changed):
+their lines go in bindings.lua.
 @ lua
 `lua` takes an expression or statements (`return` what to print); one line per value: strings and
 numbers as they are, nil as nil, tables and Hyprland's objects (a window, a monitor) as JSON (--json:
