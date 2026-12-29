@@ -1308,6 +1308,15 @@ t_unit_exit_codes() {
   check_eq "look --shot: every look takes one, -o names it (not page's --shots)" \
     "omabox: look: unknown option --shot: every look takes a shot (its report's screenshot: line); -o FILE says where: omabox look -o FILE (omabox help look)|2" \
     "$(ob look --shot 2>&1 | tr -d '\n'; echo "|${PIPESTATUS[0]}")"
+  # #648: bwrap's and docker's words for a mount, on each command that takes --ro-bind; still refused
+  local ro="(a folder goes in with --ro-bind DIR[:DEST], read-only; one the app writes to: copy it into the box HOME, omabox path --home)"
+  check_eq "up --bind: --ro-bind, and how a folder to write to gets in" "omabox: up: unknown option --bind $ro (omabox help up)|2" \
+    "$(ob up --bind /x 2>&1 | tr -d '\n'; echo "|${PIPESTATUS[0]}")"
+  check_eq "...run --mount=DIR (125)" "omabox: run: unknown option --mount=/x $ro (omabox help run)|125" \
+    "$(ob run --mount=/x -- true 2>&1 | tr -d '\n'; echo "|${PIPESTATUS[0]}")"
+  check_match "...look app --volume" "look: unknown option --volume \(a folder goes in with --ro-bind " "$(ob look app --volume /x -- true 2>&1)"
+  check_match "...check run --bind" "check run: unknown option --bind \(a folder goes in with --ro-bind " "$(ob check run --bind /x -- true 2>&1)"
+  check_eq "...not where there is no --ro-bind (shot)" "omabox: shot: unknown option --bind (omabox help shot)" "$(ob shot --bind 2>&1)"
   check_match "up --fresh: up --new, or down then up" "up: unknown option --fresh \(--fresh is look's: omabox up --new starts another box under a free name; omabox down NAME, then omabox up NAME, starts it afresh\)" "$(ob up --fresh 2>&1)"
   check_match "up --config FILE: the hl.config line" "up: unknown option --config \(a box's Hyprland runs a Lua config of its own: once it is up, omabox lua 'hl.config\(\{ general = \{ gaps_out = 40 \} \}\)' sets an option" "$(ob up --config /tmp/gaps.conf 2>&1)"
   # #471 part 2: -b NAME before look's kind is the kind's -b (it was `look: unknown option page`).

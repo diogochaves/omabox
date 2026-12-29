@@ -8,6 +8,8 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 ### Added
 - `status` is another name for `ls`, as `list` is
   ([#645](https://github.com/diogochaves/omabox/issues/645)).
+- `--bind`, `--mount` and `--volume`, refused, point to `--ro-bind DIR[:DEST]` and say how a folder the app
+  writes to gets in ([#648](https://github.com/diogochaves/omabox/issues/648)).
 
 ### Fixed
 - **`record` could not copy its video out of the box under a `LANG` other than English**: it said that `out.mp4`

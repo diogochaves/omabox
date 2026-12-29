@@ -268,7 +268,12 @@ pub fn unknown_opt(ctx: &Ctx, label: &str, opt: &[u8]) -> Exit {
     unknown_opt_hint(ctx, label, opt, "")
 }
 
-/// unknown_opt, the message ending in HINT (when there is one).
+/// What bwrap, docker and mount call a mount (#648), where --ro-bind is what a box has.
+const MOUNT_WORDS: [&str; 3] = ["--bind", "--mount", "--volume"];
+const RO_BIND_HINT: &str = " (a folder goes in with --ro-bind DIR[:DEST], read-only; one the app writes to: copy it into the box HOME, omabox path --home)";
+
+/// unknown_opt, the message ending in HINT (when there is one); for one of MOUNT_WORDS, where the
+/// command takes --ro-bind, that alone.
 pub fn unknown_opt_hint(ctx: &Ctx, label: &str, opt: &[u8], hint: &str) -> Exit {
     let cmd = label.split(' ').next().unwrap_or_default();
     let mut known: Vec<&str> = cmd_opts(cmd.as_bytes())
@@ -280,18 +285,17 @@ pub fn unknown_opt_hint(ctx: &Ctx, label: &str, opt: &[u8], hint: &str) -> Exit 
         .unwrap_or_default();
     known.extend(["-h", "--help"]);
     let word = String::from_utf8_lossy(opt.split(|&c| c == b'=').next().unwrap_or_default());
+    let (near, hint) = if known.contains(&"--ro-bind") && MOUNT_WORDS.contains(&&*word) {
+        (RO_BIND_HINT.to_string(), "")
+    } else {
+        (did_you_mean(&word, &known), hint)
+    };
     let hint = if hint.is_empty() {
         String::new()
     } else {
         format!(" {hint}")
     };
-    ctx.usage_die(cat!(
-        label,
-        ": unknown option ",
-        opt,
-        did_you_mean(&word, &known),
-        hint
-    ))
+    ctx.usage_die(cat!(label, ": unknown option ", opt, near, hint))
 }
 
 /// A word that is not one of CHOICES where one of them goes: "LABEL: unknown WHAT WORD (did you
