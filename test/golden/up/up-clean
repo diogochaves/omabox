@@ -145,6 +145,9 @@ ROOT/tools/tree/omabox-tree
 ROOT/tools/notices/omabox-notices
 /opt/omabox/bin/omabox-notices
 --ro-bind
+ROOT/tools/transfer/omabox-transfer
+/opt/omabox/bin/omabox-transfer
+--ro-bind
 ROOT/tools/qtext/omabox-qtext
 /opt/omabox/bin/omabox-qtext
 --tmpfs

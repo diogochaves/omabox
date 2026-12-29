@@ -146,7 +146,7 @@ the new one, or `down` and `up`.
 checkout or an unpacked release:
 
 ```bash
-for t in pointer keyboard wlfd peek still burst tree relay events notices polkit fixture idlehold; do make -C tools/$t; done
+for t in pointer keyboard wlfd peek still burst tree relay events notices transfer polkit fixture idlehold; do make -C tools/$t; done
 make -C tools/qtext                     # optional: needs Qt 6 Quick's headers; without it tree and look plugin read a bar by accessibility only
 cargo build --release --locked && install -Dm755 target/release/omabox build/omabox
 bin/omabox setup --aquamarine           # optional: omabox's aquamarine build, for the Hyprland installed

@@ -19,6 +19,7 @@ __pycache__/
 tools/relay/omabox-relay
 tools/events/omabox-events
 tools/notices/omabox-notices
+tools/transfer/omabox-transfer
 tools/tree/omabox-tree
 tools/polkit/omabox-polkit
 tools/qtext/omabox-qtext

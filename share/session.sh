@@ -52,8 +52,15 @@ fi
 if [ "${OMABOX_SYSTEMD:-0}" = 1 ]; then
   u=$HOME/.config/systemd/user
   mkdir -p "$u"
-  # Not xdg-document-portal: it fails in every box (no /dev/fuse), so the manager reads `degraded`, but
-  # masked, xdg-desktop-portal refuses to start at all.
+  # Not xdg-document-portal: masked, xdg-desktop-portal refuses to start at all. It fails in every box (no
+  # /dev/fuse), so its unit runs omabox-transfer, which serves the part that needs none (#656). Written
+  # each start: a save's HOME may be from an omabox with or without the tool.
+  rm -f "$u/xdg-document-portal.service.d/90-omabox.conf"
+  if [ -x /opt/omabox/bin/omabox-transfer ]; then
+    mkdir -p "$u/xdg-document-portal.service.d"
+    printf '%s\n' '[Service]' 'ExecStart=' 'ExecStart=/opt/omabox/bin/omabox-transfer' 'ExecStopPost=' \
+      > "$u/xdg-document-portal.service.d/90-omabox.conf"
+  fi
   for m in gnome-keyring-daemon.socket pipewire.socket pipewire-pulse.socket; do ln -sfn /dev/null "$u/$m"; done
   printf '%s\n' '[Unit]' 'Description=D-Bus User Message Bus (omabox)' 'Requires=dbus.socket' '[Service]' \
     'ExecStart=/usr/bin/dbus-daemon --session --address=systemd: --nofork --nopidfile --systemd-activation' \
@@ -94,6 +101,20 @@ if [ -x "$nt" ]; then
   [ -e "$nr" ] || echo "session.sh: omabox-notices is not listening yet: notices sent now may be missed" >&2
 else
   echo "session.sh: no $nt: the box records no notifications (build tools/notices)" >&2
+fi
+
+# Files dragged or copied from one app to another (#656, finding 964): Qt and GTK hand them over through
+# the FileTransfer portal, whose own service (xdg-document-portal) exits in every box for want of FUSE.
+# omabox-transfer serves that one interface in its place; under --systemd the bus starts it as that
+# service's unit (above). Without the tool (not built) a dropped or pasted file never arrives.
+tf=/opt/omabox/bin/omabox-transfer tr=$XDG_RUNTIME_DIR/omabox-transfer.ready
+if [ ! -x "$tf" ]; then
+  echo "session.sh: no $tf: a file dragged or copied from one app to another does not arrive (build tools/transfer)" >&2
+elif [ "${OMABOX_SYSTEMD:-0}" != 1 ]; then
+  rm -f "$tr"
+  without_host_fd "$tf" "$tr" &
+  for _ in $(seq 40); do [ -e "$tr" ] && break; sleep 0.05; done
+  [ -e "$tr" ] || echo "session.sh: omabox-transfer is not up yet: a file dropped or pasted now may be missed" >&2
 fi
 
 # Throwaway keyring on the private bus: a default "login" keyring with an empty password, which

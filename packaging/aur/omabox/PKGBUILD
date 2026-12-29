@@ -47,7 +47,7 @@ install=omabox.install
 source=("$url/releases/download/v$pkgver/$pkgname-$pkgver.tar.gz")
 sha256sums=('154df508cb27a11054614cf0259292871be7e4fe032776805974da208f121ac0')
 
-_tools=(pointer keyboard wlfd peek still relay events burst tree notices polkit fixture idlehold qtext)
+_tools=(pointer keyboard wlfd peek still relay events burst tree notices transfer polkit fixture idlehold qtext)
 
 prepare() {
   cd "$pkgname-$pkgver"

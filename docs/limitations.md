@@ -41,7 +41,9 @@ What is untested, and what a box does differently from your desktop. Back to the
 - On Hyprland 0.57 a monitor turned by half (180°) or flipped comes out turned in `shot --burst`
   and `record` (a quarter turn is right on 0.56 and 0.57): 0.57 hands its frames over upright with
   nothing saying so. omabox never turns a monitor that way itself; only a Hyprland line of yours can.
-- The file chooser portal was checked (xdg-desktop-portal-gtk). ScreenCast in an
+- The Documents portal is not there (it is a FUSE folder, and a box has no `/dev/fuse`): an app that asks it
+  for a sandbox's view of a file gets an error. Files dragged or copied from one app to another do arrive.
+- The file chooser portal was checked (xdg-desktop-portal-gtk, and Omarchy's file manager as its dialog). ScreenCast in an
   `--audio` box is untested, and what a portal itself prints is not kept.
 - Apps that need system services over the system bus (GNOME Disks/udisks, NetworkManager, bluetooth,
   power) open with errors or not at all: a box has no system bus, by design.

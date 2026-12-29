@@ -18907,6 +18907,19 @@ from them.
     - `area`: 1.76 s, as `fast_bilinear` (1.75); luma exact, greys neutral, chroma the mean of its two pixels.
     - `bilinear`: as fast, but greys come out 127,127: white is 253,253,251 in the video.
     - `bilinear+accurate_rnd`: the values of `area`, 2.55 s.
+964. **Files between apps go through a portal that needs FUSE only for sandboxed ones** (2026-12-29, #656; follows
+    12, 61, 148). `org.freedesktop.portal.FileTransfer` is served by xdg-document-portal, which mounts its FUSE
+    folder before it takes a call and exits without `/dev/fuse`: known since finding 61 as a `degraded`
+    manager, not as what it broke. Seen with two Qt Quick apps on Qt 6.12.1: the source logs `failed to start
+    transfer ... NoReply` and still offers `application/vnd.portal.filetransfer`, empty; the target takes that type
+    over the `text/uri-list` beside it, so it gets no file and never accepts the drop. `drag` exits 0.
+    - The real service gives an app that is not sandboxed the paths it was given (`file-transfer.c`,
+      `xdp_app_info_is_host`), so tools/transfer serves that interface alone, with no FUSE and nothing more mounted.
+    - Qt always offers its files as writable, and the real service refuses one that is not. In a box the
+      repo is mounted read-only: `EROFS` is let through, a file's own mode is not, so a repo's file drags as it
+      does on a desktop.
+    - Under `--systemd` it is a drop-in of xdg-document-portal.service, not a process of session.sh: masked,
+      xdg-desktop-portal does not start (finding 61), and with a unit that starts the manager says `running`.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

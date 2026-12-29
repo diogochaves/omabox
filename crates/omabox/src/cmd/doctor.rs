@@ -795,6 +795,7 @@ const TOOLS_SOME: &[(&str, &str)] = &[
     ("tree", "omabox tree"),
     ("relay", "agents inside ai-jail"),
     ("notices", "log notifications"),
+    ("transfer", "files dragged or copied between apps"),
     ("polkit", "up --polkit"),
     ("idlehold", "desk boxes"),
     ("qtext", "the shell's text in tree --layer and look plugin"),

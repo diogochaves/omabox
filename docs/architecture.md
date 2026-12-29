@@ -21,6 +21,7 @@ box; what only a running box could show is marked *not rechecked*.
         ├ [systemd --user]        --systemd only; it then runs the session bus
         ├ dbus-daemon             the private session bus
         ├ omabox-notices          records what reaches the notification server (680)
+        ├ omabox-transfer         the FileTransfer portal: files dragged or copied between apps (964)
         ├ gnome-keyring-daemon    a throwaway keyring
         ├ [pipewire, wireplumber] --audio only (and pipewire-pulse): a null sink, a silent mic
         ├ [omabox-polkit]         --polkit only, on a system bus of the box's own (627)
@@ -121,6 +122,7 @@ The HOME (`omabox path --home`) is on disk in `~/.cache/omabox/NAME/home`, or in
 | `tools/tree` | reads a window's accessibility (AT-SPI) tree in a box, as text (`omabox tree`) |
 | `tools/events` | records a box's Hyprland events, stamped, from its start (`omabox events`) |
 | `tools/notices` | records what reaches a box's notification server, and apps' unread counts, from its start (`omabox log notifications`, `wait notification`, `wait badge`) |
+| `tools/transfer` | serves the FileTransfer portal in a box, so a file dragged or copied from one app to another arrives (the real service needs FUSE) |
 | `tools/idlehold` | holds a desk box's idle off (one idle inhibitor on a bare surface with no role, which Hyprland counts as always seen), so your shell's idle timeouts never lock or blank it under an agent |
 | `tools/polkit` | the stand-in polkit authority of `up --polkit`, on a system bus of the box's own, and its session shim |
 | `tools/qtext` | preloaded into the box's shell: writes what it draws as text, for `omabox tree --layer` and `look plugin` (built where Qt 6 Quick's headers are) |
