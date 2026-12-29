@@ -3,6 +3,12 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update: [docs/install.md](docs/install.md).
 
+## Unreleased
+
+### Fixed
+- `up --plugin` and `restart-shell` could time out waiting for Omarchy's stock bar when a plugin
+  had replaced it ([#631](https://github.com/diogochaves/omabox/issues/631)).
+
 ## 1.18.0 — 2026-12-22
 
 Eight fixes, most of them for a box that runs on its own for a while: waits keep it alive, `save` copies
