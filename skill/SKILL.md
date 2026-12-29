@@ -50,22 +50,23 @@ omabox look   # your box now: windows, text, new problems
 ## Anything else, step by step
 
 ```bash
-omabox up                            # your box, its bar drawn
+omabox up  # your box, its bar drawn
 omabox run -d --wait -- ./build/app  # detached, once drawn
-omabox wait window app               # or still, change, until -- CMD; never sleep
-omabox shot --window app             # a PNG: Read it
-omabox tree --find TEXT --window app # text: ~60 tokens, a shot ~1.2k
-omabox press OK --window app         # by name, or its number in `controls`
+omabox wait window app  # or still, change, until -- CMD; never sleep
+omabox shot --window app  # a PNG: Read it
+omabox tree --find TEXT --window app  # text: ~60 tokens, a shot ~1.2k
+omabox press OK --window app  # by name, or its number in `controls`
 omabox keys --window app --wait --tree -t hi Return
-omabox click --window app 40 12      # as in its shot
+omabox click --window app 40 12  # as in its shot
 omabox down
 ```
 
 Look, act once, look again: `press` prints what changed; exit 0 from `keys`/`click` means sent,
 not landed: never resend input you have not seen land. ref: loop.md.
+An app with sound: `up --audio`, then `omabox audio 3`; `record start --audio`.
 
 No image input (a text-only model, or a Read that shows nothing): use `tree --find`, `look`'s
-report and `pixel`, and never say a shot looked right when you could not see it.
+report and `pixel`; never say a shot you could not see looked right.
 
 ## Where next
 
@@ -84,4 +85,4 @@ report and `pixel`, and never say a shot looked right when you could not see it.
 | `lua`, Hyprland options, logs, events | ref: hyprland.md |
 | Exit codes, `--json` | ref: cli.md |
 
-One command's options: `omabox help CMD`. A term anywhere: `grep -rn TERM` over `ref/`.
+One command's options: `omabox help CMD`. A term: `grep -rn TERM` over `ref/`.
