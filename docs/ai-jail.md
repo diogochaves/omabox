@@ -7,7 +7,7 @@ Running agents in ai-jail that drive boxes of their own, through omabox's broker
 Akita, fences the agent in: bubblewrap, Landlock and seccomp on Linux, `sandbox-exec` on macOS, so
 your home, keys and cloud credentials are out of reach. ai-jail answers what the agent can touch,
 omabox where it draws, and they stack. To run a build you do not trust yet with the box's screen as
-its only display (tested with ai-jail 3.3.0 and omabox 1.4):
+its only display (tested with ai-jail 3.10.1 and omabox 1.19.0):
 
 ```bash
 omabox up
@@ -35,7 +35,7 @@ repo: `up` says so of one without a `.git`, with the `--ro-bind` that brings it;
 in it, its `.ai-jail` included, hidden in the box too), and only the boxes
 that jail started (never yours, nor another jail's), which go down when the jail exits. Driving a
 box is running code in it, so that is what stops a box from being a way out of the jail. Not for a
-jailed agent: `omabox host`, `peek`, interactive boxes, `guard`, `config` changes. `omabox ports`
+jailed agent: `omabox host`, `peek`, `ask`, interactive boxes, `guard`, `config` changes. `omabox ports`
 lists the jail's boxes and says a host process, another user or a box outside the jail holds a port
 without naming it. A shot or a recording (`record`, its marks, captions and contact sheet) is written into
 the jail by its own `omabox`; the broker never opens a path the jail names.
@@ -43,16 +43,9 @@ Since ai-jail 2.8, a bare `ai-jail claude` reaches only the hosts its proxy lets
 model's API, and in 3.x what the project's onboarding allowed, such as package registries); its
 boxes still get no network. `omabox broker off` turns it off.
 
-On Omarchy 4.5, `claude`, `codex` and `grok` are mise command wrappers (Omarchy runs each as the
-subscription account you picked), and mise takes a lock in its data folder every time a wrapper or
-one of its shims runs. ai-jail 3.3 maps that folder read-only, so `ai-jail claude` stops at `mise
-ERROR Read-only file system`, and `python3` or `node` from mise fail inside the jail too. Until
-ai-jail lets mise take that lock, give the jail a copy-on-write mise data folder (ai-jail keeps its
-writes in the project's `.ai-jail-overlays`, which it git-ignores):
+On Omarchy 4.5 and later, `claude`, `codex` and `grok` can be mise command wrappers, and mise takes a lock in
+its data folder every time one runs. ai-jail 3.3.0 mapped that folder read-only and stopped there (`mise ERROR
+Read-only file system`); ai-jail 3.3.1 fixed it, so use that or later.
 
-```bash
-ai-jail --mise --overlay-map ~/.local/share/mise claude
-```
-
-Tested with ai-jail 3.3.0 and omabox 1.4 on Linux, and before that with ai-jail 2.2.1, 2.6.2,
-2.8.1, 2.10.0 and 2.12.0.
+Tested with ai-jail 3.10.1 and omabox 1.19.0 on Linux, and before that with ai-jail 2.2.1, 2.6.2, 2.8.1,
+2.10.0, 2.12.0 and 3.3.0.
