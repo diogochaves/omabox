@@ -7916,7 +7916,7 @@ t_mode_lock() {
   check_eq "...box.json keeps the old one meanwhile" "$before" "$(jq -r .size "$XDG_RUNTIME_DIR/omabox/$B/box.json")"
   touch "$TMP/ml-release"; wait "$held" 2>/dev/null
   wait "$m" || rc=$?
-  check_eq "...and records it once it has the lock" "0 1280x720@60" "$rc $(jq -r .size "$XDG_RUNTIME_DIR/omabox/$B/box.json")"
+  check_eq "...and records it once it has the lock" "0 1280x720@$(box_hz "$B" 60)" "$rc $(jq -r .size "$XDG_RUNTIME_DIR/omabox/$B/box.json")"
   ob down "$B" >/dev/null 2>&1
 }
 
@@ -7983,7 +7983,7 @@ t_main() {
   check "up" env T111_API_TOKEN="leak-$P" "$CLI" up "$B" --env OMABOX_TEST=yes --seed "$ROOT/VERSION:.config/seeded/v" --seed "$ROOT/plugin:~/seeded-dir" "${PSHELL[@]}"
   local D; D=$(ob path -b "$B")
   check_eq "box.json mode headless" headless "$(jq -r .mode "$D/box.json")"
-  check_eq "box.json size WxH@HZ" "1920x1080@60" "$(jq -r .size "$D/box.json")"
+  check_eq "box.json size WxH@HZ" "1920x1080@$(box_hz "$B" 60)" "$(jq -r .size "$D/box.json")"
   check_eq "idle default 2h" 7200 "$(jq -r .idle "$D/box.json")"
   check_eq "--seed: a file in the box HOME (#80)" "$(cat "$ROOT/VERSION")" "$(ob run -b "$B" -- cat /home/sbx/.config/seeded/v)"
   check_eq "...a folder's contents" "$(cat "$ROOT/plugin/manifest.json")" "$(ob run -b "$B" -- cat /home/sbx/seeded-dir/manifest.json)"
@@ -8189,10 +8189,10 @@ print(*r)' 2>&1)"
     check "wait layer omarchy-menu --gone" ob wait -b "$B" layer omarchy-menu --gone
   else skip "keys --wait super+space settles (the menu), its layer there, then gone" "$NO_OMARCHY: no menu"; fi
   # mode and gpu (finding 56)
-  check_eq "mode changes live" "$screen_name 1280x720@120" "$(ob mode -b "$B" 1280x720@120)"
+  check_eq "mode changes live" "$screen_name 1280x720@$(box_hz "$B" 120)" "$(ob mode -b "$B" 1280x720@120)"
   reload_landed "$D/home/events.log" ob hyprctl -b "$B" reload
-  check_eq "mode survives a reload" "$screen_name 1280x720@120" "$(ob mode -b "$B")"
-  check_eq "box.json follows mode" "1280x720@120" "$(jq -r .size "$D/box.json")"
+  check_eq "mode survives a reload" "$screen_name 1280x720@$(box_hz "$B" 120)" "$(ob mode -b "$B")"
+  check_eq "box.json follows mode" "1280x720@$(box_hz "$B" 120)" "$(jq -r .size "$D/box.json")"
   local gpu; gpu=$(ob gpu -b "$B" 1 --json)
   check_eq "gpu --json names the box" "$B" "$(jq -r .box <<<"$gpu")"
   if [ "$(jq -r .wayland_screen "$D/box.json")" != true ]; then
@@ -8217,13 +8217,13 @@ print(*r)' 2>&1)"
       check "gpu --json handles missing driver counters" jq -e '.percent | type == "object"' <<<"$gpu"
     fi
   fi
-  check_match "gpu first line names the mode" "1280x720@120" "$(ob gpu -b "$B" 1 | head -1)"
+  check_match "gpu first line names the mode" "1280x720@$(box_hz "$B" 120)" "$(ob gpu -b "$B" 1 | head -1)"
   check_eq "gpu --json names the box's aquamarine (#47)" "$(jq -c .aquamarine "$D/box.json")" "$(jq -c .aquamarine <<<"$gpu")"
   check "...and so does its text" grep -qF "aquamarine: " <<<"$(ob gpu -b "$B" 1 | sed -n 2p | grep -F -- "$(jq -r .aquamarine.version "$D/box.json")")"
   check_eq "gpu --json names the box's GPU (finding 237)" "$(jq -c .render "$D/box.json")" "$(jq -c .render <<<"$gpu")"
   check_match "...and so does its text" "$(jq -r '.render | "\nGPU: \(.driver) \(.pci) \\(\(.node | sub(".*/"; ""))\\)"' "$D/box.json")" "$(ob gpu -b "$B" 1)"
-  check_eq "mode @60.0 is accepted and kept as @60" "$screen_name 1280x720@60" "$(ob mode -b "$B" 1280x720@60.0)"
-  check_eq "box.json keeps the normalised mode" "1280x720@60" "$(jq -r .size "$D/box.json")"
+  check_eq "mode @60.0 is accepted and kept as @60" "$screen_name 1280x720@$(box_hz "$B" 60)" "$(ob mode -b "$B" 1280x720@60.0)"
+  check_eq "box.json keeps the normalised mode" "1280x720@$(box_hz "$B" 60)" "$(jq -r .size "$D/box.json")"
   check_eq "shot into a missing dir makes it (#27)" "$TMP/nope/x.png" "$(ob shot -b "$B" -o "$TMP/nope/x.png" 2>/dev/null)"
   check_match "...unless it cannot" "cannot make the directory" "$(ob shot -b "$B" -o "/proc/nope/x.png" 2>&1)"
   check "keys takes -b after the tokens" ob keys Escape -b "$B"
@@ -19972,6 +19972,7 @@ t_cli_box() {
   # (its screen: HEADLESS-2 on a headless box, WAYLAND-1 on NVIDIA's, whose monitors are Wayland
   # outputs; the first monitor added is HEADLESS-3 or WAYLAND-2)
   mn=$(ob mode -b "$B" 2>/dev/null | cut -d' ' -f1)
+  local r60 r30; r60=$(box_hz "$B" 60) r30=$(box_hz "$B" 30)
   case $mn in WAYLAND-*) m2=WAYLAND-2 nv=1 ;; *) m2=HEADLESS-3 ;; esac
   cx_lay() {
     local n; for n in $(ob monitor -b "$B" list --json 2>/dev/null | jq -r '.[] | select(.name != "'"$mn"'") | .name'); do
@@ -19979,7 +19980,7 @@ t_cli_box() {
       ob monitor -b "$B" remove "$n" >/dev/null 2>&1
     done
     [ ! -s "$mon_d/output.dropped" ] || ob output -b "$B" back >/dev/null 2>&1
-    [ "$(ob mode -b "$B" 2>/dev/null)" = "$mn 1920x1080@60" ] || ob mode -b "$B" 1920x1080 >/dev/null 2>&1
+    [ "$(ob mode -b "$B" 2>/dev/null)" = "$mn 1920x1080@$r60" ] || ob mode -b "$B" 1920x1080 >/dev/null 2>&1
   }
   cx_lay_m() { cx_lay; ob monitor -b "$B" add 800x600 >/dev/null 2>&1; }
   cx_lay_also() {
@@ -19987,27 +19988,27 @@ t_cli_box() {
     ob hyprctl -b "$B" -j monitors | jq -c '[.[] | {name, width, height, x, y, scale}]'
   }
   cx_prep=cx_lay cx_also=cx_lay_also
-  cx_want=(rc=0 "out=$mn 1920x1080@60" err= 'state~^\{"size":"1920x1080@60","scale":1,')
+  cx_want=(rc=0 "out=$mn 1920x1080@$r60" err= 'state~^\{"size":"1920x1080@'"$r60"'","scale":1,')
   cx_case "mode" mode -b "$B"
-  cx_want=(rc=0 "out={\"name\":\"$mn\",\"mode\":\"1920x1080@60\",\"scale\":1}" err=)
+  cx_want=(rc=0 "out={\"name\":\"$mn\",\"mode\":\"1920x1080@$r60\",\"scale\":1}" err=)
   cx_case "mode --json" mode -b "$B" --json
-  cx_want=(rc=0 "out=$mn 1280x720@60" err= 'state~^\{"size":"1280x720@60","scale":1,' 'state~"width":1280,"height":720,')
+  cx_want=(rc=0 "out=$mn 1280x720@$r60" err= 'state~^\{"size":"1280x720@'"$r60"'","scale":1,' 'state~"width":1280,"height":720,')
   cx_case "mode WxH" mode -b "$B" 1280x720
-  cx_want=(rc=0 "out~^$mn 2560x1440@30,scale=1\\.[56]\$" 'state~^\{"size":"2560x1440@30",' 'state~"width":2560,"height":1440,')
+  cx_want=(rc=0 "out~^$mn 2560x1440@$r30,scale=1\\.[56]\$" 'state~^\{"size":"2560x1440@'"$r30"'",' 'state~"width":2560,"height":1440,')
   cx_case "mode WxH@HZ,scale=S" mode -b "$B" 2560x1440@30,scale=1.5
-  cx_want=(rc=0 'out~^NAME +MODE +SCALE +POSITION +WORKSPACE$' "out~^$mn +1920x1080@60 +1 +0,0 " err=)
+  cx_want=(rc=0 'out~^NAME +MODE +SCALE +POSITION +WORKSPACE$' "out~^$mn +1920x1080@$r60 +1 +0,0 " err=)
   cx_case "monitor list" monitor -b "$B" list
-  cx_want=(rc=0 "out=$m2" "err=omabox: box '$B' has a monitor $m2 800x600@60 1920x0 1" "state~\"name\":\"$m2\",\"mode\":\"800x600@60\",\"scale\":1,\"x\":1920,\"y\":0")
+  cx_want=(rc=0 "out=$m2" "err=omabox: box '$B' has a monitor $m2 800x600@$r60 1920x0 1" "state~\"name\":\"$m2\",\"mode\":\"800x600@$r60\",\"scale\":1,\"x\":1920,\"y\":0")
   cx_case "monitor add" monitor -b "$B" add 800x600
   # (a name of its own: a headless box's alone, NVIDIA's names are the outputs')
   if [ -n "$nv" ]; then cx_want=(rc=1 out= "err=omabox: monitor add: an NVIDIA box's monitors are Wayland outputs, WAYLAND-N as its screen is: no --name")
-  else cx_want=(rc=0 'out=rp-side' 'state~"name":"rp-side","mode":"1024x768@60","scale":2,"x":0,"y":1080'); fi
+  else cx_want=(rc=0 'out=rp-side' 'state~"name":"rp-side","mode":"1024x768@'"$r60"'","scale":2,"x":0,"y":1080'); fi
   cx_case "monitor add below, scaled, named" monitor -b "$B" add 1024x768,scale=2,below --name rp-side
   check "...the box lived through them" ob hyprctl -b "$B" version
   cx_prep=cx_lay_m
-  cx_want=(rc=0 "out~^\\[\\{\"name\":\"$mn\",\"mode\":\"1920x1080@60\",\"scale\":1,\"x\":0,\"y\":0,.*\\{\"name\":\"$m2\",\"mode\":\"800x600@60\",\"scale\":1,\"x\":1920,\"y\":0," err=)
+  cx_want=(rc=0 "out~^\\[\\{\"name\":\"$mn\",\"mode\":\"1920x1080@$r60\",\"scale\":1,\"x\":0,\"y\":0,.*\\{\"name\":\"$m2\",\"mode\":\"800x600@$r60\",\"scale\":1,\"x\":1920,\"y\":0," err=)
   cx_case "monitor list --json: one made" monitor -b "$B" list --json
-  cx_want=(rc=0 "out=$mn 1280x720@60" "err=omabox: mode: moved the monitors placed next to it: $m2 to 1280,0" "state~\"name\":\"$m2\",\"mode\":\"800x600@60\",\"scale\":1,\"x\":1280,\"y\":0")
+  cx_want=(rc=0 "out=$mn 1280x720@$r60" "err=omabox: mode: moved the monitors placed next to it: $m2 to 1280,0" "state~\"name\":\"$m2\",\"mode\":\"800x600@$r60\",\"scale\":1,\"x\":1280,\"y\":0")
   cx_case "mode: the monitor placed next to it moves" mode -b "$B" 1280x720
   cx_want=(rc=0 "state!~\"name\":\"$m2\"")
   cx_case "monitor remove" monitor -b "$B" remove "$m2"
@@ -20069,7 +20070,7 @@ EOF
   # where the stand-in lists it)
   cx_gpu_json() {
     check_eq "$1: its keys, source, seconds, the box's GPU, its figures numbers" \
-      "aquamarine,box,client_render,engines,mode,output,percent,render,seconds,shared,source|$B|$mn|1920x1080@60|$gj|$gsrc|true|true|${nv:+true}" \
+      "aquamarine,box,client_render,engines,mode,output,percent,render,seconds,shared,source|$B|$mn|1920x1080@$r60|$gj|$gsrc|true|true|${nv:+true}" \
       "$(jq -r --slurpfile b "$mon_d/box.json" '"\(keys | join(","))|\(.box)|\(.output)|\(.mode)|\(.seconds)|\(.source)|\(.render == $b[0].render and .aquamarine == $b[0].aquamarine and .client_render == $b[0].client_render)|\([.percent[], .engines[][]] | all(type == "number"))|\(if .source == "nvidia-smi pmon" then .percent | has("Hyprland") else "" end)"' "$2" 2>&1)"
   }
   cx_gpu_fresh
@@ -20085,7 +20086,7 @@ EOF
       "^box '$B': [^$nl]+${nl}aquamarine: [^$nl]+${nl}GPU: [^$nl]+${nl}  PROCESS +PID +CPU +RSS +PSS${nl}  bwrap +1 +[0-9]+\\.[0-9]% +[0-9.]+[KMG] +([0-9.]+[KMG]|-)${nl}  total +[0-9]+\\.[0-9]% +[0-9.]+[KMG] +([0-9.]+[KMG]|-)\$" "$(cat "$2")"
   }
   cx_check=cx_cpu_rows
-  cx_want=(rc=0 "out~^box '$B': 1920x1080@60 on $mn, 0\\.3s, CPU as % of one core \\([0-9]+ cores\\), memory as last seen\$" 'out~^  total ' err=)
+  cx_want=(rc=0 "out~^box '$B': 1920x1080@$r60 on $mn, 0\\.3s, CPU as % of one core \\([0-9]+ cores\\), memory as last seen\$" 'out~^  total ' err=)
   cx_case "cpu --pid 1" cpu -b "$B" 300ms --pid 1
   # (--threads of a one-thread process of its own: PID 1's threads come in CPU order, which flakes)
   ob run -b "$B" -d -q -- sleep 600 >/dev/null 2>&1
@@ -20105,13 +20106,13 @@ EOF
     # (the rows end at #499's lines: what else shared the GPU, the desktop when it is on it)
     local rows; rows=$(tail -n +4 "$2" | sed '/^[^ ]/,$d')
     check_match "$1: the header, aquamarine, GPU, then the rows" \
-      "^box '$B': 1920x1080@60 on $mn, ${gt}s, ${ghdr}${nl}aquamarine: [^$nl]+${nl}GPU: [^$nl]+${nl}  ([^ ]+ +[0-9]+\\.[0-9]%|\\(no GPU time\\))" "$(cat "$2")"
+      "^box '$B': 1920x1080@$r60 on $mn, ${gt}s, ${ghdr}${nl}aquamarine: [^$nl]+${nl}GPU: [^$nl]+${nl}  ([^ ]+ +[0-9]+\\.[0-9]%|\\(no GPU time\\))" "$(cat "$2")"
     check_fails "...every row a process and its figure" grep -qvE '^  ([^ ]+ +[0-9]+\.[0-9]%|\(no GPU time\))$' <<<"$rows"
     check_match "...then what shared the GPU (#499)" "${nl}shared the GPU \\([^)]+\\) over the [0-9.]+s: " "$(cat "$2")"
     [ -z "$nv" ] || check_match "...Hyprland's among them" "(^|$nl)  Hyprland +[0-9]" "$rows"
   }
   cx_sed='s/^  [^ ]+ +[0-9]+\.[0-9]%$/  ROW/' cx_env=(PATH="$rpnv:$PATH") cx_also=cx_gpu_also cx_check=cx_gpu_rows
-  cx_want=(rc=0 "out~^box '$B': 1920x1080@60 on $mn, " err= "$pmon")
+  cx_want=(rc=0 "out~^box '$B': 1920x1080@$r60 on $mn, " err= "$pmon")
   cx_case "gpu: its rows" gpu -b "$B" 300ms
   cx_sed="" cx_env=() cx_also=cx_lay_also cx_check=""
   check "...the box lived through them" ob hyprctl -b "$B" version
@@ -20908,6 +20909,12 @@ nvidia_ready() {
 # rate60 MAIN: what a box with main screen MAIN runs at when asked for 60 Hz: on NVIDIA (WAYLAND-1)
 # labwc's whole 17 ms (#636, finding 962).
 rate60() { if [ "$1" = WAYLAND-1 ]; then echo 58.82; else echo 60; fi; }
+# box_hz BOX HZ: the same for any rate and a box on whichever GPU the run's boxes are on, by its box.json.
+box_hz() {
+  local w; w=$(jq -r .wayland_screen "$XDG_RUNTIME_DIR/omabox/$1/box.json") || w=""
+  [ "$w" = true ] || { echo "$2"; return; }
+  awk -v h="$2" 'BEGIN { n = int(1000 / h + 0.5); print int(100000 / n) / 100 }'
+}
 # The main screen at a scale (finding 296): --size WxH,scale=S, mode, shot, click --in, a reload, a
 # monitor beside it; on a GPU other than NVIDIA's (HEADLESS-2) and on NVIDIA's (WAYLAND-1).
 t_scale() {
@@ -25921,7 +25928,7 @@ t_up_again() {
   check "...with the options it has" ob up "$B" --net isolated --no-shell
   out=$(ob up "$B" --size 1280x720 --systemd 2>&1); local rc=$?
   check_eq "...with others: refused" 1 "$rc"
-  check_match "...saying what it lacks" "--size 1280x720@60 \(it is 1920x1080@60\); --systemd \(it has no user manager\)" "$out"
+  check_match "...saying what it lacks" "--size 1280x720@60 \(it is 1920x1080@$(box_hz "$B" 60)\); --systemd \(it has no user manager\)" "$out"
   check_match "...and what to do" "omabox down $B first, or omabox up --new" "$out"
   check_match "--net connected on an isolated box: refused" "--net connected \(it is isolated\)" "$(ob up "$B" --net connected 2>&1)"
   check_match "--plugin it has not: refused, naming plugin add (#345)" "$(omre "--plugin $ROOT/plugin \(not mounted: omabox plugin add $ROOT/plugin -b $B adds it\)" --plugin)" "$(ob up "$B" --plugin "$ROOT/plugin" 2>&1)"
@@ -27131,7 +27138,7 @@ t_window() {
   check_match "drag --shot with --wait refused" "not both" "$(ob drag -b "$B" 1 1 5 5 --shot "$o/x.png" --wait 2>&1)"
   check_match "drag needs two points" "need X1 Y1 X2 Y2" "$(ob drag -b "$B" 1 1 5 2>&1)"
   ob mode -b "$B" 1280x720 >/dev/null
-  check_match "--in after a mode change: refused" "mode is 1280x720@60" "$(ob click -b "$B" --in "$o/full.png" 1 1 2>&1)"
+  check_match "--in after a mode change: refused" "mode is 1280x720@$(box_hz "$B" 60)" "$(ob click -b "$B" --in "$o/full.png" 1 1 2>&1)"
   ob down "$B" >/dev/null
 }
 
@@ -30769,7 +30776,8 @@ t_inspect() {
   check_match "events --grep -i: any case" "openwindow>>" "$(ob events -b "$B" --grep '^OPENWINDOW>>' -i)"
   check_eq "...without -i, the case as given" "" "$(ob events -b "$B" --grep '^OPENWINDOW>>')"
   ob mode -b "$B" host >/dev/null 2>&1
-  check_eq "mode host: the box takes your focused monitor's mode" "$(probe parse_mode host)" "$(ob mode -b "$B" | awk '{print $2}')"
+  local mh hh; mh=$(probe parse_mode host) hh=${mh##*@} mh=${mh%@*}
+  check_eq "mode host: the box takes your focused monitor's mode" "$mh@$(box_hz "$B" "$hh")" "$(ob mode -b "$B" | awk '{print $2}')"
   ob mode -b "$B" 1920x1080 >/dev/null 2>&1
   ob events -b "$B" --mark m2 >/dev/null 2>&1
   (sleep 1; ob hyprctl -b "$B" dispatch "hl.dsp.focus({ workspace = '4' })" >/dev/null) & local d=$!

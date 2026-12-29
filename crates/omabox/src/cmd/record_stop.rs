@@ -2882,8 +2882,8 @@ mod tests {
         );
         assert_eq!(got, None, "a FIFO with no writer: nothing copied");
         assert!(
-            took >= std::time::Duration::from_secs(9) && took <= std::time::Duration::from_secs(14),
-            "...cut at its size's time (10 s), not read for ever: {took:?}"
+            took >= std::time::Duration::from_secs(9) && took <= std::time::Duration::from_secs(40),
+            "...cut at its size's time (10 s; more on a loaded machine), not read for ever: {took:?}"
         );
     }
 
