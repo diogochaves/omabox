@@ -17,6 +17,10 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 - **`up --desktop desk` failed for a shell started through a variable** (`qs -c $qsConfig`, as end-4's dots
   do): the variable is read from your Hyprland config, and one that cannot be read is said
   ([#627](https://github.com/diogochaves/omabox/issues/627)).
+- **`up --desktop desk` could leave out a shell's own source files**, taken for secrets by their names or a word in them
+  (`PasswordChars.qml`, a translation of "password"), and the shell then did not start. A Quickshell config's source and
+  translations stay out now only for what looks like a real key or token
+  ([#628](https://github.com/diogochaves/omabox/issues/628)).
 
 ## 1.19.0 — 2026-12-29
 

@@ -547,6 +547,9 @@ struct Walk<'a> {
     /// Why every part from here on stops (the whole copy's cap, its time).
     stop_all: Option<Vec<u8>>,
     deadline: std::time::Instant,
+    /// Whether the top folder being walked is a program, a Quickshell config (it has a shell.qml): its
+    /// source files are judged as source (seed::source_file, #628).
+    program: bool,
 }
 
 /// One folder's names (at most NAMES), in byte order; PIC: a picture's names only.
@@ -587,6 +590,7 @@ impl Walk<'_> {
             entries: 0,
             stop_all: None,
             deadline: std::time::Instant::now() + copy_time(),
+            program: false,
         }
     }
 
@@ -706,7 +710,10 @@ impl Walk<'_> {
             seed::home_unlink(self.ctx, self.h, &d)?;
             let _ = std::fs::create_dir_all(p(&cat!(self.h, "/", rel)));
             let mut up = vec![(m.dev(), m.ino())];
-            self.walk(&t, rel, 0, &mut up)?;
+            self.program = p(&cat!(t, "/shell.qml")).is_file();
+            let walked = self.walk(&t, rel, 0, &mut up);
+            self.program = false;
+            walked?;
         } else if m.is_file() {
             self.file(&t, rel, m.len())?;
         }
@@ -744,7 +751,10 @@ impl Walk<'_> {
         let Ok(lm) = std::fs::symlink_metadata(p(&e)) else {
             return Ok(());
         };
-        if let Some(why) = seed::desk_box_name_refused(name) {
+        let source = !lm.is_dir() && self.source(&r);
+        if let Some(why) =
+            seed::desk_box_name_refused(name).filter(|w| !source || *w != seed::SECRET_NAME)
+        {
             let r = if lm.is_dir() { cat!(r, "/") } else { r };
             self.skip(&r, why.as_bytes());
             return Ok(());
@@ -796,6 +806,11 @@ impl Walk<'_> {
         Ok(())
     }
 
+    /// Whether R is source of the program being walked.
+    fn source(&self, r: &[u8]) -> bool {
+        self.program && seed::source_file(r)
+    }
+
     /// One file, T (resolved), at R in the box HOME, SIZE bytes: copied, or skipped saying why.
     fn file(&mut self, t: &[u8], r: &[u8], size: u64) -> Res<()> {
         if self.seen.contains(r) {
@@ -842,6 +857,8 @@ impl Walk<'_> {
         let image = is_image(&to);
         let refused = if image {
             None
+        } else if self.source(r) {
+            seed::source_content_refused(&to)
         } else {
             seed::desk_content_refused(&to)
         };
@@ -3017,6 +3034,78 @@ mod tests {
         assert!(!f.there(".config/systemd"), "{out}");
         assert!(out.ends_with("guess dms\tunit"), "{out}");
         assert!(said.contains("(1 of ~/.config/hypr, 2 of the dms shell); its shell, first guessed: dms (from unit)"), "{said}");
+    }
+
+    /// #628: a Quickshell config is a program: its source goes in whatever its name or the words in it,
+    /// but for a key's or a token's shape; what is not source, and a folder that is no program, as before.
+    #[test]
+    fn a_shells_source_is_judged_as_source() {
+        if !crate::exec::tools_or_skip("a_shells_source_is_judged_as_source", &["grep", "cp"]) {
+            return;
+        }
+        let f = Fx::new("source");
+        f.put(
+            ".config/hypr/hyprland.lua",
+            b"hl.exec_cmd(\"qs -c mybar\")\n",
+        );
+        let top = ".config/quickshell/mybar";
+        let put = |n: &str, t: &str| f.put(&format!("{top}/{n}"), t.as_bytes());
+        let source = [
+            ("shell.qml", "ShellRoot {}\n"),
+            (
+                "lock/PasswordChars.qml",
+                "Item { property string password: field.passwordText }\n",
+            ),
+            ("CookieClock.qml", "Item {}\n"),
+            (
+                "Network.qml",
+                "Item { function join(n) { run({ password: n.password }) } }\n",
+            ),
+            ("services/token.js", "const token = readToken(path)\n"),
+            ("translations/id_ID.json", "{\"Password\": \"Sandi\"}\n"),
+            (
+                "translations/de_DE.json",
+                "{\"Enter password\": \"Passwort\", \"password:\": \"Passwort:\"}\n",
+            ),
+        ];
+        for (n, t) in source {
+            put(n, t);
+        }
+        let kept_out = [
+            (
+                "Ai.qml",
+                "Item { property string apiKey: \"abcd1234abcd1234abcd\" }\n",
+            ),
+            ("Git.js", "const t = \"ghp_aaaaaaaaaaaaaaaaaaaa\"\n"),
+            (
+                "Env.qml",
+                "Item { Component.onCompleted: setenv(\"MY_TOKEN\", \"abcdefgh\") }\n",
+            ),
+            (
+                "translations/fr_FR.json",
+                "{\"token\": \"abcd1234abcd1234abcd\"}\n",
+            ),
+            // (not source: a file of settings, a secret's name with no source ending)
+            ("config.json", "{\"password\": \"hunter22\"}\n"),
+            ("id_ID.json", "{}\n"),
+            ("token", "x\n"),
+            ("cookies.txt", "x\n"),
+        ];
+        for (n, t) in kept_out {
+            put(n, t);
+        }
+        // (no shell.qml above it: the Hyprland config's folder is no program)
+        f.put(".config/hypr/scripts/PasswordChars.js", b"x\n");
+        let (r, _) = f.run("");
+        let out = r.unwrap();
+        for (n, _) in source {
+            assert!(f.real_file(&format!("{top}/{n}")), "{n}: {out}");
+        }
+        for (n, _) in kept_out {
+            assert!(!f.there(&format!("{top}/{n}")), "{n}: {out}");
+            assert!(out.contains(&format!("skipped {top}/{n}\t")), "{n}: {out}");
+        }
+        assert!(!f.there(".config/hypr/scripts/PasswordChars.js"), "{out}");
     }
 
     /// An executable file at PATH (its folders made).

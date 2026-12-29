@@ -119,6 +119,12 @@ shell, 32 MiB, 128 MiB and 32 files for images, 160 MiB in all; a part stops at 
 copy at 30 s), and deletes each copy that holds what looks like a key, token or password (images by
 their magic aside); what it leaves out, it says, and box.json's `desk_copy` lists.
 
+A shell whose folder is a Quickshell config (a `shell.qml` in it) is a program, and its source is judged as source
+(#628): QML, JavaScript, shaders, and the `.json` files of a folder named for translations. No such file stays out for its
+name, and a word like `password` given a value keeps one out only when the value is one quoted run of 16 or more
+characters; every other shape above (tokens, private keys, environment variables set to a value, URLs with a password)
+still does. So a short password typed into a shell's own source does go into its desk box.
+
 A Hyprland config that may not go in, or a `hyprland.lua` (or a module it requires) that could not
 be copied, fails `up`. What the host then reads or edits in the box HOME (a shell's wallpaper keys,
 its idle timeouts turned off) is opened from its folders held open, never through a link a save left
@@ -210,7 +216,7 @@ says only that such a field's text changed (#586).
   its shell's state and wallpaper copied, none a link; a link to `.ssh`, a 2 MiB file and one whose
   `hl.env` sets a key left out, said; the host's files unchanged by a write in the box),
   `t_unit_desk_copy` and `deskcopy.rs`'s tests (`follows_dotfile_links`, `keeps_usr_links`,
-  `refuses_secrets_through_links`, `loop_and_depth`, `caps`, `caps_stop_the_walk`,
+  `refuses_secrets_through_links`, `loop_and_depth`, `caps`, `caps_stop_the_walk`, `a_shells_source_is_judged_as_source`,
   `named_images_found` (a bind's `~/Downloads` stays out), `omarchy_wallpaper` (a relative link),
   `idle_edit_follows_no_link`, `desk_names`, `refusals`), `t_desk_idle_links` (a save's links at the
   idle edit's temp name and on its way: the stand-in HOME's files untouched), `t_desk_wallpaper`

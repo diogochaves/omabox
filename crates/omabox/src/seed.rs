@@ -1525,6 +1525,9 @@ const SECRET_FILES: &[&str] = &[
     "credentials.toml",
 ];
 
+/// Why a file with a secret's name stays out (desk_name_refused, desk_box_name_refused).
+pub const SECRET_NAME: &str = "a secret's name";
+
 /// A name holding a byte below 0x20 (a newline, a tab): the desk walks report what they copied and
 /// skipped in `copied REL` / `skipped REL<TAB>WHY` lines read back, which such a name would forge
 /// (#526).
@@ -1578,7 +1581,7 @@ pub fn desk_name_refused(name: &[u8]) -> Option<&'static str> {
             .any(starts)
         || SECRET_FILES.iter().any(|x| n == x.as_bytes());
     if secret {
-        return Some("a secret's name");
+        return Some(SECRET_NAME);
     }
     if n == b".git" {
         return Some("a git dir (its config can hold credentials)");
@@ -1634,10 +1637,10 @@ pub fn desk_box_name_refused(name: &[u8]) -> Option<&'static str> {
         .iter()
         .any(ends);
     if secret {
-        return Some("a secret's name");
+        return Some(SECRET_NAME);
     }
     match desk_name_refused(name) {
-        Some(w) if w != "a secret's name" => Some(w),
+        Some(w) if w != SECRET_NAME => Some(w),
         _ => None,
     }
 }
@@ -1654,27 +1657,78 @@ pub fn desk_box_name_refused(name: &[u8]) -> Option<&'static str> {
 /// Sentry's), or a token-shaped string (GitHub, GitLab, Slack, OpenAI and Anthropic, AWS, Google,
 /// Hugging Face, Groq, xAI, Stripe, npm, Grafana, Perplexity, Replicate, Tavily, a JWT). With `-z` a
 /// line's end is a newline, which `[[:blank:]]` never matches and `[[:space:]]` does.
+macro_rules! secret_rest {
+    () => {
+        concat!(
+            r#"|(hl\.env|setenv|putenv)[[:space:]]*\([[:space:]]*["'][A-Za-z0-9_.-]*(key|token|secret|passw(or)?d|credentials?|auth|[_.-](pass|pw))(_(id|[0-9]+|v[0-9]+))?["'][[:space:]]*,[[:space:]]*["']?[^"',[:space:]]{6,}"#,
+            r#"|\[[[:blank:]]*["'][A-Za-z0-9_.-]*(key|token|secret|passw(or)?d|credentials?|auth|[_.-](pass|pw))(_(id|[0-9]+|v[0-9]+))?["'][[:blank:]]*\][[:blank:]]*=[[:blank:]]*["'][^"',[:space:]]{6,}"#,
+            r#"|(^|[[:space:]])env[[:blank:]]*=[[:blank:]]*[A-Za-z0-9_.-]*(key|token|secret|passw(or)?d|credentials?|auth|[_.-](pass|pw))(_(id|[0-9]+|v[0-9]+))?[[:blank:]]*,[[:blank:]]*["']?[^"',[:space:]]{6,}"#,
+            r#"|(^|[^[:print:][:blank:]])[[:blank:]]*pass[[:blank:]]*=[[:blank:]]*[A-Za-z0-9_-]{6,}[[:blank:]]*([^[:print:][:blank:]]|$)"#,
+            r#"|bearer[[:blank:]]+[A-Za-z0-9._-]{16,}"#,
+            r#"|-----BEGIN [A-Z ]*PRIVATE KEY"#,
+            r#"|(^|[^A-Za-z0-9])(ghp|gho|ghs|ghu|ghr|github_pat|glpat|xox[abpr]|sk|sk-ant)[-_][A-Za-z0-9_-]{16,}"#,
+            r#"|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}"#,
+            r#"|(^|[^A-Za-z0-9])(hf_[A-Za-z0-9]{30,}|gsk_[A-Za-z0-9]{20,}|xai-[A-Za-z0-9]{20,}|npm_[A-Za-z0-9]{30,}|[rs]k_live_[A-Za-z0-9]{16,}|glsa_[A-Za-z0-9_]{20,}|pplx-[A-Za-z0-9]{20,}|r8_[A-Za-z0-9]{20,}|tvly-[A-Za-z0-9-]{20,})"#,
+            r#"|(^|[^A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\."#,
+            r#"|[a-z][a-z0-9+.-]*://[A-Za-z0-9._%+~-]*:[^]/[:space:]@"'()[{}|*?^$\]+@"#,
+            r#"|[a-z][a-z0-9+.-]*://[A-Za-z0-9_-]{16,}@"#,
+        )
+    };
+}
 const SECRET_ERE: &str = concat!(
     r#"(api[_-]?key|(secret[_-]?)?access[_-]?key|secret([_-]?key)?|token|passw(or)?d|credentials?|authorization|[_-](pass|pw))(_(id|[0-9]+|v[0-9]+))?["']?\]?[[:blank:]]*[:=][[:blank:]]*["']?[^"',[:space:]]{6,}"#,
-    r#"|(hl\.env|setenv|putenv)[[:space:]]*\([[:space:]]*["'][A-Za-z0-9_.-]*(key|token|secret|passw(or)?d|credentials?|auth|[_.-](pass|pw))(_(id|[0-9]+|v[0-9]+))?["'][[:space:]]*,[[:space:]]*["']?[^"',[:space:]]{6,}"#,
-    r#"|\[[[:blank:]]*["'][A-Za-z0-9_.-]*(key|token|secret|passw(or)?d|credentials?|auth|[_.-](pass|pw))(_(id|[0-9]+|v[0-9]+))?["'][[:blank:]]*\][[:blank:]]*=[[:blank:]]*["'][^"',[:space:]]{6,}"#,
-    r#"|(^|[[:space:]])env[[:blank:]]*=[[:blank:]]*[A-Za-z0-9_.-]*(key|token|secret|passw(or)?d|credentials?|auth|[_.-](pass|pw))(_(id|[0-9]+|v[0-9]+))?[[:blank:]]*,[[:blank:]]*["']?[^"',[:space:]]{6,}"#,
-    r#"|(^|[^[:print:][:blank:]])[[:blank:]]*pass[[:blank:]]*=[[:blank:]]*[A-Za-z0-9_-]{6,}[[:blank:]]*([^[:print:][:blank:]]|$)"#,
-    r#"|bearer[[:blank:]]+[A-Za-z0-9._-]{16,}"#,
-    r#"|-----BEGIN [A-Z ]*PRIVATE KEY"#,
-    r#"|(^|[^A-Za-z0-9])(ghp|gho|ghs|ghu|ghr|github_pat|glpat|xox[abpr]|sk|sk-ant)[-_][A-Za-z0-9_-]{16,}"#,
-    r#"|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}"#,
-    r#"|(^|[^A-Za-z0-9])(hf_[A-Za-z0-9]{30,}|gsk_[A-Za-z0-9]{20,}|xai-[A-Za-z0-9]{20,}|npm_[A-Za-z0-9]{30,}|[rs]k_live_[A-Za-z0-9]{16,}|glsa_[A-Za-z0-9_]{20,}|pplx-[A-Za-z0-9]{20,}|r8_[A-Za-z0-9]{20,}|tvly-[A-Za-z0-9-]{20,})"#,
-    r#"|(^|[^A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\."#,
-    r#"|[a-z][a-z0-9+.-]*://[A-Za-z0-9._%+~-]*:[^]/[:space:]@"'()[{}|*?^$\]+@"#,
-    r#"|[a-z][a-z0-9+.-]*://[A-Za-z0-9_-]{16,}@"#,
+    secret_rest!(),
+);
+
+/// SECRET_ERE for a program's own source (#628): the same, but its first form, a word given a value,
+/// only where the value is one quoted run of 16 or more characters, as a key is written. In code
+/// `password: field.text` is a binding and `"Password": "Senha:"` a text; a short password written into a
+/// source file is what this lets by.
+const SOURCE_ERE: &str = concat!(
+    r#"(api[_-]?key|(secret[_-]?)?access[_-]?key|secret([_-]?key)?|token|passw(or)?d|credentials?|authorization|[_-](pass|pw))(_(id|[0-9]+|v[0-9]+))?["']?\]?[[:blank:]]*[:=][[:blank:]]*["'][A-Za-z0-9_+/=.~-]{16,}["']"#,
+    secret_rest!(),
 );
 
 /// desk_content_refused FILE: why a desk file stays out of a box by what it holds, or None; one that
 /// cannot be read stays out too. Nothing of what matched is said. grep runs it as bash's does
 /// (`LC_ALL=C grep -aqizE`): the same regex engine, so the same answer.
 pub fn desk_content_refused(file: &[u8]) -> Option<&'static str> {
-    match grep(&[b"-aqizE", b"--", SECRET_ERE.as_bytes(), file]) {
+    content_refused_by(SECRET_ERE, file)
+}
+
+/// desk_content_refused for a file source_file takes.
+pub fn source_content_refused(file: &[u8]) -> Option<&'static str> {
+    content_refused_by(SOURCE_ERE, file)
+}
+
+/// Whether the file R (its path from the program's folder) is a program's own source, for a shell whose
+/// folder is a Quickshell config (#628): QML, JavaScript or a shader by its ending, or a translation, a
+/// .json in a folder named for them. Its name is then no reason to leave it out (PasswordChars.qml,
+/// id_ID.json), and what it holds is judged by source_content_refused.
+pub fn source_file(r: &[u8]) -> bool {
+    let l = r.to_ascii_lowercase();
+    let ends = |x: &&str| l.ends_with(x.as_bytes());
+    if [".qml", ".js", ".mjs", ".frag", ".vert"].iter().any(ends) {
+        return true;
+    }
+    let mut up = l.rsplit(|&c| c == b'/').skip(1);
+    l.ends_with(b".json")
+        && up.any(|d| {
+            [
+                "translations",
+                "i18n",
+                "locale",
+                "locales",
+                "lang",
+                "languages",
+            ]
+            .iter()
+            .any(|n| d == n.as_bytes())
+        })
+}
+
+fn content_refused_by(ere: &str, file: &[u8]) -> Option<&'static str> {
+    match grep(&[b"-aqizE", b"--", ere.as_bytes(), file]) {
         0 => Some("it holds what looks like a key, token or password"),
         1 => None,
         _ => Some("it could not be read"),
