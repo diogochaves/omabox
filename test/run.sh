@@ -30916,6 +30916,15 @@ t_vulkan_nvidia() {
     check_match "...it has Vulkan's loader" "True True" "$(ob log -b "$B" run 2>&1)"
     check_fails "...nothing said of Vulkan" grep -q "uses Vulkan" <<<"$out"
     ob run -b "$B" -- pkill -x python3 >/dev/null 2>&1
+    # (finding 958: with a window GTK 4 has the driver's SPIR-V compiler mapped, and keeps it)
+    # shellcheck disable=SC2016
+    gtk='import gi; gi.require_version("Gtk", "4.0"); from gi.repository import Gtk, GLib; Gtk.init(); w = Gtk.Window(title="g4"); w.present(); GLib.timeout_add(2500, lambda: (w.set_visible(False), print("hidden", "glvkspirv" in open("/proc/self/maps").read(), flush=True), False)[-1]); GLib.MainLoop().run()'
+    out=$(ob run -b "$B" -d --wait -- python3 -c "$gtk" 2>&1)
+    check_match "a GTK 4 app shows its window there" "satisfied: .*window opened" "$out"
+    check "...and hides it" ob wait until -b "$B" --timeout 10 -- sh -c 'grep -q "^hidden" /home/sbx/run-*.log'
+    check_match "...with the SPIR-V compiler mapped" "hidden True" "$(ob log -b "$B" run 2>&1)"
+    check_fails "...wait window then says nothing of Vulkan" grep -q "uses Vulkan" <<<"$(ob wait -b "$B" --timeout 1s window title:Prefs 2>&1)"
+    ob run -b "$B" -- pkill -x python3 >/dev/null 2>&1
   else skip "a GTK 4 app that opens no window: nothing said of Vulkan" "no GTK 4 for python3 here"; fi
   ob run -b "$B" -d -q --wait -- foot -T vk643 sh -c 'echo "Selected GPU 0: NVIDIA" >&2; exec sleep 60' >/dev/null 2>&1
   check_fails "an app with its window up: nothing said of Vulkan" grep -q "uses Vulkan" <<<"$(ob wait -b "$B" --timeout 1s window class:nope 2>&1)"

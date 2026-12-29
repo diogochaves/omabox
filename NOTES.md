@@ -18870,6 +18870,8 @@ from them.
     told of Vulkan. `libnvidia-glvkspirv.so`, the driver's SPIR-V compiler, was mapped in Godot 4.7 (no
     window) and in zenity, whose window was up, and not in those three. So the note goes by that one, in
     a job with no window and no layer, or by a line of the log for one that crashed (vkcube, SIGSEGV).
+    zenity is GTK 4, and a GTK 4 app that showed its window and hid it (to the tray, a splash) has the
+    library and no window, so a process with libgtk-4 mapped counts by its log alone.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

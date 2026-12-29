@@ -1534,7 +1534,8 @@ const NO_SURFACE: &str = r"Couldn't get Vulkan surface present modes|RequestAdap
 /// Why no window came, when NVIDIA's Vulkan is why (#643): the box is on an NVIDIA GPU without
 /// /dev/nvidia-modeset (#580), so that Vulkan cannot show one, and a `run -d` job with no window or
 /// layer uses it (its driver's SPIR-V compiler is mapped: the loader alone says nothing, GTK 4 links
-/// it, finding 958) or has a line of NO_SURFACE's in its log. PID: the job asked about; None: any that
+/// it, and GTK 4 has the compiler too with its window up, finding 958: not by that for one of its
+/// apps, which may have closed its window) or has a line of NO_SURFACE's in its log. PID: the job asked about; None: any that
 /// runs, or the latest.
 pub fn vulkan_note(ctx: &Ctx, pid: Option<&[u8]>) -> Option<Vec<u8>> {
     if crate::boxmeta::BoxMeta::load(&ctx.d).render.driver != b"nvidia" {
@@ -1560,8 +1561,10 @@ pub fn vulkan_note(ctx: &Ctx, pid: Option<&[u8]>) -> Option<Vec<u8>> {
         .filter(|j| {
             let file = String::from_utf8_lossy(&shell::basename(&j.log)).into_owned();
             j.procs.iter().any(|(host, _)| {
-                procfs::read(host, "maps")
-                    .is_some_and(|m| crate::exit::contains(&m, b"/libnvidia-glvkspirv.so"))
+                procfs::read(host, "maps").is_some_and(|m| {
+                    crate::exit::contains(&m, b"/libnvidia-glvkspirv.so")
+                        && !crate::exit::contains(&m, b"/libgtk-4.so")
+                })
             }) || crate::boxes::box_home_read(&ctx.d, &file, crate::boxes::READ_CAP)
                 .is_some_and(|t| t.split(|&c| c == b'\n').any(|l| line.is_match(l)))
         })
