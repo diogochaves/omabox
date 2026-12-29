@@ -26,8 +26,10 @@ anywhere. A port (`--remote-debugging-port`) in a connected box is forwarded to 
 127.0.0.1 like any server the box runs (`omabox ports` shows it), where any program of the user's
 can drive the browser: use one only in a box `up --net isolated`, whose ports stay its own.
 
-Omarchy's `omarchy agent browser`, where Omarchy ships it, is one such driver; how it behaves in a
-box is not yet measured.
+Where Omarchy ships it, `omabox run -- omarchy agent browser open URL` uses a DevTools pipe.
+Run `press`, `read` and `download` with the same prefix. The relay socket, profile and downloads
+stay in the box. If the box selects Chrome and `omabox run -- google-chrome-stable --version`
+reports a missing program under `/opt/google/chrome`, start a box with `--ro-bind /opt/google/chrome`.
 
 ## The example
 

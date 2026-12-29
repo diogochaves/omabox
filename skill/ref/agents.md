@@ -143,6 +143,10 @@ a turn. Five rules keep every omabox call plain:
   `font set`, `theme bg next|set`, `shell` and `restart shell` (the box's way: `omabox run --
   omarchy-theme-set NAME`, `omabox restart-shell`), and `ydotool`, `dotool` and `evemu-*`, which drive
   the user's real seat through /dev/uinput whatever the display (`omabox keys`, `click`).
+- To test Omarchy's computer tools on the box's screen, use `omabox run -- omarchy agent computer
+  windows --foreground`. Keep both the `omabox run --` prefix and `--foreground` for that screen.
+  Without the flag the command can start another desktop inside the box. Its `ask`, `borrow` and
+  `--confirm` prompts stay in the box. To reach the user, run `omabox ask` outside it.
 - `omabox host -- CMD` examples, once the user asked for their real desktop: `omabox host -- hyprctl
   reload`, `omabox host -- omarchy-theme-set NAME`. Testing, screenshots and anything the user did not
   ask to see on their desktop stay in a box: `shot` works on a hidden interactive box.
