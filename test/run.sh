@@ -3005,6 +3005,33 @@ t_unit_version() {
   # finding 326: the feedback skill's digest.py runs as its SKILL.md says, standard library only.
   check_match "skill-feedback/digest.py --help runs under python3 -I" "^usage: digest.py" \
     "$(python3 -I "$ROOT/skill-feedback/digest.py" --help 2>&1 | head -n 1)"
+  # #637: a workflow's agents too, one it cannot place named, and the project's own scripts that drive
+  # omabox: one read there, one that printed omabox's line, one named. (cat and grep stay out.)
+  local dg=$TMP/digest out
+  mkdir -p "$dg/s1/subagents/workflows/wf_9" "$dg/s1/subagents/deep/er"
+  # calls FILE TOOL INPUT RESULT...: a transcript of these calls
+  calls() {
+    local f=$1 i=0; shift
+    while (($#)); do
+      jq -nc --arg i "$((++i))" --arg n "$1" --argjson in "$2" '{type: "assistant", message: {content: [{type: "tool_use", id: $i, name: $n, input: $in}]}}'
+      jq -nc --arg i "$i" --arg r "$3" '{type: "user", message: {content: [{type: "tool_result", tool_use_id: $i, content: $r}]}}'
+      shift 3
+    done > "$f"
+  }
+  calls "$dg/s1.jsonl" Read '{"file_path":"/p/tools/look.sh"}' $'     1\t#!/bin/bash\n     2\tomabox up "$1"' \
+    Bash '{"command":"cat notes.txt"}' "omabox: no box"
+  calls "$dg/s1/subagents/agent-a1.jsonl" Bash '{"command":"ls -la"}' "x"
+  calls "$dg/s1/subagents/workflows/wf_9/agent-b2.jsonl" Bash '{"command":"cd x && bash tools/look.sh main"}' "ok" \
+    Bash '{"command":"./drive.py a"}' "omabox: box 'x' down" Bash '{"command":"./drive.py b"}' "fine" Bash '{"command":"./third a"}' "fine"
+  : > "$dg/s1/subagents/deep/er/agent-c3.jsonl"
+  out=$(python3 -I "$ROOT/skill-feedback/digest.py" --project "$dg" --out "$dg/out")
+  check_match "digest.py reads a workflow's agents, their scripts that drive omabox counted (#637)" $'\n''wf_9/b2 +3 ' "$out"
+  check_match "...the session's own cat of a line of omabox's is no call" $'\n''session +0 ' "$out"
+  check_match "...nor a subagent's other commands" $'\n''a1 +0 ' "$out"
+  check_match "...an agent's transcript it did not read is named" "not read[^"$'\n'"]*/deep/er/agent-c3.jsonl" "$out"
+  check "...the digest under the workflow's id" grep -q 'tools/look.sh main' "$dg/out/wf_9-b2.txt"
+  check_match "...--wrapper names one more" $'\n''wf_9/b2 +4 ' \
+    "$(python3 -I "$ROOT/skill-feedback/digest.py" --project "$dg" --out "$dg/out" --wrapper tools/third)"
   # #143, finding 215, #464: SKILL.md is short and names the rest as "ref: FILE", a page of skill/ref/.
   local refs; refs=$(skill_refs "$ROOT/skill/SKILL.md" "$ROOT/skill/ref" 2>&1)
   check_match "SKILL.md points to its ref/ pages by file" "^refs [1-9][0-9]*$" "$(tail -n 1 <<<"$refs")"

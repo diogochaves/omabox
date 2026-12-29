@@ -11,6 +11,9 @@ tools/still/*-protocol.[ch]
 tools/burst/omabox-burst
 tools/burst/*-protocol.[ch]
 
+# Python's compiled files: they hold the path of the checkout
+__pycache__/
+
 # Private to this machine: working state and personal agent notes (never pushed)
 .local/
 tools/relay/omabox-relay

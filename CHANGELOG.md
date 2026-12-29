@@ -16,6 +16,9 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
   omabox gets it now ([#639](https://github.com/diogochaves/omabox/issues/639)).
 - `down` warned that a box "may be another agent's" when either the box or the command did not say which
   agent it was. It says that now ([#638](https://github.com/diogochaves/omabox/issues/638)).
+- The `omabox-feedback` skill left out the agents a Claude Code workflow ran, and commands run through a
+  project's own script; `digest.py --wrapper NAME` names one it does not recognise
+  ([#637](https://github.com/diogochaves/omabox/issues/637)).
 
 ## 1.18.0 — 2026-12-22
 
