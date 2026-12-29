@@ -30834,6 +30834,8 @@ t_frames_nvidia() {
   check_eq "...the monitor at the main screen's rate" "800x600@58.82" "$(ob monitor -b "$B" list --json | jq -r '.[] | select(.name == "WAYLAND-2") | .mode')"
   ob output -b "$B" drop WAYLAND-2 >/dev/null 2>&1
   ob mode -b "$B" 1280x720@120 >/dev/null 2>&1
+  check_eq "monitor list, a monitor away while the rate changed: the rate it comes back at" "800x600@125 true" \
+    "$(ob monitor -b "$B" list --json | jq -r '.[] | select(.name == "WAYLAND-2") | "\(.mode) \(.dropped)"')"
   check_eq "output back of a monitor away while the rate changed: at the new one" "WAYLAND-2 800x600@125" "$(ob output -b "$B" back WAYLAND-2 2>&1)"
   ob down "$B" >/dev/null
 }

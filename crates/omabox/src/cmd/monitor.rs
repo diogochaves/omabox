@@ -206,11 +206,21 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
 
 fn list(ctx: &Ctx, json: bool) -> Res<()> {
     let m = strip_nl(&hypr_json(ctx, &["monitors"])?);
-    // The ones `output drop` took away too, as they were, marked dropped (#163).
+    // The ones `output drop` took away too, as they were, marked dropped (#163); at the rate they come
+    // back at, which a `mode` may have changed on NVIDIA (#636).
+    let meta = BoxMeta::load(&ctx.d);
+    let mut dropped = Vec::new();
+    for l in mon::records(&dropped_file(ctx)) {
+        let mut f: Vec<Vec<u8>> = l.split(|&c| c == b' ').map(<[u8]>::to_vec).collect();
+        if let Some(mode) = f.get_mut(1) {
+            *mode = mon::monitor_mode(&meta, mode);
+        }
+        dropped.extend(cat!(f.join(&b' '), "\n"));
+    }
     let dr = jq::tool(
         "jq",
         &["-Rn", crate::jqprog::LIST_DROPPED_JQ],
-        Some(&dropped_file(ctx)),
+        Some(&dropped),
         jq::Err::Inherit,
     );
     crate::cmd::hyprctl::code(dr.rc)?;
@@ -249,7 +259,7 @@ fn list(ctx: &Ctx, json: bool) -> Res<()> {
         }
         crate::cmd::hyprctl::code(r.rc)?;
     }
-    let zn = crate::shots::zero_note(&m, BoxMeta::load(&ctx.d).wayland_screen, None);
+    let zn = crate::shots::zero_note(&m, meta.wayland_screen, None);
     if !zn.is_empty() {
         say(zn);
     }
