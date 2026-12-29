@@ -31,6 +31,9 @@ omabox setup                                  # links the agent skill and the ba
 On **Fedora, Debian sid and openSUSE Tumbleweed**, build it:
 `git clone https://github.com/diogochaves/omabox && cd omabox && ./install.sh`.
 
+**Already have omabox?** No box starts with passt 2026_12_23 (Arch and Debian sid have it) on an omabox before
+1.19.0: `up` says "died while starting". Update to fix it.
+
 Supported systems, updating (no system update brings a new omabox, and it does not look for one unless you turn that on) and removing:
 [docs/install.md](docs/install.md). If a box will not start, `omabox doctor` says what is missing.
 
@@ -83,13 +86,17 @@ People use boxes for:
 What to ask for each, and what the agent runs: [omabox.app/uses](https://omabox.app/uses). Every
 command: [docs/usage.md](docs/usage.md).
 
-**On Omarchy:** its own `omarchy agent computer` (in development, not in 4.6.1) works in your apps, as
+**On Omarchy:** its own `omarchy agent computer` (in development, not in 4.6.3) works in your apps, as
 you, with your files. omabox tests what you build, in a throwaway HOME.
 
 ## Seeing a box yourself
 
 `omabox peek` shows any box live, and the agent never notices. `omabox up --interactive` gives you a box
 as a window you drive yourself. On Omarchy a bar widget lists every box.
+
+`omabox peek --take` lends you the agent's box, for a password or a 2FA code you would not type in a chat:
+your keys go in, and the agent's input is refused until you give the box back. The agent can ask for that with
+`omabox ask`: a notification with one button that opens the box.
 [More](docs/seeing-a-box.md).
 
 ## What a box can and cannot touch
