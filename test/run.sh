@@ -7196,6 +7196,7 @@ EOF
   # After ls (#236): the same line and exit, not the table with -b and --json dropped.
   check_eq "...after ls too, --json or not" "omabox: ls takes no -b: it is not about one box 2" "$(o=$(ob ls -b "$P-x" --json 2>&1 >/dev/null); echo "$o $?")"
   check_eq "...and list, as list" "omabox: list takes no -b: it is not about one box 2" "$(o=$(ob list --box "$P-x" 2>&1); echo "$o $?")"
+  check_eq "...and status, as status (#645)" "omabox: status takes no -b: it is not about one box 2" "$(o=$(ob status --box "$P-x" 2>&1); echo "$o $?")"
   check_eq "ls: an unknown argument refused, exit 2 (#236)" "omabox: ls: unknown option --bogus (omabox ls [--json]) (omabox help ls) 2" "$(o=$(ob ls --json --bogus 2>&1 >/dev/null); echo "$o $?")"
   check_eq "...an unknown one: one line" 1 "$(ob -b "$P-x" shoot 2>&1 | wc -l)"
   check_match "...no command: said" "goes with a command" "$(ob -b "$P-x" 2>&1)"
@@ -7211,6 +7212,8 @@ EOF
   for lb in a c; do echo '{"mode":"headless","size":"1x1@60","net":"none","idle":0}' > "$TMP/rt-ls/omabox/$P-ls$lb/box.json"; done
   check_eq "ls: a box going down meanwhile is left out, not the end of the list" "$P-lsa $P-lsc 0" \
     "$(XDG_RUNTIME_DIR=$TMP/rt-ls "$CLI" ls 2>&1 | awk 'NR > 1 {printf "%s ", $1}'; echo "${PIPESTATUS[0]}")"
+  check_eq "...status is ls (#645)" "$P-lsa $P-lsc 0" \
+    "$(XDG_RUNTIME_DIR=$TMP/rt-ls "$CLI" status 2>&1 | awk 'NR > 1 {printf "%s ", $1}'; echo "${PIPESTATUS[0]}")"
   # (ports while a box goes down, #92, finding 164: listed as it was or left out, exit 0: ports.rs
   # ports_while_a_box_goes_down; #324 wave 6-suite.)
   # A dir an up left with box.json and no info.json (finding 163): listed, dead, so down --all sees it.

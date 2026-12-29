@@ -23,7 +23,7 @@ pub fn cmd_opts(cmd: &[u8]) -> Option<&'static str> {
         b"which" => Some("--json"),
         b"pid" => Some("-b= --box= --in-box --json"),
         b"down" => Some("-b= --box= --all --orphans"),
-        b"ls" | b"list" | b"saves" | b"--version" | b"config" => Some("--json"),
+        b"ls" | b"list" | b"status" | b"saves" | b"--version" | b"config" => Some("--json"),
         b"save" => Some("-b= --box= --force"),
         b"snapshot" => Some("-b= --box="),
         b"diff" => Some("-b= --box= --seed --ignore= --all --json"),
@@ -130,7 +130,7 @@ pub const UP_BOX_OPTS: &str = concat!(
     "--autoreload --no-shell --no-pointer --dnd --no-dock --desktop= --shell= --pkg="
 );
 
-/// The names cmd_opts has a table for, as bash's CMD_OPTS keys (no aliases: screenshot, logs, list).
+/// The names cmd_opts has a table for, as bash's CMD_OPTS keys (no aliases: screenshot, logs, list, status).
 pub fn cmd_opts_keys() -> Vec<&'static str> {
     crate::help::COMMANDS
         .iter()
@@ -427,6 +427,7 @@ mod tests {
             "screenshot",
             "logs",
             "list",
+            "status",
         ] {
             assert!(!k.contains(&c), "{c}");
         }

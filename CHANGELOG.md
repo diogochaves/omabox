@@ -5,6 +5,10 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 
 ## Unreleased
 
+### Added
+- `status` is another name for `ls`, as `list` is
+  ([#645](https://github.com/diogochaves/omabox/issues/645)).
+
 ### Fixed
 - **`record` could not copy its video out of the box under a `LANG` other than English**: it said that `out.mp4`
   "is not a file", and left the video in the box
