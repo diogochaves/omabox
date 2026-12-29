@@ -156,6 +156,8 @@ enum Next {
     Value,
     /// An argument of `bash` or `sh`; the one after its `-c` is a command line.
     Shell,
+    /// The value of its `-o`.
+    ShellValue,
     Line,
     Argument,
 }
@@ -177,7 +179,8 @@ impl Scan<'_> {
         }
         while let Some(&c) = self.b.get(self.i).filter(|_| !self.found) {
             let rest = &self.b[self.i..];
-            if Some(c) == end && parens == 0 {
+            // (a backtick ends whatever is open: ``git commit -m "fix `foo(`"``)
+            if Some(c) == end && (parens == 0 || c == b'`') {
                 break;
             } else if rest.starts_with(b"&>") || matches!(c, b'<' | b'>') {
                 // (a redirection and its target; a heredoc's body starts at the next line)
@@ -206,10 +209,13 @@ impl Scan<'_> {
             } else if c == b'#' {
                 self.i += rest.iter().position(|&c| c == b'\n').unwrap_or(rest.len());
             } else {
+                let at = self.i;
                 let w = self.word(end);
                 if !w.is_empty() {
                     next = self.after(next, &w);
                 }
+                // (always forward: a hook that loops holds the agent's call)
+                self.i = self.i.max(at + 1);
             }
         }
         self.depth -= 1;
@@ -311,7 +317,14 @@ impl Scan<'_> {
                 self.found = s.found;
                 Next::Argument
             }
-            Next::Shell | Next::Argument => next,
+            Next::Shell if matches!(w[0], b'-' | b'+') => match w {
+                [_, b'-', ..] => next,
+                [.., b'o' | b'O'] => Next::ShellValue,
+                _ => next,
+            },
+            Next::ShellValue => Next::Shell,
+            // (a script's name: what follows is its own)
+            Next::Shell | Next::Argument => Next::Argument,
         }
     }
 }
@@ -691,9 +704,12 @@ mod tests {
     /// The hook reads any command: nesting without end stops, it does not run out of stack.
     #[test]
     fn a_command_nested_without_end() {
-        for c in ["$(", "\"$(", "`\"", "bash -c \"$("] {
+        for c in ["$(", "\"$(", "`\"", "bash -c \"$(", "`("] {
             assert!(!names_omabox(&c.repeat(200_000)), "{c}");
         }
+        // (a `(` left open in backticks looped for ever)
+        assert!(!names_omabox("echo `(` omabox"));
+        assert!(names_omabox("echo `(`; omabox ls"));
     }
 
     /// The hook's mark, as the command line of the shell that runs the command has it.
@@ -769,6 +785,9 @@ mod tests {
             "rg 'a|omabox' x; cd ~/code/omabox",
             "ls 2>/dev/null >omabox &>omabox",
             "bash x.sh omabox",
+            "bash x.sh -c 'omabox ls'",
+            "git commit -m \"omabox: fix `foo(` parsing\"",
+            "gh issue create --title \"omabox\" --body \"calls `print(` twice\"",
         ] {
             assert!(
                 run(serde_json::json!({"tool_name": "Bash", "tool_input": {"command": c}}))
@@ -786,6 +805,7 @@ mod tests {
             "bash -c 'cd x; omabox ls'",
             "bash -lc \"cd $(pwd) && omabox ls\"",
             "sh -euc 'omabox ls'",
+            "bash --norc -euo pipefail -c 'omabox ls'",
             "timeout 60 bash -c 'omabox ls'",
             "timeout -k 5 10 omabox up",
             "timeout -s KILL 5 omabox up",
