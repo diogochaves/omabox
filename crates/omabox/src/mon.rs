@@ -150,6 +150,28 @@ pub fn parse_mode(ctx: &Ctx, given: &[u8]) -> Res<Vec<u8>> {
     Ok(cat!(&m[..at], "@", fmt_g(h)))
 }
 
+/// What an NVIDIA box's screen really runs at when asked for MODE (WxH@HZ), as MODE again (#636,
+/// finding 962): labwc's headless output waits a whole number of milliseconds between frames, so its
+/// rate is 1000/N; the N nearest the rate asked for. Cut, not rounded, to 2 decimals: wlroots cuts
+/// the period it gets from the rate, and 142.86 Hz would be 6 ms, not 7.
+pub fn labwc_mode(mode: &[u8]) -> Vec<u8> {
+    let Some(at) = mode.iter().position(|&c| c == b'@') else {
+        return mode.to_vec();
+    };
+    let ms = (1000.0 / awk_num(&mode[at + 1..])).round().max(1.0);
+    cat!(&mode[..at], "@", fmt_g((100_000.0 / ms).trunc() / 100.0))
+}
+
+/// The MODE another monitor of the box of META gets: on NVIDIA every monitor is a window on the one
+/// labwc output, drawn at the main screen's rate whatever its own (#636).
+pub fn monitor_mode(meta: &crate::boxmeta::BoxMeta, mode: &[u8]) -> Vec<u8> {
+    let at = |m: &[u8]| m.iter().position(|&c| c == b'@');
+    match (meta.wayland_screen, at(mode), at(&meta.size)) {
+        (true, Some(i), Some(j)) => cat!(&mode[..i], &meta.size[j..]),
+        _ => mode.to_vec(),
+    }
+}
+
 /// `$(main_scale_live)`: the main screen's scale as the box's Hyprland has it (rounded to 2
 /// decimals), or nothing while it is away. hypr_json's end, or jq's status, end the command.
 pub fn main_scale_live(ctx: &Ctx) -> Res<Vec<u8>> {
@@ -815,6 +837,40 @@ mod tests {
             (b"1920x1080@60".to_vec(), b"3840x2160@60,scale=2".to_vec()),
             "size_text: scale 1 is the size alone, else ,scale=S"
         );
+    }
+
+    // #636, finding 962: the period wlroots makes of the rate (1000000 / mHz, whole ms) is the one meant.
+    #[test]
+    fn labwc_modes_are_whole_milliseconds() {
+        for (hz, real, ms) in [
+            ("60", "58.82", 17),
+            ("144", "142.85", 7),
+            ("143.86", "142.85", 7),
+            ("120", "125", 8),
+            ("165", "166.66", 6),
+            ("240", "250", 4),
+            ("50", "50", 20),
+            ("30", "30.3", 33),
+            ("24", "23.8", 42),
+            ("5000", "1000", 1),
+        ] {
+            let got = labwc_mode(format!("800x600@{hz}").as_bytes());
+            assert_eq!(String::from_utf8_lossy(&got), format!("800x600@{real}"));
+            assert_eq!(labwc_mode(&got), got, "{hz}: the same again");
+            let mhz = (awk_num(real.as_bytes()) * 1000.0) as i64;
+            assert_eq!(1_000_000 / mhz, ms, "{hz}: wlroots' period");
+        }
+    }
+
+    #[test]
+    fn a_monitor_runs_at_the_main_screens_rate_on_nvidia() {
+        let mut m = crate::boxmeta::BoxMeta {
+            size: b"1280x720@58.82".to_vec(),
+            ..Default::default()
+        };
+        assert_eq!(monitor_mode(&m, b"800x600@30"), b"800x600@30");
+        m.wayland_screen = true;
+        assert_eq!(monitor_mode(&m, b"800x600@30"), b"800x600@58.82");
     }
 
     #[test]

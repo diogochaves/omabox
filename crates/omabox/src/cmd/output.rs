@@ -535,7 +535,10 @@ fn output_back_one(ctx: &Ctx, rec: &[u8]) -> Res<Vec<u8>> {
             rec
         )));
     }
-    let kind: &[u8] = if BoxMeta::load(&ctx.d).wayland_screen {
+    // (a `mode` while it was away may have changed the rate every monitor has on NVIDIA, #636)
+    let meta = BoxMeta::load(&ctx.d);
+    let mode = &crate::mon::monitor_mode(&meta, mode);
+    let kind: &[u8] = if meta.wayland_screen {
         b"wayland"
     } else {
         b"headless"

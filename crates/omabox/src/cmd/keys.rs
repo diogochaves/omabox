@@ -1,4 +1,4 @@
-//! `omabox keys [-b NAME] [--window SEL] [--wait] (COMBO | -t TEXT | --pass VAR | -s DURATION |
+//! `omabox keys [-b NAME] [--window SEL] [--wait | --after DURATION] [--shot [FILE]] (COMBO | -t TEXT | --pass VAR | -s DURATION |
 //! down:KEY | up:KEY)...`: keys through tools/keyboard (not wtype: finding 13), with the box's own
 //! layout, so keycodes mean what Hyprland thinks they mean. --pass types a variable of the caller's
 //! (finding 84): its value goes to the tool's stdin, never on a command line.
@@ -8,6 +8,7 @@ use crate::boxes::need_box;
 use crate::cat;
 use crate::cmd::click::sh_e;
 use crate::cmd::hyprctl::code;
+use crate::cmd::shot_after::ShotAfter;
 use crate::exec::{ErrTo, ExecOpts, In, Out, box_exec, caller_env, feed, on_box_io, pipe};
 use crate::exit::{Ctx, Exit, Res};
 use crate::input::{kb_tool, pause_ms};
@@ -101,6 +102,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     let mut sels: Vec<Vec<u8>> = Vec::new();
     let mut pass: Vec<Vec<u8>> = Vec::new();
     let mut st = Settle::default();
+    let mut sa = ShotAfter::new("keys");
     let mut i = 0;
     while i < args.len() {
         let a = &args[i];
@@ -139,6 +141,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
                 toks.extend([b"-s".to_vec(), t.to_string().into_bytes()]);
                 i += 1;
             }
+            b"--shot" | b"--after" => i += sa.opt(ctx, &args[i..])? - 1,
             b"-m" | b"-p" => {
                 return Err(ctx.die(cat!(
                     "keys: ",
@@ -182,6 +185,8 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         }
         i += 1;
     }
+    sa.check(ctx, st.wait, st.json)?;
+    st.wait |= sa.settles();
     st.opts_check(ctx, sels.len())?;
     // (audit E8: what to send, by example)
     if toks.is_empty() {
@@ -198,6 +203,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     select_box(ctx, &name)?;
     need_box(ctx)?;
     shell_note(ctx)?;
+    sa.writable(ctx)?;
     // --window: that window focused first (finding 81), as a click on it would. A layer that holds
     // the keyboard against any window is refused before anything is sent or focused (#201, finding
     // 276). The active window is focused again: being active does not say it has the keyboard.
@@ -241,7 +247,8 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         let t0 = epoch_us();
         sh_e(keys_send(ctx, &kb, &pass, held)?)?;
         mark(ctx, &t0, false, &lines);
-        return Ok(());
+        sa.pause();
+        return sa.take(ctx);
     }
     // --wait: the screen before the keys, then a change and quiet after them. The cursor hides on a
     // key press: not a change.
@@ -260,5 +267,9 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     let t0 = epoch_us();
     sh_e(keys_send(ctx, &kb, &pass, held)?)?;
     mark(ctx, &t0, false, &lines);
-    code(st.end(ctx, "settle", json, b"the keys were sent")?)
+    let rc = st.end(ctx, "settle", json, b"the keys were sent")?;
+    if rc != 1 {
+        sa.take(ctx)?;
+    }
+    code(rc)
 }

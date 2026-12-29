@@ -171,6 +171,14 @@ pub fn eq_split(ctx: &Ctx, cmd: &[u8], args: &[Vec<u8>]) -> Res<Vec<Vec<u8>>> {
             let eq = a.iter().position(|&b| b == b'=').unwrap_or(a.len());
             let o = &a[..eq];
             match kind(o) {
+                // (its FILE is told from the command's own words by its name: split, any other is one)
+                Some(b'?') if o == b"--shot" && !crate::cmd::shot_after::is_file(&a[eq + 1..]) => {
+                    return Err(ctx.usage_die(cat!(
+                        cmd,
+                        ": --shot's FILE is a name ending in .png, got ",
+                        a
+                    )));
+                }
                 Some(b'=' | b'?') => {
                     out.push(o.to_vec());
                     out.push(a.get(eq + 1..).unwrap_or_default().to_vec());
@@ -480,6 +488,16 @@ mod tests {
             "[-t][--pass=x][--pass][V]"
         );
         assert_eq!(sp("events", &["--mark=m1"]), "[--mark][m1]");
+        assert_eq!(
+            sp("keys", &["--shot=a.png", "--shot", "a"]),
+            "[--shot][a.png][--shot][a]"
+        );
+        let c = Ctx::new(b"keys", b"/x".to_vec());
+        assert_eq!(
+            eq_split(&c, b"keys", &w(&["--shot=a", "b"])),
+            Err(Exit(2)),
+            "a FILE not named .png would be typed"
+        );
         assert_eq!(
             sp("record", &["--cut-idle", "--fps=30"]),
             "[--cut-idle][--fps][30]"

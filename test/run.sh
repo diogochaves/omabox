@@ -4491,10 +4491,10 @@ PYEOF
   check_eq "...box.json given the new size (it is set), the record as it was" "1280x720@60|HEADLESS-3 800x600@60 right 1" "$(jq -r '.size // empty' "$r/rt/omabox/fk/box.json")|$(cat "$r/rt/omabox/fk/run/omabox.monitors")"
   rp4_nvbox() { rp4_mons WAYLAND-1:1920x1080; echo "$r/rt/omabox/fkn" > "$st/boxdir"; }
   rp4_pre=(rp4_nvbox)
-  cx_want=(rc=0 err= 'state~^wlr-randr --output HEADLESS-1 --custom-mode 1280x720@60Hz$' "state~^eval hl\\.monitor\\(\\{ output = 'WAYLAND-1', mode = '1280x720@60'")
+  cx_want=(rc=0 err= 'state~^wlr-randr --output HEADLESS-1 --custom-mode 1280x720@58.82Hz$' "state~^eval hl\\.monitor\\(\\{ output = 'WAYLAND-1', mode = '1280x720@58.82'")
   cx_case "mode: NVIDIA, labwc's output first" mode -b fkn 1280x720
   rp4_wlrfail() { echo 3 > "$st/wlr.rc"; }; rp4_pre=(rp4_nvbox rp4_wlrfail)
-  cx_want=(rc=1 out= 'err=omabox: mode: could not resize the private parent output to 1280x720@60' 'state~^wlr-randr --output HEADLESS-1 ' 'state!~^eval hl\.monitor')
+  cx_want=(rc=1 out= 'err=omabox: mode: could not resize the private parent output to 1280x720@58.82' 'state~^wlr-randr --output HEADLESS-1 ' 'state!~^eval hl\.monitor')
   cx_case "mode: NVIDIA, labwc's output not resized" mode -b fkn 1280x720
   rp4_noparent() { rm -f "$r/rt/omabox/fkn/run/wayland-9"; }; rp4_pre=(rp4_nvbox rp4_noparent)
   cx_want=(rc=1 out= 'err=omabox: mode: no usable parent Wayland display' 'state!~^wlr-randr' 'state!~^eval hl\.monitor')
@@ -20905,6 +20905,9 @@ nvidia_ready() {
   ! aq_unfixed "$CLI" || { echo "a headless box on NVIDIA needs aquamarine's fix (omabox setup --aquamarine)"; return 1; }
   echo "$n"
 }
+# rate60 MAIN: what a box with main screen MAIN runs at when asked for 60 Hz: on NVIDIA (WAYLAND-1)
+# labwc's whole 17 ms (#636, finding 962).
+rate60() { if [ "$1" = WAYLAND-1 ]; then echo 58.82; else echo 60; fi; }
 # The main screen at a scale (finding 296): --size WxH,scale=S, mode, shot, click --in, a reload, a
 # monitor beside it; on a GPU other than NVIDIA's (HEADLESS-2) and on NVIDIA's (WAYLAND-1).
 t_scale() {
@@ -20931,12 +20934,12 @@ burst_vs_shot() {
 screencast_since() { tail -n "+$(($2 + 1))" "$(ob path -b "$1")/home/events.log" 2>/dev/null | grep -c '^[0-9.]* screencast'; }
 
 scale_on() {
-  local n=$1 B=$2 m0=$3 m1=$4 out
+  local n=$1 B=$2 m0=$3 m1=$4 out hz; hz=$(rate60 "$3")
   out=$(env OMABOX_RENDER_NODE="$n" "$CLI" up "$B" --size 2560x1440,scale=2 --net isolated 2>&1) || { no "up --size 2560x1440,scale=2" "failed: $out"; return; }
-  check_match "up says the size with its scale" "box '$B' up \(2560x1440@60,scale=2\)" "$out"
-  check_eq "mode: the main screen at scale 2" "$m0 2560x1440@60,scale=2" "$(ob mode -b "$B")"
-  check_eq "...box.json keeps it" "2560x1440@60 2" "$(jq -r '"\(.size) \(.scale)"' "$(ob path -b "$B")/box.json")"
-  check_match "...and ls" "^$B +headless +2560x1440@60,scale=2 " "$(ob ls | grep "^$B ")"
+  check_match "up says the size with its scale" "box '$B' up \(2560x1440@$hz,scale=2\)" "$out"
+  check_eq "mode: the main screen at scale 2" "$m0 2560x1440@$hz,scale=2" "$(ob mode -b "$B")"
+  check_eq "...box.json keeps it" "2560x1440@$hz 2" "$(jq -r '"\(.size) \(.scale)"' "$(ob path -b "$B")/box.json")"
+  check_match "...and ls" "^$B +headless +2560x1440@$hz,scale=2 " "$(ob ls | grep "^$B ")"
   local f=$TMP/$B.png err
   err=$(ob shot -b "$B" -o "$f" 2>&1 >/dev/null)
   check_eq "shot: the screen's pixels, 2560x1440" 2560x1440 "$(magick identify -format '%wx%h' "$f" 2>&1)"
@@ -21033,7 +21036,7 @@ scale_on() {
     skip "record" "$REC_WHY"
   fi
   ob reload -b "$B" >/dev/null 2>&1
-  check_eq "a reload keeps the scale" "$m0 2560x1440@60,scale=2" "$(ob mode -b "$B")"
+  check_eq "a reload keeps the scale" "$m0 2560x1440@$hz,scale=2" "$(ob mode -b "$B")"
   check "monitor add beside it" ob monitor -b "$B" add 800x600
   check_eq "...placed right of the layout's 1280, not the mode's 2560" "1280,0" \
     "$(ob monitor -b "$B" list --json | jq -r --arg m "$m1" '.[] | select(.name == $m) | "\(.x),\(.y)"')"
@@ -21046,12 +21049,12 @@ scale_on() {
   ob shot -b "$B" -g "1280,0 800x600" --fit 1000 -o "$ff" >/dev/null 2>&1
   check_eq "shot -g of the scale-1 monitor --fit 1000: its 800x600, as it is" 800x600 "$(magick identify -format '%wx%h' "$ff" 2>&1)"
   check "monitor remove" ob monitor -b "$B" remove "$m1"
-  check_eq "mode WxH,scale=1.5" "$m0 1920x1080@60,scale=1.5" "$(ob mode -b "$B" 1920x1080,scale=1.5)"
+  check_eq "mode WxH,scale=1.5" "$m0 1920x1080@$hz,scale=1.5" "$(ob mode -b "$B" 1920x1080,scale=1.5)"
   ob reload -b "$B" >/dev/null 2>&1
-  check_eq "...kept over a reload" "$m0 1920x1080@60,scale=1.5" "$(ob mode -b "$B")"
-  check_eq "mode WxH without a scale is 1" "$m0 1280x720@60" "$(ob mode -b "$B" 1280x720)"
+  check_eq "...kept over a reload" "$m0 1920x1080@$hz,scale=1.5" "$(ob mode -b "$B")"
+  check_eq "mode WxH without a scale is 1" "$m0 1280x720@$hz" "$(ob mode -b "$B" 1280x720)"
   check_eq "...box.json 1" 1 "$(jq -r .scale "$(ob path -b "$B")/box.json")"
-  check_match "up of it at another scale: refused, said" "--size 1280x720@60,scale=2 \(it is 1280x720@60\)" "$(ob up "$B" --size 1280x720,scale=2 2>&1)"
+  check_match "up of it at another scale: refused, said" "--size 1280x720@60,scale=2 \(it is 1280x720@$hz\)" "$(ob up "$B" --size 1280x720,scale=2 2>&1)"
   # A down while it records takes its wf-recorder too: it runs in the box's pid namespace.
   if rec_tools && ob record -b "$B" start -o "$TMP/$B-down.mp4" >/dev/null 2>&1; then
     local wp="" p; for p in $(probe box_pids "$B"); do
@@ -21165,6 +21168,29 @@ t_record_layout() {
 t_record_layout_nvidia() {
   local n; n=$(nvidia_ready) || { skip "record --monitor all on NVIDIA" "$n"; return; }
   record_layout_on "$n" "$P-rlnv" WAYLAND-1 WAYLAND-2 WAYLAND-3
+}
+# The video's picture where the screen's is, to the right edge (#632, finding 963): stripes half a cell
+# wide in a 3440x1440 box, the last frame against a shot, in luma, at the left and at the right. The
+# recorder's own conversion slid the picture 1 px there by x 3431 (raw difference 40 of 255; 3 at the left).
+t_record_edges() {
+  local B=$P-redge d=$TMP/redge x e
+  if ! rec_tools; then skip "record: the picture where the screen's is" "$REC_WHY"; return; fi
+  command -v foot >/dev/null || { skip "record: the picture where the screen's is" "no foot here"; return; }
+  mkdir -p "$d"
+  up_ok "$B" --no-shell --net isolated --size 3440x1440 || { no "up" "$UP_OUT"; return; }
+  check "a terminal of stripes" ob run -b "$B" -d -q --wait -- foot sh -c \
+    'printf "\033[?25l"; i=0; while [ $i -lt 20000 ]; do printf "▌"; i=$((i+1)); done; sleep 600'
+  ob wait -b "$B" --timeout 15s still --quiet 1s >/dev/null 2>&1
+  check "record it, a click on it to give it frames" ob record -b "$B" -o "$d/v.mp4" -- click 100 700
+  ob shot -b "$B" -o "$d/s.png" >/dev/null 2>&1
+  ffmpeg -v error -y -sseof -0.3 -i "$d/v.mp4" -frames:v 1 -update 1 "$d/f.png" </dev/null
+  for x in 40 3200; do
+    e=$(magick \( "$d/s.png" -alpha off -colorspace gray -crop "200x100+$x+400" +repage \) \
+      \( "$d/f.png" -alpha off -colorspace gray -crop "200x100+$x+400" +repage \) -metric MAE -compare -format '%[fx:255*%[distortion]]' info: 2>&1)
+    check "the frame's stripes on the shot's at x $x (mean difference $e of 255)" awk -v e="$e" 'BEGIN { exit !(e != "" && e + 0 < 8) }'
+  done
+  check "...and they are stripes" awk -v s="$(magick "$d/s.png" -alpha off -colorspace gray -crop 200x100+3200+400 -format '%[fx:255*standard_deviation]' info: 2>&1)" 'BEGIN { exit !(s + 0 > 50) }'
+  ob down "$B" >/dev/null
 }
 # record_layout_on NODE BOX MAIN SECOND THIRD: a 1280x720 main screen, the second portrait by its
 # transform (720x1280 in the layout, right of it), the third at scale 2 below the main (640x360): the
@@ -22038,7 +22064,7 @@ monitors_turned_on() {
 }
 # monitors_on NODE BOX MAIN SECOND THIRD: a box on NODE with two more monitors, by their names there.
 monitors_on() {
-  local n=$1 B=$2 m0=$3 m1=$4 m2=$5
+  local n=$1 B=$2 m0=$3 m1=$4 m2=$5 hz; hz=$(rate60 "$3")
   # (Omarchy's stock bar; a plain box's PSHELL one, #247: BAR_NS, one on each screen too)
   local bar=(--stock-bar) why; omarchy_here || bar=("${PSHELL[@]}")
   if why=$(no_pshell); then skip "monitors, a bar on each" "$why"; return; fi
@@ -22046,7 +22072,7 @@ monitors_on() {
     --monitor 1080x1920 --monitor 2560x1440,scale=1.6,below
   local ml; ml=$(ob monitor -b "$B" list --json)
   check_eq "three monitors: modes, scales, positions" \
-    "$m0 1920x1080@60 1 0 0|$m1 1080x1920@60 1 1920 0|$m2 2560x1440@60 1.6 1920 1920" \
+    "$m0 1920x1080@$hz 1 0 0|$m1 1080x1920@$hz 1 1920 0|$m2 2560x1440@$hz 1.6 1920 1920" \
     "$(jq -r 'map("\(.name) \(.mode) \(.scale) \(.x) \(.y)") | join("|")' <<<"$ml")"
   check_eq "ls --json has them" 3 "$("$CLI" ls --json | jq --arg b "$B" '.[] | select(.name == $b) | .monitors | length')"
   check_match "ls says 3 monitors" "^$B +headless +3 monitors " "$("$CLI" ls | grep "^$B ")"
@@ -22097,8 +22123,8 @@ monitors_on() {
   check_match "...wait layer $BAR_NS --monitor $m1: the shell put a bar on it (#316)" \
     "^satisfied: layer $BAR_NS on $m1 after [0-9.]+s: at $L on $m1$" \
     "$(ob wait -b "$B" layer "$BAR_NS" --monitor "$m1" 2>&1)"
-  check_eq "...at X,Y" "800x600@60 0 3000" "$(ob monitor -b "$B" list --json | jq -r --arg n "$m1" '.[] | select(.name == $n) | "\(.mode) \(.x) \(.y)"')"
-  check_eq "...the others' modes as they were" "$m0 1920x1080@60|$m2 2560x1440@60" \
+  check_eq "...at X,Y" "800x600@$hz 0 3000" "$(ob monitor -b "$B" list --json | jq -r --arg n "$m1" '.[] | select(.name == $n) | "\(.mode) \(.x) \(.y)"')"
+  check_eq "...the others' modes as they were" "$m0 1920x1080@$hz|$m2 2560x1440@$hz" \
     "$(ob monitor -b "$B" list --json | jq -r --arg n "$m1" 'map(select(.name != $n) | "\(.name) \(.mode)") | join("|")')"
   check_match "output drop with other monitors: the main screen off, the others on (#161)" \
     "has its main screen \($m0\) off now, ($m2, $m1|$m1, $m2) still on" "$(ob output -b "$B" drop 2>&1)"
@@ -22143,14 +22169,15 @@ t_monitors_wait() {
 # The same on NVIDIA (#165, finding 234): its monitors are windows on the box's labwc.
 t_monitors_wait_nvidia() {
   local n; n=$(nvidia_ready) || { skip "monitors wait on NVIDIA" "$n"; return; }
-  monitors_wait_on "$n" "$P-monwnv"
+  monitors_wait_on "$n" "$P-monwnv" WAYLAND-1
 }
 monitors_wait_on() {
-  local n=$1 B=$2 out rc g gl w when c gx gy gw gh i gn tx ty
+  local n=$1 B=$2 hz out rc g gl w when c gx gy gw gh i gn tx ty
+  hz=$(rate60 "${3:-}")
   OMABOX_RENDER_NODE="$n" up_ok "$B" --no-shell --net isolated --monitor 1280x720,scale=1.6 \
     --monitor 1080x1920,below || { no "up with two more monitors" "$UP_OUT"; return; }
   check_match "up's line names every monitor, a scale where it is not 1 (#308)" \
-    "box '$B' up \(1920x1080@60 \+ 1280x720@60,scale=1.6 \+ 1080x1920@60\) in " "$UP_OUT"
+    "box '$B' up \(1920x1080@$hz \+ 1280x720@$hz,scale=1.6 \+ 1080x1920@$hz\) in " "$UP_OUT"
   # (#379, finding 510: up once kept the second at scale 2, read before its rule applied; every check
   # below hangs on the layout, so the box's own word for it first)
   check_eq "...and the box has them so, the third below the second at 1920,450 (#379)" "0,0 1 1920,0 1.6 1920,450 1" \
@@ -24674,7 +24701,7 @@ PY
     check_match "...a name's start (any case), --no-changes: the first line alone" "^0 pressed by action click: $n button \"Approve\"( \\[[a-z ]+\\])?\$" "$rc $out"
     check "...counted" count "Press GTK4" 3
     rc=0; out=$(ob press -b "$B" "$n" --json 2>/dev/null) || rc=$?
-    check_eq "...--json: one object, its keys" '0 ["changed","closed","control","focus_moved","gone","how","new","read","read_why","unchanged"] action true' \
+    check_eq "...--json: one object, its keys" '0 ["changed","closed","control","focus_moved","gone","how","new","opened_not_focused","read","read_why","unchanged"] action true' \
       "$rc $(jq -c 'keys' <<<"$out" 2>&1) $(jq -r '"\(.how.way) \(.control.n == '"$n"')"' <<<"$out" 2>&1)"
     check "...counted" count "Press GTK4" 4
     rc=0; out=$(ob press -b "$B" "$n" --pointer 2>&1) || rc=$?
@@ -24784,6 +24811,245 @@ QML
     check_fails "...focus did not move" grep -q 'focus moved' <<<"$out"
   else
     skip "press: a Qt Quick window" "no qml6 (qt6-declarative)"
+  fi
+  check "down" ob down "$B"
+}
+
+# omabox press, a window the press opened (#649): the app's new window listed whether or not it took the
+# focus: one that opens without it (`opened, not focused`), one another app's window covers and takes
+# the focus from; one with the address a closed window had; and what stays as it was: a new window that
+# took the focus, one already open (not said again), another app's alone, the focus going back to a
+# window already there.
+t_press_opened() {
+  local B=$P-pro H rc out WO='title:^Opens$'
+  python3 -c 'import gi; gi.require_version("Gtk", "4.0")' >/dev/null 2>&1 || { skip "press: a window it opened" "no python3-gobject with GTK 4 here"; return; }
+  up_ok "$B" --no-shell --net isolated || { no "up" "$UP_OUT"; return; }
+  H=$(ob path -b "$B" --home)
+  cat > "$H/opens.py" <<'PY'
+import gi, subprocess
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk, GLib
+def build(app):
+    w = Gtk.ApplicationWindow(application=app, title="Opens")
+    b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    pages = []
+    def window(title, label, f=None):
+        d = Gtk.Window(title=title)
+        x = Gtk.Button(label=label); x.connect("clicked", f or (lambda *_: d.destroy()))
+        d.set_child(x); d.present()
+        return d
+    def other(): subprocess.Popen(["pkill", "-USR1", "-f", "/home/sbx/other.py"])
+    def late(_):
+        window("Late", "Late OK")
+        GLib.timeout_add(200, lambda: other() and False)
+    def page(n):
+        def following(_):
+            pages.pop().destroy()
+            # (once Hyprland has let go of the closed one: its address goes to the next)
+            GLib.timeout_add(100, lambda: page(n + 1) and False)
+        pages.append(window("Page %d" % n, "Next %d" % n, following))
+    for label, f in (("Quiet", lambda _: window("Quiet one", "Quiet OK")), ("Plain", lambda _: window("Plain", "Plain OK")),
+                     ("Late", late), ("Other", lambda _: other()), ("Nothing", lambda _: None), ("Pages", lambda _: page(1))):
+        x = Gtk.Button(label=label); x.connect("clicked", f); b.append(x)
+    w.set_child(b); w.present()
+app = Gtk.Application(application_id="org.omabox.Opens")
+app.connect("activate", build)
+app.run(None)
+PY
+  cat > "$H/other.py" <<'PY'
+# (up already, so its window comes at once: before the screen has settled)
+import gi, signal
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk, GLib
+def build(app):
+    app.hold()
+    w = []
+    def show():
+        w.append(Gtk.ApplicationWindow(application=app, title="Other app"))
+        w[0].set_child(Gtk.Button(label="Elsewhere")); w[0].present()
+        return True
+    def close(): w.pop().destroy(); return True
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, show)
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR2, close)
+    open("/home/sbx/other.up", "w").close()
+app = Gtk.Application(application_id="org.omabox.OtherApp")
+app.connect("activate", build)
+app.run(None)
+PY
+  one() { tr '\n' ' ' <<<"$1"; }
+  other_gone() { ob run -b "$B" -- pkill -USR2 -f /home/sbx/other.py >/dev/null 2>&1; ob wait -b "$B" --timeout 10s window 'title:^Other app$' --gone >/dev/null 2>&1; }
+  ob hyprctl -b "$B" eval 'hl.window_rule({ match = { title = "^Quiet one$" }, no_initial_focus = true })' >/dev/null
+  ob run -b "$B" -d -- python3 /home/sbx/opens.py >/dev/null 2>&1
+  ob run -b "$B" -d -- python3 /home/sbx/other.py >/dev/null 2>&1
+  ob wait -b "$B" --timeout 20s window "$WO" >/dev/null
+  ob wait -b "$B" --timeout 20s until -- test -e /home/sbx/other.up >/dev/null
+  # (its first window takes it half a second: opened and closed once)
+  ob run -b "$B" -- pkill -USR1 -f /home/sbx/other.py >/dev/null 2>&1
+  ob wait -b "$B" --timeout 20s window 'title:^Other app$' >/dev/null
+  other_gone
+  rc=0; out=$(ob press -b "$B" Quiet --window "$WO" 2>&1) || rc=$?
+  check_match "a window opened without the focus: said so, its controls listed" \
+    '^0 pressed by action click: .*[0-9]+ unchanged opened, not focused: 0x[0-9a-f]+ .*"Quiet one": [0-9]+ button "Quiet OK"' "$rc $(one "$out")"
+  check_fails "...no focus moved said" grep -q 'focus moved' <<<"$out"
+  rc=0; out=$(ob press -b "$B" Nothing --window "$WO" 2>&1) || rc=$?
+  check_fails "...a press after it, the window still open: not said again" grep -qE 'opened, not focused|focus moved' <<<"$out"
+  rc=0; out=$(ob press -b "$B" Other --window "$WO" 2>&1) || rc=$?
+  check_match "another app's window, none of this app's: focus moved to it, as before" \
+    '^0 .*focus moved to 0x[0-9a-f]+ .*"Other app": [0-9]+ button "Elsewhere"' "$rc $(one "$out")"
+  check_fails "...the open one not said" grep -q 'opened, not focused' <<<"$out"
+  other_gone
+  rc=0; out=$(ob press -b "$B" Late --window "$WO" --json 2>/dev/null) || rc=$?
+  check_match "another app's window over the app's new one, the focus taken: the app's own, --json" \
+    '^0 .* "Late" Late OK true null$' \
+    "$rc $(jq -r '.opened_not_focused as $o | "\($o.window) \($o.controls[0].name) \($o.whole) \(.focus_moved)"' <<<"$out" 2>&1)"
+  other_gone
+  rc=0; out=$(ob press -b "$B" 'Quiet OK' --window 'title:^Quiet one$' 2>&1) || rc=$?
+  check_match "its OK, which closes it: closed" '^0 .*"Quiet OK".* closed' "$rc $(one "$out")"
+  check_fails "...the windows already there: no listing" grep -qE 'opened, not focused|focus moved' <<<"$out"
+  rc=0; out=$(ob press -b "$B" Plain --window "$WO" 2>&1) || rc=$?
+  check_match "a window that took the focus: focus moved to it, as before" \
+    '^0 .*focus moved to 0x[0-9a-f]+ .*"Plain": [0-9]+ button "Plain OK"' "$rc $(one "$out")"
+  # A window closed by the press and another opened, which Hyprland may give the closed one's address.
+  ob press -b "$B" Pages --window "$WO" --no-changes >/dev/null 2>&1
+  local n was now same=0
+  for n in 1 2 3; do
+    ob wait -b "$B" --timeout 10s window "title:^Page $n\$" >/dev/null
+    was=$(ob windows -b "$B" --json | jq -r --arg t "Page $n" '.[] | select(.title == $t).address')
+    rc=0; out=$(ob press -b "$B" "Next $n" --window "title:^Page $n\$" 2>&1) || rc=$?
+    now=$(ob windows -b "$B" --json | jq -r --arg t "Page $((n + 1))" '.[] | select(.title == $t).address')
+    [ "$was" != "$now" ] || same=1
+    check_match "page $n closed, page $((n + 1)) opened: closed, then the new one listed" \
+      "^0 .*\"Next $n\".* closed focus moved to $now .*\"Page $((n + 1))\": [0-9]+ button \"Next $((n + 1))\"" "$rc $(one "$out")"
+  done
+  check_eq "...one of them had the closed one's address" 1 "$same"
+  check "down" ob down "$B"
+}
+
+# --shot [FILE] and --after DURATION of keys, click and press (#640): the input, the wait or a fixed pause
+# in its place, then a shot, in a window that never stops changing; a FILE told from the command's own
+# words by its .png; what is refused before anything is sent; the "still changing" words naming them.
+t_shot_after() {
+  local B=$P-sha H o rc out t0 ms WM='title:^Moving$'
+  python3 -c 'import gi; gi.require_version("Gtk", "4.0")' >/dev/null 2>&1 || { skip "--shot and --after" "no python3-gobject with GTK 4 here"; return; }
+  o=$(mktemp -d "$TMP/sha.XXXXXX")
+  rc=0; out=$(ob keys -b "$P-x" --after 1s --wait a 2>&1) || rc=$?
+  check_match "--after with --wait: refused, exit 2" '^2 .*keys: --after or --wait, not both' "$rc $out"
+  rc=0; out=$(ob click -b "$P-x" --shot --wait --json 1 1 2>/dev/null) || rc=$?
+  check_match "--shot with --json: refused, exit 2" '^2 .*click: --shot or --json, not both' "$rc $out"
+  rc=0; out=$(ob keys -b "$P-x" --shot=a b 2>&1) || rc=$?
+  check_match "--shot=FILE not named .png: refused, never typed" "^2 .*keys: --shot's FILE is a name ending in .png, got --shot=a" "$rc $out"
+  up_ok "$B" --no-shell --net isolated || { no "up" "$UP_OUT"; return; }
+  H=$(ob path -b "$B" --home)
+  cat > "$H/moving.py" <<'PY'
+import gi
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk, GLib, Gdk
+def build(app):
+    w = Gtk.ApplicationWindow(application=app, title="Moving")
+    b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    n = [0, 0]
+    label = Gtk.Label(label="count 0"); b.append(label)
+    def inc(*_):
+        n[0] += 1; label.set_text("count %d" % n[0]); return True
+    x = Gtk.Button(label="Add"); x.connect("clicked", inc); b.append(x)
+    b.append(Gtk.Button(label="Nothing"))
+    k = Gtk.EventControllerKey(); k.connect("key-pressed", lambda c, v, *_: v == Gdk.KEY_a and inc())
+    w.add_controller(k)
+    # a film: every frame another
+    film = Gtk.DrawingArea(vexpand=True)
+    def draw(_, c, wd, h):
+        c.set_source_rgb(n[1] % 7 / 7, n[1] % 5 / 5, n[1] % 3 / 3); c.paint()
+    film.set_draw_func(draw); b.append(film)
+    def tick():
+        n[1] += 1; film.queue_draw(); return True
+    GLib.timeout_add(60, tick)
+    w.set_child(b); w.present()
+app = Gtk.Application(application_id="org.omabox.Moving")
+app.connect("activate", build)
+app.run(None)
+PY
+  counted() { ob wait -b "$B" --timeout 5s tree "count $1" --window "$WM" >/dev/null 2>&1; }
+  png() { grep -q 'PNG image' <<<"$(file "$1" 2>&1)"; }
+  # timed ARGS: `ob ARGS`, its output in out, its status in rc, its time in ms.
+  timed() { t0=${EPOCHREALTIME/[.,]/}; rc=0; out=$(ob "$@" 2>&1) || rc=$?; ms=$(((${EPOCHREALTIME/[.,]/} - t0) / 1000)); }
+  ob run -b "$B" -d -- python3 /home/sbx/moving.py >/dev/null 2>&1
+  ob wait -b "$B" --timeout 20s window "$WM" >/dev/null
+  timed keys -b "$B" --window "$WM" --after 1s --shot "$o/k.png" a
+  check_eq "keys --after 1s --shot FILE KEY: exit 0, the path alone on stdout" "0 $o/k.png" "$rc $out"
+  check "...the shot is there" png "$o/k.png"
+  check "...the key was typed" counted 1
+  check "...after the pause, not the wait's 10 s ($ms ms)" test "$ms" -ge 1000 -a "$ms" -lt 6000
+  rc=0; out=$(cd "$o" && ob click -b "$B" --window "$WM" --after 300ms --shot 5 5 2>&1) || rc=$?
+  check_match "click --shot X Y: X no FILE, the shot named by omabox" '^0 /.*\.png$' "$rc $out"
+  check "...there" png "$out"
+  check_fails "...none named 5" test -e "$o/5"
+  timed press -b "$B" Add --window "$WM" --after 700ms --shot "$o/p.png"
+  check_match "press --after --shot: its answer first, what changed, the path last" \
+    "^0 pressed by action click: [^|]*\"Add\".*unchanged\|$o/p.png\|\$" "$rc $(tr '\n' '|' <<<"$out")"
+  check_fails "...not said unsettled" grep -q 'did not settle' <<<"$out"
+  check "...the shot is there" png "$o/p.png"
+  check "...pressed once" counted 2
+  timed press -b "$B" Add --window "$WM" --after 700ms --no-changes
+  check_match "press --after --no-changes: the first line, then the pause ($ms ms)" '^0 pressed by action click: [^|]*\|$' "$rc $(tr '\n' '|' <<<"$out")"
+  check "...paused" test "$ms" -ge 700
+  rc=0; out=$(ob press -b "$B" Nothing --window "$WM" --no-changes --shot "$o/n.png" 2>/dev/null) || rc=$?
+  check_match "press --no-changes --shot: waits as --wait, 124 in a film, the shot all the same" \
+    "^124 pressed by action click: [^|]*\|$o/n.png\|\$" "$rc $(tr '\n' '|' <<<"$out")"
+  timed keys -b "$B" --window "$WM" --after 700ms a
+  check_eq "keys --after alone: a pause, nothing said" "0 " "$rc $out"
+  check "...paused ($ms ms)" test "$ms" -ge 700
+  rc=0; out=$(ob keys -b "$B" --window "$WM" --shot "$o/w.png" --timeout 1500ms a 2>/dev/null) || rc=$?
+  check_match "keys --shot alone waits as --wait: 124 in a film, --after and -s named, the shot all the same" \
+    "^124 unsatisfied: still changing .*--after 1s: a fixed pause in place of this wait, -s 1s: one between keys.*\|$o/w.png\|\$" "$rc $(tr '\n' '|' <<<"$out")"
+  check "...the shot is there" png "$o/w.png"
+  check "...typed" counted 5
+  echo text > "$o/t.png"
+  rc=0; out=$(ob keys -b "$B" --window "$WM" --after 1s --shot "$o/t.png" a 2>&1) || rc=$?
+  check_match "a FILE that is no image of its own: refused, nothing sent" '^1 .*t.png is there and is not a PNG.*\(nothing sent\)' "$rc $out"
+  rc=0; out=$(ob press -b "$B" Add --window "$WM" --shot "$o/t.png" 2>&1) || rc=$?
+  check_match "...press too" '^1 .*t.png is there and is not a PNG.*\(nothing sent\)' "$rc $out"
+  sleep 1
+  check "...neither counted" counted 5
+  ob run -b "$B" -- pkill -f /home/sbx/moving.py >/dev/null 2>&1 || true
+  ob wait -b "$B" --timeout 10s window "$WM" --gone >/dev/null 2>&1
+  # A change that takes its time: from red to green in steps, 900 ms (each well within --quiet).
+  cat > "$H/slow.py" <<'PY'
+import gi
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk, GLib
+def build(app):
+    w = Gtk.ApplicationWindow(application=app, title="Slow")
+    b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    c = [1, 0, 0]
+    area = Gtk.DrawingArea(vexpand=True)
+    def draw(_, cr, wd, h): cr.set_source_rgb(*c); cr.paint()
+    area.set_draw_func(draw)
+    n = [0]
+    def turn():
+        n[0] += 1; c[:] = [1 - n[0] / 9, n[0] / 9, 0]; area.queue_draw(); return n[0] < 9
+    x = Gtk.Button(label="Turn"); x.connect("clicked", lambda _: GLib.timeout_add(100, turn) and None)
+    b.append(x); b.append(area)
+    w.set_child(b); w.present()
+app = Gtk.Application(application_id="org.omabox.Slow")
+app.connect("activate", build)
+app.run(None)
+PY
+  ob run -b "$B" -d --wait -- python3 /home/sbx/slow.py >/dev/null 2>&1
+  rc=0; out=$(ob press -b "$B" Turn --window 'title:^Slow$' --no-changes --shot "$o/s.png" 2>/dev/null) || rc=$?
+  check_match "press --no-changes --shot, a change of 900 ms: the first line, then the path" \
+    "^0 pressed by action click: [^|]*\"Turn\"[^|]*\|$o/s.png\|\$" "$rc $(tr '\n' '|' <<<"$out")"
+  check_eq "...the shot has its end (green, no longer red)" "0,255,0" \
+    "$(magick "$o/s.png" -gravity center -crop 1x1+0+0 -format '%[fx:round(255*u.r)],%[fx:round(255*u.g)],%[fx:round(255*u.b)]' info: 2>&1)"
+  ob run -b "$B" -- pkill -f /home/sbx/slow.py >/dev/null 2>&1 || true
+  ob wait -b "$B" --timeout 10s window 'title:^Slow$' --gone >/dev/null 2>&1
+  # A window that does settle: satisfied, the shot after.
+  if command -v foot >/dev/null; then
+    ob run -b "$B" -d --wait -- foot -o cursor.blink=no -T Quiet sh -c 'read -r x; sleep 60' >/dev/null 2>&1
+    rc=0; out=$(ob keys -b "$B" --window 'title:^Quiet$' --shot "$o/q.png" -t hello 2>/dev/null) || rc=$?
+    check_match "in a window that settles: satisfied, then the path; no word of --after" "^0 satisfied: settled[^|]*\|$o/q.png\|\$" "$rc $(tr '\n' '|' <<<"$out")"
+    check_fails "...no word of --after" grep -q -- '--after' <<<"$out"
+  else
+    skip "keys --shot in a window that settles" "no foot"
   fi
   check "down" ob down "$B"
 }
@@ -28153,7 +28419,7 @@ t_output_nvidia() {
 }
 # output_on NODE BOX MAIN MONITOR: drop and back on a box on NODE with a monitor below the main screen.
 output_on() {
-  local n=$1 B=$2 m0=$3 m1=$4 out rc ml before why
+  local n=$1 B=$2 m0=$3 m1=$4 out rc ml before why hz; hz=$(rate60 "$3")
   if why=$(no_pshell); then skip "output drop and back, with the shell's bars" "$why"; return; fi
   out=$(env OMABOX_RENDER_NODE="$n" "$CLI" up "$B" --size 1280x720 --net isolated --monitor 1280x800,scale=1.6,below "${PSHELL[@]}" 2>&1) ||
     { no "up with a monitor" "failed: $out"; return; }
@@ -28167,7 +28433,7 @@ output_on() {
   fi
   local list='map({name, mode, scale, x, y}) | sort_by(.name)'
   ml=$(ob monitor -b "$B" list --json | jq -c "$list")
-  check_eq "two monitors, the second below at 1.6" "[{\"name\":\"$m0\",\"mode\":\"1280x720@60\",\"scale\":1,\"x\":0,\"y\":0},{\"name\":\"$m1\",\"mode\":\"1280x800@60\",\"scale\":1.6,\"x\":0,\"y\":720}]" "$ml"
+  check_eq "two monitors, the second below at 1.6" "[{\"name\":\"$m0\",\"mode\":\"1280x720@$hz\",\"scale\":1,\"x\":0,\"y\":0},{\"name\":\"$m1\",\"mode\":\"1280x800@$hz\",\"scale\":1.6,\"x\":0,\"y\":720}]" "$ml"
   # Omarchy 4.5's per-monitor workspaces (#292, finding 416): the main screen on 1-10 (FALLBACK, the
   # stand-in output at the start, took that block), the monitor on its own block (11-20).
   if [ -f /usr/share/omarchy/default/hypr/monitor-workspaces.lua ]; then
@@ -28185,7 +28451,7 @@ output_on() {
   check_match "a second drop: refused, the main screen is away already (#163)" "main screen \($m0\) is dropped already" "$(ob output -b "$B" drop 2>&1)"
   check_eq "...the monitor still on, as it was" "[\"$m1 1280x800 0 720\"]" \
     "$(ob hyprctl -b "$B" -j monitors | jq -c '[.[] | select(.name != "FALLBACK") | "\(.name) \(.width)x\(.height) \(.x) \(.y)"]')"
-  check_match "monitor list: the main screen there, marked dropped" "$m0 +1280x720@60 +1 +0,0 +\(dropped\)" "$(ob monitor -b "$B" list)"
+  check_match "monitor list: the main screen there, marked dropped" "$m0 +1280x720@$hz +1 +0,0 +\(dropped\)" "$(ob monitor -b "$B" list)"
   reload_landed "$(ob path -b "$B")/home/events.log" ob hyprctl -b "$B" reload
   check_eq "a config reload while it is away: not made again, the monitor where it was" "[\"$m1 1280x800 0 720\"]" \
     "$(ob hyprctl -b "$B" -j monitors | jq -c '[.[] | select(.name != "FALLBACK") | "\(.name) \(.width)x\(.height) \(.x) \(.y)"]')"
@@ -28210,19 +28476,19 @@ output_on() {
   reload_landed "$(ob path -b "$B")/home/events.log" ob hyprctl -b "$B" reload
   check_eq "a config reload while it is away: not made again" "[\"$m0\"]" "$(ob hyprctl -b "$B" -j monitors | jq -c '[.[] | select(.name != "FALLBACK") | .name]')"
   out=$(ob output -b "$B" back "$m1"); rc=$?
-  check_eq "output back $m1: its name and mode" "0 $m1 1280x800@60" "$rc $out"
+  check_eq "output back $m1: its name and mode" "0 $m1 1280x800@$hz" "$rc $out"
   check_eq "...its place and scale as before" "$ml" "$(ob monitor -b "$B" list --json | jq -c "$list")"
   # Both away: no screen; back brings both, the main screen first.
   ob output -b "$B" drop "$m1" >/dev/null 2>&1
   check_match "both dropped: no screen, said" "has no screen now \($m1, $m0 dropped\)" "$(ob output -b "$B" drop 2>&1)"
   check_eq "...none listed" "[]" "$(ob hyprctl -b "$B" -j monitors | jq -c '[.[] | select(.name != "FALLBACK")]')"
   out=$(ob output -b "$B" back); rc=$?
-  check_eq "output back: both, the main screen first" "0 $before"$'\n'"$m1 1280x800@60" "$rc $out"
+  check_eq "output back: both, the main screen first" "0 $before"$'\n'"$m1 1280x800@$hz" "$rc $out"
   check_eq "...modes, places and scales as before" "$ml" "$(ob monitor -b "$B" list --json | jq -c "$list")"
   check_match "...and nothing left to bring back" "nothing to bring back" "$(ob output -b "$B" back 2>&1)"
   out=$(ob output -b "$B" drop "$m1" --for 200ms --cycles 2); rc=$?
   check_eq "drop $m1 --for 200ms --cycles 2: that one, back each time" \
-    "0 $(for i in 1 2; do echo "cycle $i/2: gone for 0.20s, back as $m1 1280x800@60; shell running"; done)" "$rc $out"
+    "0 $(for i in 1 2; do echo "cycle $i/2: gone for 0.20s, back as $m1 1280x800@$hz; shell running"; done)" "$rc $out"
   check_eq "...every monitor as before" "$ml" "$(ob monitor -b "$B" list --json | jq -c "$list")"
   # One back while the main screen is away goes below it by its mode as `mode` set it, not as the
   # config was loaded with (1280x720: it went to 0,720, inside the main screen once that was back).
@@ -28242,8 +28508,8 @@ output_on() {
     ob output -b "$B" back > "$TMP/late.out" 2>&1 & lt=$!
     sleep 1.2; ob run -b "$B" -- kill -CONT "$lp"
     wait "$lt"; rc=$?
-    check_eq "labwc late to configure the main screen's window: back at its mode all the same (finding 279)" "0 $m0 1600x900@60" "$rc $(cat "$TMP/late.out")"
-    check_eq "...listed once, not dropped" "[\"$m0 1600x900@60\"]" \
+    check_eq "labwc late to configure the main screen's window: back at its mode all the same (finding 279)" "0 $m0 1600x900@$hz" "$rc $(cat "$TMP/late.out")"
+    check_eq "...listed once, not dropped" "[\"$m0 1600x900@$hz\"]" \
       "$(ob monitor -b "$B" list --json | jq -c --arg n "$m0" '[.[] | select(.name == $n) | "\(.name) \(.mode)\(if .dropped then " dropped" else "" end)"]')"
     ob mode -b "$B" 1280x720 >/dev/null 2>&1
   fi
@@ -30801,6 +31067,32 @@ t_unit_frames() {
   check_eq "a box that is not up: 1" 1 "$(ob frames -b "$P-nope" 1s >/dev/null 2>&1; echo $?)"
   check "help frames says what a frame time is not" grep -q "nothing to draw" <<<"$(ob help frames --long)"
 }
+# What an NVIDIA box's screen says it runs at is what it runs at (#636, finding 962): labwc's output
+# waits whole milliseconds, so 144 Hz drew 166 frames a second. Every monitor of it too, at one rate,
+# after a `mode` and for a monitor that was away meanwhile.
+t_frames_nvidia() {
+  local n B=$P-frmnv fx=$ROOT/tools/fixture/omabox-fixture js hz; n=$(nvidia_ready) || { skip "frames on NVIDIA" "$n"; return; }
+  [ -x "$fx" ] || { no "the fixture is built" "no $fx"; return; }
+  local fxbind=(--ro-bind "${fx%/*}"); [[ $fx != /usr/* ]] || fxbind=()
+  OMABOX_RENDER_NODE=$n up_ok "$B" --no-shell --net isolated --size 1280x720@144 --monitor 800x600@30 "${fxbind[@]}" || { no "up" "$UP_OUT"; return; }
+  check_match "up --size 1280x720@144 --monitor 800x600@30: the rate they run at said" "up \(1280x720@142\.85 \+ 800x600@142\.85\)" "$UP_OUT"
+  check_match "...up again with the same --size: the box as asked for" "is already up$" "$(OMABOX_RENDER_NODE=$n ob up "$B" --no-shell --size 1280x720@144 2>&1)"
+  ob run -b "$B" -d -q -- "$fx" --animate --log /tmp/fx.log >/dev/null 2>&1
+  check "a window that animates" ob wait -b "$B" --timeout 10s window class:omabox-fixture
+  for hz in 142.85 58.82; do
+    [ "$hz" != 58.82 ] || check_eq "mode 1280x720 (@60)" "WAYLAND-1 1280x720@58.82" "$(ob mode -b "$B" 1280x720 2>/dev/null)"
+    js=$(ob frames -b "$B" 3s --json 2>&1)
+    check "frames at $hz Hz: no faster than the refresh it names ($(jq -r '"\(.refresh_hz) Hz, \(.refresh_ms) ms; median \(.frame_ms.median)"' <<<"$js" 2>&1))" \
+      jq -e --argjson hz "$hz" '(.refresh_hz - $hz | fabs) < 0.01 and .frame_ms.median > .refresh_ms - 0.3' <<<"$js"
+  done
+  check_eq "...the monitor at the main screen's rate" "800x600@58.82" "$(ob monitor -b "$B" list --json | jq -r '.[] | select(.name == "WAYLAND-2") | .mode')"
+  ob output -b "$B" drop WAYLAND-2 >/dev/null 2>&1
+  ob mode -b "$B" 1280x720@120 >/dev/null 2>&1
+  check_eq "monitor list, a monitor away while the rate changed: the rate it comes back at" "800x600@125 true" \
+    "$(ob monitor -b "$B" list --json | jq -r '.[] | select(.name == "WAYLAND-2") | "\(.mode) \(.dropped)"')"
+  check_eq "output back of a monitor away while the rate changed: at the new one" "WAYLAND-2 800x600@125" "$(ob output -b "$B" back WAYLAND-2 2>&1)"
+  ob down "$B" >/dev/null
+}
 
 # omabox frames (#488, finding 763) on a real box: an idle screen draws nothing; an animation that
 # draws every refresh (the fixture's --animate) against the same one drawn late every other frame
@@ -31123,8 +31415,8 @@ t_gpu_shared_nvidia() {
 
 UNIT=(t_unit_json t_unit_frames t_unit_fd_exposed t_unit_flag_forms t_unit_exit_codes t_unit_cli_contract t_unit_tree_layer t_unit_tree_controls t_unit_ns_fds t_unit_rec_ff t_unit_gdb_crashes t_unit_home_secrets t_unit_down_jail_race t_unit_calibrate t_unit_git_dirs t_unit_on_box_kill t_unit_monitors t_unit_agent_session t_unit_orphan t_unit_clip t_unit_keys_to_box t_unit_shot_hidden t_unit_config t_unit_shot_fit t_unit_bar_seed_note t_unit_bar_filter t_unit_wait t_unit_wait_facts t_unit_pixel t_unit_gpu t_unit_cpu t_unit_pointer t_unit_window_select t_unit_guard_exec_host t_unit_guard_omarchy_shell t_unit_guard_theme_set t_unit_guard_dispatcher t_unit_layout t_unit_parse_mode t_unit_record t_unit_scene t_unit_duration t_unit_deprecated t_unit_mount_rules t_unit_refusals t_unit_run_named_dead t_unit_cli t_unit_uwsm_guard t_unit_install t_unit_host_session t_unit_guard_settings t_unit_guard_codex_merge t_unit_theme_dir t_unit_plugin_cmd t_unit_plugin_link t_unit_shell_warnings t_unit_xwayland t_unit_desk_shell t_unit_no_seed t_unit_desk_fonts t_unit_version t_unit_skill_tools t_unit_bash_changes t_unit_omarchy_contract t_unit_omarchy45 t_unit_inotifywait t_unit_monitor_add_window t_unit_signal_cleanup t_unit_capture_errors t_unit_jailed_caller t_unit_broker_side t_unit_cli_opts t_unit_skill_opts t_unit_rust_ignored t_unit_saves t_unit_host_dispatch t_unit_bench_checks t_unit_mutants
   t_unit_aquamarine t_unit_aq_runpath t_unit_theme_check t_unit_aq_worktree t_unit_setup t_unit_docs t_unit_release t_unit_package_retries t_unit_no_theme t_unit_hyprland t_unit_quickshell t_unit_registry t_unit_leak_scan t_unit_evidence t_unit_jail_policy t_unit_jail_covers t_unit_jail_paths t_unit_relay t_unit_broker_units t_unit_inspect t_unit_parallel t_unit_which t_unit_brief t_unit_run_job t_unit_replace_others t_unit_link_out t_unit_user_unit t_unit_run_cwd_note t_unit_check t_unit_standin_mounts t_unit_doctor t_unit_session_scan t_unit_desk_copy t_unit_autostart t_unit_desk_shell_lua t_unit_missing_hook t_unit_inbox_refusals)
-BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_home_linked t_desk_dms t_desk_waybar t_up_pkg t_pkg_stamp t_pkg_prune t_aur_build t_aur_recipe t_aur_home t_aur_out t_pkg_caches t_pkg_tools t_tools_ns t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_ask t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_input t_record_hold t_record_frames_log t_frames t_gpu_shared t_record_shared t_handover t_vulkan_nvidia t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_reaper_kept t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_stock_bar t_saves t_save_killed t_save_paused t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
-  t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_password t_controls t_controls_cmd t_act t_press t_press_text t_press_more t_press_answers t_press_reach t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_bar t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_seed_unloaded t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_hyprland_folder_libs t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
+BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_home_linked t_desk_dms t_desk_waybar t_up_pkg t_pkg_stamp t_pkg_prune t_aur_build t_aur_recipe t_aur_home t_aur_out t_pkg_caches t_pkg_tools t_tools_ns t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_ask t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_edges t_record_input t_record_hold t_record_frames_log t_frames t_frames_nvidia t_gpu_shared t_record_shared t_handover t_vulkan_nvidia t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_reaper_kept t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_stock_bar t_saves t_save_killed t_save_paused t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
+  t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_password t_controls t_controls_cmd t_act t_press t_press_opened t_shot_after t_press_text t_press_more t_press_answers t_press_reach t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_bar t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_seed_unloaded t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_hyprland_folder_libs t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
 
 # The tests of what only Omarchy has (#247): its shell, bar and widget, plugins, themes, the desk's
 # look, its Hyprland modules. Where Omarchy is not (omarchy_here) every box is plain and refuses what

@@ -115,6 +115,8 @@ local function omabox_layout(more)
 end
 function omabox_place_monitors()
   local out, views, f, view = omabox_layout()
+  -- On NVIDIA every monitor draws at the main screen's rate, a later `omabox mode`'s too (#636).
+  local rate = os.getenv("OMABOX_WAYLAND_SCREEN") == "1" and asked_mode():match("@.*")
   for i, b in ipairs(out) do
     local l = b.l
     if i == 1 then
@@ -128,7 +130,7 @@ function omabox_place_monitors()
         -- A window not there yet (omabox makes it next) opens at the views' scale.
         hl.monitor({ output = l.name, mode = "preferred", position = pos, scale = b.m and view(b.m, b.w, b.h) or f or 1 })
       else
-        hl.monitor({ output = l.name, mode = l.mode, position = pos, scale = l.scale })
+        hl.monitor({ output = l.name, mode = rate and l.mode:gsub("@.*", "") .. rate or l.mode, position = pos, scale = l.scale })
       end
     end
   end

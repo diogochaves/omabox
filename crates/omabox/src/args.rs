@@ -71,16 +71,16 @@ pub fn cmd_opts(cmd: &[u8]) -> Option<&'static str> {
         b"pixel" => Some("-b= --box= -w= --window= --active --in= --json"),
         b"find" => Some("-b= --box= --image= --similar= -g= -w= --window= --active --all --json"),
         b"keys" => Some(
-            "-b= --box= -w= --window= --active -t= -s= --pass= --wait --start= --quiet= --timeout= --strict --json --ignore= -g= --expect= --tree",
+            "-b= --box= -w= --window= --active -t= -s= --pass= --shot? --after= --wait --start= --quiet= --timeout= --strict --json --ignore= -g= --expect= --tree",
         ),
         b"keys-to-box" => Some("-b= --box="),
         b"dnd" => Some("-b= --box= --clear"),
         b"dock" => Some("-b= --box= --json"),
         b"press" => Some(
-            "-b= --box= -w= --window= --active -l= --layer= --role= --name= --pointer --text= --enter --no-changes --json",
+            "-b= --box= -w= --window= --active -l= --layer= --role= --name= --pointer --text= --enter --no-changes --shot? --after= --json",
         ),
         b"click" => Some(
-            "-b= --box= -w= --window= --active --in= --no-raise --double --steps= --glide= --mod= -l= --layer= --find= --index= --image= --similar= --offset= --cell= --wait --start= --quiet= --timeout= --strict --json --ignore= -g= --expect= --tree",
+            "-b= --box= -w= --window= --active --in= --no-raise --double --steps= --glide= --mod= -l= --layer= --find= --index= --image= --similar= --offset= --cell= --shot? --after= --wait --start= --quiet= --timeout= --strict --json --ignore= -g= --expect= --tree",
         ),
         b"scroll" => Some(
             "-b= --box= -w= --window= --active --in= --no-raise --mod= --source= --wait --start= --quiet= --timeout= --strict --json --ignore= -g= --expect= --tree",

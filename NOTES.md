@@ -18885,6 +18885,28 @@ from them.
     a job with no window and no layer, or by a line of the log for one that crashed (vkcube, SIGSEGV).
     zenity is GTK 4, and a GTK 4 app that showed its window and hid it (to the tray, a splash) has the
     library and no window, so a process with libgtk-4 mapped counts by its log alone.
+962. **An NVIDIA box's rate is 1000/N Hz, and N was cut down** (2026-12-29, #636; follows 77, 234). Read in
+    wlroots 0.20.2's `backend/headless/output.c`: `frame_delay = 1000000 / refresh`, integers, armed as a
+    whole-ms timer at each commit. So 60 Hz was 16 ms (62.5) and 144 Hz 6 ms (166.7), and Hyprland, whose
+    frames are labwc's callbacks, drew at that whatever its own mode said (at a mode of 58.82 with labwc
+    at 83.33: 12.2 ms a frame). AMD's `HEADLESS-2` is aquamarine's own, timed in ns.
+    `mon::labwc_mode` asks for the nearest N instead (17 ms, 7 ms) and gives Hyprland the same rate, so
+    `frames`, `wl_output` and `hyprctl monitors` agree with the screen: median 17.2 and 7.2 ms measured.
+    - The rate is cut to 2 decimals, not rounded: 142.86 Hz is `1000000 / 142860` = 6 ms again.
+    - labwc has one output for every monitor's window: a monitor of another rate drew at the main
+      screen's, so each is given that one, a dropped one too when it comes back after a `mode`.
+    - Not taken: 60 kept in Hyprland with `frames` alone corrected (apps that pace themselves by
+      `wl_output` would still be told a rate nothing runs at); a wlroots or aquamarine build with a finer timer.
+963. **wf-recorder's own conversion to yuv slides the picture right** (2026-12-29, #632; follows 312). Its
+    filter graph sets `scale_sws_opts` to `flags=fast_bilinear` (0.6.0, `frame-writer.cpp`), and swscale's
+    fast bilinear steps a little over a source pixel for each one it writes, at an unchanged size too. Black
+    and white stripes against a shot, the same on AMD and NVIDIA: 0.05 px at x 130, 0.55 at 1800, 1.0 at
+    3310, whatever the screen's width. Plain ffmpeg with that flag, no box, does the same; the fps pass and
+    the layout's `scale` (default flags) do not. With `-F scale=flags=area:out_range=full` its converter
+    has nothing left to do: 0.00 px at every width. Measured at 3440x1440, CPU time for 210 frames:
+    - `area`: 1.76 s, as `fast_bilinear` (1.75); luma exact, greys neutral, chroma the mean of its two pixels.
+    - `bilinear`: as fast, but greys come out 127,127: white is 253,253,251 in the video.
+    - `bilinear+accurate_rnd`: the values of `area`, 2.55 s.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
