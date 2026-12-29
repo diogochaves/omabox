@@ -6,6 +6,9 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 ## Unreleased
 
 ### Fixed
+- **A Vulkan app (Godot, vkcube) opened no window in a box on an NVIDIA card with a screen connected, and
+  nothing said why**: `run -d --wait`, `wait window` and `look app` now do, with the GPU to start a box on
+  ([#643](https://github.com/diogochaves/omabox/issues/643)).
 - **`look app` said "problems: none" when a folder or file given to the app was not in the box and the app
   opened its window all the same**, with nothing in it. It is a problem now, with a note of the option that mounts it
   ([#647](https://github.com/diogochaves/omabox/issues/647)).

@@ -571,6 +571,12 @@ fn poll_until(
     // A window or layer that never came: a run -d job that ended meanwhile is said now, as the next
     // command would (job_note), not after it (#335: its app may have died of a protocol error).
     if res == "unsatisfied" && matches!(probe, Probe::Win(..) | Probe::Layer(..)) {
+        // (before job_note, which puts the record of a job that ended away)
+        if matches!(probe, Probe::Win(want, _) if want != "gone")
+            && let Some(n) = crate::jobs::vulkan_note(ctx, None)
+        {
+            say(n);
+        }
         crate::jobs::job_note(ctx);
     }
     if json {

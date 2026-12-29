@@ -139,7 +139,7 @@ fn args_missing(ctx: &Ctx, a: &App, name: &[u8], err: &[u8], l: &mut Look) {
         let absent = pos(&n, b" is not in box '");
         let end = absent.or_else(|| pos(&n, b" is in ")).unwrap_or(n.len());
         if absent.is_none() || !written(&n[..end]) {
-            missing(&n[..end].to_vec(), vec![n]);
+            missing(&n[..end], vec![n.clone()]);
         }
     }
     if let Some(cwd) = run_cwd_said(err) {
@@ -153,6 +153,17 @@ fn args_missing(ctx: &Ctx, a: &App, name: &[u8], err: &[u8], l: &mut Look) {
             );
         }
     }
+}
+
+/// Why the look's program (its box pid; None: it ended before that was read) opened no window, when
+/// Vulkan on NVIDIA is why (#643).
+fn vulkan_said(ctx: &Ctx, pid: Option<i64>) -> Option<Vec<u8>> {
+    let pid = match pid {
+        Some(p) => p.to_string().into_bytes(),
+        None => crate::jobs::job_latest(ctx)?.pid,
+    };
+    let n = crate::jobs::vulkan_note(ctx, Some(&pid))?;
+    Some(n.strip_prefix(b"note: ").unwrap_or(&n).to_vec())
 }
 
 /// Where NEEDLE first is in HAY.
@@ -614,6 +625,7 @@ pub(super) fn launch(
                 &output,
             ));
             l.notes.extend(run_host_said(&r.err, a.own));
+            l.notes.extend(vulkan_said(ctx, None));
             l.head("screenshot", b"none");
             l.output = Some(output);
             return Ok(None);
@@ -664,6 +676,7 @@ pub(super) fn launch(
             &tail,
         ));
         l.notes.extend(run_host_said(&r.err, a.own));
+        l.notes.extend(vulkan_said(ctx, pid));
     }
     let run_err = r.err;
     Ok(Some(Job {

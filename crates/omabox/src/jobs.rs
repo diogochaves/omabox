@@ -1444,6 +1444,91 @@ pub fn job_ended(
     Ok(Some(rc))
 }
 
+/// The lines a Vulkan app leaves when it could make no surface to show (#643): Godot's, wgpu's two, and
+/// vkcube's last before it crashes.
+const NO_SURFACE: &str = r"Couldn't get Vulkan surface present modes|RequestAdapterError\(NotFound|No GPU adapter found that can configure|^Selected GPU [0-9]+: NVIDIA";
+
+/// Why no window came, when NVIDIA's Vulkan is why (#643): the box is on an NVIDIA GPU without
+/// /dev/nvidia-modeset (#580), so that Vulkan cannot show one, and a `run -d` job with no window or
+/// layer uses it (its driver's SPIR-V compiler is mapped: the loader alone says nothing, GTK 4 links
+/// it, finding 958) or has a line of NO_SURFACE's in its log. PID: the job asked about; None: any that
+/// runs, or the latest.
+pub fn vulkan_note(ctx: &Ctx, pid: Option<&[u8]>) -> Option<Vec<u8>> {
+    if crate::boxmeta::BoxMeta::load(&ctx.d).render.driver != b"nvidia" {
+        return None;
+    }
+    let BoxPid::Pid(root) = box_pid(&ctx.d) else {
+        return None;
+    };
+    if shell::path(&cat!("/proc/", root, "/root/dev/nvidia-modeset")).exists() {
+        return None;
+    }
+    let jobs: Vec<Job> = match pid {
+        Some(p) => job_find(ctx, p).into_iter().collect(),
+        None => {
+            let now = jobs_now(ctx);
+            let last = job_latest(ctx).filter(|l| now.iter().all(|j| j.log != l.log));
+            now.into_iter().chain(last).collect()
+        }
+    };
+    let line = Re::new(NO_SURFACE)?;
+    let suspects: Vec<Job> = jobs
+        .into_iter()
+        .filter(|j| {
+            let file = String::from_utf8_lossy(&shell::basename(&j.log)).into_owned();
+            j.procs.iter().any(|(host, _)| {
+                procfs::read(host, "maps")
+                    .is_some_and(|m| crate::exit::contains(&m, b"/libnvidia-glvkspirv.so"))
+            }) || crate::boxes::box_home_read(&ctx.d, &file, crate::boxes::READ_CAP)
+                .is_some_and(|t| t.split(|&c| c == b'\n').any(|l| line.is_match(l)))
+        })
+        .collect();
+    if suspects.is_empty() {
+        return None;
+    }
+    let shown: Vec<Value> = ["clients", "layers"]
+        .iter()
+        .filter_map(|q| serde_json::from_slice(&crate::hypr::hypr_json(ctx, &[q]).ok()?).ok())
+        .collect();
+    if shown.len() < 2
+        || suspects.iter().all(|j| {
+            j.procs
+                .iter()
+                .any(|(_, p)| shown.iter().any(|v| has_pid(v, p)))
+        })
+    {
+        return None;
+    }
+    let other = crate::render::render_nodes()
+        .into_iter()
+        .find(|n| !n.is_nvidia() && !crate::render::software_only_in(n.as_bytes(), b"/"));
+    let fix = match other {
+        Some(n) => cat!(
+            "a box on another GPU can: OMABOX_RENDER_NODE=",
+            n.as_bytes(),
+            " omabox up --new"
+        ),
+        None => b"there is no other GPU here: start the app with its OpenGL renderer".to_vec(),
+    };
+    Some(cat!(
+        "note: the app uses Vulkan, which cannot show a window on this box's NVIDIA GPU while an NVIDIA card has a screen connected; ",
+        fix
+    ))
+}
+
+/// Whether an object in V (hyprctl's clients or layers) has PID as its `pid`.
+fn has_pid(v: &Value, pid: &[u8]) -> bool {
+    match v {
+        Value::Array(a) => a.iter().any(|v| has_pid(v, pid)),
+        Value::Object(m) => {
+            m.get("pid")
+                .is_some_and(|p| p.to_string().as_bytes() == pid)
+                || m.values().any(|v| has_pid(v, pid))
+        }
+        _ => false,
+    }
+}
+
 /// The terminals a box may have: the ones a program names, and those looked for when one is not there.
 const TERMINALS: [&str; 14] = [
     "alacritty",
