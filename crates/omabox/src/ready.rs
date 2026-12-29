@@ -19,8 +19,13 @@ use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::time::{Duration, Instant};
 
-/// wait_ready's tray check: whether the box's shell.json has the tray in its bar.
-const TRAY_JQ: &str = r#"[.bar.layout[][]? | if type == "object" then .id else . end] | index("omarchy.tray") != null"#;
+/// A replacement bar owns its layers and may ignore the stock layout, tray included (#631).
+const BAR_JQ: &str = r#"if (.bar.id // "") | IN("", "omarchy.bar") | not then "replacement"
+    elif [.bar.layout[][]? | if type == "object" then .id else . end] | index("omarchy.tray") then "tray"
+    else "stock" end"#;
+/// On shells before desktopReady, listPlugins marks the active bar enabled.
+const ACTIVE_BAR_JQ: &str =
+    r#"any(.[]; .enabled and .id != "omarchy.bar" and (.kinds | index("bar")))"#;
 /// intro_cover: Omarchy 4.5's start-up cover on the Overlay level (#291, finding 415).
 const INTRO_COVER_JQ: &str = r#"first(.[].levels["3"][]? | select(.namespace == "omarchy-background") | "\(.x),\(.y) \(.w)x\(.h)")"#;
 /// shell_adopt: the pid of the shell another start brought up (finding 248).
@@ -469,6 +474,19 @@ fn box_exec_out(
     rc.ok().map(|rc| (rc, out))
 }
 
+/// Omarchy 4.6 waits for the selected bar to load and, when it reports it, draw. On 4.5
+/// check for an active replacement: a ping alone can succeed while plugins are still loading.
+fn replacement_ready(ctx: &mut Ctx) -> bool {
+    match crate::omshell::ipc(ctx, &[b"shell", b"desktopReady"]) {
+        Ok(answer) => answer == b"true",
+        Err(_) => crate::plugins::list_plugins(ctx).is_some_and(|list| {
+            Args::new(&["-e", ACTIVE_BAR_JQ])
+                .run(Some(&list), jq::Err::Null)
+                .ok()
+        }),
+    }
+}
+
 /// wait_ready WANT_SHELL: Hyprland up, an NVIDIA box's screen at its size, then (WANT_SHELL) the bar
 /// on screen with the tray watcher when its layout has a tray, the start-up cover gone, the
 /// notification server, and a headless box's bar holding still. Sets R.bar_at.
@@ -576,17 +594,20 @@ pub fn wait_ready(ctx: &mut Ctx, r: &mut Ready, want_shell: bool) -> Res<()> {
         shell_configs_note(ctx);
         return Ok(());
     }
-    // The bar on screen; only wait for the tray watcher when the user's layout has a tray.
-    let tray_expected = box_home_read(&ctx.d, ".config/omarchy/shell.json", crate::boxes::READ_CAP)
-        .is_some_and(|t| {
-            Args::new(&["-e", TRAY_JQ])
+    let bar_kind = box_home_read(&ctx.d, ".config/omarchy/shell.json", crate::boxes::READ_CAP)
+        .map(|t| {
+            Args::new(&["-r", BAR_JQ])
                 .run(Some(&t), jq::Err::Null)
-                .ok()
-        });
+                .text()
+        })
+        .unwrap_or_default();
     loop {
         let bar = layer_at(&layers(ctx, ErrTo::Null).out, "omarchy-bar", jq::Err::Null).text();
+        if bar.is_empty() && bar_kind == b"replacement" && replacement_ready(ctx) {
+            break;
+        }
         if !bar.is_empty()
-            && (!tray_expected
+            && (bar_kind != b"tray"
                 || box_sys_rc(
                     ctx,
                     &[
@@ -691,7 +712,13 @@ pub fn wait_ready(ctx: &mut Ctx, r: &mut Ready, want_shell: bool) -> Res<()> {
     if rc != 0 {
         return Err(Exit(u8::try_from(rc).unwrap_or(1)));
     }
-    bar_settle(ctx, r, &g.text(), deadline)
+    // A replacement has no stock rectangle to capture. If Omarchy fell back to its own
+    // bar, keep the usual pixel check.
+    let geom = g.text();
+    if geom.is_empty() && bar_kind == b"replacement" {
+        return Ok(());
+    }
+    bar_settle(ctx, r, &geom, deadline)
 }
 
 /// The slot's shell drew a layer; when its profile names the layer that shows it is up (`layer`,
