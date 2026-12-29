@@ -394,7 +394,9 @@ pub(crate) fn monitor_add(ctx: &mut Ctx, spec: &[u8], given: &[u8]) -> Res<Vec<u
     let Ok([mode, scale, place]) = monitor_spec(spec) else {
         return Err(Exit(1));
     };
-    let (kind, prefix, mut i): (&[u8], &str, i64) = if BoxMeta::load(&ctx.d).wayland_screen {
+    let meta = BoxMeta::load(&ctx.d);
+    let mode = mon::monitor_mode(&meta, &mode);
+    let (kind, prefix, mut i): (&[u8], &str, i64) = if meta.wayland_screen {
         (b"wayland", "WAYLAND-", 2)
     } else {
         (b"headless", "HEADLESS-", 3)

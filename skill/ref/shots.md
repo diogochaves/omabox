@@ -152,7 +152,8 @@ Sections:
   be slow or not start (OMABOX_RENDER_NODE=/dev/dri/renderDN for the other, …)`: start the next
   boxes with that variable. `up` never moves a box to another GPU itself.
 - `omabox up --size 3440x1440` for another screen size (@60), `--size 3440x1440@144` for a refresh
-  rate, `--size host` for the user's own monitor; `omabox mode` shows or changes it on a running box.
+  rate, `--size host` for the user's own monitor; `omabox mode` shows or changes it on a running box. On NVIDIA the
+  rate is the nearest whole-millisecond one, all monitors alike: 60 is `@58.82`, 144 `@142.85`.
 - **Crisp, high-resolution screenshots** (docs, a README, a zoomed-in detail): `omabox up --size
   3840x2160,scale=2` (or `omabox mode 3840x2160,scale=2`), a 4K screen laid out as 1920x1080: the bar
   and apps at their usual size in twice the pixels, so `shot` is 3840x2160 and stays sharp when

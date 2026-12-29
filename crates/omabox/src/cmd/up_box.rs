@@ -170,6 +170,9 @@ pub fn make(ctx: &mut Ctx, mut u: Up) -> Res<()> {
     };
     let made = make_home(ctx, &mut u)?;
     let devs = pick_devices(ctx, &u)?;
+    if devs.wayland_screen {
+        u.size = crate::mon::labwc_mode(&u.size);
+    }
     let started = launch(ctx, &u, &devs, &made, &launched)?;
     let crashed = wait_up(ctx, &u, started.owner, made.shell_before, &drop_trap)?;
     drop_trap();

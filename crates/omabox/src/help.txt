@@ -1500,6 +1500,9 @@ another agent's, and still takes it down; the name's next command says when a do
 from where.
 @ up mode gpu cpu run
 Sizes: WxH is @60; `host` copies your focused monitor's size and refresh rate (scale stays 1).
+On NVIDIA a box's screen runs at a whole number of milliseconds a frame, so the nearest such rate is
+what it gets, and what `up`, `ls`, `mode`, `frames` and the box's apps say: 58.82 Hz for 60 (17 ms),
+142.85 for 144 (7 ms), 125 for 120; every monitor of it at the main screen's, whatever its @HZ.
 `,scale=S` (1 to 4, as a monitor's) gives the main screen a scale, headless only: `--size 3840x2160,scale=2`
 is a 4K screen laid out as 1920x1080, the bar and apps their usual size in twice the pixels, so a
 `shot` of it is 3840x2160 (coordinates stay the layout's: `click --in` maps a shot's). `mode WxH`

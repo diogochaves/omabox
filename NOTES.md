@@ -18863,6 +18863,18 @@ from them.
     that source with omabox's 0001, 0003 and 0004 on top, into `build/prefix`, `.omabox-commit` naming
     it between the commit and omabox's tags (`b77d6764+omarchy+NAME+keys+cursor+appid`), which
     `aq_build_current` takes as current. The same three tests on one: 72 passed.
+962. **An NVIDIA box's rate is 1000/N Hz, and N was cut down** (2026-12-29, #636; follows 77, 234). Read in
+    wlroots 0.20.2's `backend/headless/output.c`: `frame_delay = 1000000 / refresh`, integers, armed as a
+    whole-ms timer at each commit. So 60 Hz was 16 ms (62.5) and 144 Hz 6 ms (166.7), and Hyprland, whose
+    frames are labwc's callbacks, drew at that whatever its own mode said (at a mode of 58.82 with labwc
+    at 83.33: 12.2 ms a frame). AMD's `HEADLESS-2` is aquamarine's own, timed in ns.
+    `mon::labwc_mode` asks for the nearest N instead (17 ms, 7 ms) and gives Hyprland the same rate, so
+    `frames`, `wl_output` and `hyprctl monitors` agree with the screen: median 17.2 and 7.2 ms measured.
+    - The rate is cut to 2 decimals, not rounded: 142.86 Hz is `1000000 / 142860` = 6 ms again.
+    - labwc has one output for every monitor's window: a monitor of another rate drew at the main
+      screen's, so each is given that one, a dropped one too when it comes back after a `mode`.
+    - Not taken: 60 kept in Hyprland with `frames` alone corrected (apps that pace themselves by
+      `wl_output` would still be told a rate nothing runs at); a wlroots or aquamarine build with a finer timer.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

@@ -12,6 +12,11 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
   ([#640](https://github.com/diogochaves/omabox/issues/640)).
 
 ### Fixed
+- **A box on NVIDIA drew faster than its refresh rate** (166 frames a second at 144 Hz, 62 at 60), with
+  `frames` counting late ones against the wrong refresh. Its screen can only run at whole milliseconds a
+  frame: it now gets the nearest such rate, and `up`, `ls`, `mode`, `frames` and the box's apps are told that
+  one (`@58.82` for 60, `@142.85` for 144), every monitor at the main screen's
+  ([#636](https://github.com/diogochaves/omabox/issues/636)).
 - **`press` said nothing of a dialog that opened without the focus, or that another app's window took it
   from**: it now lists the window the control's app opened either way (`opened, not focused: WINDOW:`,
   `opened_not_focused` in `--json`), and one that got a closed window's address is no longer read as

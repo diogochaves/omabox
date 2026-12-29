@@ -109,9 +109,10 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     }
     // No scale given is 1, as for up (finding 296).
     let (m, sc) = split_scale(ctx, "mode", &want)?;
-    let want = parse_mode(ctx, &m)?;
+    let mut want = parse_mode(ctx, &m)?;
     // On NVIDIA labwc's output first: the main window, maximized there, follows it (finding 234).
     if BoxMeta::load(&ctx.d).wayland_screen {
+        want = mon::labwc_mode(&want);
         let Some(parent) = mon::parent_display(ctx) else {
             return Err(ctx.die("mode: no usable parent Wayland display"));
         };

@@ -80,7 +80,8 @@ omabox brief -b box-3                  # ~15 lines for a subagent's prompt: the 
   unless told `-b myrepo`. A command the agent runs outside any repo uses its session's box when it
   has one, `omabox down` included. `-b NAME` or `OMABOX=NAME` picks a box; `OMABOX_SESSION=` (empty) turns
   the per-session names off. Two repos with the same directory name need `-b`.
-- **Screen**: `--size 3440x1440`, `3440x1440@144`, or `host` for your focused monitor;
+- **Screen**: `--size 3440x1440`, `3440x1440@144`, or `host` for your focused monitor (on
+  NVIDIA the nearest rate of whole milliseconds a frame: 58.82 Hz for 60, 142.85 for 144);
   `omabox mode` changes it live; `omabox window --size 760x600` floats one window at that size.
 - **A known desk** (to test an overview, a workspace list, a window switcher): a scene file, applied
   by `omabox scene FILE` or at `omabox up --scene FILE`; again, it opens nothing twice.

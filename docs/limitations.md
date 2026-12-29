@@ -55,6 +55,9 @@ What is untested, and what a box does differently from your desktop. Back to the
 - A `run -d` job does not count as use for idle expiry: a server the agent only polls over HTTP needs
   `--idle 0` (or a longer one), and the agent then takes that box down itself when done. Nor does it
   keep an agent session's box once the agent exits.
+- A headless box on NVIDIA runs at a whole number of milliseconds a frame (its screen is a window on
+  a private labwc, whose headless output counts so): 58.82 Hz for 60, 142.85 for 144, 125 for 120, one
+  rate for all its monitors. `up`, `mode` and `frames` say that rate, and the box's apps are told it.
 - On NVIDIA, whose driver reports no per-process DRM counters, `omabox gpu` takes the driver's own
   sampling through `nvidia-smi pmon`: whole seconds, and a process the driver did not sample in a
   second counts 0 for it. Intel's i915 and xe are untested (#223). Tools that sum GPU time by process

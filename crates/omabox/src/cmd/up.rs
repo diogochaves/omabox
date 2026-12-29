@@ -2113,7 +2113,10 @@ pub fn up_already(ctx: &mut Ctx, u: &Up) -> Res<()> {
     if u.has("interactive") && !m.interactive() {
         diff.push(cat!("--interactive (it is ", m.mode, ")"));
     }
-    if u.has("size") && !u.interactive && !(m.size == u.size && m.scale_or_1() == u.scale) {
+    // (an NVIDIA box asked for 60 Hz has the rate it runs at, #636; one from before has 60)
+    let same_size =
+        m.size == u.size || m.wayland_screen && m.size == crate::mon::labwc_mode(&u.size);
+    if u.has("size") && !u.interactive && !(same_size && m.scale_or_1() == u.scale) {
         diff.push(cat!(
             "--size ",
             crate::mon::size_text(&u.size, &u.scale),
