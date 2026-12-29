@@ -3,7 +3,20 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update: [docs/install.md](docs/install.md).
 
-## Unreleased
+## 1.19.0 — 2026-12-29
+
+omabox says what is wrong where it used to stay silent: an app on NVIDIA that opens no window, a folder the box does
+not have, a setting it never reads, a dialog that opened behind another window. `keys`, `click` and `press` can take
+the shot themselves, and what a box on NVIDIA draws, and what `record` keeps, is now exact.
+
+**Boxes start again with the newest `passt`** (2026_12_23, already on Arch and Debian sid): every older omabox says
+"died while starting" there. If that is what you see, this is the update.
+
+**Start your boxes again after the update**: `omabox down NAME`, then `omabox up` as before. A box started before it
+works on, but keeps its old rate on NVIDIA and records no unread counts.
+
+**A box on NVIDIA now says 58.82 Hz where you ask for 60**, the rate its screen really runs at: a script that compares
+the mode `up`, `ls` or `mode` print with the one it asked for needs a change.
 
 ### Added
 - **`keys`, `click` and `press` take `--shot [FILE]`**, a shot once the screen settled, **and `--after
@@ -56,8 +69,10 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 - **`record` could not copy its video out of the box under a `LANG` other than English**: it said that `out.mp4`
   "is not a file", and left the video in the box
   ([#629](https://github.com/diogochaves/omabox/issues/629)).
+  Thanks to [@kzagoris](https://github.com/kzagoris) for the report and the fix.
 - `up --plugin` and `restart-shell` could time out waiting for Omarchy's stock bar when a plugin
   had replaced it ([#631](https://github.com/diogochaves/omabox/issues/631)).
+  Thanks to [@yamz8](https://github.com/yamz8) for the fix.
 - **The guard's agent mark was added to commands that only mention omabox** (`grep 'omabox log' notes.txt`,
   a commit message), which Claude Code's auto mode then sometimes refused. Only a command that runs
   omabox gets it now ([#639](https://github.com/diogochaves/omabox/issues/639)).
