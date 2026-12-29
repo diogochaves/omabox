@@ -121,6 +121,40 @@ pub(super) fn run_host_said(err: &[u8], own: bool) -> Vec<Vec<u8>> {
         .collect()
 }
 
+/// The path arguments of a program that opened its window that the host has and the box does not, as
+/// run said them before it started (ERR, its stderr): the app shows without them, its empty state for
+/// a data folder, and nothing else says so (#647). Each a problem, and run's words with the fix a note,
+/// as for a program that ended (a problem's line is cut, the fix is at its end). Not a file the program has written there since (its
+/// log, a picture); a folder it made is said, as an app makes the data folder it does not find.
+fn args_missing(ctx: &Ctx, a: &App, name: &[u8], err: &[u8], l: &mut Look) {
+    let written = |p: &[u8]| match crate::boxes::box_pid(&ctx.d) {
+        crate::boxes::BoxPid::Pid(pid) => crate::exec::file_in_box(&ctx.d, &pid, p),
+        _ => false,
+    };
+    let mut missing = |path: &[u8], notes: Vec<Vec<u8>>| {
+        l.problem(cat!("the box does not have its argument ", path));
+        l.notes.extend(notes);
+    };
+    for n in run_host_said(err, a.own) {
+        let absent = pos(&n, b" is not in box '");
+        let end = absent.or_else(|| pos(&n, b" is in ")).unwrap_or(n.len());
+        if absent.is_none() || !written(&n[..end]) {
+            missing(&n[..end].to_vec(), vec![n]);
+        }
+    }
+    if let Some(cwd) = run_cwd_said(err) {
+        let word = &cwd.0[..pos(&cwd.0, b" is relative to ").unwrap_or(0)];
+        let there = cat!(crate::boxes::box_home(&ctx.d), "/", word);
+        // (the program itself was found: a file here that only shares its name)
+        if a.cmd[0] != word && !written(&there) {
+            missing(
+                word,
+                look_exit_notes(b"", Some(&cwd), a.own, name, &a.cmd, b""),
+            );
+        }
+    }
+}
+
 /// Where NEEDLE first is in HAY.
 pub(super) fn pos(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
@@ -452,6 +486,7 @@ pub(super) fn app_in(ctx: &Ctx, a: &App, name: &[u8], me: u32) -> Res<()> {
         settle(a, name, sel, b"5s");
         seen.shot = one_shot(a, name, sel, b"5s", true, &mut l);
         seen.window = window_end(name, &j, w, false, &mut l);
+        args_missing(ctx, a, name, &j.run_err, &mut l);
     }
     job_report(ctx, a, name, &j, l, seen, |output, l| {
         l.problems.extend(problem_lines(&output));
@@ -524,6 +559,8 @@ pub(super) struct Job {
     log: Vec<u8>,
     pid: Option<i64>,
     win: Option<Value>,
+    /// (what `run -d` said on stderr as it started it)
+    run_err: Vec<u8>,
 }
 
 /// What a look saw of its program's window: its shot, a page's contact sheet, its line.
@@ -616,14 +653,25 @@ pub(super) fn launch(
             ),
         });
         // A script not executable (126) or named without ./ (127): the look that runs it (#471).
-        if let Some(e) = &ended {
-            let tail = job_log(&log);
-            l.notes
-                .extend(look_exit_notes(e, cwd.as_ref(), a.own, name, &a.cmd, &tail));
-            l.notes.extend(run_host_said(&r.err, a.own));
-        }
+        let e = ended.unwrap_or_default();
+        let tail = job_log(&log);
+        l.notes.extend(look_exit_notes(
+            &e,
+            cwd.as_ref(),
+            a.own,
+            name,
+            &a.cmd,
+            &tail,
+        ));
+        l.notes.extend(run_host_said(&r.err, a.own));
     }
-    Ok(Some(Job { log, pid, win }))
+    let run_err = r.err;
+    Ok(Some(Job {
+        log,
+        pid,
+        win,
+        run_err,
+    }))
 }
 
 /// A window's selector: its address (`active` without one).

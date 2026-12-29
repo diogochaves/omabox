@@ -8534,6 +8534,8 @@ t_host_paths() {
   check_match "run -d: its log as the box has it too (#301)" \
     "^omabox: started in box '$B' \(pid [0-9]+, log: $h/run-[0-9]+\.log, /home/sbx/run-[0-9]+\.log in the box\)\$" "$out"
   lg=$(sed -nE 's/.*, (\/home\/sbx\/run-[0-9]+\.log) in the box\)$/\1/p' <<<"$out")
+  check_match "run -d: a host path the box has not, said though its app stays (#647)" "note: $s/a is not in box '$B' " \
+    "$(ob run -b "$B" -d -- sh -c 'exec sleep 30' "$s/a" 2>&1 >/dev/null)"
   check "...a command in the box reads it there" ob wait until -b "$B" --timeout 10 -- grep -q said-301 "${lg:-/none}"
   ob run -b "$B" -- pkill -x sleep >/dev/null 2>&1
   ob down "$B" >/dev/null 2>&1
@@ -29567,6 +29569,26 @@ look_exit_checks() {
   out=$(cd "$proj-nogit" && env -u OMABOX "$CLI" look app --ro-bind "$proj-out" -- "$proj-out/app.sh" 2>&1)
   check_eq "...which runs it" "  out-hi" "$(grep -x '  out-hi' <<<"$out")"
   check_fails "...and says no such note" grep -q "is not in box" <<<"$out"
+  # #647: the app opened its window without a folder (or file) of its arguments: a problem.
+  mkdir -p "$proj-out/data"; : > "$proj-out/old.log"
+  out=$(cd "$proj" && ob look app -- foot -T data sh -c 'ls -d "$0"; exec sleep 30' "$proj-out/data" 2>&1); rc=$?
+  check_match "a window opened without a folder of its arguments: a problem, exit 1 (#647)" \
+    "^1 .*"$'\n''window: foot "data" .*'$'\n''problems:'$'\n'"  the box does not have its argument $proj-out/data"$'\n' "$rc $out"
+  check_match "...what mounts it as a note" \
+    $'\n'"note: $proj-out/data is not in box 'look-[0-9]+' \(a box sees [^)]*\): --ro-bind $proj-out/data on the look mounts it"$'\n' "$out"
+  out=$(cd "$proj" && ob look app --ro-bind "$proj-out/data" -- foot -T data sh -c 'exec sleep 30' "$proj-out/data" /usr/bin 2>&1); rc=$?
+  check_match "...one the box has: no problems" "^0 .*"$'\n''problems: none' "$rc $out"
+  t=$(mktemp /tmp/omabox-t647.XXXXXX)
+  out=$(cd "$proj" && ob look app -- foot -T log sh -c "echo hi > '$t'; exec sleep 30" 2>&1); rc=$?
+  rm -f "$t"
+  check_match "...a file the program writes, there on the host from before: no problems" "^0 .*"$'\n''problems: none' "$rc $out"
+  mkdir -p "$proj-nogit/data" "$proj-nogit/foot"
+  out=$(cd "$proj-nogit" && env -u OMABOX "$CLI" look app -- foot -T rel sh -c 'exec sleep 30' 2>&1); rc=$?
+  check_match "...a folder here that only shares the program's name: no problems" "^0 .*"$'\n''problems: none' "$rc $out"
+  rmdir "$proj-nogit/foot"
+  out=$(cd "$proj-nogit" && env -u OMABOX "$CLI" look app -- foot -T rel sh -c 'exec sleep 30' ./data 2>&1); rc=$?
+  check_match "...one relative to a folder the box lacks: a problem, --overlay on the look" \
+    "^1 .*"$'\n''problems:'$'\n''  the box does not have its argument \./data'$'\n'"note: \./data is relative to $proj-nogit, which box .*--overlay $proj-nogit -- .* mounts it"$'\n' "$rc $out"
 }
 
 # #461 (finding 719): look plugin, a plugin in one call: up --plugin in a throwaway box, its state, the

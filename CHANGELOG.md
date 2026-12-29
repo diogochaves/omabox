@@ -6,6 +6,9 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 ## Unreleased
 
 ### Fixed
+- **`look app` said "problems: none" when a folder or file given to the app was not in the box and the app
+  opened its window all the same**, with nothing in it. It is a problem now, with a note of the option that mounts it
+  ([#647](https://github.com/diogochaves/omabox/issues/647)).
 - **`record` could not copy its video out of the box under a `LANG` other than English**: it said that `out.mp4`
   "is not a file", and left the video in the box
   ([#629](https://github.com/diogochaves/omabox/issues/629)).
