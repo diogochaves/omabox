@@ -64,5 +64,5 @@ What is untested, and what a box does differently from your desktop. Back to the
   rate for all its monitors. `up`, `mode` and `frames` say that rate, and the box's apps are told it.
 - On NVIDIA, whose driver reports no per-process DRM counters, `omabox gpu` takes the driver's own
   sampling through `nvidia-smi pmon`: whole seconds, and a process the driver did not sample in a
-  second counts 0 for it. Intel's i915 and xe are untested (#223). Tools that sum GPU time by process
-  name add a box's Hyprland to yours: use `--size host` and `omabox gpu` to see what an animation costs.
+  second counts 0 for it. On Intel, i915 was checked by a contributor; xe is untested (#223). Tools that
+  sum GPU time by process name add a box's Hyprland to yours: use `--size host` and `omabox gpu` to see what an animation costs.

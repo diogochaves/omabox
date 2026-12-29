@@ -6,6 +6,10 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 ## Unreleased
 
 ### Added
+- **`keys`, `click` and `press` take `--shot [FILE]`**, a shot once the screen settled, **and `--after
+  DURATION`**, a fixed pause in place of that wait for a window that never settles (a video). The "still
+  changing" message names them, and `keys -s` for a pause between keys
+  ([#640](https://github.com/diogochaves/omabox/issues/640)).
 - `--seed` (of `up`, `run`, `look` and `check run`), `reload` and `hyprctl reload` say when a file of the
   box's `~/.config/hypr` is one a box never loads (`autostart.lua`, `hyprland.lua`, `monitors.lua`) and
   where its lines go: `bindings.lua`.
@@ -34,12 +38,6 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 - **`look app` said "problems: none" when a folder or file given to the app was not in the box and the app
   opened its window all the same**, with nothing in it. It is a problem now, with a note of the option that mounts it
   ([#647](https://github.com/diogochaves/omabox/issues/647)).
-- **`keys`, `click` and `press` take `--shot [FILE]`**, a shot once the screen settled, **and `--after
-  DURATION`**, a fixed pause in place of that wait for a window that never settles (a video). The "still
-  changing" message names them, and `keys -s` for a pause between keys
-  ([#640](https://github.com/diogochaves/omabox/issues/640)).
-
-### Fixed
 - **A box on NVIDIA drew faster than its refresh rate** (166 frames a second at 144 Hz, 62 at 60), with
   `frames` counting late ones against the wrong refresh. Its screen can only run at whole milliseconds a
   frame: it now gets the nearest such rate, and `up`, `ls`, `mode`, `frames` and the box's apps are told that
