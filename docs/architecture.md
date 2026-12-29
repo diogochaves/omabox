@@ -120,7 +120,7 @@ The HOME (`omabox path --home`) is on disk in `~/.cache/omabox/NAME/home`, or in
 | `tools/burst` | takes a `shot --burst`'s frames through one capture client (Hyprland's screencast events once a burst); `omabox-burst frames` times the compositor's frames on one output for `omabox frames` |
 | `tools/tree` | reads a window's accessibility (AT-SPI) tree in a box, as text (`omabox tree`) |
 | `tools/events` | records a box's Hyprland events, stamped, from its start (`omabox events`) |
-| `tools/notices` | records what reaches a box's notification server, from its start (`omabox log notifications`, `wait notification`) |
+| `tools/notices` | records what reaches a box's notification server, and apps' unread counts, from its start (`omabox log notifications`, `wait notification`, `wait badge`) |
 | `tools/idlehold` | holds a desk box's idle off (one idle inhibitor on a bare surface with no role, which Hyprland counts as always seen), so your shell's idle timeouts never lock or blank it under an agent |
 | `tools/polkit` | the stand-in polkit authority of `up --polkit`, on a system bus of the box's own, and its session shim |
 | `tools/qtext` | preloaded into the box's shell: writes what it draws as text, for `omabox tree --layer` and `look plugin` (built where Qt 6 Quick's headers are) |

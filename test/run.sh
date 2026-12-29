@@ -8585,6 +8585,8 @@ t_host_paths() {
   check_match "run -d: its log as the box has it too (#301)" \
     "^omabox: started in box '$B' \(pid [0-9]+, log: $h/run-[0-9]+\.log, /home/sbx/run-[0-9]+\.log in the box\)\$" "$out"
   lg=$(sed -nE 's/.*, (\/home\/sbx\/run-[0-9]+\.log) in the box\)$/\1/p' <<<"$out")
+  check_match "run -d: a host path the box has not, said though its app stays (#647)" "note: $s/a is not in box '$B' " \
+    "$(ob run -b "$B" -d -- sh -c 'exec sleep 30' "$s/a" 2>&1 >/dev/null)"
   check "...a command in the box reads it there" ob wait until -b "$B" --timeout 10 -- grep -q said-301 "${lg:-/none}"
   ob run -b "$B" -- pkill -x sleep >/dev/null 2>&1
   ob down "$B" >/dev/null 2>&1
@@ -9770,6 +9772,7 @@ t_wait_log() {
 # #430 (finding 680): the box records what reaches its notification server from its start (tools/notices,
 # a monitor on its own bus): `log notifications` (--json) has each Notify with the id its server gave,
 # each close, closed and action; `wait notification RE` waits for one whose summary or body RE matches.
+# An app's unread count (LauncherEntry's Update, #634) is in it too, and `wait badge RE` waits for one.
 # A box with no shell and a stand-in server of the test's (python's gi), so whatever the server is.
 t_notifications() {
   local B=$P-notif out rc err m=t430-$RANDOM D off
@@ -9874,6 +9877,50 @@ EOF
     "$(ob wait -b "$B" --timeout 1s --since 0 notification '^t430app$' >/dev/null 2>&1; echo $?)"
   rc=0; ob wait -b "$B" --timeout 1s notification "never-$m" >/dev/null 2>&1 || rc=$?
   check_eq "wait notification: none in time, 124" 124 "$rc"
+  # #634: LauncherEntry's Update, as Electron's setBadgeCount sends it.
+  local badge=(ob run -b "$B" -- busctl --user emit /x com.canonical.Unity.LauncherEntry Update)
+  "${badge[@]}" 'sa{sv}' "application://$m.desktop" 2 count x 3 count-visible b true
+  "${badge[@]}" 'sa{sv}' "application://$m.desktop" 2 count x 0 count-visible b false
+  check_eq "log notifications: a badge, then hidden" "badge $m.desktop: 3|badge $m.desktop: hidden" \
+    "$(ob log -b "$B" notifications --grep "badge $m" 2>&1 | cut -d' ' -f2- | paste -sd '|')"
+  check "...--json: its fields" jq -e -s --arg a "$m.desktop" \
+    'length == 2 and .[0].event == "badge" and .[0].app == $a and .[0].count == 3 and .[0].visible == true
+     and .[1].visible == false and (.[0].sender | startswith(":")) and (.[0].time | type) == "number"' \
+    <<<"$(ob log -b "$B" notifications --json --grep "badge $m" 2>&1)"
+  rc=0; ob wait -b "$B" --timeout 1s --since 0 notification "$m\.desktop" >/dev/null 2>&1 || rc=$?
+  check_eq "...no notification to wait notification: 124" 124 "$rc"
+  rc=0; ob wait -b "$B" --timeout 1s --since 0 badge "$m later|notify" >/dev/null 2>&1 || rc=$?
+  check_eq "...nor a notification a badge to wait badge: 124" 124 "$rc"
+  ob run -b "$B" -d -q -- sh -c "sleep 1; busctl --user emit /x com.canonical.Unity.LauncherEntry Update 'sa{sv}' application://$m.desktop 2 count x 7 count-visible b true"
+  out=$(ob wait -b "$B" --timeout 10s --json badge "^$m\.desktop: 7$"); rc=$?
+  check_eq "wait badge: one sent during the wait, its record" "0 satisfied badge 7 badge $m.desktop: 7" \
+    "$rc $(jq -r '"\(.result) \(.condition) \(.badge.count) \(.detail)"' <<<"$out")"
+  # What an app may get wrong: a field missing or of another type, control characters, a long id, other
+  # arguments, no count at all (a download's progress: no badge), many at once. The recorder lives on.
+  "${badge[@]}" 'sa{sv}' "$m-part" 1 count i 4
+  "${badge[@]}" 'sa{sv}' "$m-type"$'\e[2J\n' 2 count s five count-visible as 1 x
+  "${badge[@]}" 'sa{sv}' "$m-prog" 2 progress d 0.5 progress-visible b true
+  "${badge[@]}" 'sa{sv}' "$m-long$(printf 'x%.0s' {1..20000})" 1 count x 1
+  "${badge[@]}" s "$m-sig"
+  "${badge[@]}" 'sa{sv}' "$m-last" 0
+  ob run -b "$B" -- python3 -Ic 'import sys
+from gi.repository import Gio, GLib
+c = Gio.bus_get_sync(Gio.BusType.SESSION)
+for i in range(2000):
+    c.emit_signal(None, "/x", "com.canonical.Unity.LauncherEntry", "Update", GLib.Variant("(sa{sv})", (sys.argv[1], {"count": GLib.Variant("x", i), "count-visible": GLib.Variant("b", True)})))
+c.flush_sync()' "$m-many"
+  check_eq "wait badge: the last of 2000 at once" 0 \
+    "$(ob wait -b "$B" --timeout 10s --since 0 badge "^$m-many: 1999$" >/dev/null 2>&1; echo $?)"
+  check_eq "...and by its line as printed" 0 \
+    "$(ob wait -b "$B" --timeout 10s --since 0 badge "^badge $m-many: 1999$" >/dev/null 2>&1; echo $?)"
+  check_eq "...each recorded" 2000 "$(ob log -b "$B" notifications -n 3000 --grep "badge $m-many" | wc -l)"
+  out=$(ob log -b "$B" notifications --grep "$m-(part|type|prog|last)|Update" 2>&1 | cut -d' ' -f2-)
+  check_eq "a count alone, wrong types and escapes said as they are, no count no line, other arguments a note" \
+    "badge $m-part: 4 (no count-visible)
+badge \"$m-type\\u001b[2J\\n\": \"five\" (count-visible=as)
+omabox: a LauncherEntry Update that could not be read: its arguments are not sa{sv}?" "$out"
+  check "...a long id cut" jq -e '.app | length == 1025 and endswith("…")' \
+    <<<"$(ob log -b "$B" notifications --json --grep "badge $m-long")"
   # A reply later than the recorder's 5 s (D-Bus waits 25 s): the notify goes out without an id, then
   # its id comes as a line of its own, which log joins to it (finding 688).
   ob run -b "$B" -d -q -- gdbus call --session --timeout 20 --dest org.freedesktop.Notifications \
@@ -23098,6 +23145,10 @@ t_unit_guard_dispatcher() {
   check_match "...naming omabox look page" \
     "^omabox guard: not running omarchy agent browser here: where this Omarchy has that command, it runs a browser as the user, in their real HOME \(on a hidden desktop too\), not a box's\. .*omabox look page URL.*omabox host -- omarchy agent browser open example\.com$" \
     "$("${gx[@]}" omarchy agent browser open example.com 2>&1)"
+  check_eq "omarchy agent desktop: refused, exit 4 (#650)" 4 "$("${gx[@]}" omarchy agent desktop claude --prompt hi >/dev/null 2>&1; echo $?)"
+  check_match "...that it opens an app on the user's desktop, one line, its words quoted" \
+    "^omabox guard: not running omarchy agent desktop here: where this Omarchy has that command, it opens a coding agent's app on the user's desktop, and may install it first\. .*omabox run -- APP\. Only when the user asked for that app on their desktop: omabox host -- omarchy agent desktop claude --prompt \"a b\"$" \
+    "$("${gx[@]}" omarchy agent desktop claude --prompt "a b" 2>&1)"
   check_eq "omarchy \"agent computer\" x: refused, x its word" "4|omabox host -- omarchy agent computer x" \
     "$("${gx[@]}" omarchy "agent computer" x >/dev/null 2>&1; echo $?)|$("${gx[@]}" omarchy "agent computer" x 2>&1 | sed 's/.*: omabox host/omabox host/')"
   check_eq "omarchy agent computer -- --help: the command's word, refused" 4 "$("${gx[@]}" omarchy agent computer -- --help >/dev/null 2>&1; echo $?)"
@@ -23108,8 +23159,11 @@ t_unit_guard_dispatcher() {
   check_eq "omarchy agent browser -h: the real omarchy" "real omarchy reached: [agent] [browser] [-h]" \
     "$("${gx[@]}" omarchy agent browser -h >/dev/null 2>&1; cat "$d/stub.log")"
   : > "$d/stub.log"
+  check_eq "omarchy agent desktop --help: the real omarchy" "real omarchy reached: [agent] [desktop] [--help]" \
+    "$("${gx[@]}" omarchy agent desktop --help >/dev/null 2>&1; cat "$d/stub.log")"
+  : > "$d/stub.log"
   local w
-  for w in "agent" "agent other" "agent computers" "phone status" "launch phone"; do
+  for w in "agent" "agent other" "agent computers" "agent desktops" "agent email" "phone status" "launch phone"; do
     # shellcheck disable=SC2086 # (the words, split)
     check_eq "omarchy $w: the real omarchy" "real omarchy reached: [${w// /] [}]" "$("${gx[@]}" omarchy $w >/dev/null 2>&1; cat "$d/stub.log")"
     : > "$d/stub.log"
@@ -23128,6 +23182,9 @@ t_unit_guard_dispatcher() {
   check_eq "...omarchy theme set refused all the same" "4|" "$("${gp[@]}" omarchy theme set x >/dev/null 2>&1; echo $?)|$(cat "$d/stub.log")"
   check_eq "...omarchy agent computer goes on to the real omarchy, words whole (#595)" "real omarchy reached: [agent] [computer] [type] [a b]" \
     "$("${gp[@]}" omarchy agent computer type "a b" >/dev/null 2>&1; cat "$d/stub.log")"
+  : > "$d/stub.log"
+  check_eq "...and omarchy agent desktop (#650)" "real omarchy reached: [agent] [desktop]" \
+    "$("${gp[@]}" omarchy agent desktop >/dev/null 2>&1; cat "$d/stub.log")"
   : > "$d/stub.log"
   # uinput injectors: refused whatever the display, each under its own name, with the box's ways.
   for n in ydotool ydotoold dotool dotoolc evemu-event evemu-play; do
@@ -29581,6 +29638,70 @@ t_wait_blink() {
   check_eq "...not a blinker" "" "$(grep blinker "$TMP/blink.err")"
 }
 
+# #635: a single-instance app started in a connected box finds the copy open on the host by its port on
+# 127.0.0.1, hands over and ends: run -d says so. Not for a program that listens on nothing there, a copy
+# that is not running, or an isolated box; and nothing of the host's copy but that is said.
+t_handover() {
+  local B=$P-ho d app port out quiet=$TMP/$P-ho/quiet.py
+  d=$TMP/$P-ho; app=$d/single.py; mkdir -p "$d"; port=$(free_port)
+  cat > "$app" <<'PY'
+#!/usr/bin/env python3
+import socket, sys
+port = int(sys.argv[1])
+try:
+    s = socket.create_connection(("127.0.0.1", port), 2)
+    s.sendall(sys.argv[2].encode()); s.close()
+    sys.exit(0)
+except OSError:
+    pass
+l = socket.create_server(("127.0.0.1", port))
+print("first", flush=True)
+while True:
+    c, _ = l.accept()
+    print("given", c.recv(99).decode(), flush=True)
+PY
+  printf '#!/bin/sh\nsleep "$1"\n' > "$quiet"; chmod +x "$app" "$quiet"
+  # (before the box: a port the host opens later takes pasta about a second to bring into it)
+  "$app" "$port" secret-635 > "$d/host.log" 2>&1 & SERVERS+=($!)
+  check "the host's copy is up" until_ok 5 grep -q first "$d/host.log"
+  up_ok "$B" --desktop plain --ro-bind "$d" || { no "up" "$UP_OUT"; return; }
+  out=$(ob run -b "$B" -d -- "$quiet" 0 2>&1)
+  check_match "run -d, a program that ends, no copy on the host: the plain hint" "a command that ends needs no -d" "$out"
+  "$quiet" 60 & SERVERS+=($!)
+  out=$(ob run -b "$B" -d -- "$quiet" 0 2>&1)
+  check_match "...one that also runs on the host and listens on nothing: the same" "a command that ends needs no -d" "$out"
+  check_fails "...no hand-over said" grep -q "handed over" <<<"$out"
+  out=$(ob run -b "$B" -d -- "$app" "$port" from-box 2>&1)
+  check "a copy in the box hands over to it" until_ok 5 grep -q "given from-box" "$d/host.log"
+  check_match "...said, with the box that keeps it apart (#635)" \
+    "single\.py also runs on your desktop, .* may have handed over to that copy .*: omabox up --new --net isolated" "$out"
+  check_fails "...nothing of that copy's arguments" grep -q "secret-635" <<<"$out"
+  check_fails "...nor the hint of a command that ends" grep -q "needs no -d" <<<"$out"
+  check_match "...by its interpreter too" "also runs on your desktop" "$(ob run -b "$B" -d -- python3 "$app" "$port" again 2>&1)"
+  check_fails "...another script of that interpreter: not said" grep -q "on your desktop" <<<"$(ob run -b "$B" -d -- python3 -c pass 2>&1)"
+  check_match "...the script named, not its interpreter" "omabox: single\.py also runs" "$(ob run -b "$B" -d -- python3 "$app" "$port" again2 2>&1)"
+  check_fails "...a command that only reads it: not said" grep -q "on your desktop" <<<"$(ob run -b "$B" -d -- sh -c 'cat "$0" >/dev/null' "$app" 2>&1)"
+  # A binary of the same name at another path is another program; a launcher script's is only named so.
+  local srv='import socket, time; l = socket.create_server(("127.0.0.1", 0)); print("up", flush=True); time.sleep(300)'
+  mkdir -p "$d/p1" "$d/p2" "$d/p3"; cp /usr/bin/python3 "$d/p1/devsrv"; cp /usr/bin/true "$d/p2/devsrv"
+  printf '#!/bin/sh\nexit 0\n' > "$d/p3/devsrv"; chmod +x "$d/p3/devsrv"
+  "$d/p1/devsrv" -c "$srv" > "$d/devsrv.log" 2>&1 & SERVERS+=($!)
+  if until_ok 5 grep -q up "$d/devsrv.log"; then
+    out=$(ob run -b "$B" -d -- "$d/p2/devsrv" 2>&1)
+    check_match "a binary with only the name of one on the host: the plain hint" "a command that ends needs no -d" "$out"
+    check_fails "...no hand-over said" grep -q "on your desktop" <<<"$out"
+    check_match "...a launcher script: said as a program of that name" "a program named devsrv runs on your desktop, " "$(ob run -b "$B" -d -- "$d/p3/devsrv" 2>&1)"
+    check_match "...the same binary: said" "omabox: devsrv also runs on your desktop, " "$(ob run -b "$B" -d -- "$d/p1/devsrv" -c pass 2>&1)"
+  else skip "a binary with only the name of one on the host" "a copy of /usr/bin/python3 does not run here"; fi
+  ob down "$B" >/dev/null 2>&1
+  up_ok "$B" --desktop plain --net isolated --ro-bind "$d" || { no "up --net isolated" "$UP_OUT"; return; }
+  out=$(ob run -b "$B" -d -- "$app" "$port" isolated 2>&1)
+  check_match "an isolated box: its copy is the first" "started in box '$B'" "$out"
+  check_fails "...an app that ends there: no hand-over said" grep -q "on your desktop" <<<"$(ob run -b "$B" -d -- "$app" "$port" x 2>&1)"
+  check_fails "...the host's got nothing of it" grep -qE "given (isolated|x)" "$d/host.log"
+  check "down" ob down "$B"
+}
+
 # #461 (finding 719): look app, one call for "does it look right, did it log errors": a throwaway
 # box, the program's window shot, keys sent in order, its problems named, nothing left up.
 look_app_checks() {
@@ -29660,6 +29781,44 @@ look_exit_checks() {
   out=$(cd "$proj-nogit" && env -u OMABOX "$CLI" look app --ro-bind "$proj-out" -- "$proj-out/app.sh" 2>&1)
   check_eq "...which runs it" "  out-hi" "$(grep -x '  out-hi' <<<"$out")"
   check_fails "...and says no such note" grep -q "is not in box" <<<"$out"
+  # #647: the app opened its window without a folder (or file) of its arguments: a problem.
+  mkdir -p "$proj-out/data"; : > "$proj-out/old.log"
+  out=$(cd "$proj" && ob look app -- foot -T data sh -c 'ls -d "$0"; exec sleep 30' "$proj-out/data" 2>&1); rc=$?
+  check_match "a window opened without a folder of its arguments: a problem, exit 1 (#647)" \
+    "^1 .*"$'\n''window: foot "data" .*'$'\n''problems:'$'\n'"  the box did not have its argument $proj-out/data when it started"$'\n' "$rc $out"
+  check_match "...what mounts it as a note" \
+    $'\n'"note: $proj-out/data is not in box 'look-[0-9]+' \(a box sees [^)]*\): --ro-bind $proj-out/data on the look mounts it"$'\n' "$out"
+  out=$(cd "$proj" && ob look app --ro-bind "$proj-out/data" -- foot -T data sh -c 'exec sleep 30' "$proj-out/data" /usr/bin 2>&1); rc=$?
+  check_match "...one the box has: no problems" "^0 .*"$'\n''problems: none' "$rc $out"
+  t=$(mktemp /tmp/omabox-t647.XXXXXX)
+  out=$(cd "$proj" && ob look app -- foot -T log sh -c "echo hi > '$t'; exec sleep 30" 2>&1); rc=$?
+  rm -f "$t"
+  check_match "...a file the program writes, there on the host from before: no problems" "^0 .*"$'\n''problems: none' "$rc $out"
+  mkdir -p "$proj-nogit/data" "$proj-nogit/foot"
+  out=$(cd "$proj-nogit" && env -u OMABOX "$CLI" look app -- foot -T rel sh -c 'exec sleep 30' 2>&1); rc=$?
+  check_match "...a folder here that only shares the program's name: no problems" "^0 .*"$'\n''problems: none' "$rc $out"
+  rmdir "$proj-nogit/foot"
+  out=$(cd "$proj-nogit" && env -u OMABOX "$CLI" look app -- foot -T rel sh -c 'exec sleep 30' ./data 2>&1); rc=$?
+  check_match "...one relative to a folder the box lacks: a problem, --overlay on the look" \
+    "^1 .*"$'\n''problems:'$'\n''  the box did not have its argument \./data when it started'$'\n'"note: \./data is relative to $proj-nogit, which box .*--overlay $proj-nogit -- foot -T rel sh -c 'exec sleep 30' \./data mounts it"$'\n' "$rc $out"
+  # ...a shot (the last look's), and a folder by the box HOME's host path: run's other wordings.
+  local B=$P-lookx h i; t=$(sed -n 's/^screenshot: \([^ ]*\).*/\1/p' <<<"$out")
+  check "a look's shot, to open" test -s "$t"
+  out=$(cd "$proj" && ob look app -- foot -T shot sh -c 'exec sleep 30' "$t" 2>&1); rc=$?
+  check_match "...a shot: a problem, --ro-bind on the look" \
+    "^1 .*"$'\n''problems:'$'\n'"  the box did not have its argument $t when it started"$'\n'"note: $t is a shot, .*: --ro-bind $t on the look mounts it"$'\n' "$rc $out"
+  out=$(cd "$proj" && ob look app --ro-bind "$t" -- foot -T shot sh -c 'exec sleep 30' "$t" 2>&1); rc=$?
+  check_match "...which mounts it: no problems" "^0 .*"$'\n''problems: none' "$rc $out"
+  rm -f "$t"
+  for i in 1 2 3 4 5; do mkdir -p "$proj-out/m$i"; done
+  out=$(cd "$proj" && ob look app -- foot -T many sh -c 'exec sleep 30' "$proj-out"/m{1,2,3,4,5} 2>&1)
+  check_match "...five of them: three named, and how many more" $'\n''note: and 2 more host paths' "$out"
+  up_ok "$B" --desktop plain || { no "up" "$UP_OUT"; return; }
+  h=$(ob path --home -b "$B"); mkdir -p "$h/d1"
+  out=$(cd "$proj" && ob look app -b "$B" -- foot -T home sh -c 'exec sleep 30' "$h/d1" 2>&1); rc=$?
+  check_match "...a folder by the box HOME's host path: a problem, its path in the box" \
+    "^1 .*"$'\n''problems:'$'\n'"  the box did not have its argument $h/d1 when it started"$'\n'"note: $h/d1 is box '$B''s HOME .*: in the box it is /home/sbx/d1"$'\n' "$rc $out"
+  ob down "$B" >/dev/null 2>&1
 }
 
 # #461 (finding 719): look plugin, a plugin in one call: up --plugin in a throwaway box, its state, the
@@ -30266,6 +30425,8 @@ t_unit_inspect() {
   check_match "...a regular expression" "RE is a regular expression \(grep -E\), got \(" "$(ob wait -b "$P-x" notification '(' 2>&1)"
   check_match "...no --gone" "wait notification: only -i and --since OFFSET" "$(ob wait -b "$P-x" notification x --gone 2>&1)"
   check_match "...--since an offset" "--since takes a byte offset" "$(ob wait -b "$P-x" notification x --since 1x 2>&1)"
+  check_match "wait badge: RE wanted (#634)" "wait badge: for which\?" "$(ob wait -b "$P-x" badge 2>&1)"
+  check_match "...only its options" "wait badge: only -i and --since OFFSET" "$(ob wait -b "$P-x" badge x --gone 2>&1)"
   # The suite's fixture client (#336) too: on the host it would open windows on the real desktop.
   rc=0; out=$(bwrap --ro-bind / / --dev /dev --proc /proc --unshare-pid --unshare-net --tmpfs /opt --tmpfs /tmp \
         --ro-bind "$ROOT" "$ROOT" --die-with-parent env -i "$ROOT/tools/fixture/omabox-fixture" 2>&1) || rc=$?
@@ -30889,6 +31050,51 @@ t_record_shared() {
 
 # gpu on NVIDIA gives the other boxes pmon's figures (#518, finding 789): two boxes on the RTX, the
 # second animating; the first's gpu gives the second a sampled %, frames names it with none.
+# #643: a Vulkan app opens no window in a box on an NVIDIA card that has a screen (no
+# /dev/nvidia-modeset, #580): run --wait, wait window and look app say why, and the node that shows one.
+# Quiet for an app that links Vulkan's loader and does not draw with it (GTK 4: finding 958), and once
+# an app shows a window.
+t_vulkan_nvidia() {
+  local n o; n=$(nvidia_ready) || { skip "Vulkan on NVIDIA: why no window" "$n"; return; }
+  command -v vkcube >/dev/null || { skip "Vulkan on NVIDIA: why no window" "no vkcube (vulkan-tools) here"; return; }
+  local B=$P-vkn out fix="there is no other GPU here"
+  o=$(gpu_node other); [ -z "$o" ] || fix="OMABOX_RENDER_NODE=$o omabox up --new"
+  OMABOX_RENDER_NODE="$n" up_ok "$B" --desktop plain --net isolated || { no "up" "$UP_OUT"; return; }
+  if ob run -b "$B" -- test -e /dev/nvidia-modeset 2>/dev/null; then
+    skip "Vulkan on NVIDIA: why no window" "no NVIDIA card has a screen: Vulkan shows one"; ob down "$B" >/dev/null 2>&1; return
+  fi
+  out=$(ob run -b "$B" -d --wait -- vkcube --wsi wayland 2>&1)
+  check_match "run --wait, vkcube: Vulkan cannot show a window there, and what can (#643)" \
+    "omabox: note: the app uses Vulkan, which cannot show a window on this box's NVIDIA GPU .*$fix" "$out"
+  # (one that stays, with Godot's line in its log)
+  ob run -b "$B" -d -q -- sh -c "echo \"ERROR: Couldn't get Vulkan surface present modes (VkResult error -13).\"; exec sleep 60" >/dev/null 2>&1
+  check_match "wait window: the same, from the job's log" "note: the app uses Vulkan, .*$fix" "$(ob wait -b "$B" --timeout 1s window class:nope 2>&1)"
+  check_fails "...not for --gone" grep -q "uses Vulkan" <<<"$(ob wait -b "$B" --timeout 1s window class:nope --gone 2>&1)"
+  ob run -b "$B" -- pkill -x sleep >/dev/null 2>&1
+  check_match "look app: a note" $'\n'"note: the app uses Vulkan, .*$fix" "$(ob look app -b "$B" --timeout 3s -- vkcube --wsi wayland 2>&1)"
+  if python3 -c 'import gi; gi.require_version("Gtk", "4.0")' 2>/dev/null; then
+    # shellcheck disable=SC2016
+    local gtk='import gi; gi.require_version("Gtk", "4.0"); from gi.repository import Gtk, GLib; print(Gtk.init_check(), "libvulkan" in open("/proc/self/maps").read(), flush=True); GLib.MainLoop().run()'
+    out=$(ob run -b "$B" -d --wait --start 2s -- python3 -c "$gtk" 2>&1)
+    check_match "a GTK 4 app that opens no window: its answer" "^[0-9]+.*unsatisfied: nothing changed" "$(paste -sd ' ' <<<"$out")"
+    check_match "...it has Vulkan's loader" "True True" "$(ob log -b "$B" run 2>&1)"
+    check_fails "...nothing said of Vulkan" grep -q "uses Vulkan" <<<"$out"
+    ob run -b "$B" -- pkill -x python3 >/dev/null 2>&1
+    # (finding 958: with a window GTK 4 has the driver's SPIR-V compiler mapped, and keeps it)
+    # shellcheck disable=SC2016
+    gtk='import gi; gi.require_version("Gtk", "4.0"); from gi.repository import Gtk, GLib; Gtk.init(); w = Gtk.Window(title="g4"); w.present(); GLib.timeout_add(2500, lambda: (w.set_visible(False), print("hidden", "glvkspirv" in open("/proc/self/maps").read(), flush=True), False)[-1]); GLib.MainLoop().run()'
+    out=$(ob run -b "$B" -d --wait -- python3 -c "$gtk" 2>&1)
+    check_match "a GTK 4 app shows its window there" "satisfied: .*window opened" "$out"
+    check "...and hides it" ob wait until -b "$B" --timeout 10 -- sh -c 'grep -q "^hidden" /home/sbx/run-*.log'
+    check_match "...with the SPIR-V compiler mapped" "hidden True" "$(ob log -b "$B" run 2>&1)"
+    check_fails "...wait window then says nothing of Vulkan" grep -q "uses Vulkan" <<<"$(ob wait -b "$B" --timeout 1s window title:Prefs 2>&1)"
+    ob run -b "$B" -- pkill -x python3 >/dev/null 2>&1
+  else skip "a GTK 4 app that opens no window: nothing said of Vulkan" "no GTK 4 for python3 here"; fi
+  ob run -b "$B" -d -q --wait -- foot -T vk643 sh -c 'echo "Selected GPU 0: NVIDIA" >&2; exec sleep 60' >/dev/null 2>&1
+  check_fails "an app with its window up: nothing said of Vulkan" grep -q "uses Vulkan" <<<"$(ob wait -b "$B" --timeout 1s window class:nope 2>&1)"
+  check "down" ob down "$B"
+}
+
 t_gpu_shared_nvidia() {
   local n; n=$(nvidia_ready) || { skip "gpu on NVIDIA: what shared the GPU, with pmon's figures" "$n"; return; }
   command -v nvidia-smi >/dev/null || { skip "gpu on NVIDIA: what shared the GPU, with pmon's figures" "no nvidia-smi"; return; }
@@ -30917,7 +31123,7 @@ t_gpu_shared_nvidia() {
 
 UNIT=(t_unit_json t_unit_frames t_unit_fd_exposed t_unit_flag_forms t_unit_exit_codes t_unit_cli_contract t_unit_tree_layer t_unit_tree_controls t_unit_ns_fds t_unit_rec_ff t_unit_gdb_crashes t_unit_home_secrets t_unit_down_jail_race t_unit_calibrate t_unit_git_dirs t_unit_on_box_kill t_unit_monitors t_unit_agent_session t_unit_orphan t_unit_clip t_unit_keys_to_box t_unit_shot_hidden t_unit_config t_unit_shot_fit t_unit_bar_seed_note t_unit_bar_filter t_unit_wait t_unit_wait_facts t_unit_pixel t_unit_gpu t_unit_cpu t_unit_pointer t_unit_window_select t_unit_guard_exec_host t_unit_guard_omarchy_shell t_unit_guard_theme_set t_unit_guard_dispatcher t_unit_layout t_unit_parse_mode t_unit_record t_unit_scene t_unit_duration t_unit_deprecated t_unit_mount_rules t_unit_refusals t_unit_run_named_dead t_unit_cli t_unit_uwsm_guard t_unit_install t_unit_host_session t_unit_guard_settings t_unit_guard_codex_merge t_unit_theme_dir t_unit_plugin_cmd t_unit_plugin_link t_unit_shell_warnings t_unit_xwayland t_unit_desk_shell t_unit_no_seed t_unit_desk_fonts t_unit_version t_unit_skill_tools t_unit_bash_changes t_unit_omarchy_contract t_unit_omarchy45 t_unit_inotifywait t_unit_monitor_add_window t_unit_signal_cleanup t_unit_capture_errors t_unit_jailed_caller t_unit_broker_side t_unit_cli_opts t_unit_skill_opts t_unit_rust_ignored t_unit_saves t_unit_host_dispatch t_unit_bench_checks t_unit_mutants
   t_unit_aquamarine t_unit_aq_runpath t_unit_theme_check t_unit_aq_worktree t_unit_setup t_unit_docs t_unit_release t_unit_package_retries t_unit_no_theme t_unit_hyprland t_unit_quickshell t_unit_registry t_unit_leak_scan t_unit_evidence t_unit_jail_policy t_unit_jail_covers t_unit_jail_paths t_unit_relay t_unit_broker_units t_unit_inspect t_unit_parallel t_unit_which t_unit_brief t_unit_run_job t_unit_replace_others t_unit_link_out t_unit_user_unit t_unit_run_cwd_note t_unit_check t_unit_standin_mounts t_unit_doctor t_unit_session_scan t_unit_desk_copy t_unit_autostart t_unit_desk_shell_lua t_unit_missing_hook t_unit_inbox_refusals)
-BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_home_linked t_desk_dms t_desk_waybar t_up_pkg t_pkg_stamp t_pkg_prune t_aur_build t_aur_recipe t_aur_home t_aur_out t_pkg_caches t_pkg_tools t_tools_ns t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_ask t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_input t_record_hold t_record_frames_log t_frames t_gpu_shared t_record_shared t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_reaper_kept t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_stock_bar t_saves t_save_killed t_save_paused t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
+BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_home_linked t_desk_dms t_desk_waybar t_up_pkg t_pkg_stamp t_pkg_prune t_aur_build t_aur_recipe t_aur_home t_aur_out t_pkg_caches t_pkg_tools t_tools_ns t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_ask t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_input t_record_hold t_record_frames_log t_frames t_gpu_shared t_record_shared t_handover t_vulkan_nvidia t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_reaper_kept t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_stock_bar t_saves t_save_killed t_save_paused t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
   t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_password t_controls t_controls_cmd t_act t_press t_press_text t_press_more t_press_answers t_press_reach t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_bar t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_seed_unloaded t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_hyprland_folder_libs t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
 
 # The tests of what only Omarchy has (#247): its shell, bar and widget, plugins, themes, the desk's

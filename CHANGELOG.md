@@ -15,8 +15,25 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
   ([#645](https://github.com/diogochaves/omabox/issues/645)).
 - `--bind`, `--mount` and `--volume`, refused, point to `--ro-bind DIR[:DEST]` and say how a folder the app
   writes to gets in ([#648](https://github.com/diogochaves/omabox/issues/648)).
+- **An app's unread count is recorded**: `log notifications` has a line for each badge an app sets
+  (`badge app.desktop: 3`, `badge app.desktop: hidden`), and `wait badge RE` waits for one. A box started
+  before the update records none until you start it again
+  ([#634](https://github.com/diogochaves/omabox/issues/634)).
+
+### Changed
+- `run -d` says when an app that ended at once may have handed over to a copy of it open on your desktop,
+  which a box reaches on 127.0.0.1, and names `up --net isolated`
+  ([#635](https://github.com/diogochaves/omabox/issues/635)).
+- The guard refuses `omarchy agent desktop` too, where an Omarchy has it: it opens a coding agent's app on
+  your desktop ([#650](https://github.com/diogochaves/omabox/issues/650)).
 
 ### Fixed
+- **A Vulkan app (Godot, vkcube) opened no window in a box on an NVIDIA card with a screen connected, and
+  nothing said why**: `run -d --wait`, `wait window` and `look app` now do, with the GPU to start a box on
+  ([#643](https://github.com/diogochaves/omabox/issues/643)).
+- **`look app` said "problems: none" when a folder or file given to the app was not in the box and the app
+  opened its window all the same**, with nothing in it. It is a problem now, with a note of the option that mounts it
+  ([#647](https://github.com/diogochaves/omabox/issues/647)).
 - **`record` could not copy its video out of the box under a `LANG` other than English**: it said that `out.mp4`
   "is not a file", and left the video in the box
   ([#629](https://github.com/diogochaves/omabox/issues/629)).

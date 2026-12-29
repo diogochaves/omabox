@@ -249,12 +249,15 @@ Sections:
   beside a number you keep. On NVIDIA (no per-process counters) `gpu` gives each box pmon's sampled %
   (`"source": "nvidia-smi pmon"`); `frames` and `record` name the boxes without a figure (`percent`
   null): run `gpu` beside them for the figures.
-- **wgpu apps (eframe's default renderer, iced, Bevy, GPUI) on NVIDIA** start in a box only when
-  no NVIDIA card had a screen connected as the box started (a headless or dev machine): then the box
+- **Vulkan apps on NVIDIA** (Godot, vkcube, and wgpu's: eframe's default renderer, iced, Bevy, GPUI)
+  show a window in a box only when no NVIDIA card had a screen connected as the box started (a headless or dev machine): then the box
   gets `/dev/nvidia-modeset`, which NVIDIA's Vulkan needs for a Wayland surface (#580). With a
-  screen on an NVIDIA card they fail with `RequestAdapterError(NotFound { active_backends: VULKAN |
+  screen on an NVIDIA card Godot runs on with no window, its log repeating `Couldn't get Vulkan surface
+  present modes (VkResult error -13)` (its own viewport captures come out right all the same), vkcube
+  crashes, and wgpu's fail with `RequestAdapterError(NotFound { active_backends: VULKAN |
   GL })` or `No GPU adapter found that can configure the display surface`; wgpu does not fall back
-  to GL there. Build the app with a GL renderer (eframe's `glow`), or run it in a box on the
+  to GL there. `run --wait`, `wait window` and `look app` say so when that is why no window came. Use
+  the app's GL renderer (`godot --rendering-driver opengl3`, eframe's `glow`), or run it in a box on the
   AMD/Mesa render node, whose Vulkan (RADV) a box has: `OMABOX_RENDER_NODE=/dev/dri/renderDN omabox
   up --new` (`omabox config gpu` lists them).
 - **Apps in a box that render in software** (llvmpipe; on NVIDIA they draw on the GPU, but Vulkan

@@ -11,9 +11,9 @@
 # theme ones whatever the display and handed on under Omarchy's update, omarchy-shell by the display).
 # `restart shell` too: omarchy-restart-shell stops the shell with `quickshell kill --any-display` and
 # starts it again through hyprctl, which both refuse here, so it could only leave the bar half restarted
-# after a minute's wait; omabox restart-shell is the box's. `agent computer` and `agent browser` are
-# refused when the display names no socket (below). Anything else, and a request for a command's
-# help (-h/--help before a `--`), goes on to the real omarchy, words whole.
+# after a minute's wait; omabox restart-shell is the box's. `agent computer`, `agent browser` and
+# `agent desktop` are refused when the display names no socket (below). Anything else, and a request
+# for a command's help (-h/--help before a `--`), goes on to the real omarchy, words whole.
 # Not caught (the guard is not a boundary, SECURITY.md): Omarchy's aliases (`omarchy background` is
 # the wallpaper picker, which needs the display) and a caller naming the dispatcher by its path.
 g=${0%/*}
@@ -56,11 +56,13 @@ if [ -n "$hit" ]; then
 fi
 # `agent computer` and `agent browser` (#595): where an Omarchy has them, they run and drive apps (a
 # browser) as the user, in their real HOME, on a hidden desktop of their own too (#596); a box is where building and testing goes, and
-# `omabox host --` where the user asked for their own apps. Keyed on the two words alone, never on
+# `omabox host --` where the user asked for their own apps. Keyed on the words alone, never on
 # Omarchy's files, state or output: they are another program's, and may be renamed or dropped (a
 # rename makes this a no-op, never a block). A display that is a socket goes on, as for omarchy-shell
 # (in a box, and under `omabox host`, the guard's directory is off PATH anyway). Refused, never
 # redirected into a box: a redirect would tell the agent it worked where it did not.
+# `agent desktop` (#650) opens a coding agent's app on their desktop: a copy already open can take the
+# link past the guard's display, and a missing app is installed first.
 d=${WAYLAND_DISPLAY:-}
 case $d in /*) ;; ?*) d=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/$d ;; esac
 if [ -z "$d" ] || [ ! -S "$d" ]; then
@@ -78,19 +80,24 @@ if [ -z "$d" ] || [ ! -S "$d" ]; then
     for s in $a; do   # (a word with spaces is those words, as above)
       if [ -n "$ag" ]; then more "$s"; continue; fi
       k=$((k + 1))
-      case $k:$w1:$s in 1::agent) w1=agent ;; 2:agent:computer | 2:agent:browser) ag=$s ;; *) break 2 ;; esac
+      case $k:$w1:$s in 1::agent) w1=agent ;; 2:agent:computer | 2:agent:browser | 2:agent:desktop) ag=$s ;; *) break 2 ;; esac
     done
   done
   set +f
   if [ -n "$ag" ] && [ -z "$help" ]; then
-    if [ "$ag" = computer ]; then
+    only="Only for a task in the user's own apps and accounts that they asked for in this task"
+    if [ "$ag" = desktop ]; then
+      what="it opens a coding agent's app on the user's desktop, and may install it first"
+      box="To build or test an app: a box: omabox up, omabox run -- APP"
+      only="Only when the user asked for that app on their desktop"
+    elif [ "$ag" = computer ]; then
       what="it runs and drives apps as the user, in their real HOME (on a hidden desktop too), not a box's"
       box="Building or testing (an app, a plugin, a theme, a test suite): a box: omabox up, omabox run -- APP, omabox shot, omabox click, omabox keys"
     else
       what="it runs a browser as the user, in their real HOME (on a hidden desktop too), not a box's"
       box="Building or testing (a page, a web app, a test suite): a box: omabox look page URL, or omabox up, omabox run -- APP, omabox shot, omabox click, omabox keys"
     fi
-    echo "omabox guard: not running omarchy agent $ag here: where this Omarchy has that command, $what. $box. Only for a task in the user's own apps and accounts that they asked for in this task: omabox host -- omarchy agent $ag$out" >&2
+    echo "omabox guard: not running omarchy agent $ag here: where this Omarchy has that command, $what. $box. $only: omabox host -- omarchy agent $ag$out" >&2
     exit 4
   fi
 fi

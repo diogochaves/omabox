@@ -1214,6 +1214,11 @@ pub fn has_in_box(d: &[u8], pid: &[u8], p: &[u8]) -> bool {
     stat_in_box(d, pid, p).is_some()
 }
 
+/// file_in_box D PID P: the box has a regular file at P (looked up as has_in_box does).
+pub fn file_in_box(d: &[u8], pid: &[u8], p: &[u8]) -> bool {
+    stat_in_box(d, pid, p).is_some_and(|s| s.st_mode & libc::S_IFMT == libc::S_IFREG)
+}
+
 /// `stat -L WD` as the box sees it, with no process started (bash ran nsenter and stat): looked up
 /// from the box's root (/proc/PID/root), where its mounts are, links resolved inside that root
 /// (openat2's RESOLVE_IN_ROOT, as they resolve in the box). PID is the box's PID 1 as box_pid gave

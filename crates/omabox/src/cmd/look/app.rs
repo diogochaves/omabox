@@ -75,7 +75,10 @@ pub(super) fn look_exit_notes(
             dir,
             " (or --ro-bind, read-only) mounts it"
         ),
-        (false, true) => cat!(run, " ", cmd.join(&b' '), " mounts it"),
+        (false, true) => {
+            let words: Vec<Vec<u8>> = cmd.iter().map(|w| crate::jobs::word(w)).collect();
+            cat!(run, " ", words.join(&b' '), " mounts it")
+        }
         (false, false) => cat!("--overlay ", dir, " on the look mounts it"),
     };
     let mut v = vec![cat!(head, "; ", fix)];
@@ -83,25 +86,48 @@ pub(super) fn look_exit_notes(
     v
 }
 
+/// What follows the path in each of repo::host_path_notes' notes, the likeliest to be in a path last.
+const HOST_SAID: [&[u8]; 6] = [
+    b" is not in box '",
+    b" is a shot, which omabox wrote on the host, not in box '",
+    b" is in your HOME, which box '",
+    b" is box '",
+    b" is in box '",
+    b" is in ",
+];
+
+/// Where the path of N, one of run_host_said's, ends.
+fn said_path_end(n: &[u8]) -> Option<usize> {
+    HOST_SAID.iter().find_map(|m| pos(n, m))
+}
+
 /// run's notes that the command names a host path the box does not have, or has elsewhere (ERR, its
 /// stderr; #301), as a look's notes (#578): the program's "No such file or directory" is for a file
 /// the host has. In a look's own box (OWN false: a throwaway, which nothing can be copied into) the
-/// fix is `--ro-bind DIR` on the look.
+/// fix is `--ro-bind DIR` on the look. A shot's is a mount too: a look is of a program that opens it,
+/// which run's `cp` on the host does not help. The last may be how many more paths there are.
 pub(super) fn run_host_said(err: &[u8], own: bool) -> Vec<Vec<u8>> {
     err.split(|&c| c == b'\n')
         .filter_map(|l| {
+            if let Some(i) = pos(l, b"note: and ") {
+                return crate::exit::contains(l, b" more host paths in the command")
+                    .then(|| &l[i + 6..]);
+            }
             let l = &l[pos(l, b"note: /")? + 6..];
-            [
-                &b" is not in box '"[..],
-                b" is in your HOME, which box '",
-                b"' has at ",
-            ]
-            .iter()
-            .any(|m| crate::exit::contains(l, m))
-            .then_some(l)
+            said_path_end(l).map(|_| l)
         })
         .map(|l| {
             const UP: &[u8] = b"down, then up --ro-bind ";
+            const SHOT: &[u8] = b"it needs no box; read or copy it there: cp ";
+            if let Some(i) = pos(l, SHOT) {
+                let file = &l[i + SHOT.len()..];
+                let file = file.strip_suffix(b" DEST").unwrap_or(file);
+                return if own {
+                    cat!(&l[..i], UP, file, " mounts it")
+                } else {
+                    cat!(&l[..i], "--ro-bind ", file, " on the look mounts it")
+                };
+            }
             let (Some(i), false) = (pos(l, UP), own) else {
                 return l.to_vec();
             };
@@ -117,8 +143,62 @@ pub(super) fn run_host_said(err: &[u8], own: bool) -> Vec<Vec<u8>> {
             };
             cat!(&l[..at], "--ro-bind ", rest)
         })
-        .take(3)
+        .take(4)
         .collect()
+}
+
+/// The path arguments of a program that opened its window that the host has and the box does not, as
+/// run said them before it started (ERR, its stderr): the app shows without them, its empty state for
+/// a data folder, and nothing else says so (#647). Each a problem, and run's words with the fix a note,
+/// as for a program that ended (a problem's line is cut, the fix is at its end). Not a file the program
+/// has written there since (its log, a picture); a folder it made is said, as an app makes the data
+/// folder it does not find.
+fn args_missing(ctx: &Ctx, a: &App, name: &[u8], err: &[u8], l: &mut Look) {
+    let written = |p: &[u8]| match crate::boxes::box_pid(&ctx.d) {
+        crate::boxes::BoxPid::Pid(pid) => crate::exec::file_in_box(&ctx.d, &pid, p),
+        _ => false,
+    };
+    let mut missing = |path: &[u8], notes: Vec<Vec<u8>>| {
+        l.problem(cat!(
+            "the box did not have its argument ",
+            path,
+            " when it started"
+        ));
+        l.notes.extend(notes);
+    };
+    let mut more = None;
+    for n in run_host_said(err, a.own) {
+        let Some(end) = said_path_end(&n) else {
+            more = Some(n);
+            continue;
+        };
+        if !written(&n[..end]) {
+            missing(&n[..end], vec![n.clone()]);
+        }
+    }
+    if let Some(cwd) = run_cwd_said(err) {
+        let word = &cwd.0[..pos(&cwd.0, b" is relative to ").unwrap_or(0)];
+        let there = cat!(crate::boxes::box_home(&ctx.d), "/", word);
+        // (the program itself was found: a file here that only shares its name)
+        if a.cmd[0] != word && !written(&there) {
+            missing(
+                word,
+                look_exit_notes(b"", Some(&cwd), a.own, name, &a.cmd, b""),
+            );
+        }
+    }
+    l.notes.extend(more);
+}
+
+/// Why the look's program (its box pid; None: it ended before that was read) opened no window, when
+/// Vulkan on NVIDIA is why (#643).
+fn vulkan_said(ctx: &Ctx, pid: Option<i64>) -> Option<Vec<u8>> {
+    let pid = match pid {
+        Some(p) => p.to_string().into_bytes(),
+        None => crate::jobs::job_latest(ctx)?.pid,
+    };
+    let n = crate::jobs::vulkan_note(ctx, Some(&pid))?;
+    Some(n.strip_prefix(b"note: ").unwrap_or(&n).to_vec())
 }
 
 /// Where NEEDLE first is in HAY.
@@ -452,6 +532,7 @@ pub(super) fn app_in(ctx: &Ctx, a: &App, name: &[u8], me: u32) -> Res<()> {
         settle(a, name, sel, b"5s");
         seen.shot = one_shot(a, name, sel, b"5s", true, &mut l);
         seen.window = window_end(name, &j, w, false, &mut l);
+        args_missing(ctx, a, name, &j.run_err, &mut l);
     }
     job_report(ctx, a, name, &j, l, seen, |output, l| {
         l.problems.extend(problem_lines(&output));
@@ -524,6 +605,8 @@ pub(super) struct Job {
     log: Vec<u8>,
     pid: Option<i64>,
     win: Option<Value>,
+    /// (what `run -d` said on stderr as it started it)
+    run_err: Vec<u8>,
 }
 
 /// What a look saw of its program's window: its shot, a page's contact sheet, its line.
@@ -577,6 +660,7 @@ pub(super) fn launch(
                 &output,
             ));
             l.notes.extend(run_host_said(&r.err, a.own));
+            l.notes.extend(vulkan_said(ctx, None));
             l.head("screenshot", b"none");
             l.output = Some(output);
             return Ok(None);
@@ -616,14 +700,26 @@ pub(super) fn launch(
             ),
         });
         // A script not executable (126) or named without ./ (127): the look that runs it (#471).
-        if let Some(e) = &ended {
-            let tail = job_log(&log);
-            l.notes
-                .extend(look_exit_notes(e, cwd.as_ref(), a.own, name, &a.cmd, &tail));
-            l.notes.extend(run_host_said(&r.err, a.own));
-        }
+        let e = ended.unwrap_or_default();
+        let tail = job_log(&log);
+        l.notes.extend(look_exit_notes(
+            &e,
+            cwd.as_ref(),
+            a.own,
+            name,
+            &a.cmd,
+            &tail,
+        ));
+        l.notes.extend(run_host_said(&r.err, a.own));
+        l.notes.extend(vulkan_said(ctx, pid));
     }
-    Ok(Some(Job { log, pid, win }))
+    let run_err = r.err;
+    Ok(Some(Job {
+        log,
+        pid,
+        win,
+        run_err,
+    }))
 }
 
 /// A window's selector: its address (`active` without one).
@@ -953,6 +1049,36 @@ mod tests {
             [b"/s/app/x.sh is not in box 'look-1' (a box sees the repo and what --ro-bind mounts, not /tmp or the rest of HOME): copy it into the box HOME (omabox path --home; /home/sbx in the box), or down, then up --ro-bind /s/app mounts it".to_vec()]
         );
         assert!(run_host_said(b"omabox: run: x\n", false).is_empty());
+        // #647: the rest of run's wordings, a path with " is in " in its name, and the count of others
+        let err = b"omabox: note: /tmp/omabox-b-1.png is a shot, which omabox wrote on the host, not in box 'b': it needs no box; read or copy it there: cp /tmp/omabox-b-1.png DEST\nomabox: note: /run/user/1/omabox/b/home/d is box 'b''s HOME as the host has it (omabox path --home): in the box it is /home/sbx/d\nomabox: note: /s/it is in/x is not in box 'b' (a box sees): y\nomabox: note: and 2 more host paths in the command that box 'b' has elsewhere or not at all\n";
+        let said = run_host_said(err, false);
+        let shot =
+            b"/tmp/omabox-b-1.png is a shot, which omabox wrote on the host, not in box 'b': ";
+        assert_eq!(
+            said[0],
+            cat!(shot, "--ro-bind /tmp/omabox-b-1.png on the look mounts it")
+        );
+        assert_eq!(
+            run_host_said(err, true)[0],
+            cat!(
+                shot,
+                "down, then up --ro-bind /tmp/omabox-b-1.png mounts it"
+            )
+        );
+        let paths: Vec<_> = said
+            .iter()
+            .map(|n| said_path_end(n).map(|e| &n[..e]))
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                Some(&b"/tmp/omabox-b-1.png"[..]),
+                Some(b"/run/user/1/omabox/b/home/d"),
+                Some(b"/s/it is in/x"),
+                None
+            ]
+        );
+        assert!(said[3].starts_with(b"and 2 more"));
         let tail = b"setsid: failed to execute hello.py: No such file or directory\n";
         let cmd = w(&["hello.py"]);
         let v = look_exit_notes(
@@ -984,6 +1110,19 @@ mod tests {
                 head,
                 "; omabox look app --overlay /p/x -- hello.py mounts it"
             )]
+        );
+        // (quoted, to paste)
+        let v = look_exit_notes(
+            b"",
+            cwd.as_ref(),
+            false,
+            b"look-1",
+            &w(&["sh", "-c", "data; echo a"]),
+            b"",
+        );
+        assert!(
+            v[0].ends_with(b" -- sh -c 'data; echo a' mounts it"),
+            "{v:?}"
         );
         let v = look_exit_notes(
             b"exited with status 2",

@@ -18876,6 +18876,15 @@ from them.
     script's was fixed before any omabox ran, and the hook cannot add it (an env prefix makes the
     permission rules ask, 790). `OMABOX_AGENT=ID bash x.sh &`, set by who starts it, works. So `down`
     says when one side does not name its agent instead of guessing (#638).
+958. **Vulkan's loader in a process is no sign that it draws with Vulkan** (2026-12-29, #643; follows
+    909). The note on why no window came was to go by `libvulkan.so` mapped. Measured in a box on the
+    RTX 5070 Ti (driver 620.85.02): a GTK 4 program that opened no window has it mapped (libgtk-4 links
+    it), and so have `mpv --idle` and omabox-labwc, so any slow or windowless GTK 4 app would have been
+    told of Vulkan. `libnvidia-glvkspirv.so`, the driver's SPIR-V compiler, was mapped in Godot 4.7 (no
+    window) and in zenity, whose window was up, and not in those three. So the note goes by that one, in
+    a job with no window and no layer, or by a line of the log for one that crashed (vkcube, SIGSEGV).
+    zenity is GTK 4, and a GTK 4 app that showed its window and hid it (to the tray, a splash) has the
+    library and no window, so a process with libgtk-4 mapped counts by its log alone.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

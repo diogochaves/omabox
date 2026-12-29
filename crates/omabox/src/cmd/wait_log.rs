@@ -28,16 +28,16 @@ pub struct LogWait {
     pub re: Vec<u8>,
     pub icase: bool,
     pub since: Option<i64>,
-    /// `wait notification RE` (#430): the notifications log's next Notify whose summary or body RE
-    /// matches, not a line.
-    pub notice: bool,
+    /// `wait notification RE` (#430), `wait badge RE` (#634): that condition, for the notifications
+    /// log's next record of its kind RE matches, not a line.
+    pub notice: Option<&'static str>,
 }
 
 /// What a wait found in CHUNK (whole lines): where it ends, the line it says, and (`wait
-/// notification`) the record.
+/// notification`, `wait badge`) the record.
 fn found(w: &LogWait, chunk: &[u8]) -> Option<(usize, Vec<u8>, Option<Value>)> {
-    if w.notice {
-        let (end, v) = crate::notices::first_notify(&w.re, w.icase, chunk)?;
+    if let Some(cond) = w.notice {
+        let (end, v) = crate::notices::first(cond, &w.re, w.icase, chunk)?;
         return Some((end, crate::notices::detail(&v), Some(v)));
     }
     first_match(&w.re, w.icase, chunk).map(|(end, l)| (end, l, None))
@@ -218,16 +218,16 @@ pub fn log_wait(ctx: &mut Ctx, w: &LogWait, tmo: i64, json: bool) -> Res<()> {
     } else {
         Kind::Box
     };
-    let (cond, what) = if w.notice {
-        (
-            "notification",
+    let (cond, what) = match w.notice {
+        Some("badge") => ("badge", cat!("a badge matching ", w.re)),
+        Some(c) => (
+            c,
             cat!("a notification whose summary or body matches ", w.re),
-        )
-    } else {
-        (
+        ),
+        None => (
             "log",
             cat!("a line matching ", w.re, " in the ", w.log, " log"),
-        )
+        ),
     };
     let t0 = mono_ms();
     let mut used = crate::whose::Waiting::start(ctx);
@@ -240,8 +240,8 @@ pub fn log_wait(ctx: &mut Ctx, w: &LogWait, tmo: i64, json: bool) -> Res<()> {
                 off.map_or(Value::Null, |o| Value::Number(o.into())),
             ),
         ];
-        if w.notice {
-            v.push(("notification", rec.unwrap_or(Value::Null)));
+        if let Some(c) = w.notice {
+            v.push((c, rec.unwrap_or(Value::Null)));
         }
         v
     };
@@ -321,7 +321,7 @@ pub fn log_wait(ctx: &mut Ctx, w: &LogWait, tmo: i64, json: bool) -> Res<()> {
         }
     };
     // (#430: a box records them from its start, or never: one up before omabox had the recorder)
-    if w.notice && first.is_none() {
+    if w.notice.is_some() && first.is_none() {
         return Err(ctx.die(cat!(
             "box '",
             ctx.name,

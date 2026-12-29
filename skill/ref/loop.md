@@ -46,7 +46,7 @@ omabox press 12 [--text hi]               # one pressed by number or name; print
 omabox click --window app 40 12           # window coordinates, as in its shot; or --find NAME
 omabox keys --window app --wait --tree -t hi  # type, settle, what its tree changed
 omabox keys --wait super+space            # real key events; a secret: --pass VAR, never -t
-omabox wait window app                    # or --gone; layer NS; tree TEXT; notification RE; until -- CMD
+omabox wait window app                    # or --gone; layer NS; tree TEXT; notification RE; badge RE; until -- CMD
 omabox wait change --window app           # a redraw by itself; then wait still
 omabox run -- busctl --user list          # any command in the box
 omabox log [shell|apps|run|…] [--grep RE] # the box's logs, Hyprland's by default

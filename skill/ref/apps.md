@@ -81,6 +81,9 @@ Sections:
   `record -- tray click ...`); `menu` and `activate` are actions too, a bare `tray` is not.
 - **Fresh profile, first run**: every new box. A state you reach once and test from often: `omabox
   save NAME`, then `up --from NAME`.
+- **Its sound** (a game's effects, a player): start the box with `up --audio` (without it an app finds no
+  audio device, and its sound is never checked), then `omabox audio 3` says whether and how loud, and
+  `record start --audio` keeps it (more under "A demo or README capture"). Nobody hears it.
 - **Focus loss**: open another window (`omabox run -d -- foot`) or the Omarchy menu (`keys
   super+space`) while the app holds a drag (`pointer -- down`, ..., `up`), then come back.
 - **A transition or an animation** (a panel sliding in, a hover fading): `omabox shot -g "X,Y WxH"

@@ -23,7 +23,7 @@ use std::os::unix::ffi::OsStrExt;
 
 /// tcp_listeners DIR: the listening TCP sockets in a /proc net dir, "PORT ADDR UID INODE" each
 /// (awk's, as bash runs it).
-fn tcp_listeners(dir: &[u8]) -> Vec<[Vec<u8>; 4]> {
+pub fn tcp_listeners(dir: &[u8]) -> Vec<[Vec<u8>; 4]> {
     let r = jq::tool(
         "awk",
         &[
@@ -45,7 +45,7 @@ fn tcp_listeners(dir: &[u8]) -> Vec<[Vec<u8>; 4]> {
 
 /// sock_owners PID...: each socket inode the processes hold, with the last of them (in that order)
 /// holding it (fds this user cannot read are skipped), into OWN.
-fn sock_owners(pids: &[Vec<u8>], own: &mut HashMap<Vec<u8>, Vec<u8>>) {
+pub fn sock_owners(pids: &[Vec<u8>], own: &mut HashMap<Vec<u8>, Vec<u8>>) {
     for p in pids {
         let dir = cat!("/proc/", p, "/fd");
         let Ok(rd) = std::fs::read_dir(shell::path(&dir)) else {

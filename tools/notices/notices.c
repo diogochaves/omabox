@@ -6,7 +6,7 @@
 // share/session.sh starts it as soon as the box's session bus is up, before anything that could send
 // a notice, and waits for READY, which is made once the bus has taken it as a monitor
 // (org.freedesktop.DBus.Monitoring.BecomeMonitor, as dbus-monitor and busctl monitor do). Its match
-// rules are the notification interface's calls and signals, the replies and errors of whoever owns
+// rules are the notification interface's calls and signals, LauncherEntry's Update signal, the replies and errors of whoever owns
 // org.freedesktop.Notifications at the time, and the bus's own errors (what a Notify with no server
 // gets). So it works whatever server the box has (the shell's, a plain box's, none yet), and it reads
 // nothing of the host's bus: it only ever connects to the box's own.
@@ -21,6 +21,9 @@
 //   {"time":S,"event":"action","id":N,"action":KEY}       ActionInvoked, the server's
 //   {"time":S,"event":"reply","serial":N,"sender":..,"call_time":S,"id":N|null,"error":null|..}
 //                                                         a late reply: see below
+//   {"time":S,"event":"badge","sender":..,"app":"app.desktop","count":N|null,"visible":true|false|null}
+//                                                         com.canonical.Unity.LauncherEntry.Update, an
+//                                                         app's unread count (#634): null: not in it
 //   {"time":S,"event":"omabox","note":..}                 its own: listening, stopped
 // A Notify is written when its reply (the id) or error comes, or REPLY_MS after it with neither (id
 // null, error "no reply in 5 s"); one sent wanting no reply at once (id null, no serial). One written
@@ -49,6 +52,7 @@
 #include "../common/box.h"
 
 #define IFACE "org.freedesktop.Notifications"
+#define LAUNCHER "com.canonical.Unity.LauncherEntry"
 #define MAX_BYTES (16L << 20)
 #define MAX_PENDING 64
 #define REPLY_MS 5000
@@ -416,6 +420,43 @@ static void on_signal(sd_bus_message *m, const struct timespec *ts) {
     free(b.p);
 }
 
+// LauncherEntry's Update (sa{sv}): its count and count-visible. One with neither (a progress, an
+// urgent flag) is no badge: nothing is written. Both are kept as they came, a wrong type too.
+static void on_launcher(sd_bus_message *m, const struct timespec *ts) {
+    const char *app = NULL, *k;
+    struct buf count = {0}, visible = {0}, b = {0};
+    int r = sd_bus_message_read(m, "s", &app);
+    if (r > 0) r = sd_bus_message_enter_container(m, 'a', "{sv}");
+    while (r > 0 && (r = sd_bus_message_enter_container(m, 'e', "sv")) > 0) {
+        if ((r = sd_bus_message_read(m, "s", &k)) <= 0) break;
+        struct buf *v = is(k, "count") ? &count : is(k, "count-visible") ? &visible : NULL;
+        if (v) v->n = 0;   // (said twice: the last)
+        r = v ? variant(m, v) : sd_bus_message_skip(m, "v");
+        if (r >= 0) r = sd_bus_message_exit_container(m);
+        if (r == 0) r = 1;
+    }
+    if (r < 0) {
+        note("a LauncherEntry Update that could not be read: its arguments are not sa{sv}?");
+    } else if (count.n || visible.n) {
+        static const char scheme[] = "application://";
+        if (strncmp(app, scheme, sizeof(scheme) - 1) == 0) app += sizeof(scheme) - 1;
+        stamp(&b, ts, "badge");
+        say(&b, ",\"sender\":");
+        jstr(&b, sd_bus_message_get_sender(m), CAP_WORD);
+        say(&b, ",\"app\":");
+        jstr(&b, app, CAP_WORD);
+        say(&b, ",\"count\":");
+        say(&b, count.n ? count.p : "null");
+        say(&b, ",\"visible\":");
+        say(&b, visible.n ? visible.p : "null");
+        say(&b, "}");
+        emit(&b);
+    }
+    free(count.p);
+    free(visible.p);
+    free(b.p);
+}
+
 static void on_reply(sd_bus_message *m, uint8_t type) {
     uint64_t rc;
     const char *dest = sd_bus_message_get_destination(m);
@@ -470,6 +511,7 @@ int main(int argc, char **argv) {
     static const char *const rules[] = {
         "type='method_call',interface='" IFACE "'",
         "type='signal',interface='" IFACE "'",
+        "type='signal',interface='" LAUNCHER "',member='Update'",
         "type='method_return',sender='" IFACE "'",
         "type='error',sender='" IFACE "'",
         "type='error',sender='org.freedesktop.DBus'",
@@ -510,6 +552,7 @@ int main(int argc, char **argv) {
             int ours = is(sd_bus_message_get_interface(m), IFACE);
             if (type == SD_BUS_MESSAGE_METHOD_CALL && ours) on_call(m, &ts);
             else if (type == SD_BUS_MESSAGE_SIGNAL && ours) on_signal(m, &ts);
+            else if (sd_bus_message_is_signal(m, LAUNCHER, "Update") > 0) on_launcher(m, &ts);
             else if (type == SD_BUS_MESSAGE_METHOD_RETURN || type == SD_BUS_MESSAGE_METHOD_ERROR) on_reply(m, type);
             sd_bus_message_unref(m);
             continue;

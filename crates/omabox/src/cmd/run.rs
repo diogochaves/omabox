@@ -564,6 +564,9 @@ fn detached(
     let rc = st.end(ctx, "settle", json, b"")?;
     // Not settled, and the job already over: that, not the screen, is the answer (#215).
     if rc == 124 {
+        if let Some(n) = crate::jobs::vulkan_note(ctx, Some(&jpid)) {
+            say(n);
+        }
         if let Some(r) = job_ended(ctx, true, true, &jpid, &lname, &ex, cmd)? {
             return code(r);
         }

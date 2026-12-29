@@ -45,6 +45,10 @@ What is untested, and what a box does differently from your desktop. Back to the
   `--audio` box is untested, and what a portal itself prints is not kept.
 - Apps that need system services over the system bus (GNOME Disks/udisks, NetworkManager, bluetooth,
   power) open with errors or not at all: a box has no system bus, by design.
+- No gamepad: a box takes keys and the pointer only (#646). Never make one with uinput: a virtual pad
+  appears on your real seat too. Test a game's pad controls by injecting the engine's own joypad events
+  from a script in the game (in Godot, `Input.parse_input_event` with an `InputEventJoypadButton`); that
+  leaves detecting a pad, its mapping and hot-plugging unchecked.
 - Omarchy's app launching goes through a stand-in for `uwsm-app` in every box, `--systemd` or not
   (apps start as plain processes, not units); their output lands in the box's `home/apps.log`.
   Logging out of the box ends it. Without `--systemd`, `systemd-run --user` (the browser bind) runs

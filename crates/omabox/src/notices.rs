@@ -2,7 +2,8 @@
 //! notifications.log, a JSON object a line (each Notify with the id its server gave, each close,
 //! closed and action), read by `log notifications` as a line of text each (or --json) and matched by
 //! `wait notification RE`. What the box wrote is the box's: each line is read as JSON, written again
-//! by omabox (--json), its text made plain (term.rs), never passed on as it came. A reply that came
+//! by omabox (--json), its text made plain (term.rs), never passed on as it came. An app's unread count
+//! (`badge`, #634) is a record too, matched by `wait badge RE`. A reply that came
 //! after the recorder wrote its Notify without an id is a line of its own (`reply`, finding 688),
 //! which `log notifications` joins to the Notify.
 
@@ -75,6 +76,22 @@ fn urgency(u: &Value) -> String {
     }
 }
 
+/// A badge as `log notifications` prints it and `wait badge` matches it: `app.desktop: 3`, `app.desktop:
+/// hidden`; an Update without one of its two fields, or with a wrong type in it, says so.
+fn badge(v: &Value) -> String {
+    let app = word(v.get("app").unwrap_or(&Value::Null));
+    let count = match v.get("count") {
+        None | Some(Value::Null) => "(no count)".into(),
+        Some(n) => json::compact(n),
+    };
+    match v.get("visible") {
+        Some(Value::Bool(false)) => format!("{app}: hidden"),
+        Some(Value::Bool(true)) => format!("{app}: {count}"),
+        None | Some(Value::Null) => format!("{app}: {count} (no count-visible)"),
+        Some(x) => format!("{app}: {count} (count-visible={})", word(x)),
+    }
+}
+
 /// A record as one line of text (no newline), its strings escaped as JSON escapes them and the line
 /// made plain: `HH:MM:SS.mmm notify #3 APP: "SUMMARY" "BODY" urgency=critical ...`.
 pub fn text(v: &Value) -> Vec<u8> {
@@ -143,6 +160,7 @@ pub fn text(v: &Value) -> Vec<u8> {
             id(v),
             reason(v.get("reason").unwrap_or(&Value::Null))
         )),
+        "badge" => l.push_str(&badge(v)),
         "action" => l.push_str(&format!("{} {}", id(v), word(&v["action"]))),
         "reply" => {
             l.push_str(&format!(
@@ -263,16 +281,25 @@ fn texts(v: &Value) -> [Vec<u8>; 2] {
     [one("summary"), one("body")]
 }
 
-/// `wait notification`: the first Notify in DATA (whole lines) whose summary or body RE matches
-/// (grep -E, ICASE: -i), with the byte just past its line.
-pub fn first_notify(re: &[u8], icase: bool, data: &[u8]) -> Option<(usize, Value)> {
-    let recs: Vec<(usize, Value)> = records(data)
-        .into_iter()
-        .filter(|(_, v)| s(v, "event") == "notify")
-        .collect();
-    let lines: Vec<Vec<u8>> = recs.iter().flat_map(|(_, v)| texts(v)).collect();
+/// `wait notification` and `wait badge` (COND): the first Notify in DATA (whole lines) whose summary or
+/// body RE matches, or the first badge whose text it matches, `badge` before it or not (grep -E, ICASE:
+/// -i), with the byte just past its line.
+pub fn first(cond: &str, re: &[u8], icase: bool, data: &[u8]) -> Option<(usize, Value)> {
+    let mut found = Vec::new();
+    let mut lines = Vec::new();
+    for (at, v) in records(data) {
+        let texts = match (cond, s(&v, "event")) {
+            ("notification", "notify") => texts(&v).to_vec(),
+            ("badge", "badge") => vec![badge(&v).into_bytes(), detail(&v)],
+            _ => continue,
+        };
+        for t in texts {
+            lines.push(t);
+            found.push((at, v.clone()));
+        }
+    }
     let i = *grep_lines(re, icase, &lines).first()?;
-    recs.into_iter().nth(i / 2)
+    found.into_iter().nth(i)
 }
 
 /// `log notifications`: the records of DATA, late replies joined, as text lines (with JSON, as JSON
@@ -358,6 +385,38 @@ mod tests {
         assert!(String::from_utf8_lossy(&text(&r[1].1)).starts_with(|c: char| c.is_ascii_digit()));
     }
 
+    // #634: an app's unread count, whole, partial, mistyped, forged; only `wait badge` takes one.
+    #[test]
+    fn badges() {
+        const B: &[u8] = br#"{"time":1.000,"event":"badge","sender":":1.9","app":"app.desktop","count":3,"visible":true}
+{"time":2.000,"event":"badge","sender":":1.9","app":"app.desktop","count":3,"visible":false}
+{"time":3.000,"event":"badge","sender":":1.9","app":"app.desktop","count":4,"visible":null}
+{"time":4.000,"event":"badge","sender":":1.9","app":"app.desktop","count":null,"visible":true}
+{"time":5.000,"event":"badge","sender":":1.9","app":"a: 9\nx\u001b[2J","count":"5","visible":1}
+{"time":6.000,"event":"badge"}
+"#;
+        let t: Vec<String> = records(B).iter().map(|(_, v)| body(&text(v))).collect();
+        assert_eq!(
+            t,
+            [
+                "badge app.desktop: 3",
+                "badge app.desktop: hidden",
+                "badge app.desktop: 4 (no count-visible)",
+                "badge app.desktop: (no count)",
+                r#"badge "a: 9\nx\u001b[2J": "5" (count-visible=1)"#,
+                "badge null: (no count) (no count-visible)",
+            ]
+        );
+        let (_, v) = first("badge", b"^app.desktop: hidden$", false, B).unwrap();
+        assert_eq!(v["time"], 2.0);
+        assert_eq!(detail(&v), b"badge app.desktop: hidden");
+        assert!(first("notification", b".", false, B).is_none());
+        // the line as printed is taken too, `badge` and all
+        let (_, v) = first("badge", b"^badge app.desktop: hidden$", false, B).unwrap();
+        assert_eq!(detail(&v), b"badge app.desktop: hidden");
+        assert!(first("badge", b"Hello", false, LOG).is_none());
+    }
+
     #[test]
     fn plain_on_the_terminal() {
         let v = record(br#"{"time":1.000,"event":"omabox","note":"a\u0085b\u001bc"}"#).unwrap();
@@ -428,26 +487,29 @@ mod tests {
             (&Value::from(45), &Value::Null, &serde_json::json!(106.012))
         );
         assert_eq!(
-            first_notify(b"slow", false, LATE).unwrap().1["id"],
+            first("notification", b"slow", false, LATE).unwrap().1["id"],
             Value::Null
         );
     }
 
     #[test]
     fn first_notify_matches_summary_or_body() {
-        let (end, v) = first_notify(b"^line one line", false, LOG).unwrap();
+        let (end, v) = first("notification", b"^line one line", false, LOG).unwrap();
         assert_eq!(v["id"], 1);
         assert_eq!(&LOG[end - 2..end], b"}\n");
         assert_eq!(
-            first_notify(b"^Second", false, LOG).unwrap().1["replaces_id"],
+            first("notification", b"^Second", false, LOG).unwrap().1["replaces_id"],
             3
         );
-        assert_eq!(first_notify(b"hello", true, LOG).unwrap().1["id"], 1);
-        assert!(first_notify(b"hello", false, LOG).is_none());
-        // (only a notify's summary and body: not its app, an action or a note)
-        assert!(first_notify(b"myapp|default|listening", false, LOG).is_none());
         assert_eq!(
-            detail(&first_notify(b"Hello", false, LOG).unwrap().1)[..9],
+            first("notification", b"hello", true, LOG).unwrap().1["id"],
+            1
+        );
+        assert!(first("notification", b"hello", false, LOG).is_none());
+        // (only a notify's summary and body: not its app, an action or a note)
+        assert!(first("notification", b"myapp|default|listening", false, LOG).is_none());
+        assert_eq!(
+            detail(&first("notification", b"Hello", false, LOG).unwrap().1)[..9],
             *b"notify #1"
         );
     }

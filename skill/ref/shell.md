@@ -44,7 +44,9 @@ Both are the box's own shell's (never your desktop's).
   #ID APP: "SUMMARY" "BODY"` with its urgency, category, desktop-entry and other hints, its actions
   and timeout, and the id the server answered with (`(no id) ... -- not shown: WHY` when none did: no
   server, no reply); `close #ID` (the app closed it), `closed #ID expired|dismissed|closed by
-  CloseNotification` and `action #ID KEY` (the server's: a click on a toast's button). `--json`: a
+  CloseNotification` and `action #ID KEY` (the server's: a click on a toast's button). An app's unread
+  count (the LauncherEntry signal chat and mail apps send, Electron's `setBadgeCount`) is a line too:
+  `badge app.desktop: 3`, `badge app.desktop: hidden` (`omabox wait badge '^app.desktop: 3$'`). `--json`: a
   JSON object a record; `--grep RE`, `-n N` and `-f` as for the other logs. `omabox wait
   notification 'RE'` waits for one whose summary or body matches (ref: "Waiting, in detail" in input.md). Never run
   your own `dbus-monitor` in the box and parse it: it misses what came before it started and spreads

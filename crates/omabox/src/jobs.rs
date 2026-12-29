@@ -1435,6 +1435,15 @@ pub fn job_ended(
         say(cat!("its log ends (omabox log -b ", ctx.name, " run):"));
         let _ = std::io::stderr().write_all(&cat!(tail, "\n"));
     }
+    if st == b"0"
+        && let Some(open) = open_on_host(ctx, argv)
+    {
+        say(cat!(
+            open,
+            " on your desktop, with a port open on the host's 127.0.0.1, which this box reaches: it may have handed over to that copy and ended, and opened there what it was given; a box that cannot reach it: omabox up --new --net isolated"
+        ));
+        return Ok(Some(rc));
+    }
     // What to run instead, last, where the model reads (#471).
     let run = cat!("omabox run -d -b ", shell::quote_q(&ctx.name), " --");
     let file = |f: &str| std::path::Path::new(f).is_file();
@@ -1442,6 +1451,218 @@ pub fn job_ended(
         say(l);
     }
     Ok(Some(rc))
+}
+
+/// The program of ARGV, which ended with 0 at once in the box, when it also runs on the host, outside any
+/// box, and listens on a TCP port there (#635; `NAME also runs`, or `a program named NAME runs` when only
+/// its name tells): how a single-instance app in a box finds the desktop's copy and hands over to it. One
+/// that listens on nothing (another `sleep`, a shell) cannot be reached and is not said. Only the user's
+/// own processes are read, none of it said, and not for a jailed caller, whom the host's processes are
+/// not for.
+fn open_on_host(ctx: &Ctx, argv: &[Vec<u8>]) -> Option<Vec<u8>> {
+    let net = crate::boxmeta::BoxMeta::load(&ctx.d).net;
+    if crate::jail::in_jail() || !matches!(net.as_slice(), b"connected" | b"host") {
+        return None;
+    }
+    let (given, script) = program_word(argv)?;
+    let given = if script || given.contains(&b'/') {
+        given.clone()
+    } else {
+        crate::exec::caller_path(true)
+            .split(|&c| c == b':')
+            .map(|d| cat!(d, "/", given))
+            .find(|f| shell::path(f).is_file())?
+    };
+    let file = crate::repo::readlink_e(&given).filter(|f| shell::path(f).is_file())?;
+    let name = shell::basename(&file);
+    // (a launcher script starts a binary of its name somewhere else; a binary is that file alone)
+    let mut head = [0; 2];
+    let script = std::fs::File::open(shell::path(&file))
+        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head))
+        .is_ok()
+        && &head == b"#!";
+    let (me, ns) = (procfs::uid(), procfs::pidns(b"self"));
+    let (mut same, mut named) = (Vec::new(), Vec::new());
+    for p in shell::glob(std::path::Path::new("/proc"), false) {
+        if !p.iter().all(u8::is_ascii_digit)
+            || procfs::owner(&p) != Some(me)
+            || ns.is_none()
+            || procfs::pidns(&p) != ns
+        {
+            continue;
+        }
+        let exe = proc_link(&p, "exe");
+        // (a program updated since it started)
+        let exe = exe.strip_suffix(b" (deleted)").unwrap_or(&exe);
+        if exe == file || proc_script(&p).as_ref() == Some(&file) {
+            same.push(p);
+        } else if script && shell::basename(exe) == name {
+            named.push(p);
+        }
+    }
+    if listens(&same) {
+        Some(cat!(word(&name), " also runs"))
+    } else if listens(&named) {
+        Some(cat!("a program named ", word(&name), " runs"))
+    } else {
+        None
+    }
+}
+
+/// Whether one of the host's processes PIDS listens on a TCP port.
+fn listens(pids: &[Vec<u8>]) -> bool {
+    let mut socks = std::collections::HashMap::new();
+    crate::cmd::ports::sock_owners(pids, &mut socks);
+    !socks.is_empty()
+        && crate::cmd::ports::tcp_listeners(b"/proc/self/net")
+            .iter()
+            .any(|[_, _, _, ino]| socks.contains_key(ino))
+}
+
+/// The word of ARGV that names its program: the first, or an interpreter's script (true). None for an
+/// interpreter given its code (`sh -c x`, `python3 -m x`: a file after that is what it reads) or no file.
+fn program_word(argv: &[Vec<u8>]) -> Option<(&Vec<u8>, bool)> {
+    let a0 = argv.first()?;
+    let name = shell::basename(a0);
+    if name == b"env" {
+        // (its own options are not read: None, by the word they are)
+        let i = argv[1..].iter().position(|a| !a.contains(&b'='))? + 1;
+        return program_word(&argv[i..]).filter(|(w, _)| !w.starts_with(b"-"));
+    }
+    // (the letters that give each its code; java's long options start with one dash)
+    let code: &[u8] = if shell::re_match(r"^python[0-9.]*$", &name) {
+        b"cm"
+    } else if shell::re_match(r"^(node|ruby|perl|lua[0-9.]*)$", &name) {
+        b"ep"
+    } else if shell::re_match(r"^((ba|da|z|fi|k)?sh|electron[0-9]*|gjs)$", &name) {
+        b"c"
+    } else if name == b"java" {
+        b""
+    } else {
+        return Some((a0, false));
+    };
+    for a in &argv[1..] {
+        if !a.starts_with(b"-") {
+            return Some((a, true));
+        }
+        let long = a.starts_with(b"--");
+        if long && matches!(a.as_slice(), b"--eval" | b"--print" | b"--command")
+            || !long && a.iter().any(|c| code.contains(c))
+        {
+            return None;
+        }
+    }
+    None
+}
+
+/// /proc/PID/WHAT's target, empty when it cannot be read.
+fn proc_link(pid: &[u8], what: &str) -> Vec<u8> {
+    std::fs::read_link(shell::path(&cat!("/proc/", pid, "/", what)))
+        .map(|p| shell::bytes(&p).to_vec())
+        .unwrap_or_default()
+}
+
+/// The script host process PID's interpreter runs, its links followed (None: its program is no script).
+fn proc_script(pid: &[u8]) -> Option<Vec<u8>> {
+    let words = procfs::read(pid, "cmdline")?;
+    let words: Vec<Vec<u8>> = words.split(|&c| c == 0).map(<[u8]>::to_vec).collect();
+    let (w, true) = program_word(&words)? else {
+        return None;
+    };
+    let at = if w.starts_with(b"/") {
+        w.clone()
+    } else {
+        cat!(proc_link(pid, "cwd"), "/", w)
+    };
+    crate::repo::readlink_e(&at)
+}
+
+/// The lines a Vulkan app leaves when it could make no surface to show (#643): Godot's, wgpu's two, and
+/// vkcube's last before it crashes.
+const NO_SURFACE: &str = r"Couldn't get Vulkan surface present modes|RequestAdapterError\(NotFound|No GPU adapter found that can configure|^Selected GPU [0-9]+: NVIDIA";
+
+/// Why no window came, when NVIDIA's Vulkan is why (#643): the box is on an NVIDIA GPU without
+/// /dev/nvidia-modeset (#580), so that Vulkan cannot show one, and a `run -d` job with no window or
+/// layer uses it (its driver's SPIR-V compiler is mapped: the loader alone says nothing, GTK 4 links
+/// it, and GTK 4 has the compiler too with its window up, finding 958: not by that for one of its
+/// apps, which may have closed its window) or has a line of NO_SURFACE's in its log. PID: the job asked about; None: any that
+/// runs, or the latest.
+pub fn vulkan_note(ctx: &Ctx, pid: Option<&[u8]>) -> Option<Vec<u8>> {
+    if crate::boxmeta::BoxMeta::load(&ctx.d).render.driver != b"nvidia" {
+        return None;
+    }
+    let BoxPid::Pid(root) = box_pid(&ctx.d) else {
+        return None;
+    };
+    if shell::path(&cat!("/proc/", root, "/root/dev/nvidia-modeset")).exists() {
+        return None;
+    }
+    let jobs: Vec<Job> = match pid {
+        Some(p) => job_find(ctx, p).into_iter().collect(),
+        None => {
+            let now = jobs_now(ctx);
+            let last = job_latest(ctx).filter(|l| now.iter().all(|j| j.log != l.log));
+            now.into_iter().chain(last).collect()
+        }
+    };
+    let line = Re::new(NO_SURFACE)?;
+    let suspects: Vec<Job> = jobs
+        .into_iter()
+        .filter(|j| {
+            let file = String::from_utf8_lossy(&shell::basename(&j.log)).into_owned();
+            j.procs.iter().any(|(host, _)| {
+                procfs::read(host, "maps").is_some_and(|m| {
+                    crate::exit::contains(&m, b"/libnvidia-glvkspirv.so")
+                        && !crate::exit::contains(&m, b"/libgtk-4.so")
+                })
+            }) || crate::boxes::box_home_read(&ctx.d, &file, crate::boxes::READ_CAP)
+                .is_some_and(|t| t.split(|&c| c == b'\n').any(|l| line.is_match(l)))
+        })
+        .collect();
+    if suspects.is_empty() {
+        return None;
+    }
+    let shown: Vec<Value> = ["clients", "layers"]
+        .iter()
+        .filter_map(|q| serde_json::from_slice(&crate::hypr::hypr_json(ctx, &[q]).ok()?).ok())
+        .collect();
+    if shown.len() < 2
+        || suspects.iter().all(|j| {
+            j.procs
+                .iter()
+                .any(|(_, p)| shown.iter().any(|v| has_pid(v, p)))
+        })
+    {
+        return None;
+    }
+    let other = crate::render::render_nodes()
+        .into_iter()
+        .find(|n| !n.is_nvidia() && !crate::render::software_only_in(n.as_bytes(), b"/"));
+    let fix = match other {
+        Some(n) => cat!(
+            "a box on another GPU can: OMABOX_RENDER_NODE=",
+            n.as_bytes(),
+            " omabox up --new"
+        ),
+        None => b"there is no other GPU here: start the app with its OpenGL renderer".to_vec(),
+    };
+    Some(cat!(
+        "note: the app uses Vulkan, which cannot show a window on this box's NVIDIA GPU while an NVIDIA card has a screen connected; ",
+        fix
+    ))
+}
+
+/// Whether an object in V (hyprctl's clients or layers) has PID as its `pid`.
+fn has_pid(v: &Value, pid: &[u8]) -> bool {
+    match v {
+        Value::Array(a) => a.iter().any(|v| has_pid(v, pid)),
+        Value::Object(m) => {
+            m.get("pid")
+                .is_some_and(|p| p.to_string().as_bytes() == pid)
+                || m.values().any(|v| has_pid(v, pid))
+        }
+        _ => false,
+    }
 }
 
 /// The terminals a box may have: the ones a program names, and those looked for when one is not there.
@@ -2522,6 +2743,32 @@ mod tests {
             "of the toolkit's, the last"
         );
         assert_eq!(w("segfault\nexit 1\n"), None, "none: nothing");
+    }
+
+    /// #635: the word that names a command's program, for the desktop's copy of it.
+    #[test]
+    fn the_word_of_a_program() {
+        let of = |s: &str| {
+            let v: Vec<Vec<u8>> = s.split(' ').map(|w| w.as_bytes().to_vec()).collect();
+            program_word(&v).map(|(w, script)| (String::from_utf8_lossy(w).into_owned(), script))
+        };
+        for (cmd, want) in [
+            ("/p/app x", Some(("/p/app", false))),
+            ("env A=1 app x", Some(("app", false))),
+            ("env A=1 python3 app.py", Some(("app.py", true))),
+            ("env -i app", None),
+            ("python3 -u app.py x", Some(("app.py", true))),
+            ("python3 -c pass app.py", None),
+            ("python3 -um app app.py", None),
+            ("sh -lc x app.sh", None),
+            ("bash -e app.sh", Some(("app.sh", true))),
+            ("node --eval x app.js", None),
+            ("node --inspect app.js", Some(("app.js", true))),
+            ("java -Dx.cache=1 -jar app.jar", Some(("app.jar", true))),
+            ("sh", None),
+        ] {
+            assert_eq!(of(cmd), want.map(|(w, s)| (w.to_string(), s)), "{cmd}");
+        }
     }
 
     // job_note and a log that holds that line: said after the job's warning; a log that is a link

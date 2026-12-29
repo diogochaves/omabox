@@ -213,6 +213,8 @@ Sections:
   servers on the host's 127.0.0.1: never pick a real local service or account a first-run screen
   offers; use a test one or ask. An app that talks to, starts or probes local servers: `omabox up
   --net isolated [--allow 8081]` reaches only those host ports.
+  So does an app that is also open on the user's desktop: a single-instance one finds that copy on its
+  port there, hands it what you gave it and ends (`run -d` says it may have): use `--net isolated`.
   An `--allow` port is taken inside the box too (pasta listens on it there, leading to the host's):
   it is for reaching a host server from the box, and a box server on that port fails, "address in
   use" (`omabox ports` lists it as `allowed`). Serve on another port.
