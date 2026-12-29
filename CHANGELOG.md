@@ -6,6 +6,10 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 ## Unreleased
 
 ### Fixed
+- **`press` said nothing of a dialog that opened without the focus, or that another app's window took it
+  from**: it now lists the window the control's app opened either way (`opened, not focused: WINDOW:`,
+  `opened_not_focused` in `--json`), and one that got a closed window's address is no longer read as
+  that window ([#649](https://github.com/diogochaves/omabox/issues/649)).
 - **`record` could not copy its video out of the box under a `LANG` other than English**: it said that `out.mp4`
   "is not a file", and left the video in the box
   ([#629](https://github.com/diogochaves/omabox/issues/629)).
