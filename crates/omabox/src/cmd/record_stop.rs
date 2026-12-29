@@ -424,10 +424,13 @@ fn box_copy_with(
     to: &std::fs::File,
     mut run: impl FnMut(&mut Ctx, &[Vec<u8>], Option<std::os::fd::RawFd>) -> Vec<u8>,
 ) -> Option<i64> {
+    // (in C's words, which copy_size reads: %F is translated, and a command runs in the caller's locale)
     let st = run(
         ctx,
         &w(&[
-            b"/usr/bin/stat".as_slice(),
+            b"/usr/bin/env".as_slice(),
+            b"LC_ALL=C",
+            b"/usr/bin/stat",
             b"-c",
             b"%F|%s|%b|%B",
             b"--",
@@ -2848,7 +2851,7 @@ mod tests {
             100,
             &to,
             |_, a, fd| {
-                argvs.push(a[0].clone());
+                argvs.push(a[..3].join(&b' '));
                 match fd {
                     None => b"regular file|10|8|512\n".to_vec(),
                     Some(fd) => {
@@ -2871,7 +2874,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         assert_eq!(
             argvs,
-            [b"/usr/bin/stat".to_vec(), b"/usr/bin/timeout".to_vec()]
+            [
+                b"/usr/bin/env LC_ALL=C /usr/bin/stat".to_vec(),
+                b"/usr/bin/timeout -k 1".to_vec()
+            ],
+            "the stat in C's words, whatever the caller's LANG; the cat under a time"
         );
         assert_eq!(got, None, "a FIFO with no writer: nothing copied");
         assert!(

@@ -21281,6 +21281,15 @@ t_record_hold() {
   d=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$v" 2>/dev/null) || d=0
   check "...2 s of video, the stop's frame or two more (${d:-none} s)" awk -v d="$d" 'BEGIN { exit !(d >= 1.99 && d <= 2.25) }'
   check_eq "...and it stopped" "box '$B': not recording" "$(ob record -b "$B" status)"
+  # Not in English (#629): the box's stat runs under the caller's LANG, and names a file's type in it.
+  local l loc=
+  while read -r l; do
+    [ "$(env -u LC_ALL -u LC_MESSAGES -u LANGUAGE LANG="$l" stat -c %F /etc/hostname 2>/dev/null)" = "regular file" ] || { loc=$l; break; }
+  done < <(locale -a 2>/dev/null)
+  if [ -n "$loc" ]; then
+    check_eq "record --for under LANG=$loc: the video comes out" "$TMP/$P-rh-lang.mp4" \
+      "$(LANG=$loc ob record -b "$B" -o "$TMP/$P-rh-lang.mp4" --for 1s 2>/dev/null)"
+  else skip "record --for not in English" "no installed locale whose stat is translated"; fi
   # --crf (#278, finding 602): the quality x264 wrote into the video's own settings; openh264 writes
   # none (#442, finding 683): its quantiser, by the first frame's bytes, the same screen each time.
   local q=$TMP/$P-rh-crf.mp4 qc=$TMP/$P-rh-crfcut.mp4
