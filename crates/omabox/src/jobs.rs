@@ -1435,6 +1435,13 @@ pub fn job_ended(
         say(cat!("its log ends (omabox log -b ", ctx.name, " run):"));
         let _ = std::io::stderr().write_all(&cat!(tail, "\n"));
     }
+    if st == b"0" && open_on_host(ctx, argv) {
+        say(cat!(
+            word(&shell::basename(&argv[0])),
+            " also runs on your desktop, with a port open on the host's 127.0.0.1, which this box reaches: it may have handed over to that copy and ended, and opened there what it was given; a box that cannot reach it: omabox up --new --net isolated"
+        ));
+        return Ok(Some(rc));
+    }
     // What to run instead, last, where the model reads (#471).
     let run = cat!("omabox run -d -b ", shell::quote_q(&ctx.name), " --");
     let file = |f: &str| std::path::Path::new(f).is_file();
@@ -1442,6 +1449,82 @@ pub fn job_ended(
         say(l);
     }
     Ok(Some(rc))
+}
+
+/// Whether the program of ARGV, which ended with 0 at once in the box, also runs on the host, outside any
+/// box, and listens on a TCP port there (#635): how a single-instance app in a box finds the desktop's
+/// copy and hands over to it. One that listens on nothing (another `sleep`, a shell) cannot be
+/// reached and is not said. Only the user's own processes are read, none of it said, and not for a
+/// jailed caller, whom the host's processes are not for.
+fn open_on_host(ctx: &Ctx, argv: &[Vec<u8>]) -> bool {
+    let net = crate::boxmeta::BoxMeta::load(&ctx.d).net;
+    if crate::jail::in_jail() || !matches!(net.as_slice(), b"connected" | b"host") {
+        return false;
+    }
+    let Some(file) = program_file(argv) else {
+        return false;
+    };
+    let (me, ns) = (procfs::uid(), procfs::pidns(b"self"));
+    let pids: Vec<Vec<u8>> = shell::glob(std::path::Path::new("/proc"), false)
+        .into_iter()
+        .filter(|p| p.iter().all(u8::is_ascii_digit) && procfs::owner(p) == Some(me))
+        .filter(|p| ns.is_some() && procfs::pidns(p) == ns && runs_file(p, &file))
+        .collect();
+    let mut socks = std::collections::HashMap::new();
+    crate::cmd::ports::sock_owners(&pids, &mut socks);
+    !socks.is_empty()
+        && crate::cmd::ports::tcp_listeners(b"/proc/self/net")
+            .iter()
+            .any(|[_, _, _, ino]| socks.contains_key(ino))
+}
+
+/// The file of ARGV's program on the host, its links followed: an interpreter's is its script (None
+/// without one: `python3 -m x`, `sh -c x`).
+fn program_file(argv: &[Vec<u8>]) -> Option<Vec<u8>> {
+    let a0 = argv.first()?;
+    let interpreter = shell::re_match(
+        r"^(env|(ba|da|z|fi|k)?sh|python[0-9.]*|node|ruby|perl|lua[0-9.]*|electron[0-9]*|java|gjs)$",
+        &shell::basename(a0),
+    );
+    let given = if interpreter {
+        argv[1..].iter().find(|a| shell::path(a).is_file())?.clone()
+    } else if a0.contains(&b'/') {
+        a0.clone()
+    } else {
+        crate::exec::caller_path(true)
+            .split(|&c| c == b':')
+            .map(|d| cat!(d, "/", a0))
+            .find(|f| shell::path(f).is_file())?
+    };
+    crate::repo::readlink_e(&given)
+}
+
+/// Whether process PID runs FILE: it is its binary (or has its name, for a launcher script's), or one of
+/// its first words, for a script's.
+fn runs_file(pid: &[u8], file: &[u8]) -> bool {
+    let link = |l: &str| {
+        std::fs::read_link(shell::path(&cat!("/proc/", pid, "/", l)))
+            .map(|p| shell::bytes(&p).to_vec())
+            .unwrap_or_default()
+    };
+    let name = shell::basename(file);
+    let exe = link("exe");
+    // (a program updated since it started)
+    let exe = exe.strip_suffix(b" (deleted)").unwrap_or(&exe);
+    if shell::basename(exe) == name {
+        return true;
+    }
+    let words = procfs::read(pid, "cmdline").unwrap_or_default();
+    words.split(|&c| c == 0).take(4).any(|w| {
+        shell::basename(w) == name && {
+            let at = if w.starts_with(b"/") {
+                w.to_vec()
+            } else {
+                cat!(link("cwd"), "/", w)
+            };
+            crate::repo::readlink_e(&at).as_deref() == Some(file)
+        }
+    })
 }
 
 /// The lines a Vulkan app leaves when it could make no surface to show (#643): Godot's, wgpu's two, and
