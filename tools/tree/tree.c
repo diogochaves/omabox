@@ -1065,9 +1065,12 @@ static int next_shown(AtspiAccessible *a, int from, int to) {
     return to;
 }
 
-// Whether TEXT is NAME said again; one that goes on (MORE), as far as it was read.
+// Whether TEXT is NAME said again. One that goes on (MORE) is when NAME is as long and begins with what
+// was read of it: past that they may differ, so --find still looks through it (walk keeps MORE). A
+// shorter name is not it: "Log viewer" of a text that has "Log" and then 4000 newlines.
 static int says_name(const char *text, const char *name, int more) {
     if (!more) return !strcmp(text, name);
+    if (g_utf8_strlen(name, -1) < FULL) return 0;
     size_t n = strlen(text);
     if (g_str_has_suffix(text, "…")) n -= strlen("…");
     return n && !strncmp(text, name, n);
@@ -1162,7 +1165,7 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
     text = in_secret ? g_strdup("") : text_of(a, role, HAS(ATSPI_STATE_EDITABLE), &more);
     if (opt_controls) cval = val ? g_strdup(val) : *text ? g_strdup(text) : NULL;
     if (val && strcmp(val, name) == 0) g_clear_pointer(&val, g_free);
-    if (says_name(text, name, more)) *text = 0, more = 0;
+    if (says_name(text, name, more)) *text = 0;
     for (size_t i = 0; i < G_N_ELEMENTS(SHOWN); i++)
         if (HAS(SHOWN[i].st)) g_ptr_array_add(states, (gpointer)SHOWN[i].word);
     if (HAS(ATSPI_STATE_CHECKABLE) && !HAS(ATSPI_STATE_CHECKED) && in(role, CHECKABLE))
@@ -1242,7 +1245,7 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
         if (l >= 3 && !strcmp(bare + l - 3, "…")) bare[l - 3] = 0;
         int dup = !strcmp(name, parent_name) || strstr(parent_name, bare) != NULL;
         g_free(bare);
-        if (dup && *parent_name) goto done;
+        if (dup && *parent_name && !(find && more)) goto done; // (a long text may go on otherwise)
     }
 
     int is_ctl = opt_controls && depth > 0 &&

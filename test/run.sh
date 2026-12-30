@@ -24326,6 +24326,9 @@ w = Gtk.Window(title="t671"); w.set_default_size(600, 400)
 box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL); w.add(box)
 said = Gtk.Label(label="empty"); box.pack_start(said, False, False, 0)
 name = Gtk.Label(label="n" * 6000 + " NAMETAIL"); name.set_ellipsize(Pango.EllipsizeMode.END); box.pack_start(name, False, False, 0)
+for called, holds in (("Log viewer", "Log" + "\n" * 5000 + "GAPTAIL"), ("m" * 4500, "m" * 4200 + " SAMETAIL")):
+    v = Gtk.TextView(); v.get_accessible().set_name(called); v.get_buffer().set_text(holds)
+    s = Gtk.ScrolledWindow(); s.set_size_request(-1, 60); s.add(v); box.pack_start(s, False, False, 0)
 view = Gtk.TextView(); sc = Gtk.ScrolledWindow(); sc.add(view); box.pack_start(sc, True, True, 0)
 def look():
     try:
@@ -24357,6 +24360,15 @@ PY
   check_match "...not with a state it does not have" '^1 .*nothing in the window holds' "$rc $out"
   t671_find NAMETAIL
   check_match "...a name's too, once" '^0 label "nnn[^'$'\n'']*'$'\n''omabox: tree: 1 name cut at 80 characters: --json prints it \(at most 4000 characters\)$' "$rc $out"
+  # (the first 4000 characters are "Log" and white space, then a name that begins so: not the name again)
+  t671_find GAPTAIL
+  check_match "...a text that begins as its own name does: looked through all the same" '^0 text "Log viewer" ' "$rc $out"
+  t671_find SAMETAIL
+  check_match "...and one that a name over 4000 characters shares its start with" '^0 text "mmm' "$rc $out"
+  rc=0; out=$(ob tree -b "$B" --window t671 --absent GAPTAIL 2>/dev/null) || rc=$?
+  check_match "...tree --absent of it: there, 1" '^1 text "Log viewer" ' "$rc $out"
+  check_eq "...--json has the text beside the name" "Log…" \
+    "$(ob tree -b "$B" --window t671 --json 2>/dev/null | jq -r '.[] | select(.name == "Log viewer").text')"
   t671_find NOTTHERE
   check_match "...what is nowhere in it: not found, the window read whole" \
     '^1 omabox: tree: nothing in the window holds "NOTTHERE" \([0-9]+ lines\)$' "$rc $out"

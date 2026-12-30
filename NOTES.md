@@ -18981,6 +18981,8 @@ from them.
       stops answering are cuts, there as anywhere.
     - Qt counts in UTF-16 units: a part that ends inside an emoji comes without it, and so does the next. One a
       unit short is taken to end there, and the next starts a unit earlier.
+    - A text is left out as its node's name said again only when the name is as long as what was read of it, and is
+      still looked through: "Log" and 4000 newlines begins as the name "Log viewer" does, and hid what came after.
     - Names come whole in one message whatever is asked, so they are only kept longer. `--json` still prints 4000
       characters of each: `--wait --tree` compares those, so a change past them is not seen.
 971. **What shows that a text is not in a window** (2026-12-30, #658; `tree --absent`, `wait tree --gone --window-stays`).
