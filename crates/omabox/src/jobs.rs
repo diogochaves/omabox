@@ -236,17 +236,25 @@ fn crash_route(ctx: &Ctx, st: &[u8], pid: &[u8]) -> Option<(bool, Vec<u8>)> {
     })
 }
 
-/// Whether the gdb log TEXT has a watch of PID and, after it, SIG received. Watches share the log, so
-/// another's header may stand between the two: only a new watch of PID starts over.
+/// What gdb --watch's header ends with when the process it watches is of a `run -d` job: a wrapper
+/// script's crash is its app's, watched by a pid that is not the job's.
+pub fn gdb_of_job(ctx: &Ctx, pid: &[u8]) -> Vec<u8> {
+    job_named(&jobs_now(ctx), pid).map_or_else(Vec::new, |j| cat!(", of run -d job ", j.pid))
+}
+
+/// Whether the gdb log TEXT has a watch of job PID (of it, or of a process of its: gdb_of_job) and,
+/// after it, SIG received. Watches share the log, so another's header may stand between the two: only
+/// a new watch of the job starts over.
 fn gdb_caught(text: &[u8], pid: &[u8], sig: &str) -> bool {
     let of = cat!(" (pid ", pid, " in the box), ");
+    let its = cat!(", of run -d job ", pid);
     let got = Re::new(&format!(
         r"^(Thread [0-9]+ .*|Program) received signal {sig},"
     ));
     let (mut watched, mut caught) = (false, false);
     for l in text.split(|&c| c == b'\n') {
         if l.starts_with(b"== omabox gdb --watch ") {
-            if crate::exit::contains(l, &of) {
+            if crate::exit::contains(l, &of) || l.ends_with(&its) {
                 (watched, caught) = (true, false);
             }
         } else if watched && got.as_ref().is_some_and(|r| r.is_match(l)) {
@@ -3264,6 +3272,18 @@ mod tests {
         job(16, "134");
         let out = note();
         assert!(out.ends_with(next), "watched, no such signal in it: {out}");
+        // A watch of the app under a wrapper script, whose pid is the job's: gdb.rs names the job.
+        let under = "\n== omabox gdb --watch app (pid 19 in the box), T3, of run -d job 18\n\nProgram received signal SIGSEGV, Segmentation fault.\n";
+        std::fs::write(d.join("home/gdb.log"), under).unwrap();
+        job(18, "139");
+        let out = note();
+        assert!(
+            out.ends_with(its) && !out.contains(next),
+            "its app watched: {out}"
+        );
+        job(1, "139");
+        let out = note();
+        assert!(out.ends_with(next), "job 1 is not job 18: {out}");
         let host = d.join("host-file");
         std::fs::write(&host, watched).unwrap();
         std::fs::remove_file(d.join("home/gdb.log")).unwrap();

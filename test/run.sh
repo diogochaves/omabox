@@ -29055,6 +29055,16 @@ ctypes.string_at(0)'
   check_match "...its crash: the gdb log named" \
     "\(pid $pid\) was killed by SIGSEGV \(139\) .*"$'\n'"omabox: its backtrace: omabox log -b $B gdb --crash$" "$out"
   check_match "...which has it" "\(pid $pid in the box\).*received signal SIGSEGV.*"$'\n'"#0 " "$(ob log -b "$B" gdb --crash 2>&1)"
+  # Under a wrapper script the job's pid is the shell's, and the one watched is the app's.
+  local child
+  ob run -b "$B" -- rm -f /tmp/go
+  pid=$(ob run -b "$B" -d -q -- sh -c 'python3 -c "$1"; exit $?' sh "$app")
+  log=$(cd "$D/home" && printf '%s\n' run-*.log | sort | tail -n 1)
+  child=$(ob run -b "$B" -- timeout 10 sh -c 'until pgrep -P "$1"; do sleep 0.1; done' sh "$pid" 2>/dev/null)
+  check "gdb --watch on a wrapper script's app (pid ${child:-?}, the job $pid)" ob gdb -b "$B" --pid "${child:-0}" --watch
+  gac_end
+  check_match "...its crash: the gdb log named for the job" \
+    "\(pid $pid\) was killed by SIGSEGV \(139\) .*"$'\n'"omabox: its backtrace: omabox log -b $B gdb --crash$" "$out"
   out=$(ob run -b "$B" -d -q --wait --start 3s -- sh -c 'sleep 1; kill -SEGV $$' 2>&1 >/dev/null)
   check_match "a crash under run -d --wait: the same" \
     "was killed by SIGSEGV \(139\) before the screen settled.*"$'\n'"omabox: a backtrace of the next crash: " "$out"
