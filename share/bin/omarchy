@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# omabox stand-in for Omarchy's `omarchy`, first on the box's PATH (#662): it runs its scripts from its
+# own folder, not from PATH, so `omarchy version` got the omarchy-version that asks pacman, and printed
+# nothing. That one goes to the stand-in beside this; everything else to the real one.
+here=${BASH_SOURCE[0]%/*}
+if [ $# = 1 ] && [ "$1" = version ]; then exec "$here/omarchy-version"; fi
+IFS=: read -ra dirs <<< "$PATH"
+for d in "${dirs[@]}"; do
+  [ -n "$d" ] && [ -x "$d/omarchy" ] && ! [ "$d" -ef "$here" ] && exec "$d/omarchy" "$@"
+done
+echo "omarchy: not found" >&2
+exit 127
