@@ -201,6 +201,16 @@ ob() { "$CLI" "$@"; }
 # up_ok ARGS: `ob up ARGS`, its output kept in UP_OUT for the no() of a failed start, which prints its end
 # (#289: a bare "failed" under load named no cause).
 up_ok() { UP_OUT=$(ob up "$@" 2>&1); }
+# looks_left: the look boxes whose look has ended (#653). One whose look still runs is another test's or
+# another session's, and one kept with --keep-box has no owner in its box.json: neither is a leak.
+looks_left() {
+  local n
+  for n in $(ob ls --json | jq -r '.[].name | select(test("^look-[0-9]+$"))'); do
+    [ ! -e "/proc/${n#look-}" ] || continue
+    jq -e '.owner != null' "$(ob path -b "$n" 2>/dev/null)/box.json" >/dev/null 2>&1 && printf '%s ' "$n"
+  done
+  return 0
+}
 # The Omarchy under test (#311): OMABOX_TEST_OMARCHY's tree, else the installed one, 4.5 or later (#312).
 # OM: up's --omarchy for OMABOX_TEST_OMARCHY's tree (empty without one), for the box tests that run on it.
 # omarchy46_bar (#509): Omarchy's stock bar is see-through (4.6: no background unless shell.json says one).
@@ -3460,19 +3470,27 @@ print(p.pid, flush=True); time.sleep(60)' "$1" env OMABOX_OWN_SESSION="${2-1}" "
   }
   # Children, every 0.1 s for 2 s: the old stand-in had its sleep at once, and again each 5 s.
   kids() { local i n=""; for i in $(seq 20); do n+=$(cat /proc/"$1"/task/*/children 2>/dev/null); sleep 0.1; done; echo "${n:-none}"; }
-  gone_within() { local i; for i in $(seq "$2"); do kill -0 "$1" 2>/dev/null || return 0; sleep 0.1; done; return 1; }
+  # Gone within SECONDS of wall time (a zombie is gone too); else says how long it was watched (#664).
+  gone_within() {
+    local t0=$EPOCHREALTIME st; local end=$((SECONDS + $2))
+    while st=$(sed 's/.*) //' "/proc/$1/stat" 2>/dev/null) && [ -n "$st" ] && [ "${st%% *}" != Z ]; do
+      [ "$SECONDS" -le "$end" ] || { echo "still there, from $t0 to $EPOCHREALTIME"; return 1; }
+      sleep 0.1
+    done
+  }
   local parent pid; { read -r parent; read -r pid; } < <(standin pipe)
   check_eq "the idle watch starts no process while it waits (#275)" "none" "$(kids "$pid")"
   check "...and is still waiting" kill -0 "$pid"
   kill -KILL "$parent"
-  check "...and ends within a second of its shell (end of its stdin)" gone_within "$pid" 10
+  # (30 s is far over what load adds, and far under the hour its read waits when the end does not wake it.)
+  check "...and ends with its shell (end of its stdin)" gone_within "$pid" 30
   { read -r parent; read -r pid; } < <(standin null)
   if [ -e /usr/lib/bash/sleep ] || [ -e /usr/lib64/bash/sleep ]; then
     check_eq "a stdin that ends (/dev/null): still no process" "none" "$(kids "$pid")"
   else skip "a stdin that ends (/dev/null): still no process" "no bash loadable sleep here (bash's loadables, /usr/lib/bash/sleep)"; fi
   check "...still waiting, not ended (the registry would start it again a second later)" kill -0 "$pid"
   kill -KILL "$parent"
-  check "...and ends within 5 s of its shell" gone_within "$pid" 60
+  check "...and ends after its shell, at its next look (every 5 s)" gone_within "$pid" 40
   kill -KILL "$pid" 2>/dev/null || true
   o=$(grep -hv "^[0-9]*$" "$d/pipe.pid" "$d/null.pid" || true)
   check_eq "...said nothing" "" "$o"
@@ -15189,7 +15207,7 @@ t_look_pkg() {
   check_match "...the program finds it in the box's /usr" $'\n''  t575: /usr/bin/figlet'$'\n' "$out"
   check_match "...its window" $'\n''window: foot ' "$out"
   check "...its shot" test -s "$base/look.png"
-  check_eq "...its box gone" 0 "$(XDG_CACHE_HOME=$base/cache "$CLI" ls --json | jq -r '.[].name' | grep -c '^look-' || true)"
+  check_eq "...its box gone" "" "$(looks_left)"
   chmod -R u+rwX "$base" 2>/dev/null; rm -rf "$base"
 }
 
@@ -17080,7 +17098,7 @@ EOF
     # (below the tabs: WebKit places the page's nodes from the page's own corner)
     ob click -b "$B" --find "again button" --window "wk$v" >/dev/null 2>&1
     check "...clicked where click --find puts it" ob wait -b "$B" --timeout 5s tree "front again" --window "wk$v"
-    ob stop -b "$B" all >/dev/null 2>&1; ob wait -b "$B" --timeout 5s window "wk$v" --gone >/dev/null 2>&1
+    ob stop -b "$B" --all >/dev/null 2>&1; ob wait -b "$B" --timeout 5s window "wk$v" --gone >/dev/null 2>&1
   done
   ob down "$B" >/dev/null 2>&1
 }
@@ -17093,10 +17111,10 @@ t_run_splash() {
   out=$(ob run -b "$B" -d --wait -- sh -c "$fx --for 100 --title splash; sleep 1.5; $fx --for 100 --title splash2; sleep 1; exec $fx --title main" 2>&1); rc=$?
   check_eq "two splashes, then its window: satisfied" 0 "$rc"
   check_match "...by the window that stays" 'satisfied: still after [2-9]\.[0-9]+s .*window opened, focused: omabox-fixture "main"' "$out"
-  ob stop -b "$B" all >/dev/null 2>&1; ob wait -b "$B" --timeout 5s window main --gone >/dev/null 2>&1
+  ob stop -b "$B" --all >/dev/null 2>&1; ob wait -b "$B" --timeout 5s window main --gone >/dev/null 2>&1
   out=$(ob run -b "$B" -d --wait -- sh -c "$fx --for 100; exec sleep 60" 2>&1); rc=$?
   check_match "none after the splash: answered, and said" "satisfied: settled .*its window closed again and none is open" "$out"
-  ob stop -b "$B" all >/dev/null 2>&1
+  ob stop -b "$B" --all >/dev/null 2>&1
   out=$(ob run -b "$B" -d --wait -- sh -c "$fx --for 300" 2>&1)
   check_fails "a command that ended with its window: not waited on" grep -q "closed again" <<<"$out"
   # A second window of the same process floating over the first, as a dialog is.
@@ -30178,8 +30196,8 @@ look_app_checks() {
   check "...and written" test -s "$shot"
   check_match "...its window" $'\n''window: foot "look" [0-9]+x[0-9]+ \((tiled|floating)\)' "$out"
   check_match "...no problems" $'\n''problems: none' "$out"
-  left=$(ob ls --json | jq -r '.[].name' | grep -c '^look-' || true)
-  check_eq "...its box gone" 0 "$left"
+  left=$(looks_left)
+  check_eq "...its box gone" "" "$left"
   out=$(ob look app -- sh -c 'echo "qrc:/Main.qml:42: TypeError: Cannot read property name of undefined" >&2; exec foot -T broken' 2>&1); rc=$?
   check_eq "a program that logs a problem: 1" 1 "$rc"
   check_match "...the problem named" $'\n''problems:'$'\n''  qrc:/Main.qml:42: TypeError' "$out"
@@ -30194,8 +30212,8 @@ look_app_checks() {
   check_match "look app without a program: refused" "the program goes after --" "$(ob look app 2>&1)"
   check_match "look: an unknown kind refused" "look: app, plugin, theme or page, got nope" "$(ob look nope 2>&1)"
   look_exit_checks
-  left=$(ob ls --json | jq -r '.[].name' | grep -c '^look-' || true)
-  check_eq "no look box left" 0 "$left"
+  left=$(looks_left)
+  check_eq "no look box left" "" "$left"
 }
 
 # #471 (finding 740) in a box (#477): a program that ends at once with 126 or 127 gets the look that
@@ -30342,14 +30360,14 @@ QML
   check_eq "look plugin --open on a widget with no panel: 1 ($out)" 1 "$rc"
   check_match "...its text read" $'\n''text: plain 7'$'\n' "$out"
   check_match "...summon's line, said what it means" $'\n''  summon: no live bar widget for: t467\.tally \(the widget is on the bar but is no panel: it lacks open\(\), close\(\) and opened, which qs\.Ui.s Panel has; --open shows nothing\)$' "$out"
-  left=$(ob ls --json | jq -r '.[].name' | grep -c '^look-' || true)
-  check_eq "no look box left" 0 "$left"
+  left=$(looks_left)
+  check_eq "no look box left" "" "$left"
 }
 
 # #461 (finding 735): a look in a box that is up, as run picks one: the box left as it is, the program
 # replaced, the shell restarted for a plugin (or the plugin put in), the theme set there; --fresh and
 # what the box lacks refused by name; and the plain look: the box now, with only what was logged since
-# the last look. Its own test: the other looks count the look-* boxes left, and this one makes none.
+# the last look. Its own test: it makes no look-* box.
 t_look_box() {
   local B=$P-lkb out rc d=$TMP/$P-lkb-plugin
   if ! omarchy_here; then skip "look in a box that is up" "no Omarchy here"; return; fi
@@ -30409,7 +30427,6 @@ t_look_box() {
   ob down "$B" >/dev/null 2>&1
 }
 
-# (one test: each checks that no look-* box is left, which another look running beside it would fail)
 t_look() { look_app_checks; look_plugin_checks; look_theme_checks; look_page_checks; }
 
 # #463: look page, Chromium with real frames: a canvas loop moving a square while ArrowRight is held,
@@ -30483,8 +30500,8 @@ HTML
   check_match "look page FILE with # and a space in its name: that file, loaded (its title)" '^0 .*'$'\n''window: chromium "game" ' "$rc $out"
   rc=0; out=$(ob look page "file://$d/nope.html#x" 2>&1) || rc=$?
   check_eq "...of no file: refused, no box" "2 omabox: look page: no such file: file://$d/nope.html#x (a FILE, or an http:// or file:// URL) (omabox help look)" "$rc $out"
-  left=$(ob ls --json | jq -r '.[].name' | grep -c '^look-' || true)
-  check_eq "no look box left" 0 "$left"
+  left=$(looks_left)
+  check_eq "no look box left" "" "$left"
 }
 
 # #599, finding 930: work in a page with a DevTools driver run in the box. The skill's example
@@ -30559,8 +30576,8 @@ look_theme_checks() {
   out=$(cd "$TMP" && ob look theme no-such-theme-462 2>&1); rc=$?
   check_eq "look theme NAME, none such: refused (up's error)" 1 "$((rc != 0))"
   check_match "...said by up" "no theme no-such-theme-462" "$out"
-  left=$(ob ls --json | jq -r '.[].name' | grep -c '^look-' || true)
-  check_eq "no look box left" 0 "$left"
+  left=$(looks_left)
+  check_eq "no look box left" "" "$left"
 }
 
 # run -d -q / --print-log (issue #42, finding 109) and run -d --replace (issue #29, finding 110).
