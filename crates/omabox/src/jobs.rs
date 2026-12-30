@@ -1131,7 +1131,8 @@ pub fn look_mark(ctx: &Ctx, log: &[u8]) {
 }
 
 /// The jobs of ARGV's program (the same whole command, for one `program` does not name) that run as
-/// LIVE says: those a look started, then `run -d`'s. Last, for such a one, the looks' jobs through the
+/// LIVE says: those a look started and any of the same whole command (as `run -d --replace` takes
+/// them), then `run -d`'s others. Last, for such a one, the looks' jobs through the
 /// same launcher or interpreter with other words: maybe its program, maybe another.
 fn look_jobs(
     ctx: &Ctx,
@@ -1153,10 +1154,11 @@ fn look_jobs(
             .get("argv")
             .and_then(Value::as_array)
             .map_or(&[][..], |a| core_values(a));
+        let same = had == words.as_slice();
         let to = match (&prog, v.get("program")) {
-            (Some(p), Some(q)) if p == q => Some(look),
+            (Some(p), Some(q)) if p == q => Some(look || same),
             (Some(_), Some(_)) => None,
-            _ if had == words.as_slice() => Some(look),
+            _ if same => Some(true),
             (None, None)
                 if look && first(had.first().and_then(Value::as_str).map(str::as_bytes)) == by =>
             {
@@ -1176,7 +1178,8 @@ fn look_jobs(
 }
 
 /// Before `look app` starts ARGV in a box that was up (#665): the jobs of its program that earlier
-/// looks left are stopped, whatever their arguments, and their windows gone (job_stop). What to say
+/// looks left are stopped, whatever their arguments, one of `run -d`'s with the same ones too, and
+/// their windows gone (job_stop). What to say
 /// of it: each one stopped, and each that stays (`run -d`'s, or one that may be another program). Refuses, before
 /// anything is started, when one cannot be stopped or a window of it stays.
 pub fn look_replace(ctx: &Ctx, argv: &[Vec<u8>]) -> crate::exit::Res<Vec<Vec<u8>>> {
@@ -1191,27 +1194,35 @@ pub fn look_replace(ctx: &Ctx, argv: &[Vec<u8>]) -> crate::exit::Res<Vec<Vec<u8>
     let mut said = Vec::new();
     if !looks.is_empty() {
         let recs: Vec<std::path::PathBuf> = looks.iter().map(|j| j.file.clone()).collect();
+        // (read before they are stopped)
+        let by_look: Vec<bool> = recs
+            .iter()
+            .map(|f| record(f).is_some_and(|v| v.get("look") == Some(&Value::Bool(true))))
+            .collect();
         let all = || looks.iter().map(named).collect::<Vec<_>>().join(&b", "[..]);
         match job_stop(ctx, &recs)? {
-            Stop::Done { .. } => said.extend(looks.iter().map(|j| {
-                cat!(
-                    "stopped ",
-                    named(j),
-                    ", left running by an earlier look (one started with omabox run -d is kept)"
-                )
-            })),
+            Stop::Done { .. } => {
+                said.extend(looks.iter().zip(&by_look).map(|(j, look)| {
+                    let why = if *look {
+                        ", left running by an earlier look"
+                    } else {
+                        ", started by run -d with the same arguments"
+                    };
+                    cat!("stopped ", named(j), why)
+                }));
+            }
             Stop::Stuck(_) => {
                 return Err(ctx.die(cat!(
                     "look: ",
                     all(),
-                    ", left by an earlier look, still runs after SIGKILL; nothing started"
+                    ", which ran already, still runs after SIGKILL; nothing started"
                 )));
             }
             Stop::Window(still) => {
                 return Err(ctx.die(cat!(
                     "look: ",
                     all(),
-                    ", left by an earlier look, ended, but its window ",
+                    ", which ran already, ended, but its window ",
                     still.join(&b' '),
                     " is still there; nothing started"
                 )));
@@ -3221,7 +3232,7 @@ mod tests {
         // (the third: a look's through the same launcher or `sh -c`, which may be another program's)
         for (cmd, looks, runs, maybe) in [
             ("foot -T four", "11 13", "12", ""),
-            ("foot -T two", "11 13", "12", ""),
+            ("foot -T two", "11 12 13", "", ""),
             ("kitty -T one", "", "", ""),
             ("python3 ./a.py y", "14", "", ""),
             ("python3 b.py x", "", "", ""),
@@ -3232,7 +3243,7 @@ mod tests {
             ("timeout 600 kitty", "", "", "17"),
             ("flatpak run org.a.B", "", "", "18"),
             ("flatpak run org.a.A", "18", "", ""),
-            ("/usr/bin/timeout 9 foot", "", "19", "17"),
+            ("/usr/bin/timeout 9 foot", "19", "", "17"),
         ] {
             assert_eq!(
                 of(cmd),

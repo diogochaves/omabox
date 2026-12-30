@@ -19003,7 +19003,7 @@ from them.
     as `--replace` matches, the last look's app stayed when an argument changed, and tiled beside the new one it halved the
     shot. By the program alone, a look would end what the caller started with `run -d`. So a look marks its job's record
     (`look: true`, written by look once `run -d` is back: no option of `run`'s), and only marked jobs of the same program are
-    stopped. The program is `program_word`'s, resolved when the job starts and kept in the record (`program`): a script's
+    stopped, and one of `run -d`'s with the same whole command, which `--replace` always took. The program is `program_word`'s, resolved when the job starts and kept in the record (`program`): a script's
     path is relative to that directory, not to the next look's. `sh -c CODE` has none: its whole command must match.
     Nor has a launcher (`timeout 600 foot`, `flatpak run ID`, `cargo run`: `runs_another`'s list), or a look of one app
     would stop another started through it. Not looked through: each has options of its own, and one misread stops the

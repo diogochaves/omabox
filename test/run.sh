@@ -31003,12 +31003,17 @@ t_look_box() {
   check_eq "...another command of the same launcher: both stay" "lk4 lk5" "$(ob windows -b "$B" --json | jq -r '[.[].title] | sort | join(" ")')"
   check_match "...said, with what stops it" $'\n'"note: timeout 600 foot -T lk4 sh -c sleep 600 \(pid ([0-9]+)\), left by an earlier look, runs beside it: .* omabox stop -b $B [0-9]+ stops it" "$out"
   ob stop -b "$B" --all >/dev/null 2>&1
+  j=$(ob run -b "$B" -d -q -- foot -T lk0 sh -c 'sleep 600' 2>/dev/null)
+  ob wait -b "$B" window 'title:^lk0$' >/dev/null 2>&1
+  out=$(ob look app -b "$B" -- foot -T lk1 sh -c 'sleep 600' 2>&1)
+  check_eq "...a job run -d started with other arguments: not stopped" "lk0 lk1" "$(ob windows -b "$B" --json | jq -r '[.[].title] | sort | join(" ")')"
+  check_match "...said, with what stops it" $'\n'"note: foot -T lk0 sh -c sleep 600 \(pid $j\) runs beside it, started by run -d: omabox stop -b $B $j" "$out"
+  ob stop -b "$B" --all >/dev/null 2>&1
   j=$(ob run -b "$B" -d -q -- foot -T lk1 sh -c 'sleep 600' 2>/dev/null)
   ob wait -b "$B" window 'title:^lk1$' >/dev/null 2>&1
   out=$(ob look app -b "$B" -- foot -T lk1 sh -c 'sleep 600' 2>&1)
-  check_eq "...a job run -d started: not stopped, even with the same arguments" "lk1 lk1" "$(ob windows -b "$B" --json | jq -r '[.[].title] | join(" ")')"
-  check_match "...said, with what stops it" $'\n'"note: foot -T lk1 sh -c sleep 600 \(pid $j\) runs beside it, started by run -d: omabox stop -b $B $j" "$out"
-  ob stop -b "$B" "$j" >/dev/null 2>&1
+  check_eq "...with the same arguments: replaced, as before 1.21" lk1 "$(ob windows -b "$B" --json | jq -r '[.[].title] | join(" ")')"
+  check_match "...said" $'\n'"note: stopped foot -T lk1 sh -c sleep 600 \(pid $j\), started by run -d with the same arguments" "$out"
   check_match "--fresh with -b: refused" "look: --fresh starts a box of its own: not with -b NAME" "$(ob look app --fresh -b "$B" -- foot 2>&1)"
   # The plain look: only what is new.
   out=$(ob look -b "$B" 2>&1); rc=$?
