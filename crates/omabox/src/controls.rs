@@ -145,11 +145,22 @@ pub fn text_items(out: &[u8]) -> Vec<Control> {
 /// a box started by it.
 const CUT_LINES: [&[u8]; 2] = [b"read: cut", b"controls: cut"];
 fn is_cut_line(l: &[u8]) -> bool {
-    let l = l
-        .strip_prefix(b"omabox-tree: ")
+    CUT_LINES.contains(&bare_line(l))
+}
+fn bare_line(l: &[u8]) -> &[u8] {
+    l.strip_prefix(b"omabox-tree: ")
         .unwrap_or(l)
-        .trim_ascii_end();
-    CUT_LINES.contains(&l)
+        .trim_ascii_end()
+}
+
+/// The helper's line for a --find that found nothing and looks through long texts to their end (#671).
+/// A helper of 1.20 or before, in a box started by it, looks at 4000 characters of each and says none.
+const TO_THE_END: &[u8] = b"find: to the end";
+
+/// Whether the helper whose words WHY are looks through long texts, by that line.
+pub fn looks_to_the_end(why: &[u8]) -> bool {
+    why.split(|&c| c == b'\n')
+        .any(|l| bare_line(l) == TO_THE_END)
 }
 
 /// Whether the helper read the window whole: a walk stopped at its deadline, at its node budget, or
@@ -166,11 +177,11 @@ pub fn walk_whole(why: &[u8]) -> bool {
     })
 }
 
-/// The helper's words for people: its machine line (walk_whole's) left out.
+/// The helper's words for people: its machine lines (walk_whole's, looks_to_the_end's) left out.
 pub fn why_words(why: &[u8]) -> Vec<u8> {
     let kept: Vec<&[u8]> = why
         .split(|&c| c == b'\n')
-        .filter(|l| !is_cut_line(l))
+        .filter(|l| !is_cut_line(l) && bare_line(l) != TO_THE_END)
         .collect();
     let mut out = kept.join(&b'\n');
     while out.last() == Some(&b'\n') {
@@ -1233,6 +1244,16 @@ mod tests {
         );
         assert_eq!(why_words(b"controls: cut"), b"");
         assert_eq!(why_words(b"no cut here"), b"no cut here");
+        // (#671: a helper of before says no such line; what was looked for is no word of the helper's)
+        let end = b"omabox-tree: nothing in the window holds \"x\" (2 lines)\nomabox-tree: find: to the end\n";
+        assert!(looks_to_the_end(end) && walk_whole(end));
+        assert_eq!(
+            why_words(end),
+            b"omabox-tree: nothing in the window holds \"x\" (2 lines)"
+        );
+        assert!(!looks_to_the_end(
+            b"nothing in the window holds \"find: to the end\" (2 lines)"
+        ));
     }
 
     #[test]

@@ -32,8 +32,9 @@ pub const NOT_KNOWN: &[u8] = b"not known gone: ";
 pub enum Try {
     /// TEXT is there: the lines holding it (as `tree --find` prints them).
     Held(Vec<u8>),
-    /// The tree was read whole and holds no TEXT: omabox-tree's words.
-    Not(Vec<u8>),
+    /// The tree was read whole and holds no TEXT: omabox-tree's words; and, when a text in it was too
+    /// long to be looked through to its end, that (#671): no reason for a --gone to wait on.
+    Not(Vec<u8>, Option<Vec<u8>>),
     /// The read was cut short (its deadline, the node limit, an app that stopped answering) and what
     /// it read holds no TEXT: not known gone (#603). Omabox-tree's words.
     Part(Vec<u8>),
@@ -44,34 +45,20 @@ pub enum Try {
 }
 
 /// The window or layer to read now, as a selector `tree::read` takes (its address), or why none.
-enum Target {
+pub enum Target {
     Win(Vec<u8>),
     Layer(Vec<u8>),
     Absent(Vec<u8>),
 }
 
-fn target(ctx: &mut Ctx, w: &TreeWant) -> Res<Target> {
+/// What W names now. Several, or a selector that does not read: said, exit 2; a box that did not list
+/// its windows or layers: exit NO_ANSWER, not said.
+pub fn target(ctx: &mut Ctx, w: &TreeWant) -> Res<Target> {
     if !w.layer.is_empty() {
         let lys = strip_nl(&muted(|| hypr_json(ctx, &["layers"])).map_err(|_| Exit(NO_ANSWER))?);
-        let all = jq::jq(
-            &["-c", crate::jqprog::LAYER_LIST_JQ],
-            Some(&lys),
-            jq::Err::Null,
-        );
-        if !all.ok() {
+        let Some((hits, big)) = crate::layer::layer_found(&lys, &w.layer) else {
             return Err(Exit(NO_ANSWER));
-        }
-        let hits = Args::new(&["-c"])
-            .kv("--arg", "s", &w.layer)
-            .arg(crate::jqprog::LAYER_HITS_JQ)
-            .run(Some(&all.text()), jq::Err::Inherit)
-            .text();
-        let big = jq::jq(
-            &["-c", crate::jqprog::LAYER_BIG_JQ],
-            Some(&hits),
-            jq::Err::Inherit,
-        )
-        .text();
+        };
         return Ok(match jq_length(&big).as_slice() {
             b"1" => Target::Layer(cat!("address:", jq_r(".[0].address", &big))),
             b"0" if jq_length(&hits) != b"0" => {
@@ -113,6 +100,22 @@ fn target(ctx: &mut Ctx, w: &TreeWant) -> Res<Target> {
             return Err(Exit(2));
         }
     })
+}
+
+impl TreeWant {
+    /// The same text, in the window or on the layer T alone (its address).
+    pub fn only(&self, t: &Target) -> TreeWant {
+        let (sels, layer) = match t {
+            Target::Win(a) => (vec![a.clone()], Vec::new()),
+            Target::Layer(l) => (Vec::new(), l.clone()),
+            Target::Absent(_) => (self.sels.clone(), self.layer.clone()),
+        };
+        TreeWant {
+            text: self.text.clone(),
+            sels,
+            layer,
+        }
+    }
 }
 
 /// The seconds a read may take before DEADLINE (a mono_ms time), as `timeout` takes them: the time
@@ -176,7 +179,13 @@ pub fn try_once(ctx: &mut Ctx, w: &TreeWant, find: &[u8], deadline: i64) -> Res<
     Ok(match r.rc {
         0 => Try::Held(r.out),
         1 if !r.whole => Try::Part(first(&r.why)),
-        1 => Try::Not(first(&r.why)),
+        1 => {
+            let mut why = first(&r.why);
+            if let Some(l) = &r.long {
+                why = cat!(why, "; ", l);
+            }
+            Try::Not(why, r.long)
+        }
         3 | 5 | 6 | 7 => Try::NoTree(cat!(r.what, ": ", first(&r.why))),
         // (killed at the deadline: the app busy or hung, said at the 124)
         124 => Try::NoTree(cat!(r.what, " did not answer in time (busy or hung?)")),
@@ -283,14 +292,89 @@ pub fn window_at(ctx: &Ctx, x: &[u8], y: &[u8]) -> Vec<u8> {
 pub struct TreeProbe {
     pub want: TreeWant,
     pub gone: bool,
+    /// --window-stays (#658): the one window or layer that must be there to the end, gone never by
+    /// its going; what it is once the first try found it.
+    pub stays: Option<Stay>,
     pub shot: Vec<Vec<u8>>,
     pub need: u32,
     pub streak: std::cell::Cell<u32>,
 }
 
+/// --window-stays' window or layer: PIN, it by its address, from the first try that finds it (so
+/// neither another that SEL matches later nor the next active window stands for it); MISSED: the last
+/// try found none.
+#[derive(Default)]
+pub struct Stay {
+    pub pin: std::cell::RefCell<Option<TreeWant>>,
+    pub missed: std::cell::Cell<bool>,
+}
+
+/// --window-stays, before a read: Ok(what to read, its address), or Err(the try's answer) when there is
+/// nothing to read. One seen before that is gone ends the wait, not known; so does none in two tries
+/// running (between two windows none is active for a moment), or at the last one.
+fn stay_target(
+    ctx: &mut Ctx,
+    p: &TreeProbe,
+    s: &Stay,
+    last: bool,
+) -> Result<TreeWant, (i32, Vec<u8>)> {
+    let seen = s.pin.borrow_mut().take();
+    let t = match target(ctx, seen.as_ref().unwrap_or(&p.want)) {
+        Ok(t) => t,
+        Err(Exit(NO_ANSWER)) => {
+            *s.pin.borrow_mut() = seen;
+            return Err((1, Vec::new()));
+        }
+        Err(_) => return Err((2, Vec::new())),
+    };
+    let Target::Absent(why) = t else {
+        let w = p.want.only(&t);
+        s.missed.set(false);
+        *s.pin.borrow_mut() = Some(p.want.only(&t));
+        return Ok(w);
+    };
+    p.streak.set(0);
+    if seen.is_none() && !s.missed.replace(true) && !last {
+        return Err((0, cat!("no ", why)));
+    }
+    let kind = if p.want.layer.is_empty() {
+        "window"
+    } else {
+        "layer"
+    };
+    let why = if seen.is_some() {
+        cat!("the ", kind, " closed")
+    } else {
+        why
+    };
+    Err((
+        0,
+        cat!(
+            "stop no ",
+            kind,
+            ": ",
+            why,
+            ", so ",
+            crate::settle::quoted(&p.want.text),
+            " is not known gone"
+        ),
+    ))
+}
+
 /// wait.rs's tree_probe, one try: "yes DETAIL" / "no DETAIL"; the shot taken at the yes that ends the wait.
 pub fn answer(ctx: &mut Ctx, p: &TreeProbe, t0: i64, tmo: i64) -> (i32, Vec<u8>) {
-    let w = &p.want;
+    let pinned;
+    let w = if let Some(s) = &p.stays {
+        match stay_target(ctx, p, s, mono_ms() - t0 >= tmo) {
+            Ok(t) => {
+                pinned = t;
+                &pinned
+            }
+            Err(a) => return a,
+        }
+    } else {
+        &p.want
+    };
     let got = match try_once(ctx, w, &w.text, t0 + tmo) {
         Ok(t) => t,
         Err(Exit(2)) => return (2, Vec::new()),
@@ -298,6 +382,14 @@ pub fn answer(ctx: &mut Ctx, p: &TreeProbe, t0: i64, tmo: i64) -> (i32, Vec<u8>)
         Err(Exit(NO_ANSWER)) => return (1, Vec::new()),
         Err(_) => return (3, Vec::new()),
     };
+    // (--window-stays: still there after the read that did not hold it; an app closing its window goes
+    // on answering)
+    if let Some(s) = &p.stays
+        && matches!(got, Try::Not(..) | Try::Absent(_))
+        && let Err(a) = stay_target(ctx, p, s, true)
+    {
+        return a;
+    }
     let (yes, detail) = match (got, p.gone) {
         (Try::Held(l), false) => (true, first_and_more(&l)),
         (Try::Held(l), true) => {
@@ -307,10 +399,10 @@ pub fn answer(ctx: &mut Ctx, p: &TreeProbe, t0: i64, tmo: i64) -> (i32, Vec<u8>)
                 cat!(n.to_string(), " holding it: ", first_and_more(&l)),
             )
         }
-        (Try::Not(_), true) => (true, Vec::new()),
-        (Try::Absent(why), true) => (true, why),
+        (Try::Not(_, long), true) => (true, long.unwrap_or_default()),
+        (Try::Absent(why), true) => (p.stays.is_none(), why),
         (Try::Part(why), true) => (false, cat!(NOT_KNOWN, "the read was cut short: ", why)),
-        (Try::Not(why) | Try::Part(why) | Try::NoTree(why) | Try::Absent(why), false) => {
+        (Try::Not(why, _) | Try::Part(why) | Try::NoTree(why) | Try::Absent(why), false) => {
             // (the last try: what the tree has instead, said)
             let why = if mono_ms() - t0 >= tmo {
                 instead(ctx, w, &why)
@@ -412,7 +504,7 @@ pub fn expect(ctx: &Ctx, w: &TreeWant, left_ms: i64) -> Res<(bool, Vec<u8>)> {
         };
         let why = match got {
             Try::Held(l) => return Ok((true, first_and_more(&l))),
-            Try::Not(why) | Try::Part(why) | Try::NoTree(why) | Try::Absent(why) => why,
+            Try::Not(why, _) | Try::Part(why) | Try::NoTree(why) | Try::Absent(why) => why,
         };
         if mono_ms() - t0 >= left_ms {
             return Ok((false, instead(&mut c, w, &why)));

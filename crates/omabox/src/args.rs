@@ -55,7 +55,7 @@ pub fn cmd_opts(cmd: &[u8]) -> Option<&'static str> {
             "-b= --box= --since= --mark? --grep= -i --json -f --follow --until= --timeout= -n=",
         ),
         b"wait" => Some(
-            "-b= --box= --json --ignore= --timeout= --quiet= --strict -g= -w= --window= --active --gone --focused -i --monitor= -l= --layer= --shot= --since= --like= --grep= --similar=",
+            "-b= --box= --json --ignore= --timeout= --quiet= --strict -g= -w= --window= --active --gone --focused -i --monitor= -l= --layer= --shot= --since= --like= --grep= --similar= --window-stays",
         ),
         b"windows" | b"jobs" => Some("-b= --box= --json"),
         b"stop" => Some("-b= --box= --all"),
@@ -63,7 +63,9 @@ pub fn cmd_opts(cmd: &[u8]) -> Option<&'static str> {
             "-b= --box= -w= --window= --active --size= --float --tile --fullscreen? --maximize? --pin? --json",
         ),
         b"scene" => Some("-b= --box= --timeout= --json"),
-        b"tree" => Some("-b= --box= -w= --window= --active -l= --layer= --find= --json --all"),
+        b"tree" => {
+            Some("-b= --box= -w= --window= --active -l= --layer= --find= --absent= --json --all")
+        }
         b"controls" => Some(
             "-b= --box= -w= --window= --active -l= --layer= --find= --role= --limit= --scroll --json",
         ),

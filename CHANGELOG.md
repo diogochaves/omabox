@@ -9,10 +9,21 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 - `press` says each other window one press opened: `also opened: WINDOW` after the one it lists, and `also_opened` in
   `--json` ([#652](https://github.com/diogochaves/omabox/issues/652)).
 
+- `tree --absent TEXT` checks that a window does not show something: 0 only when the window is up, was read whole and
+  nothing in it holds TEXT; 1 when it is there, 2 with no such window, 124 when no read was whole. `! tree --find TEXT`
+  also passed with the app dead or the read cut short ([#658](https://github.com/diogochaves/omabox/issues/658)).
+- `wait tree TEXT --gone --window-stays`: the text gone with its window still up. When the window closes, or none
+  matched, the wait ends unknown (1); without the option that still counts as gone
+  ([#658](https://github.com/diogochaves/omabox/issues/658)).
+
 ### Changed
 - [Trying someone else's shell](docs/trying-a-shell.md) starts from `up --pkg` and `omabox aur build`, with the command
   for Dux Shell, Noctalia, Waybar and Caelestia, and says what a shell's profile does
   ([#673](https://github.com/diogochaves/omabox/issues/673)).
+
+- `tree` says on stderr when it cut a name or text at 80 characters or a value at 40, on one line with a cut list: a
+  `tree | grep` for words past the cut found nothing and was told nothing
+  ([#659](https://github.com/diogochaves/omabox/issues/659)).
 
 ### Fixed
 - A lock held around `omabox up` (`flock LOCK omabox up`) stayed held for as long as the box was up: the box's idle
@@ -21,6 +32,19 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 - `run -d --wait` right after another window closed (a restart by hand) took that window's fading out for the app drawing.
   It goes on to the app's own window now, up to 5 s, and says so when none has opened. A window that got the address of
   the one just closed is said as opened, not as a new title ([#670](https://github.com/diogochaves/omabox/issues/670)).
+
+- `wait tree TEXT --layer NAMESPACE:top` (or another edge) never found the layer, which `tree --layer` does, so `--gone`
+  was satisfied with the text on it ([#658](https://github.com/diogochaves/omabox/issues/658)).
+- `tree` counted rows that are not showing (a closed dialog's, a hidden help text's) towards the 50 it reads of a list:
+  it said a list was cut when nothing on screen was left out, and could miss a control after them
+  ([#657](https://github.com/diogochaves/omabox/issues/657)).
+- `tree --find` and `wait tree` looked at the first 4000 characters of a name or text and said that a word past them,
+  such as a log's last line, was not there; `--gone` was satisfied with it in the window. They look through all of it,
+  and say when a text is too long for that (over 8 million characters)
+  ([#671](https://github.com/diogochaves/omabox/issues/671)).
+- `tree`, `controls` and `press` filled a Qt app's own log with accessibility warnings, one for each slider, spin box
+  and progress bar, so `log run` showed those and not what the app said. A very large GTK 3 window takes longer to read
+  for it (4000 nodes: 1 s, was half) ([#667](https://github.com/diogochaves/omabox/issues/667)).
 
 ## 1.20.0 — 2026-12-30
 

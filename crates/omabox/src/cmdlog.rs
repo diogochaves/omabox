@@ -41,6 +41,7 @@ const KEEP: &[&str] = &[
     "-o",
     "--output",
     "-s",
+    "--absent",
     "--action",
     "--addr",
     "--after",

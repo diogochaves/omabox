@@ -59,7 +59,9 @@ omabox down                               # when done
    sent, not landed: `--wait --tree` says in that call what its tree changed; `--expect tree
    TEXT`: 124 unless it shows. A label, a checked box, a field's text:
    `tree --find TEXT` (~60 tokens), not a shot (~1.2k); the bar, panels, menus: `tree --layer NS
-   --find TEXT`; no tree: `find --image`. Else `windows`, `events`, `log --grep`. `press` prints
+   --find TEXT` (never `tree | grep`: the text view cuts long names and lists; `--find` and `--json`
+   do not miss them); that a text is not there: `tree --absent TEXT` (0 only from a whole read of
+   a window that is up), never `! tree --find`; no tree: `find --image`. Else `windows`, `events`, `log --grep`. `press` prints
    what its press changed (new, changed, gone), so that is often the second look; it presses by
    the control's own action, which proves the app does it, not that a person could (it lands on a
    covered or hidden window too): `press --pointer` or `click` when that is under test.

@@ -144,7 +144,7 @@ Sections:
   `layer NAMESPACE [--gone] [--monitor NAME]` (`omarchy-menu`, `omarchy-notifications`, ...), `job
   [PID] [--gone]` (a `run -d` job's end), `log [PID] RE [-i]` (a line in its log), `log LOG RE [-i]
   [--since OFFSET]` (a new line in a box log: shell, hyprland, ...), `notification RE`, `badge RE`, `tree TEXT [--window SEL |
-  --layer SEL] [--gone] [--shot FILE]`, `until -- CMD` (exit 0 inside the box); `wait for DURATION`
+  --layer SEL] [--gone [--window-stays]] [--shot FILE]`, `until -- CMD` (exit 0 inside the box); `wait for DURATION`
   is a fixed time.
   Options go before or after COND. `window SEL` is satisfied by any window SEL matches, and the line
   names them all (`--focused`: when one of them has focus); only commands acting on one window
@@ -159,7 +159,8 @@ Sections:
   app keeps `--timeout`): satisfied at the first read
   holding it (a toast or a sheet that lasts a second is caught), the line giving that line. `--gone`:
   two whole reads in a row without it, or its window gone (a read cut short proves nothing: 124,
-  "not known gone": wait for something that appears instead). A 124 says what the tree had instead (the lines
+  "not known gone": wait for something that appears instead); `--window-stays`: 1, not satisfied, when the
+  window closed or never was. To check now: `tree --absent TEXT`. A 124 says what the tree had instead (the lines
   holding TEXT's name, else why). `--shot FILE` takes a shot the moment it holds. No hand-rolled
   `tree --find` loops.
 - `keys`, `click`, `scroll` and `drag` `--wait` take `--expect tree TEXT`: once the screen settled, the

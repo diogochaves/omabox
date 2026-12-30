@@ -18949,6 +18949,58 @@ from them.
     - Its first-run dialog is modal in the toolkit alone: Hyprland focuses the document and gives it the keys.
     - Calc on plain X11 (`SAL_USE_VCLPLUGIN=gen`, no tree): clicks, a drag over cells, menus and a drag held at the edge
       (it scrolls) land the same at scale 1 and 1.5, checked by the saved files.
+968. **What a tree read makes a Qt app warn of in its own log** (2026-12-30, #667; Qt 6.12.1, at-spi2-core 2.62.2). Two
+    calls, both seen on the box's accessibility bus:
+    - `atspi_value_get_text` is a `Get` of the Value interface's `Text` property. Qt has none and warns `valueInterface
+      does not implement "GetText"`, once a value a read. omabox-tree asks a Qt app for the number at once. The toolkit
+      is the one of the window's own application: a Quickshell process has an empty GTK application too.
+    - libatspi asks every application it meets on the bus for `GetApplicationBusAddress`, for a peer-to-peer connection.
+      Qt warns once a read, the box's own shell included, whichever window is read. `ATSPI_DISABLE_P2P=1`, set before
+      `atspi_init`, stops it. It is for the whole process: there is no asking GTK alone.
+    - The cost, a read that stops at 4000 nodes (medians of 6, in turns with the old build): GTK 3 has such
+      connections and goes from 0.45 to 0.96 s, about 0.13 ms more a node; GTK 4 is within its noise (2.6 and 2.7 s). The
+      trees read were the same.
+
+969. **What `tree`'s text view leaves out, counted** (2026-12-30, #657, #659; follows 869 and 913).
+    - Rows neither SHOWING nor VISIBLE are none of a list's 50. They still count for the 500 children, so a list
+      with 440 hidden rows is gone through: 0.06 s instead of 0.02 (Qt 6.12.1, a list of 490 rows).
+    - Nor are they of the 4000 nodes, or nine closed lists of 490 rows took them all and a button after them, which
+      50 rows of each had left room for, was lost. The first 4000 hidden rows of a read are free (HIDDEN_MOST); those
+      after them count in both again, so a page of hidden lists still ends.
+    - Rows only scrolled out of view (VISIBLE, not SHOWING) keep counting: a page publishes every row of a long list, and
+      without them it would use the budget again (869).
+    - A list is said to be cut only when a row that shows is left out. The look for one stops at the first, so a long list
+      costs a call or two more. The price: hidden rows after that one are in `+N`. An exact count would ask the states of
+      up to 450 rows in every long list.
+    - The note on cut strings is always said, not only when stdout is a pipe: the helper runs in the box and a caller's
+      terminal is not its own. Under `--find` it names only `--json`, since the lines `--find` prints are cut too.
+
+970. **`--find` looks through a text to its end, in parts** (2026-12-30, #671; follows #314's 4000 characters, and #603).
+    - Measured, one `tree --find` of a text of 9 million characters, the first 8388608 looked through (TEXT_MOST):
+      0.13 s in GTK 3, 0.33 s in Qt 6.12.1 (Qt Quick), against 0.03 s without `--find`. Asked for 262144 characters at a
+      time, so neither side holds the whole of it as a message.
+    - Past TEXT_MOST is not "read cut short": every read of that window is so, and `wait tree --gone` waits for a read
+      that is not. It ends, and its line says a text was not looked through to the end. The deadline and an app that
+      stops answering are cuts, there as anywhere.
+    - Qt counts in UTF-16 units: a part that ends inside an emoji comes without it, and so does the next. One a
+      unit short is taken to end there, and the next starts a unit earlier.
+    - A text is left out as its node's name said again only when the name is as long as what was read of it, and is
+      still looked through: "Log" and 4000 newlines begins as the name "Log viewer" does, and hid what came after.
+    - Names come whole in one message whatever is asked, so they are only kept longer. `--json` still prints 4000
+      characters of each: `--wait --tree` compares those, so a change past them is not seen.
+971. **What shows that a text is not in a window** (2026-12-30, #658; `tree --absent`, `wait tree --gone --window-stays`).
+    - Rejected: an exit code of its own for `tree --find`'s "not read". Codes are kept through 1.x, and `! tree --find`
+      passes on any of them.
+    - Two reads end well with nothing left out by the tool, and still show nothing: a window with only its frame (an app
+      that draws by itself, one not ready yet), and Chromium's without its page. Both are 124, told by the tool's own
+      words (its line count, its Chromium note).
+    - A box keeps the omabox-tree it started with, and one from before 970 looks at 4000 characters of each text and
+      says nothing of it. So the tool says when it looks to the end (`find: to the end`), and without that line a text
+      not found is not known absent: 124 at once. `wait tree --gone` still ends there, its line saying it.
+    - A window can close and its app go on answering for it (GTK 3's `hide`), so the window is looked for again after
+      the read that found nothing.
+    - `--window-stays` keeps the first window found, by its address. With no --window the active one is picked again at
+      each read, and when a dialog's app dies the next window, which never had the text, would satisfy the wait.
 976. **Another window's fading out passed for the app drawing** (2026-12-30, #670). `run -d --wait` started right after a
     window closed was satisfied in 0.4 s, by the fade alone.
     - The closing is in the events log *before* the watch's mark (Hyprland says `closewindow` as the fade begins), so it
