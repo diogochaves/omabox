@@ -10,6 +10,9 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 ### Changed
 
 ### Fixed
+- A lock held around `omabox up` (`flock LOCK omabox up`) stayed held for as long as the box was up: the box's idle
+  reaper, and with `--home-ram` the process that holds its HOME, kept the caller's open files. They keep none now, nor
+  does `ask` while it waits ([#669](https://github.com/diogochaves/omabox/issues/669)).
 
 ## 1.20.0 — 2026-12-30
 
