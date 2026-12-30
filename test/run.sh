@@ -24993,7 +24993,7 @@ PY
     check_match "...a name's start (any case), --no-changes: the first line alone" "^0 pressed by action click: $n button \"Approve\"( \\[[a-z ]+\\])?\$" "$rc $out"
     check "...counted" count "Press GTK4" 3
     rc=0; out=$(ob press -b "$B" "$n" --json 2>/dev/null) || rc=$?
-    check_eq "...--json: one object, its keys" '0 ["changed","closed","control","focus_moved","gone","how","new","opened_not_focused","read","read_why","unchanged"] action true' \
+    check_eq "...--json: one object, its keys" '0 ["also_opened","changed","closed","control","focus_moved","gone","how","new","opened_not_focused","read","read_why","unchanged"] action true' \
       "$rc $(jq -c 'keys' <<<"$out" 2>&1) $(jq -r '"\(.how.way) \(.control.n == '"$n"')"' <<<"$out" 2>&1)"
     check "...counted" count "Press GTK4" 4
     rc=0; out=$(ob press -b "$B" "$n" --pointer 2>&1) || rc=$?
@@ -25111,7 +25111,7 @@ QML
 # focus: one that opens without it (`opened, not focused`), one another app's window covers and takes
 # the focus from; one with the address a closed window had; and what stays as it was: a new window that
 # took the focus, one already open (not said again), another app's alone, the focus going back to a
-# window already there.
+# window already there. Of several opened by one press, a line for each not listed (#652).
 t_press_opened() {
   local B=$P-pro H rc out WO='title:^Opens$'
   python3 -c 'import gi; gi.require_version("Gtk", "4.0")' >/dev/null 2>&1 || { skip "press: a window it opened" "no python3-gobject with GTK 4 here"; return; }
@@ -25134,6 +25134,8 @@ def build(app):
     def late(_):
         window("Late", "Late OK")
         GLib.timeout_add(200, lambda: other() and False)
+    def three(what):
+        for n in ("First", "Second", "Third"): window("%s %s" % (n, what), "%s OK" % n)
     def page(n):
         def following(_):
             pages.pop().destroy()
@@ -25141,8 +25143,11 @@ def build(app):
             GLib.timeout_add(100, lambda: page(n + 1) and False)
         pages.append(window("Page %d" % n, "Next %d" % n, following))
     for label, f in (("Quiet", lambda _: window("Quiet one", "Quiet OK")), ("Plain", lambda _: window("Plain", "Plain OK")),
-                     ("Late", late), ("Other", lambda _: other()), ("Nothing", lambda _: None), ("Pages", lambda _: page(1))):
+                     ("Late", late), ("Other", lambda _: other()), ("Nothing", lambda _: None), ("Pages", lambda _: page(1)),
+                     ("Three", lambda _: three("of three"))):
         x = Gtk.Button(label=label); x.connect("clicked", f); b.append(x)
+    e = Gtk.Entry(); e.update_property([Gtk.AccessibleProperty.LABEL], ["Word"])
+    e.connect("activate", lambda e: three(e.get_text())); b.append(e)
     w.set_child(b); w.present()
 app = Gtk.Application(application_id="org.omabox.Opens")
 app.connect("activate", build)
@@ -25214,6 +25219,27 @@ PY
       "^0 .*\"Next $n\".* closed focus moved to $now .*\"Page $((n + 1))\": [0-9]+ button \"Next $((n + 1))\"" "$rc $(one "$out")"
   done
   check_eq "...one of them had the closed one's address" 1 "$same"
+  # #652: three windows from one press: one listed, a line for each of the other two, in --json too.
+  local three='title:^(First|Second|Third) '
+  three_gone() { ob hyprctl -b "$B" eval 'for _, w in ipairs(hl.get_windows()) do if w.title:match("^First ") or w.title:match("^Second ") or w.title:match("^Third ") then hl.dispatch(hl.dsp.window.close({ window = w })) end end' >/dev/null 2>&1; ob wait -b "$B" --timeout 10s window "$three" --gone >/dev/null 2>&1; }
+  rc=0; out=$(ob press -b "$B" Three --window "$WO" 2>&1) || rc=$?
+  check_match "three windows opened: one listed, a line for each of the others" \
+    '^0 .*focus moved to 0x[0-9a-f]+ [^ ]+ "(First|Second|Third) of three": [0-9]+ button "(First|Second|Third) OK".* also opened: 0x[0-9a-f]+ [^ ]+ "(First|Second|Third) of three" also opened: 0x[0-9a-f]+ [^ ]+ "(First|Second|Third) of three" $' "$rc $(one "$out")"
+  check_eq "...each of the three said once" "First Second Third" "$(grep -oE '"(First|Second|Third) of three"' <<<"$out" | tr -d '"' | cut -d' ' -f1 | sort | xargs)"
+  check "...they close" three_gone
+  rc=0; out=$(ob press -b "$B" Three --window "$WO" --json 2>/dev/null) || rc=$?
+  check_eq "...--json: also_opened, their addresses, none the listed one's" \
+    "0 2 $(ob windows -b "$B" --json | jq -r '[.[] | select(.title | endswith(" of three")).address] | sort | join(" ")')" \
+    "$rc $(jq -r '"\(.also_opened | length) \([.also_opened[].address, (.focus_moved // .opened_not_focused).address] | sort | join(" "))"' <<<"$out" 2>&1)"
+  check "...they close" three_gone
+  rc=0; out=$(ob press -b "$B" Nothing --window "$WO" --json 2>/dev/null) || rc=$?
+  check_eq "...none opened: empty; --no-changes: null" "0 [] null" \
+    "$rc $(jq -c .also_opened <<<"$out" 2>&1) $(ob press -b "$B" Nothing --window "$WO" --no-changes --json 2>/dev/null | jq -c 'if has("also_opened") then .also_opened else "no key" end' 2>&1)"
+  # A title that holds the text given on stdin: not said there either.
+  rc=0; out=$(printf %s "sk-Three-9041" | ob press -b "$B" Word --window "$WO" --text - --enter 2>&1) || rc=$?
+  check_match "...titles holding a text given on stdin: two lines, the text hidden" \
+    '^0 .* also opened: 0x[0-9a-f]+ [^ ]+ "(First|Second|Third) \(hidden: 13 characters\)" also opened: 0x[0-9a-f]+ [^ ]+ "(First|Second|Third) \(hidden: 13 characters\)" $' "$rc $(one "$out")"
+  check_fails "...the text nowhere" grep -q 'sk-Three' <<<"$out"
   check "down" ob down "$B"
 }
 

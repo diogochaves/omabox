@@ -6,6 +6,8 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 ## Unreleased
 
 ### Added
+- `press` says each other window one press opened: `also opened: WINDOW` after the one it lists, and `also_opened` in
+  `--json` ([#652](https://github.com/diogochaves/omabox/issues/652)).
 
 ### Changed
 
