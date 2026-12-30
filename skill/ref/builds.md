@@ -230,6 +230,10 @@ Start from its package, nothing installed (Arch; "A shell tried without installi
 - Another one in the AUR: `omabox aur build` (above), then `--pkg aur/NAME`.
 - A Quickshell config in a folder: `omabox up try --desktop plain --net isolated --ro-bind DIR --shell
   'qs -p DIR'`, its builds brought in by `--ro-bind`, its fonts or starting files by `--seed`.
+- A known shell from a folder (Caelestia, not installed): start it with a script named as its command,
+  `--shell DIR/caelestia` (it sets the paths, then `exec qs -p DIR`), so `up` says `caelestia profile`.
+  `qs -p DIR` gets no state folder (`--seed EMPTY:.local/state/caelestia`); a script with another name
+  gets that neither, nor its idle held off, and the shell's own lock can lock the box for good.
 
 Never run its install script (it writes to the real `~/.config` and uses sudo). What a box blocks for
 this and what it does not (the network without `--net isolated`, code nobody read):
@@ -238,7 +242,8 @@ not read.
 
 - **A box is always a first run**: a fresh HOME meets the bugs a real user meets once. When
   something "never updates", look for a folder or file the shell expects at start and `--seed` it
-  (Caelestia's colour schemes applied only once its empty state folder was there; its profile makes it).
+  (Caelestia's colour schemes applied only once its empty state folder was there; its profile makes it,
+  when `up` names that profile).
 - **Edge gestures**: a panel that opens on a drag from the screen's last pixels wants a slow drag
   with a hold, `drag --steps 40 --hold 300ms` from the edge (`--glide 700ms` missed it at times).
   Its keybinds are in its own Hyprland config, which a plain box does not load: find where its panels

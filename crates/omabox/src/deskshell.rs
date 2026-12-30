@@ -908,6 +908,13 @@ mod tests {
             r("dbus-run-session \"caelestia\" shell").as_deref(),
             Some("caelestia")
         );
+        // (a shell run from a folder, docs/trying-a-shell.md: by its script's name, not its folder's)
+        assert_eq!(r("/x/caelestia").as_deref(), Some("caelestia"));
+        assert_eq!(r("/x/caelestia/start.sh"), None);
+        assert_eq!(
+            r("qs -p /x/caelestia").as_deref(),
+            Some("quickshell-path(/x/caelestia)")
+        );
         // (`qs` is several profiles' program: never by the word alone; nor a word that is none's)
         assert_eq!(r("dbus-run-session qs -c bar"), None);
         assert_eq!(r("qs"), None);

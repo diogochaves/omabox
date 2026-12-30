@@ -49,7 +49,7 @@ Caelestia's own AUR packages need. Where Caelestia is installed, this runs it:
 omabox up try --desktop plain --net isolated --shell 'caelestia shell -d'
 ```
 
-Where it is not, build it in a folder and run it from there, as below.
+Where it is not, build it in a folder and run it from there with a script named `caelestia`, as below.
 
 ## A shell in a folder
 
@@ -64,6 +64,17 @@ Add another for each build or helper the shell needs, and `--seed SRC:DEST` for 
 files. When it needs programs or libraries from the folder too, make CMD a script there that sets
 `PATH`, `LD_LIBRARY_PATH` and `QML_IMPORT_PATH`, then starts the shell.
 
+omabox knows a shell by its command's name, not by what is in the folder. For one it has a profile for
+([below](#shells-omabox-knows)), name the script as the shell's own command:
+
+```sh
+omabox up try --desktop plain --net isolated --ro-bind DIR --shell DIR/caelestia
+```
+
+Under another name (`DIR/start.sh`) the box does nothing for that shell: no state folder, and its own
+idle lock can lock the box, which no password opens. `qs -p DIR` keeps the box from going idle, but
+makes no state folder: add `--seed EMPTY:.local/state/caelestia`, EMPTY being an empty folder.
+
 Never run a shell's install script: those write to your real `~/.config` and use `sudo`.
 
 ## Shells omabox knows
@@ -77,7 +88,9 @@ names it, with the versions it was checked on: `its shell: noctalia (noctalia pr
   idle timeouts in a config you seeded;
 - keeps the box from going idle, so the shell does not blank or lock it.
 
-`up` says each file it changed, always the box's own. Any other shell runs too, without these.
+`up` says each file it changed, always the box's own. Any other shell runs too, without these; so does
+one of these started by a script with another name ([a shell in a folder](#a-shell-in-a-folder)). No
+`its shell:` line from `up` means no profile.
 
 If you use the shell yourself, `omabox up --desktop desk` starts a copy of your own desktop with it
 ([usage](usage.md#a-copy-of-your-own-desktop)).
@@ -108,8 +121,9 @@ Seen in a trial of Caelestia (caelestia-dots/shell `f80a9807`) from a folder:
 
 - **A box is always a first run.** Each box starts with a fresh HOME, so it meets the bugs a real
   user meets only once. Caelestia's colour scheme changes did not apply because its state folder did
-  not exist when the shell started; its profile makes that folder now. When something "never updates"
-  in a shell without a profile, look for a folder or file it expects at start, and `--seed` it.
+  not exist when the shell started; its profile makes that folder now, when `up` names the caelestia
+  profile. When something "never updates" in a shell without its profile, look for a folder or file it
+  expects at start, and `--seed` it.
 - **Edge gestures.** Caelestia's sidebar opens on a drag that starts on the last pixels of the right
   edge. `drag --glide 700ms` from there sometimes missed it; `drag --steps 40 --hold 300ms` from the
   same edge opened it. A plain box does not load the shell's own Hyprland config, so its keybinds are
