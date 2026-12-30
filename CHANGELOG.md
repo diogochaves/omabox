@@ -3,6 +3,14 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update: [docs/install.md](docs/install.md).
 
+## Unreleased
+
+### Added
+
+### Changed
+
+### Fixed
+
 ## 1.20.0 — 2026-12-30
 
 omabox against real apps: a file manager, a video editor, a theme editor, an office suite and a disk map were worked in
