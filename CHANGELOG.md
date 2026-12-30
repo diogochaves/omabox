@@ -3,7 +3,14 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update: [docs/install.md](docs/install.md).
 
-## Unreleased
+## 1.20.0 — 2026-12-30
+
+omabox against real apps: a file manager, a video editor, a theme editor, an office suite and a disk map were worked in
+boxes, and what got in the way is fixed. Files go from one app to another, a Tauri or Wails app can be read and pressed by
+name, and an app with a splash screen is waited for. end-4's dots (illogical-impulse) come up whole as a desk box.
+
+**Start your boxes again after the update**: `omabox down NAME`, then `omabox up` as before. A box started before it
+works on, but drops no file between apps, and `tree` there still sees nothing of a WebKitGTK page.
 
 ### Added
 - A profile for end-4's dots (illogical-impulse): a desk box brings its shell, settings and colours
@@ -22,15 +29,15 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
   ([#662](https://github.com/diogochaves/omabox/issues/662)).
 - **A file dragged or copied from one app to another never arrived in a box** when the apps hand files over through the
   desktop portal, as Qt 6.12 and GTK 4 do: the drag showed its picture, the drop did nothing, and only the app's own log
-  said why. It arrives now. Start your boxes again after the update. A `--systemd` box's user manager says `running`
+  said why. It arrives now. A `--systemd` box's user manager says `running`
   now, not `degraded` ([#656](https://github.com/diogochaves/omabox/issues/656)).
 - **`up --desktop desk` failed for a shell started through a variable** (`qs -c $qsConfig`, as end-4's dots
   do): the variable is read from your Hyprland config, and one that cannot be read is said
   ([#627](https://github.com/diogochaves/omabox/issues/627)).
 - **`up --desktop desk` could leave out a shell's own source files**, taken for secrets by their names or a word in them
   (`PasswordChars.qml`, a translation of "password"), and the shell then did not start. A Quickshell config's source and
-  translations stay out now only for what looks like a real key or token
-  ([#628](https://github.com/diogochaves/omabox/issues/628)).
+  translations stay out now only for what looks like a real key or token. A short password typed into such a source
+  file does go into the box ([#628](https://github.com/diogochaves/omabox/issues/628)).
 
 ## 1.19.0 — 2026-12-29
 
