@@ -18929,6 +18929,26 @@ from them.
       showed (arrows dead after Enter), and `find --image` finds a crop at 1.000.
     - With no driver it panics before a window: `run --wait` gives its exit status and the panic. On an NVIDIA node with a
       screen on the card, #643's note names the node to use. No change to omabox came of it.
+966. **A WebKitGTK app in a box** (2026-12-30, #660, #656; WebKitGTK 2.54.3, a Wails app on each engine). Its sandbox
+    (bwrap, xdg-dbus-proxy) starts inside a box as it is, and the page reaches the accessibility bus through that proxy.
+    - Between the toolkit's widget and `document web` sit a `filler` and a `scroll pane` with neither SHOWING nor VISIBLE (on
+      GTK 3 the socket's `filler` too), so `tree` skipped the page; `--all` had it. `leads_to_page` looks for a showing
+      document under those two roles only. A tab not shown is cut above them on GTK 4, at the toolkit's own widget; GTK 3 has
+      its page in a `page tab` that shows, so there the tab must be selected.
+    - Their window coordinates start at the page's corner, not the window's: with a toolbar above it, `click --find` was
+      off by the toolbar. The screen ones are right on both engines (`page_place`).
+    - GTK 3 nests a notebook's page in its tab's label, whose 30 px cut all of it "out of view", pages or not.
+    - A page's tabs have no action: `press` goes by the pointer, and lands.
+    - A file dropped from a Qt app was refused with omabox-transfer's first keys (32 characters): GTK 4 reads the key
+      into a buffer of 16, 32, 64 bytes and fails to end it, so a key that fills one brings what lies after it. The real
+      portal's have 22. Two Qt apps never showed it.
+967. **LibreOffice 26.8 in a box** (2026-12-30, #661, #663). Writer (GTK 3) can be worked by `tree`, `controls`, `press` and
+    `keys --wait --tree` alone, which gives the paragraph and the word count that changed: replace all, save as, its
+    format question. A 200-paragraph document's tree: 0.2 to 0.4 s.
+    - It maps a splash for 40 ms, twice, 1.5 s apart, before the document: `run --wait` settled between them.
+    - Its first-run dialog is modal in the toolkit alone: Hyprland focuses the document and gives it the keys.
+    - Calc on plain X11 (`SAL_USE_VCLPLUGIN=gen`, no tree): clicks, a drag over cells, menus and a drag held at the edge
+      (it scrolls) land the same at scale 1 and 1.5, checked by the saved files.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

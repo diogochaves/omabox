@@ -324,6 +324,17 @@ pub const POLL_JSON_JQ: &str = r#"{result: $res, condition: ($cond | sub("_probe
         detail: (if $d == "" then null else $d end)}"#;
 /// cursor_now: "X Y".
 pub const CURSOR_JQ: &str = r#"select((.x | type) == "number" and (.y | type) == "number") | "\(.x | floor) \(.y | floor)""#;
+/// The app's own dialog over the window an input went to (#663): words, or nothing.
+pub const DIALOG_OVER_JQ: &str = concat!(
+    plain_jq!(),
+    r#"($t.window.address // null) as $w
+  | [$a.monitors[]? | .activeWorkspace.id, .specialWorkspace.id] as $shown
+  | first($a.clients[]? | select(.address == $w)) as $me
+  | [$a.clients[]? | select(.mapped and .floating and .pid == $me.pid and .address != $w
+      and (.workspace.id as $i | any($shown[]; . == $i)))]
+  | first(.[]) // empty
+  | "its app has \(if (.class // "") == "" then "a window" else .class end) \(.title // "" | .[:40] | tojson) (\(.address)) open over it: a dialog that takes its input?" | plain"#
+);
 /// settle_end --json.
 /// run -d --wait's handoff (#546): from desk_facts' object, the window a command handed off to,
 /// when no window opened: the one focused, else the first retitled; null when none.

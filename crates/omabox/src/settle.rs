@@ -386,6 +386,53 @@ pub struct Settle {
     err: Vec<u8>,
     t0: i64,
     tool: Option<Tool>,
+    /// run -d --wait after a splash (#661): the first watch's start, once a window of the app's came and
+    /// went and the wait went on to the next.
+    first_t0: Option<i64>,
+}
+
+/// Whether snapshot NOW has a mapped window BEFORE had not.
+fn opened_now(before: &[u8], now: &[u8]) -> bool {
+    if now.is_empty() {
+        return false;
+    }
+    let r = Args::new(&["-n"])
+        .kv("--argjson", "b", before)
+        .kv("--argjson", "a", now)
+        .arg("[$b.clients[]? | select(.mapped).address] as $o | any($a.clients[]?; .mapped and (.address as $x | all($o[]; . != $x)))")
+        .run(None, jq::Err::Null);
+    r.ok() && r.text() == b"true"
+}
+
+/// The words for a dialog of the same app over the window TG (desk_target's object) names, in the
+/// snapshot AFTER: a floating window of its process that is not it, on a workspace shown (#663). Empty
+/// for none.
+fn held_by_dialog(tg: &[u8], after: &[u8]) -> Vec<u8> {
+    if tg.is_empty() || after.is_empty() {
+        return Vec::new();
+    }
+    let r = Args::new(&["-n", "-r"])
+        .kv("--argjson", "t", tg)
+        .kv("--argjson", "a", after)
+        .arg(crate::jqprog::DIALOG_OVER_JQ)
+        .run(None, jq::Err::Null);
+    if r.ok() { r.text() } else { Vec::new() }
+}
+
+/// How long run -d --wait waits for the next window once the app's first one closed again (#661).
+const NEXT_WINDOW: Duration = Duration::from_secs(5);
+
+/// The answer LINE of a watch that began MS after the first one, its times from the first's start.
+fn shift_times(line: &[u8], ms: i64) -> Vec<u8> {
+    let words = line.split(|&c| c == b' ').map(|w| {
+        for k in [&b"t="[..], b"first=", b"last="] {
+            if let Some(n) = w.strip_prefix(k).and_then(shell::dec) {
+                return cat!(k, (n + ms).to_string());
+            }
+        }
+        w.to_vec()
+    });
+    words.collect::<Vec<_>>().join(&b' ')
 }
 
 impl Settle {
@@ -791,6 +838,40 @@ impl Settle {
         self.line.starts_with(b"ready")
     }
 
+    /// --timeout's value, the last given (10 s).
+    fn timeout_ms(&self) -> i64 {
+        self.args
+            .windows(2)
+            .rev()
+            .find(|a| a[0] == b"--timeout")
+            .and_then(|a| shell::dec(&a[1]))
+            .unwrap_or(10_000)
+    }
+
+    /// Whether a window opened since the snapshot before the command and no new one is open now, the
+    /// command still running (#661).
+    fn window_gone<S: BoxSys + ?Sized>(&mut self, ctx: &Ctx, sys: &S) -> bool {
+        self.snap_take();
+        if self.before.is_empty() || crate::jobs::job_over(ctx, &self.fpid).is_some() {
+            return false;
+        }
+        let r = jq::jq(
+            &["-r", ".events // empty"],
+            Some(&self.before),
+            jq::Err::Null,
+        );
+        let Some(from) = shell::dec(&r.text()).and_then(|n| usize::try_from(n).ok()) else {
+            return false;
+        };
+        let log = std::fs::read(ctx.at("home").join("events.log")).unwrap_or_default();
+        let new = log.get(from..).unwrap_or_default();
+        let has = |ev: &[u8]| crate::exit::contains(new, ev);
+        has(b"openwindow>>") && has(b"closewindow>>") && {
+            let now = sys.desk_snap(ctx);
+            !now.is_empty() && !opened_now(&self.before, &now)
+        }
+    }
+
     /// The tool stopped without its answer (wait change --since answered at once, #344).
     pub fn stop(&mut self) {
         self.snap_take();
@@ -893,6 +974,9 @@ impl Settle {
                     "' before the screen settled, so this wait gave way (omabox wait released waits for them to give it back; look again after)"
                 ),
             ));
+        }
+        if let Some(first) = self.first_t0 {
+            line = shift_times(&line, self.t0 - first);
         }
         let w = shell::read_fields(&line, 3);
         let (mut res, mut reason) = (w[0].clone(), w[1].clone());
@@ -1150,6 +1234,36 @@ impl Settle {
             res = b"unsatisfied".to_vec();
             msg = cat!(msg, "; the command had ended by then: not its screen");
         }
+        // A splash (#661): a window came and went, and none of the app's is open. Not the app drawn: on
+        // to its next window, and that one held still. None in a few seconds: answered, and said.
+        if res == b"satisfied" && self.facts == "run" && self.window_gone(ctx, sys) {
+            let end = Instant::now() + NEXT_WINDOW;
+            let first = *self.first_t0.get_or_insert(self.t0);
+            let next = || !past(end) && !crate::jobs::job_over(ctx, &self.fpid).is_some();
+            let mut came = false;
+            while !came && next() {
+                crate::sig::sleep(Duration::from_millis(100));
+                came = opened_now(&self.before, &sys.desk_snap(ctx));
+            }
+            let limit = self.timeout_ms() - (mono_ms() - first);
+            if came && limit > 500 {
+                let (before, tree) = (self.before.clone(), self.tree_before.take());
+                let mut tool = vec![b"still".to_vec()];
+                tool.extend(self.args.iter().cloned());
+                tool.extend([b"--timeout".to_vec(), limit.to_string().into_bytes()]);
+                self.finish_tool();
+                self.begin(ctx, &tool)?;
+                self.snap_take();
+                (self.before, self.tree_before) = (before, tree);
+                return self.end_with(sys, ctx, cond, json, sent);
+            }
+            if !came {
+                msg = cat!(
+                    msg,
+                    "; its window closed again and none is open (a splash, or an app gone to the tray): omabox wait window CLASS, or omabox windows"
+                );
+            }
+        }
         // Hyprland's not-responding dialog up (#487, finding 784): a screen held still by an app that
         // answers no ping is not settled, nor is the dialog's coming a change of its own: unsatisfied,
         // said; a 124 says it too.
@@ -1280,7 +1394,6 @@ impl Settle {
                     changes = jq::jq(&["-c", ".changes"], Some(&fx), jq::Err::Inherit).text();
                     lw = jq::jq(&["-r", ".line"], Some(&fx), jq::Err::Inherit).text();
                 }
-                let _ = &tg;
                 // A command that ended with 0, no window of its own opened, and an open window
                 // focused or retitled meanwhile (#546): a single-instance app's launcher, which
                 // handed the request to the window it already had. Said as that.
@@ -1321,6 +1434,13 @@ impl Settle {
                     }
                     if !tt.is_empty() && !fx.is_empty() {
                         self.looked = true;
+                    }
+                    // (#663: the input's own window held by a dialog of its app)
+                    if reason == b"nothing" {
+                        let d = held_by_dialog(&tg, &after);
+                        if !d.is_empty() {
+                            msg = cat!(msg, "; ", d);
+                        }
                     }
                 } else if !lw.is_empty() {
                     msg = cat!(msg, "; ", lw);

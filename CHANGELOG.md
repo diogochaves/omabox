@@ -9,7 +9,17 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 - A profile for end-4's dots (illogical-impulse): a desk box brings its shell, settings and colours
   ([#561](https://github.com/diogochaves/omabox/issues/561)).
 
+### Changed
+- `run -d --wait` goes on to the app's next window when its first one closes again (a splash screen), and says so when
+  none comes ([#661](https://github.com/diogochaves/omabox/issues/661)).
+- `keys --wait` and `click --wait`, when nothing changed, name a dialog of the same app open over the window: it may be
+  holding the input ([#663](https://github.com/diogochaves/omabox/issues/663)).
+
 ### Fixed
+- **`tree`, `controls`, `press` and `click --find` saw nothing of a WebKitGTK page**, so of any Tauri or Wails app
+  ([#660](https://github.com/diogochaves/omabox/issues/660)).
+- `omarchy version` printed nothing in a box, and an app that asks it took the box for an Omarchy too old
+  ([#662](https://github.com/diogochaves/omabox/issues/662)).
 - **A file dragged or copied from one app to another never arrived in a box** when the apps hand files over through the
   desktop portal, as Qt 6.12 and GTK 4 do: the drag showed its picture, the drop did nothing, and only the app's own log
   said why. It arrives now. Start your boxes again after the update. A `--systemd` box's user manager says `running`

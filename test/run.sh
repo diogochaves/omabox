@@ -8014,6 +8014,11 @@ t_main() {
   ob hyprctl -b "$B" dispatch "hl.dsp.exec_cmd('sh -c \"command -v omarchy-version > ~/t149\"')" >/dev/null
   ob wait -b "$B" --timeout 5s until -- test -s /home/sbx/t149 >/dev/null
   check_eq "a bind's omarchy-version is omabox's stand-in" /opt/omabox/share/bin/omarchy-version "$(ob run -b "$B" -- cat /home/sbx/t149)"
+  # Omarchy's dispatcher runs its scripts from its own folder, not PATH (#662).
+  if omarchy_here; then
+    check_eq "omarchy version prints what omarchy-version does" "$(ob run -b "$B" -- omarchy-version 2>&1)" "$(ob run -b "$B" -- omarchy version 2>&1)"
+    check "...and the rest of omarchy is Omarchy's" ob run -b "$B" -- omarchy theme current
+  fi
   # The theme's light or dark mode in the box's dconf (finding 148), for portal dialogs, GTK and Qt.
   if omarchy_here; then
     local mode; mode=$(ob run -b "$B" -- sh -c 'omarchy-theme-color --file ~/.local/state/omarchy/current/theme/colors.toml mode')
@@ -12349,6 +12354,7 @@ open(one, "w").close(); os.makedirs(two, exist_ok=True); open(ro, "w").close(); 
 closed = []
 a.signal_subscribe(N, I, "TransferClosed", P, None, 0, lambda *x: closed.append(x[5].unpack()[0]))
 k = start(a, writable=True, autostop=True)
+print("key of", len(k))   # (never 16 or 32: GTK 4 reads past the end of such a one)
 print("add", add(a, k, one, two), add(a, k, sys.argv[1]))
 print("other app adds", add(b, k, one))
 print("got", get(b, k) == ([one, two, sys.argv[1]],), "again", get(b, k))
@@ -12375,7 +12381,8 @@ EOF
   for b in "${boxes[@]}"; do
     cp "$TMP/t656.py" "$(ob path -b "$b" --home)/t656.py"
     out=$(ob run -b "$b" -- python3 -I /home/sbx/t656.py "$ROOT/README.md" 2>&1); rc=$?
-    check_eq "files pass from one app to another (${b#"$P"-})" "0 add () ()
+    check_eq "files pass from one app to another (${b#"$P"-})" "0 key of 24
+add () ()
 other app adds AccessDenied
 got True again AccessDenied
 closed True
@@ -17028,6 +17035,82 @@ t_throwaway_term() {
     if until_ok 15 bash -c "! '$CLI' ls --json | jq -e '.[] | select(.name | startswith(\"$P-tt-run\"))'" >/dev/null; then ok "...its box gone"
     else no "...its box gone" "$("$CLI" ls 2>&1)"; fi
   fi
+}
+
+# #660 (finding 966): a WebKitGTK page (Tauri, Wails apps). WebKit's own nodes above the page have neither
+# SHOWING nor VISIBLE, and tree, controls, press and click --find saw nothing of it. A page of the test's, on
+# the GTK 4 engine and on the GTK 3 one, each where it is installed; one in a tab not shown stays out.
+t_tree_webkit() {
+  local B=$P-wk v out n=0
+  up_ok "$B" --no-shell --net isolated || { no "up" "$UP_OUT"; return; }
+  cat > "$(ob path -b "$B" --home)/wk.py" <<'EOF'
+import sys, gi
+new = sys.argv[1] == "6"
+gi.require_version("Gtk", "4.0" if new else "3.0")
+gi.require_version("WebKit" if new else "WebKit2", "6.0" if new else "4.1")
+from gi.repository import Gtk, GLib
+if new: from gi.repository import WebKit
+else: from gi.repository import WebKit2 as WebKit
+def page(t): 
+    w = WebKit.WebView()
+    w.load_html(f'<title>{t}</title><h1>{t} heading</h1><button onclick="document.querySelector(\'p\').textContent=\'{t} pressed\'">{t} button</button><button onclick="document.querySelector(\'p\').textContent=\'{t} again\'">again button</button><p>{t} waits</p>', None)
+    return w
+if new:
+    w = Gtk.Window(title="wk6", default_width=700, default_height=400)
+else:
+    Gtk.init([]); w = Gtk.Window(title="wk4", default_width=700, default_height=400)
+nb = Gtk.Notebook()
+nb.append_page(page("front"), Gtk.Label(label="one")); nb.append_page(page("behind"), Gtk.Label(label="two"))
+if new: w.set_child(nb); w.present()
+else: w.add(nb); w.show_all()
+GLib.MainLoop().run()
+EOF
+  for v in 6 4; do
+    ob run -b "$B" -- python3 -c "import gi; gi.require_version('Gtk', '$([ $v = 6 ] && echo 4.0 || echo 3.0)'); gi.require_version('$([ $v = 6 ] && echo WebKit || echo WebKit2)', '$([ $v = 6 ] && echo 6.0 || echo 4.1)')" >/dev/null 2>&1 ||
+      { skip "a WebKitGTK page (engine $v)" "not installed here, or no python3 gi"; continue; }
+    n=$((n+1))
+    ob run -b "$B" -d -q --wait -- python3 -I /home/sbx/wk.py $v >/dev/null 2>&1
+    check "engine $v: its page is in the tree" ob wait -b "$B" --timeout 10s tree "front heading" --window "wk$v"
+    out=$(ob tree -b "$B" --window "wk$v" 2>&1)
+    check_match "...with its button" 'button "front button"' "$out"
+    check_fails "...not the page of the tab that is not shown" grep -q behind <<<"$out"
+    check_match "...a control, in view" '[0-9]+ button "front button"( in "one")?([[:space:]]|$)' "$(ob controls -b "$B" --window "wk$v" 2>&1)"
+    ob press -b "$B" "front button" --window "wk$v" >/dev/null 2>&1
+    check "...pressed by name" ob wait -b "$B" --timeout 5s tree "front pressed" --window "wk$v"
+    # (below the tabs: WebKit places the page's nodes from the page's own corner)
+    ob click -b "$B" --find "again button" --window "wk$v" >/dev/null 2>&1
+    check "...clicked where click --find puts it" ob wait -b "$B" --timeout 5s tree "front again" --window "wk$v"
+    ob stop -b "$B" all >/dev/null 2>&1; ob wait -b "$B" --timeout 5s window "wk$v" --gone >/dev/null 2>&1
+  done
+  ob down "$B" >/dev/null 2>&1
+}
+
+# #661 (finding 967): an app whose first window goes again (a splash) is not drawn yet: run --wait goes on to the
+# next window, and says so when none comes. #663: input a dialog of the same app holds names the dialog.
+t_run_splash() {
+  local B=$P-spl fx=$ROOT/tools/fixture/omabox-fixture out rc a0 a1
+  up_ok "$B" --no-shell --net isolated || { no "up" "$UP_OUT"; return; }
+  out=$(ob run -b "$B" -d --wait -- sh -c "$fx --for 100 --title splash; sleep 1.5; $fx --for 100 --title splash2; sleep 1; exec $fx --title main" 2>&1); rc=$?
+  check_eq "two splashes, then its window: satisfied" 0 "$rc"
+  check_match "...by the window that stays" 'satisfied: still after [2-9]\.[0-9]+s .*window opened, focused: omabox-fixture "main"' "$out"
+  ob stop -b "$B" all >/dev/null 2>&1; ob wait -b "$B" --timeout 5s window main --gone >/dev/null 2>&1
+  out=$(ob run -b "$B" -d --wait -- sh -c "$fx --for 100; exec sleep 60" 2>&1); rc=$?
+  check_match "none after the splash: answered, and said" "satisfied: settled .*its window closed again and none is open" "$out"
+  ob stop -b "$B" all >/dev/null 2>&1
+  out=$(ob run -b "$B" -d --wait -- sh -c "$fx --for 300" 2>&1)
+  check_fails "a command that ended with its window: not waited on" grep -q "closed again" <<<"$out"
+  # A second window of the same process floating over the first, as a dialog is.
+  ob run -b "$B" -d --wait -q -- "$fx" --windows 2 --title dlg >/dev/null 2>&1
+  a0=$(ob windows -b "$B" --json | jq -r '.[] | select(.title == "dlg 0").address')
+  a1=$(ob windows -b "$B" --json | jq -r '.[] | select(.title == "dlg 1").address')
+  ob keys -b "$B" --window "$a0" x >/dev/null 2>&1; sleep 0.5
+  out=$(ob keys -b "$B" --window "$a0" --wait --start 700ms x 2>&1)
+  check_fails "two tiled windows of an app: no dialog named" grep -q "a dialog that takes" <<<"$out"
+  ob lua -b "$B" "hl.dispatch(hl.dsp.window.float({ window = 'address:$a1', action = 'on' }))" >/dev/null 2>&1
+  ob keys -b "$B" --window "$a0" x >/dev/null 2>&1; sleep 0.5
+  out=$(ob keys -b "$B" --window "$a0" --wait --start 700ms x 2>&1)
+  check_match "one floating over the window the keys went to: named" "its app has omabox-fixture \"dlg 1\" \\($a1\\) open over it: a dialog that takes its input\\?" "$out"
+  ob down "$B" >/dev/null 2>&1
 }
 
 # (An up whose `omabox run` is gone, #222, finding 309: ready.rs up_stops_when_its_run_is_gone,
@@ -31538,7 +31621,7 @@ t_gpu_shared_nvidia() {
 
 UNIT=(t_unit_json t_unit_frames t_unit_fd_exposed t_unit_flag_forms t_unit_exit_codes t_unit_cli_contract t_unit_tree_layer t_unit_tree_controls t_unit_ns_fds t_unit_rec_ff t_unit_gdb_crashes t_unit_home_secrets t_unit_down_jail_race t_unit_calibrate t_unit_git_dirs t_unit_on_box_kill t_unit_monitors t_unit_agent_session t_unit_orphan t_unit_clip t_unit_keys_to_box t_unit_shot_hidden t_unit_config t_unit_shot_fit t_unit_bar_seed_note t_unit_bar_filter t_unit_wait t_unit_wait_facts t_unit_pixel t_unit_gpu t_unit_cpu t_unit_pointer t_unit_window_select t_unit_guard_exec_host t_unit_guard_omarchy_shell t_unit_guard_theme_set t_unit_guard_dispatcher t_unit_layout t_unit_parse_mode t_unit_record t_unit_scene t_unit_duration t_unit_deprecated t_unit_mount_rules t_unit_refusals t_unit_run_named_dead t_unit_cli t_unit_uwsm_guard t_unit_install t_unit_host_session t_unit_guard_settings t_unit_guard_codex_merge t_unit_theme_dir t_unit_plugin_cmd t_unit_plugin_link t_unit_shell_warnings t_unit_xwayland t_unit_desk_shell t_unit_no_seed t_unit_desk_fonts t_unit_version t_unit_skill_tools t_unit_bash_changes t_unit_omarchy_contract t_unit_omarchy45 t_unit_inotifywait t_unit_monitor_add_window t_unit_signal_cleanup t_unit_capture_errors t_unit_jailed_caller t_unit_broker_side t_unit_cli_opts t_unit_skill_opts t_unit_rust_ignored t_unit_saves t_unit_host_dispatch t_unit_bench_checks t_unit_mutants
   t_unit_aquamarine t_unit_aq_runpath t_unit_theme_check t_unit_aq_worktree t_unit_setup t_unit_docs t_unit_release t_unit_package_retries t_unit_no_theme t_unit_hyprland t_unit_quickshell t_unit_registry t_unit_leak_scan t_unit_evidence t_unit_jail_policy t_unit_jail_covers t_unit_jail_paths t_unit_relay t_unit_broker_units t_unit_inspect t_unit_parallel t_unit_which t_unit_brief t_unit_run_job t_unit_replace_others t_unit_link_out t_unit_user_unit t_unit_run_cwd_note t_unit_check t_unit_standin_mounts t_unit_doctor t_unit_session_scan t_unit_desk_copy t_unit_autostart t_unit_desk_shell_lua t_unit_missing_hook t_unit_inbox_refusals)
-BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_home_linked t_desk_dms t_desk_waybar t_desk_source t_up_pkg t_pkg_stamp t_pkg_prune t_aur_build t_aur_recipe t_aur_home t_aur_out t_pkg_caches t_pkg_tools t_tools_ns t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_ask t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_edges t_record_input t_record_hold t_record_frames_log t_frames t_frames_nvidia t_gpu_shared t_record_shared t_handover t_vulkan_nvidia t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_reaper_kept t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_file_transfer t_stock_bar t_saves t_save_killed t_save_paused t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
+BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_home_linked t_desk_dms t_desk_waybar t_desk_source t_up_pkg t_pkg_stamp t_pkg_prune t_aur_build t_aur_recipe t_aur_home t_aur_out t_pkg_caches t_pkg_tools t_tools_ns t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_tree_webkit t_run_splash t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_ask t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_edges t_record_input t_record_hold t_record_frames_log t_frames t_frames_nvidia t_gpu_shared t_record_shared t_handover t_vulkan_nvidia t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_reaper_kept t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_file_transfer t_stock_bar t_saves t_save_killed t_save_paused t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
   t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_password t_controls t_controls_cmd t_act t_press t_press_opened t_shot_after t_press_text t_press_more t_press_answers t_press_reach t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_bar t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_seed_unloaded t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_hyprland_folder_libs t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
 
 # The tests of what only Omarchy has (#247): its shell, bar and widget, plugins, themes, the desk's
