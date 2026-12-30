@@ -64,12 +64,16 @@ workaround, re-run `./install.sh --check`, and move the entry to "Dropped" with 
   one, Arch and Debian sid `2026_12_04`, openSUSE Tumbleweed `2026_10_02`; Fedora's was not looked at.
   The simplification below is not done yet.
 - **Check:** `pasta --help | grep -- --no-pidns`.
-- **Then drop:** in `crates/omabox`, `pasta_pid`, `box_pasta`, the `pasta.pid` branch of `box_pid`
-  (`boxes.rs`, `ready.rs`), `kill_box`'s pasta fallback (`teardown.rs`) and pasta's `-P` in `pasta_args` (`net.rs`); add `--no-pidns` to the pasta
-  command. Also: the `pid` and `pasta.pid` mentions in docs/architecture.md and AGENTS.md's
-  teardown line, `t_isolated_no_pidfile`, and `t_stale_pid`'s pasta.pid checks. `t_race` and
-  `t_pasta_dies` find pasta by its `-P` file: match bwrap's arguments in its command line instead.
-  pasta stays bwrap's parent, so `--die-with-parent` stays. Test headless connected and isolated
+- **Then drop:** in `crates/omabox`'s `boxes.rs`, `pasta_pid` and the `pasta.pid` branch of `box_pid`
+  (`child-pid` is the host's pid then), and with them the box's `pid` file; add `--no-pidns` to
+  `pasta_args` (`net.rs`). Also: the `pid` mentions in docs/architecture.md, AGENTS.md's teardown line,
+  `pasta_pid` in SECURITY.md, `t_isolated_no_pidfile`, and `t_stale_pid`'s "a stale pasta.pid reads dead".
+- **Stays:** `box_pasta`, and the `-P` file it reads. The protected ports' rule is changed through it
+  (`Entry::pasta`, `enter.rs`), the reaper watches it (`cmd/reap.rs`), and `up` and `kill_box` find by it a
+  box that has no `info.json` yet (`cmd/up_box.rs`, `teardown.rs`). So `t_race`, `t_pasta_dies` and
+  `t_stale_pid`'s other pasta.pid checks stay as they are.
+- **Check then:** `pasta_command`'s step over pasta's own init (#654): with no pid namespace there may be
+  none. pasta stays bwrap's parent, so `--die-with-parent` stays. Test headless connected and isolated
   boxes, and an interactive one on the real desktop (with the user's go-ahead): a stand-in cannot
   run an interactive box behind pasta (NOTES finding 89).
 
