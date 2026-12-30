@@ -1774,8 +1774,11 @@ fn proc_script(pid: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// The lines a Vulkan app leaves when it could make no surface to show (#643): Godot's, wgpu's two, and
-/// vkcube's last before it crashes.
-const NO_SURFACE: &str = r"Couldn't get Vulkan surface present modes|RequestAdapterError\(NotFound|No GPU adapter found that can configure|^Selected GPU [0-9]+: NVIDIA";
+/// a toolkit's on wgpu that then draws on the CPU (#655).
+const NO_SURFACE: &str = r"Couldn't get Vulkan surface present modes|RequestAdapterError\(NotFound|No GPU adapter found that can configure|can't present to this window";
+
+/// vkcube's last line before it crashes: no failure by itself, so a sign only with no window.
+const VKCUBE_LAST: &str = "^Selected GPU [0-9]+: NVIDIA";
 
 /// Why no window came, when NVIDIA's Vulkan is why (#643): the box is on an NVIDIA GPU without
 /// /dev/nvidia-modeset (#580), so that Vulkan cannot show one, and a `run -d` job with no window or
@@ -1784,13 +1787,7 @@ const NO_SURFACE: &str = r"Couldn't get Vulkan surface present modes|RequestAdap
 /// apps, which may have closed its window) or has a line of NO_SURFACE's in its log. PID: the job asked about; None: any that
 /// runs, or the latest.
 pub fn vulkan_note(ctx: &Ctx, pid: Option<&[u8]>) -> Option<Vec<u8>> {
-    if crate::boxmeta::BoxMeta::load(&ctx.d).render.driver != b"nvidia" {
-        return None;
-    }
-    let BoxPid::Pid(root) = box_pid(&ctx.d) else {
-        return None;
-    };
-    if shell::path(&cat!("/proc/", root, "/root/dev/nvidia-modeset")).exists() {
+    if !vulkan_shows_none(ctx) {
         return None;
     }
     let jobs: Vec<Job> = match pid {
@@ -1801,51 +1798,115 @@ pub fn vulkan_note(ctx: &Ctx, pid: Option<&[u8]>) -> Option<Vec<u8>> {
             now.into_iter().chain(last).collect()
         }
     };
-    let line = Re::new(NO_SURFACE)?;
+    let line = Re::new(&format!("{NO_SURFACE}|{VKCUBE_LAST}"))?;
     let suspects: Vec<Job> = jobs
         .into_iter()
         .filter(|j| {
-            let file = String::from_utf8_lossy(&shell::basename(&j.log)).into_owned();
             j.procs.iter().any(|(host, _)| {
                 procfs::read(host, "maps").is_some_and(|m| {
                     crate::exit::contains(&m, b"/libnvidia-glvkspirv.so")
                         && !crate::exit::contains(&m, b"/libgtk-4.so")
                 })
-            }) || crate::boxes::box_home_read(&ctx.d, &file, crate::boxes::READ_CAP)
-                .is_some_and(|t| t.split(|&c| c == b'\n').any(|l| line.is_match(l)))
+            }) || log_has(ctx, j, &line)
         })
         .collect();
     if suspects.is_empty() {
         return None;
     }
-    let shown: Vec<Value> = ["clients", "layers"]
-        .iter()
-        .filter_map(|q| serde_json::from_slice(&crate::hypr::hypr_json(ctx, &[q]).ok()?).ok())
-        .collect();
-    if shown.len() < 2
-        || suspects.iter().all(|j| {
-            j.procs
-                .iter()
-                .any(|(_, p)| shown.iter().any(|v| has_pid(v, p)))
-        })
-    {
+    let shown = shown_now(ctx)?;
+    if suspects.iter().all(|j| is_shown(&shown, j)) {
         return None;
     }
+    Some(cat!(
+        "note: the app uses Vulkan, which cannot show a window on this box's NVIDIA GPU while an NVIDIA card has a screen connected; ",
+        other_gpu("a box on another GPU can: ")
+    ))
+}
+
+/// The running `run -d` jobs with a window or layer that may be drawing on the CPU, when NVIDIA's
+/// Vulkan is why (#655): the same box as vulkan_note's, and a line of NO_SURFACE's in the job's log. By
+/// the log alone: GTK 4 has the driver's compiler mapped with its window drawn on the GPU (finding 958).
+/// What to say of each, without a `note: `. PID: the job asked about; None: all, each named.
+pub fn cpu_notes(ctx: &Ctx, pid: Option<&[u8]>) -> Vec<Vec<u8>> {
+    let Some(line) = Re::new(NO_SURFACE).filter(|_| vulkan_shows_none(ctx)) else {
+        return Vec::new();
+    };
+    let mut jobs = match pid {
+        Some(p) => job_find(ctx, p).into_iter().collect(),
+        None => jobs_now(ctx),
+    };
+    jobs.retain(|j| log_has(ctx, j, &line));
+    if jobs.is_empty() {
+        return Vec::new();
+    }
+    let Some(shown) = shown_now(ctx) else {
+        return Vec::new();
+    };
+    jobs.iter()
+        .filter(|j| is_shown(&shown, j))
+        .map(|j| {
+            let who = match (pid, j.argv.first()) {
+                (Some(_), _) => b"the app".to_vec(),
+                (None, Some(a)) => cat!("job ", j.pid, " (", word(&shell::basename(a.as_bytes())), ")"),
+                (None, None) => cat!("job ", j.pid),
+            };
+            cat!(
+                who,
+                " may be drawing on the CPU, its frame times not the GPU's: its log says Vulkan could not show its window (on this box's NVIDIA GPU it cannot while an NVIDIA card has a screen connected); ",
+                other_gpu("for GPU rendering: ")
+            )
+        })
+        .collect()
+}
+
+/// Whether NVIDIA's Vulkan can show no window in this box: it is on an NVIDIA GPU without
+/// /dev/nvidia-modeset (#580).
+fn vulkan_shows_none(ctx: &Ctx) -> bool {
+    if crate::boxmeta::BoxMeta::load(&ctx.d).render.driver != b"nvidia" {
+        return false;
+    }
+    let BoxPid::Pid(root) = box_pid(&ctx.d) else {
+        return false;
+    };
+    !shell::path(&cat!("/proc/", root, "/root/dev/nvidia-modeset")).exists()
+}
+
+/// Whether a line of job J's log matches LINE.
+fn log_has(ctx: &Ctx, j: &Job, line: &Re) -> bool {
+    let file = String::from_utf8_lossy(&shell::basename(&j.log)).into_owned();
+    crate::boxes::box_home_read(&ctx.d, &file, crate::boxes::READ_CAP)
+        .is_some_and(|t| t.split(|&c| c == b'\n').any(|l| line.is_match(l)))
+}
+
+/// The box's windows and layers, as hyprctl gives them (None: not both).
+fn shown_now(ctx: &Ctx) -> Option<Vec<Value>> {
+    ["clients", "layers"]
+        .iter()
+        .map(|q| serde_json::from_slice(&crate::hypr::hypr_json(ctx, &[q]).ok()?).ok())
+        .collect()
+}
+
+/// Whether a process of job J has a window or layer in SHOWN (shown_now's).
+fn is_shown(shown: &[Value], j: &Job) -> bool {
+    j.procs
+        .iter()
+        .any(|(_, p)| shown.iter().any(|v| has_pid(v, p)))
+}
+
+/// What to do about a GPU whose Vulkan shows nothing: LEAD and the box on another GPU, if there is one.
+fn other_gpu(lead: &str) -> Vec<u8> {
     let other = crate::render::render_nodes()
         .into_iter()
         .find(|n| !n.is_nvidia() && !crate::render::software_only_in(n.as_bytes(), b"/"));
-    let fix = match other {
+    match other {
         Some(n) => cat!(
-            "a box on another GPU can: OMABOX_RENDER_NODE=",
+            lead,
+            "OMABOX_RENDER_NODE=",
             n.as_bytes(),
             " omabox up --new"
         ),
         None => b"there is no other GPU here: start the app with its OpenGL renderer".to_vec(),
-    };
-    Some(cat!(
-        "note: the app uses Vulkan, which cannot show a window on this box's NVIDIA GPU while an NVIDIA card has a screen connected; ",
-        fix
-    ))
+    }
 }
 
 /// Whether an object in V (hyprctl's clients or layers) has PID as its `pid`.
@@ -2090,6 +2151,25 @@ pub fn run_mark_end(ctx: &Ctx, mark: Option<(i64, bool)>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #655: the lines of a failed Vulkan surface; vkcube's choice of a GPU is no failure by itself.
+    #[test]
+    fn a_vulkan_surface_that_failed() {
+        let re = Re::new(NO_SURFACE).unwrap();
+        for l in [
+            "app: the window stays on the CPU renderer for now (try 1 of 3): the GPU adapter can't present to this window",
+            "Error: RequestAdapterError(NotFound { active_backends: VULKAN | GL })",
+            "ERROR: Couldn't get Vulkan surface present modes (VkResult error -13).",
+        ] {
+            assert!(re.is_match(l.as_bytes()), "{l}");
+        }
+        assert!(!re.is_match(b"Selected GPU 0: NVIDIA GeForce, type: DiscreteGpu"));
+        assert!(
+            Re::new(VKCUBE_LAST)
+                .unwrap()
+                .is_match(b"Selected GPU 0: NVIDIA GeForce")
+        );
+    }
 
     #[test]
     fn env_prefix_is_looked_through() {

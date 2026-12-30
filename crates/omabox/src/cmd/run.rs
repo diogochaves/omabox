@@ -562,6 +562,12 @@ fn detached(
     }
     let json = st.json;
     let rc = st.end(ctx, "settle", json, b"")?;
+    // (a window that came, settled or still drawing: #655; none: #643)
+    if matches!(rc, 0 | 124) {
+        for n in crate::jobs::cpu_notes(ctx, Some(&jpid)) {
+            say(cat!("note: ", n));
+        }
+    }
     // Not settled, and the job already over: that, not the screen, is the answer (#215).
     if rc == 124 {
         if let Some(n) = crate::jobs::vulkan_note(ctx, Some(&jpid)) {

@@ -31657,6 +31657,22 @@ t_vulkan_nvidia() {
   else skip "a GTK 4 app that opens no window: nothing said of Vulkan" "no GTK 4 for python3 here"; fi
   ob run -b "$B" -d -q --wait -- foot -T vk643 sh -c 'echo "Selected GPU 0: NVIDIA" >&2; exec sleep 60' >/dev/null 2>&1
   check_fails "an app with its window up: nothing said of Vulkan" grep -q "uses Vulkan" <<<"$(ob wait -b "$B" --timeout 1s window class:nope 2>&1)"
+  out=$(ob frames -b "$B" 500ms 2>&1)
+  check_match "frames, no failure in the app's log: its report" "GPU: nvidia" "$out"
+  check_fails "...nothing said of the CPU" grep -q "drawing on the CPU" <<<"$out"
+  ob run -b "$B" -- pkill -x foot >/dev/null 2>&1
+  # #655: Vulkan failed, the app drew by itself: its window is up, and only its log says so.
+  local cpu="may be drawing on the CPU, .*$fix" fell='echo "toolkit: the window stays on the CPU renderer: the GPU adapter can'"'"'t present to this window" >&2; exec foot -T vk655 sleep 60'
+  [ -z "$o" ] || cpu="may be drawing on the CPU, .*for GPU rendering: $fix"
+  out=$(ob run -b "$B" -d --wait -- sh -c "$fell" 2>&1)
+  check_match "run --wait, a window drawn without Vulkan after it failed: its answer (#655)" "satisfied: .*window opened" "$out"
+  check_match "...and that it may be the CPU's" "omabox: note: the app $cpu" "$out"
+  check_fails "...not that no window can come" grep -q "uses Vulkan" <<<"$out"
+  check_match "frames: the job named" $'\n'"job [0-9]+ \(sh\) $cpu" "$(ob frames -b "$B" 500ms 2>&1)"
+  out=$(ob frames -b "$B" 500ms --json 2>/dev/null)
+  check "frames --json: in its notes" jq -e '[.notes[] | select(test("^job [0-9]+ .*may be drawing on the CPU"))] | length == 1' <<<"$out"
+  ob run -b "$B" -- pkill -x foot >/dev/null 2>&1
+  check_match "look app: a note" $'\n'"note: the app $cpu" "$(ob look app -b "$B" -- sh -c "$fell" 2>&1)"
   check "down" ob down "$B"
 }
 

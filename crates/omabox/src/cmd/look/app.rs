@@ -533,6 +533,10 @@ pub(super) fn app_in(ctx: &Ctx, a: &App, name: &[u8], me: u32) -> Res<()> {
         seen.shot = one_shot(a, name, sel, b"5s", true, &mut l);
         seen.window = window_end(name, &j, w, false, &mut l);
         args_missing(ctx, a, name, &j.run_err, &mut l);
+        if let Some(p) = j.pid {
+            let p = p.to_string().into_bytes();
+            l.notes.extend(crate::jobs::cpu_notes(ctx, Some(&p)));
+        }
     }
     job_report(ctx, a, name, &j, l, seen, |output, l| {
         l.problems.extend(problem_lines(&output));

@@ -16,6 +16,10 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
   names it and starts beside it ([#665](https://github.com/diogochaves/omabox/issues/665)).
 
 ### Fixed
+- An app whose Vulkan fails on an NVIDIA GPU and that then draws on the CPU opened its window with nothing said, and
+  `frames` gave the CPU's times beside the GPU's name. When the app's log shows it, `run --wait`, `look app` and `frames`
+  (`notes` in `--json`) say that it may be drawing on the CPU, and which GPU's box to use
+  ([#655](https://github.com/diogochaves/omabox/issues/655)).
 - `look app` left the last look's app running when the arguments differed, and did not say so. It stops the same
   program left by an earlier look, whatever its arguments, and says what it stopped
   ([#665](https://github.com/diogochaves/omabox/issues/665)).
