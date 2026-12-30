@@ -1424,9 +1424,7 @@ pub fn other_gpu(driver: &[u8]) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    /// #338's review: a folder on the way to a shot's -o swapped for a link after shot_path's checks
-    /// (a box HOME is the box's) does not send the write: the file is made and renamed in the folder
-    /// held. By name (the old way, kept here as the control) it lands where the link points.
+    /// #672: a label's text is no code to magick (`@FILE`, `%w`, `\n`, `&lt;`), and a name's fits.
     #[test]
     fn labels_are_the_names() {
         assert_eq!(magick_label(b"@a %w\\n &lt;"), b"\\@a %%w\\\\n \\&lt;");
@@ -1445,6 +1443,9 @@ mod tests {
         );
     }
 
+    /// #338's review: a folder on the way to a shot's -o swapped for a link after shot_path's checks
+    /// (a box HOME is the box's) does not send the write: the file is made and renamed in the folder
+    /// held. By name (the old way, kept here as the control) it lands where the link points.
     #[test]
     fn out_dir_holds_the_folder() {
         let t = std::env::temp_dir().join(format!("omabox-outdir-{}", std::process::id()));

@@ -636,8 +636,9 @@ drawn as a label is escaped, so `@FILE` in it is no file's text (`shots.rs`'s `m
   class with OSC 52: `windows`, a refusal and shot's warning plain);
 - `scene.rs`'s `a_scene_file_is_read_bounded`, `t_unit_scene` (a FIFO, `/dev/zero`, past 1 MiB:
   refused, never waited on);
-- `t_unit_calibrate` (an `msl:` card runs nothing), `t_unit_sheet` (`@FILE` in a name, a FIFO, a link
-  in a box's folder);
+- `t_unit_calibrate` (an `msl:` card runs nothing), `t_unit_sheet` (a FIFO, a link in a box's folder);
+- `shots.rs`'s `labels_are_the_names` and `look/app.rs`'s `contact_sheet_names_each_picture` (`@FILE`
+  in a name is drawn as it is; the second an `#[ignore]` test `t_unit_rust_ignored` runs);
 - `record_stop.rs`'s `box_copy_is_capped` and `box_copy_bounds_a_fifo` (a file swapped for a FIFO
   after its stat is read under a time, not for ever: an `#[ignore]` test `t_unit_rust_ignored`
   runs);

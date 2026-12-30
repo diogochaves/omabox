@@ -2471,10 +2471,13 @@ t_unit_sheet() {
     check "...a label under the picture at $f" test "$(magick "$d/all.png" -crop "480x18+$f+510" +repage -format %k info: 2>/dev/null || echo 0)" -gt 1
   done
   check_match "...of one picture, over an earlier sheet" "^0 .*sheet: 1 picture, 1 a row, 488x" "$(sh_ last.png --output all.png)"
-  # A name is no file's text (finding 974): the sheet as high as a plain name's.
-  printf '%s\n' one two three four five > "$d/notes"; cp "$d/last.png" "$d/@notes"; cp "$d/last.png" "$d/plain"; cp "$d/last.png" "$d/-x.png"
-  sh_ plain -o p.png >/dev/null; sh_ @notes -o q.png >/dev/null
-  check_eq "...a picture named @notes: its name, not that file's text" "$(magick identify -format %h "$d/p.png" 2>&1)" "$(magick identify -format %h "$d/q.png" 2>&1)"
+  # A name is drawn as it is (finding 974): one with \n in it on one line, the sheet as high as a plain
+  # name's. (Not @FILE: magick reads it only at a label's start, where the number is; shots.rs's
+  # labels_are_the_names and look's contact_sheet_names_each_picture have it.)
+  echo text > "$d/notes"; cp "$d/last.png" "$d/plain"; cp "$d/last.png" "$d/a\\nb\\nc\\nd"; cp "$d/last.png" "$d/-x.png"
+  check_match "...a picture with a plain name" "^0 " "$(sh_ plain -o p.png)"
+  check_match "...one with \\n in its name" "^0 " "$(sh_ 'a\nb\nc\nd' -o q.png)"
+  check_eq "...on one line, as it is" "$(magick identify -format %h "$d/p.png" 2>&1)" "$(magick identify -format %h "$d/q.png" 2>&1)"
   check_match "...one named -x.png, after --" "^0 " "$(sh_ -o x.png -- -x.png)"
   # What it refuses: no sheet made, the files there as they were.
   local was; was=$(cat "$d/last.png" "$d/notes" | sha256sum)
