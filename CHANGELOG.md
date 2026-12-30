@@ -13,6 +13,9 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 - A lock held around `omabox up` (`flock LOCK omabox up`) stayed held for as long as the box was up: the box's idle
   reaper, and with `--home-ram` the process that holds its HOME, kept the caller's open files. They keep none now, nor
   does `ask` while it waits ([#669](https://github.com/diogochaves/omabox/issues/669)).
+- `run -d --wait` right after another window closed (a restart by hand) took that window's fading out for the app drawing.
+  It goes on to the app's own window now, up to 5 s, and says so when none has opened. A window that got the address of
+  the one just closed is said as opened, not as a new title ([#670](https://github.com/diogochaves/omabox/issues/670)).
 
 ## 1.20.0 — 2026-12-30
 

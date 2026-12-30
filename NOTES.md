@@ -18949,6 +18949,15 @@ from them.
     - Its first-run dialog is modal in the toolkit alone: Hyprland focuses the document and gives it the keys.
     - Calc on plain X11 (`SAL_USE_VCLPLUGIN=gen`, no tree): clicks, a drag over cells, menus and a drag held at the edge
       (it scrolls) land the same at scale 1 and 1.5, checked by the saved files.
+976. **Another window's fading out passed for the app drawing** (2026-12-30, #670). `run -d --wait` started right after a
+    window closed was satisfied in 0.4 s, by the fade alone.
+    - The closing is in the events log *before* the watch's mark (Hyprland says `closewindow` as the fade begins), so it
+      is looked for by the lines' time, up to 1.5 s before the watch.
+    - **A new window often has the address of the one just closed**: told apart by address alone, the app's window was
+      "none opened" and "title now". Windows are compared by address, pid and `stableId`.
+    - A new layer counts only from a program that had none: the shell's toast beside its bar is not the app.
+    - Rejected: waiting whenever nothing opened. A program that draws no window would take 5 s more each time. As it is,
+      only one started within 1.5 s of a closing, and still running, does: it cannot be told from an app slow to open.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

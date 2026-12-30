@@ -230,6 +230,9 @@ Sections:
   only on its toasts; Omarchy 4.5's, mapped with none, is not named then), `no window from pid 1240 yet` (run -d); then `no window, layer or focus changed`, or what did (a window
   opened off screen). When it says both, look (`windows`, `tree`, a shot) before sending again; the
   input was sent. `unknown` (1) adds nothing. The exit code is the screen's, never the desktop's.
+- `run -d --wait` while a splash or another window has just closed, and the command has no window or
+  layer yet: it waits up to 5 s more for one (within `--timeout`). `none of the command's has opened
+  yet` in a satisfied line: nothing of the app's is on the screen, `wait window CLASS` before a shot.
 - While Hyprland's "Application Not Responding" dialog is up, the line ends with `APP is not
   responding (Hyprland's dialog, since N s)` (`; but ...` after a satisfied one), as `wait still`
   says it; with `--window`, only for that window's app. The wait is not made longer and the exit

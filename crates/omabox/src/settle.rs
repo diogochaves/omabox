@@ -391,7 +391,9 @@ pub struct Settle {
     first_t0: Option<i64>,
 }
 
-/// Whether snapshot NOW has a mapped window BEFORE had not.
+/// Whether snapshot NOW has a mapped window BEFORE had not, or a layer of a program that had none (a
+/// shell's toast or menu, beside its bar, is not the app drawing: #670). By its process and id too: a
+/// new window often gets the address of the one just closed.
 fn opened_now(before: &[u8], now: &[u8]) -> bool {
     if now.is_empty() {
         return false;
@@ -399,7 +401,13 @@ fn opened_now(before: &[u8], now: &[u8]) -> bool {
     let r = Args::new(&["-n"])
         .kv("--argjson", "b", before)
         .kv("--argjson", "a", now)
-        .arg("[$b.clients[]? | select(.mapped).address] as $o | any($a.clients[]?; .mapped and (.address as $x | all($o[]; . != $x)))")
+        .arg(
+            r#"def ls: [.layers[]?.levels[]?[]?];
+            def same($o): .address == $o.address and .pid == $o.pid and .stableId == $o.stableId;
+            [$b.clients[]? | select(.mapped)] as $o | ($b | ls) as $l
+            | any($a.clients[]?; .mapped and (. as $x | all($o[]; same($x) | not)))
+              or any($a | ls[]; . as $n | all($l[]; if $n.pid then .pid != $n.pid else .address != $n.address end))"#,
+        )
         .run(None, jq::Err::Null);
     r.ok() && r.text() == b"true"
 }
@@ -419,8 +427,44 @@ fn held_by_dialog(tg: &[u8], after: &[u8]) -> Vec<u8> {
     if r.ok() { r.text() } else { Vec::new() }
 }
 
-/// How long run -d --wait waits for the next window once the app's first one closed again (#661).
+/// How long run -d --wait waits for the next window once the app's first one closed again (#661), or
+/// for its first when only another's closing was seen (#670).
 const NEXT_WINDOW: Duration = Duration::from_secs(5);
+
+/// How long before the watch a window's closing may still be on the screen, fading out (#670), in ms:
+/// Hyprland's default animation is 0.8 s.
+const FADE_MS: i64 = 1500;
+
+/// Whether the events log LOG has a window closed at SINCE (ms since the epoch) or later. Its lines
+/// are `SECONDS.MILLIS EVENT>>DATA`, in order: read from the end.
+fn closed_since(log: &[u8], since: i64) -> bool {
+    for l in log.rsplit(|&c| c == b'\n') {
+        let mut w = l.splitn(2, |&c| c == b' ');
+        let (t, ev) = (w.next().unwrap_or_default(), w.next().unwrap_or_default());
+        let digits: Vec<u8> = t.iter().copied().filter(|&c| c != b'.').collect();
+        // (the empty end, or a line cut short)
+        let (Some(t), false) = (shell::dec(&digits), ev.is_empty()) else {
+            continue;
+        };
+        if t < since {
+            return false;
+        }
+        if ev.starts_with(b"closewindow>>") {
+            return true;
+        }
+    }
+    false
+}
+
+/// Why a screen that settled after run -d is not the app drawn: no window or layer of its own is open.
+#[derive(Clone, Copy, PartialEq)]
+enum Undrawn {
+    /// One came and went (a splash, #661).
+    Splash,
+    /// None came, and another window closed just before the watch or in it: its fading out is a
+    /// change of the screen too (#670).
+    OtherClosed,
+}
 
 /// The answer LINE of a watch that began MS after the first one, its times from the first's start.
 fn shift_times(line: &[u8], ms: i64) -> Vec<u8> {
@@ -848,28 +892,34 @@ impl Settle {
             .unwrap_or(10_000)
     }
 
-    /// Whether a window opened since the snapshot before the command and no new one is open now, the
-    /// command still running (#661).
-    fn window_gone<S: BoxSys + ?Sized>(&mut self, ctx: &Ctx, sys: &S) -> bool {
+    /// Whether the settled screen was something else than the app: no new window or layer is open,
+    /// the command still running, and a window closed. None too when nothing closed: a program may
+    /// draw no window at all, and is not waited for.
+    fn undrawn<S: BoxSys + ?Sized>(&mut self, ctx: &Ctx, sys: &S) -> Option<Undrawn> {
         self.snap_take();
         if self.before.is_empty() || crate::jobs::job_over(ctx, &self.fpid).is_some() {
-            return false;
+            return None;
         }
         let r = jq::jq(
             &["-r", ".events // empty"],
             Some(&self.before),
             jq::Err::Null,
         );
-        let Some(from) = shell::dec(&r.text()).and_then(|n| usize::try_from(n).ok()) else {
-            return false;
-        };
+        let from = shell::dec(&r.text()).and_then(|n| usize::try_from(n).ok())?;
         let log = std::fs::read(ctx.at("home").join("events.log")).unwrap_or_default();
         let new = log.get(from..).unwrap_or_default();
         let has = |ev: &[u8]| crate::exit::contains(new, ev);
-        has(b"openwindow>>") && has(b"closewindow>>") && {
-            let now = sys.desk_snap(ctx);
-            !now.is_empty() && !opened_now(&self.before, &now)
-        }
+        // (the watch's start on the log's clock)
+        let start = now_ms() - (mono_ms() - self.first_t0.unwrap_or(self.t0));
+        let why = if has(b"openwindow>>") && has(b"closewindow>>") {
+            Undrawn::Splash
+        } else if closed_since(&log, start - FADE_MS) {
+            Undrawn::OtherClosed
+        } else {
+            return None;
+        };
+        let now = sys.desk_snap(ctx);
+        (!now.is_empty() && !opened_now(&self.before, &now)).then_some(why)
     }
 
     /// The tool stopped without its answer (wait change --since answered at once, #344).
@@ -1234,11 +1284,15 @@ impl Settle {
             res = b"unsatisfied".to_vec();
             msg = cat!(msg, "; the command had ended by then: not its screen");
         }
-        // A splash (#661): a window came and went, and none of the app's is open. Not the app drawn: on
-        // to its next window, and that one held still. None in a few seconds: answered, and said.
-        if res == b"satisfied" && self.facts == "run" && self.window_gone(ctx, sys) {
-            let end = Instant::now() + NEXT_WINDOW;
+        // A splash (#661), or another window's closing (#670): none of the app's is open. Not the app
+        // drawn: on to its next window, and that one held still. None in a few seconds: answered, and said.
+        if res == b"satisfied"
+            && self.facts == "run"
+            && let Some(why) = self.undrawn(ctx, sys)
+        {
             let first = *self.first_t0.get_or_insert(self.t0);
+            let left = u64::try_from(self.timeout_ms() - (mono_ms() - first)).unwrap_or(0);
+            let end = Instant::now() + NEXT_WINDOW.min(Duration::from_millis(left));
             let next = || !past(end) && !crate::jobs::job_over(ctx, &self.fpid).is_some();
             let mut came = false;
             while !came && next() {
@@ -1257,10 +1311,18 @@ impl Settle {
                 (self.before, self.tree_before) = (before, tree);
                 return self.end_with(sys, ctx, cond, json, sent);
             }
-            if !came {
+            if !came && job_failed(ctx, &self.fpid) {
+                res = b"unsatisfied".to_vec();
+                msg = cat!(msg, "; the command had ended by then: not its screen");
+            } else if !came && why == Undrawn::Splash {
                 msg = cat!(
                     msg,
                     "; its window closed again and none is open (a splash, or an app gone to the tray): omabox wait window CLASS, or omabox windows"
+                );
+            } else if !came && crate::jobs::job_over(ctx, &self.fpid).is_none() {
+                msg = cat!(
+                    msg,
+                    "; that may be only another window's closing: none of the command's has opened yet: omabox wait window CLASS, or omabox windows"
                 );
             }
         }
@@ -2188,6 +2250,52 @@ mod tests {
             &jq::jq(&["-c", prog], Some(line.as_bytes()), jq::Err::Inherit).text(),
         )
         .into_owned()
+    }
+
+    // #670: the events log's closings by their time, read from its end.
+    #[test]
+    fn a_closing_just_before() {
+        let log = b"1000.100 openwindow>>a,1,foot,foot\n1000.900 closewindow>>a\n1001.000 activewindow>>,\n";
+        assert!(closed_since(log, 1_000_900), "at that moment");
+        assert!(!closed_since(log, 1_000_901), "...before it: too old");
+        assert!(
+            closed_since(&cat!(log, "1001.2"), 1_000_000),
+            "...a line cut short: passed over"
+        );
+        assert!(!closed_since(
+            b"1000.100 openwindow>>closewindow>>,1,a,b\n",
+            0
+        ));
+        assert!(!closed_since(b"", 0));
+    }
+
+    // #670: what is a program's own come up: a new window, or a layer of one that had none.
+    #[test]
+    fn opened_window_or_layer() {
+        let b = wf_snap(r#".layers[].levels[][].pid = 7"#);
+        let o = |m: &str| opened_now(&b, &wf_snap(&format!(".layers[].levels[][].pid = 7 | {m}")));
+        assert!(!o("."));
+        assert!(o(r#".clients += [.clients[0] | .address = "0xb"]"#));
+        assert!(
+            o(r#".clients[0].pid = 41"#),
+            "at the address of the one just closed: another"
+        );
+        let f = desk_facts(
+            &b,
+            &wf_snap(r#".clients[0].pid = 41 | .clients[0].title = "N""#),
+        );
+        assert_eq!(
+            jqv(&String::from_utf8_lossy(&f), ".line"),
+            r#""window opened, focused: foot \"N\"; window closed: foot \"K\"""#,
+            "...and said as one opened, not a new title"
+        );
+        let l = |pid: u32| {
+            format!(
+                r#".layers["HEADLESS-2"].levels["3"] += [{{address: "0x9", namespace: "x", pid: {pid}}}]"#
+            )
+        };
+        assert!(o(&l(8)), "a new program's layer");
+        assert!(!o(&l(7)), "...the shell's toast: not");
     }
 
     // t_unit_wait_facts (#274): settle_end with the facts. The line keeps its start, the facts after
