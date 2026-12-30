@@ -2493,6 +2493,8 @@ mod tests {
         if !crate::exec::tools_or_skip("caps", &["grep", "cp"]) {
             return;
         }
+        // (about sizes and counts: not on COPY_TIME's clock, which a busy machine runs out)
+        COPY_TIME_TEST.with(|t| t.set(Some(COPY_TIME * 20)));
         let f = Fx::new("caps");
         f.put(".config/hypr/hyprland.lua", LUA);
         f.put(
@@ -2540,6 +2542,7 @@ mod tests {
             10,
             "{said}"
         );
+        COPY_TIME_TEST.with(|t| t.set(None));
     }
 
     /// A part stops at its cap (finding 710): a big tree's first 500 files copied, the rest not
@@ -2550,6 +2553,8 @@ mod tests {
         if !crate::exec::tools_or_skip("caps_stop_the_walk", &["grep", "cp"]) {
             return;
         }
+        // (the sizes and counts first, not on COPY_TIME's clock, which a busy machine runs out)
+        COPY_TIME_TEST.with(|t| t.set(Some(COPY_TIME * 20)));
         let f = Fx::new("bigtree");
         f.put(".config/hypr/hyprland.lua", LUA);
         for i in 0..600 {
