@@ -16552,6 +16552,28 @@ t_home_sweep() {
   hs2 down "$B-2" >/dev/null 2>&1; hs2 down "$B-3" >/dev/null 2>&1; hs2 down "$B" >/dev/null 2>&1
 }
 
+# #669: what outlives the command that starts it (the reaper, the holder of a RAM HOME) keeps none of
+# its caller's descriptors: agents that take turns with `flock LOCK omabox ...` get the lock back as
+# the command ends, not as the box does. t_ask has the same for ask's waiter.
+t_caller_fds() {
+  local B=$P-cf lk=$TMP/cf-lock r h
+  cf_free() { check "$1" flock -n "$lk" true; }
+  check "up under a lock" flock "$lk" "$CLI" up "$B" --no-shell --idle 10m
+  check "...its reaper runs" until_ok 5 reaper_of_box "$B"
+  cf_free "...the lock free as up ends"
+  r=$(reaper_of_box "$B")
+  rk_kill "$r"; until_ok 5 reaper_gone "$B" >/dev/null
+  check "a command under a lock, on a box whose reaper died" flock "$lk" "$CLI" windows -b "$B"
+  check "...it started one again" until_ok 5 reaper_of_box "$B"
+  cf_free "...the lock free as it ends"
+  ob down "$B" >/dev/null 2>&1
+  check "up --home-ram under a lock" flock "$lk" "$CLI" up "$B" --no-shell --idle 0 --net isolated --home-ram 64M
+  h=$(pgrep -f "omabox _homeram /dev/shm/omabox-[0-9]+/$B ")
+  check_match "...the holder of its HOME runs, and no reaper" "^[0-9]+ gone$" "$h $(reaper_gone "$B" && echo gone)"
+  cf_free "...the lock free as up ends"
+  ob down "$B" >/dev/null 2>&1
+}
+
 # #520 (finding 794): up --home-ram SIZE, the box's HOME a tmpfs of its own capped at SIZE, on the
 # host at /dev/shm/omabox-UID/NAME/home (a link into its holder's namespace). A write past SIZE gets
 # "no space" in the box; the host writes into it, and reads its logs after a crash; down, and the
@@ -17100,6 +17122,79 @@ EOF
     check "...clicked where click --find puts it" ob wait -b "$B" --timeout 5s tree "front again" --window "wk$v"
     ob stop -b "$B" --all >/dev/null 2>&1; ob wait -b "$B" --timeout 5s window "wk$v" --gone >/dev/null 2>&1
   done
+  ob down "$B" >/dev/null 2>&1
+}
+
+# #670 (finding 976): another window's fading out is not the app drawn: run --wait goes on to the app's own window
+# or layer, or says that none has opened. What opens none and no window closed: not waited for.
+t_run_wait_closed() {
+  local B=$P-rwc fx=$ROOT/tools/fixture/omabox-fixture out rc t0 ms
+  up_ok "$B" --no-shell --net isolated || { no "up" "$UP_OUT"; return; }
+  ob lua -b "$B" 'hl.config({ animations = { enabled = true } })' >/dev/null 2>&1
+  rwc_old() { ob run -b "$B" -d --wait -q -- "$fx" --title old >/dev/null 2>&1; }
+  # rwc_run CMD...: its --wait in out, rc and ms (by the clock: the answer's own time is the screen's)
+  rwc_run() {
+    t0=${EPOCHREALTIME/[.,]/}
+    out=$(ob run -b "$B" -d --wait -- "$@" 2>&1) && rc=0 || rc=$?
+    ms=$(((${EPOCHREALTIME/[.,]/} - t0) / 1000))
+  }
+  rwc_old; ob run -b "$B" -- pkill -f -- "--title ol[d]" >/dev/null 2>&1
+  rwc_run sh -c "sleep 1.5; exec $fx --title new"
+  check_eq "a window closed just before, the app slow to open: satisfied" 0 "$rc"
+  check_match "...by the app's own window" 'satisfied: .*window opened, focused: omabox-fixture "new"' "$out"
+  ob stop -b "$B" --all >/dev/null 2>&1; ob wait -b "$B" --timeout 5s window new --gone >/dev/null 2>&1
+  rwc_old
+  rwc_run sh -c "pkill -f -- '--title ol[d]'; sleep 1.5; exec $fx --title new2"
+  check_match "...closed by the command itself: the same" 'satisfied: .*window opened, focused: omabox-fixture "new2"' "$out"
+  ob stop -b "$B" --all >/dev/null 2>&1; ob wait -b "$B" --timeout 5s window new2 --gone >/dev/null 2>&1
+  rwc_old; ob run -b "$B" -- pkill -f -- "--title ol[d]" >/dev/null 2>&1
+  rwc_run sleep 60
+  check_match "no window comes: answered, and said" "satisfied: .*none of the command's has opened yet" "$out"
+  ob stop -b "$B" --all >/dev/null 2>&1
+  if command -v slurp >/dev/null; then
+    rwc_old; ob run -b "$B" -- pkill -f -- "--title ol[d]" >/dev/null 2>&1
+    rwc_run slurp
+    check "a layer of its own, a window closed just before: not waited past it ($ms ms)" test "$ms" -lt 4000
+    check_match "...the layer named, no window missed" "satisfied: .*layer selection opened" "$out"
+    check_fails "...nothing said to be missing" grep -q "has opened yet" <<<"$out"
+    ob stop -b "$B" --all >/dev/null 2>&1
+  else skip "slurp not installed"; fi
+  # A hand-off to an open window, another closed just before: the command ended, so no window is waited for.
+  ob run -b "$B" -d --wait -q -- "$fx" --title keep >/dev/null 2>&1
+  ob run -b "$B" -d --wait -q -- "$fx" --title keep2 >/dev/null 2>&1
+  rwc_old; ob run -b "$B" -- pkill -f -- "--title ol[d]" >/dev/null 2>&1
+  rwc_run hyprctl dispatch 'hl.dsp.focus({window = "title:^keep$"})'
+  check "a hand-off, a window closed just before: not waited on ($ms ms)" test "$ms" -lt 4000
+  check_match "...said as one" 'handed off to an open window' "$out"
+  # No window of its own, and none closed lately (its fading out is over).
+  sleep 2
+  rwc_run sh -c "hyprctl eval 'hl.config({ general = { border_size = 20 } })'; exec sleep 60"
+  check "a program with no window that changes the screen: not waited on ($ms ms)" test "$ms" -lt 4000
+  check_match "...satisfied" "^satisfied: |"$'\n'"satisfied: " "$out"
+  check_fails "...and nothing said to be missing" grep -q "has opened yet" <<<"$out"
+  ob down "$B" >/dev/null 2>&1
+}
+
+# #670: what the command opens through the running shell (a menu: a layer of the shell's own process) is on the
+# screen too: not waited past, nor said to be missing. A toast is not it.
+t_run_wait_closed_menu() {
+  local B=$P-rwm fx=$ROOT/tools/fixture/omabox-fixture out t0 ms
+  up_ok "$B" --net isolated || { no "up" "$UP_OUT"; return; }
+  rwm_run() {
+    ob run -b "$B" -d --wait -q -- "$fx" --title old >/dev/null 2>&1
+    ob run -b "$B" -- pkill -f -- "--title ol[d]" >/dev/null 2>&1
+    t0=${EPOCHREALTIME/[.,]/}
+    out=$(ob run -b "$B" -d --wait -- "$@" 2>&1) || true
+    ms=$(((${EPOCHREALTIME/[.,]/} - t0) / 1000))
+  }
+  rwm_run omarchy-menu-select Pick one two three
+  check "a menu of the shell's, a window closed just before: not waited past it ($ms ms)" test "$ms" -lt 4000
+  check_match "...the layer named" "satisfied: .*layer omarchy-menu opened" "$out"
+  check_fails "...nothing said to be missing" grep -q "has opened yet" <<<"$out"
+  ob keys -b "$B" escape >/dev/null 2>&1; ob wait -b "$B" --timeout 5s layer omarchy-menu --gone >/dev/null 2>&1
+  ob stop -b "$B" --all >/dev/null 2>&1
+  rwm_run sh -c "notify-send -t 20000 t670 toast; exec sleep 60"
+  check_match "a toast alone is not the app's: said" "satisfied: .*none of the command's has opened yet" "$out"
   ob down "$B" >/dev/null 2>&1
 }
 
@@ -18636,10 +18731,12 @@ t_ask() {
   check "another client's ActionInvoked: no lend" holds 2 not_lent
   check_eq "...the waiter still listening" 1 "$(waiters)"
   # A second ask replaces the first: its id as replaces_id, one waiter, the first notification not closed.
-  "${in[@]}" ask -b "$C" "second ask" >/dev/null 2>&1
+  # Asked under a lock (#669): the waiter keeps none of its caller's descriptors.
+  ob run -b "$S" -- flock /home/sbx/ask-lock "${HYPR_IN[@]}" "${GUARDED[@]}" OMABOX_ASK_STAND_IN=1 "$CLI" ask -b "$C" "second ask" >/dev/null 2>&1
   id2=$(last_notify | jq -r .id)
   check_eq "a second ask replaces the first (replaces_id, the same id), one waiter" "$id $id 1" "$(last_notify | jq -r .replaces_id) $id2 $(waiters)"
   check_fails "...the first's waiter did not close it" closed_by_ask "$id"
+  check "...the lock it was asked under free while it waits" ob run -b "$S" -- flock -n /home/sbx/ask-lock true
   check_eq "...still nothing on the stand-in's screen" "$before" "$(screen)"
   # The button: the lend starts, its window focused (the user asked); the waiter ends.
   emit action "$id2"
@@ -24921,7 +25018,7 @@ PY
     check_match "...a name's start (any case), --no-changes: the first line alone" "^0 pressed by action click: $n button \"Approve\"( \\[[a-z ]+\\])?\$" "$rc $out"
     check "...counted" count "Press GTK4" 3
     rc=0; out=$(ob press -b "$B" "$n" --json 2>/dev/null) || rc=$?
-    check_eq "...--json: one object, its keys" '0 ["changed","closed","control","focus_moved","gone","how","new","opened_not_focused","read","read_why","unchanged"] action true' \
+    check_eq "...--json: one object, its keys" '0 ["also_opened","changed","closed","control","focus_moved","gone","how","new","opened_not_focused","read","read_why","unchanged"] action true' \
       "$rc $(jq -c 'keys' <<<"$out" 2>&1) $(jq -r '"\(.how.way) \(.control.n == '"$n"')"' <<<"$out" 2>&1)"
     check "...counted" count "Press GTK4" 4
     rc=0; out=$(ob press -b "$B" "$n" --pointer 2>&1) || rc=$?
@@ -25039,7 +25136,7 @@ QML
 # focus: one that opens without it (`opened, not focused`), one another app's window covers and takes
 # the focus from; one with the address a closed window had; and what stays as it was: a new window that
 # took the focus, one already open (not said again), another app's alone, the focus going back to a
-# window already there.
+# window already there. Of several opened by one press, a line for each not listed (#652).
 t_press_opened() {
   local B=$P-pro H rc out WO='title:^Opens$'
   python3 -c 'import gi; gi.require_version("Gtk", "4.0")' >/dev/null 2>&1 || { skip "press: a window it opened" "no python3-gobject with GTK 4 here"; return; }
@@ -25062,6 +25159,8 @@ def build(app):
     def late(_):
         window("Late", "Late OK")
         GLib.timeout_add(200, lambda: other() and False)
+    def three(what):
+        for n in ("First", "Second", "Third"): window("%s %s" % (n, what), "%s OK" % n)
     def page(n):
         def following(_):
             pages.pop().destroy()
@@ -25069,8 +25168,11 @@ def build(app):
             GLib.timeout_add(100, lambda: page(n + 1) and False)
         pages.append(window("Page %d" % n, "Next %d" % n, following))
     for label, f in (("Quiet", lambda _: window("Quiet one", "Quiet OK")), ("Plain", lambda _: window("Plain", "Plain OK")),
-                     ("Late", late), ("Other", lambda _: other()), ("Nothing", lambda _: None), ("Pages", lambda _: page(1))):
+                     ("Late", late), ("Other", lambda _: other()), ("Nothing", lambda _: None), ("Pages", lambda _: page(1)),
+                     ("Three", lambda _: three("of three"))):
         x = Gtk.Button(label=label); x.connect("clicked", f); b.append(x)
+    e = Gtk.Entry(); e.update_property([Gtk.AccessibleProperty.LABEL], ["Word"])
+    e.connect("activate", lambda e: three(e.get_text())); b.append(e)
     w.set_child(b); w.present()
 app = Gtk.Application(application_id="org.omabox.Opens")
 app.connect("activate", build)
@@ -25142,6 +25244,27 @@ PY
       "^0 .*\"Next $n\".* closed focus moved to $now .*\"Page $((n + 1))\": [0-9]+ button \"Next $((n + 1))\"" "$rc $(one "$out")"
   done
   check_eq "...one of them had the closed one's address" 1 "$same"
+  # #652: three windows from one press: one listed, a line for each of the other two, in --json too.
+  local three='title:^(First|Second|Third) '
+  three_gone() { ob hyprctl -b "$B" eval 'for _, w in ipairs(hl.get_windows()) do if w.title:match("^First ") or w.title:match("^Second ") or w.title:match("^Third ") then hl.dispatch(hl.dsp.window.close({ window = w })) end end' >/dev/null 2>&1; ob wait -b "$B" --timeout 10s window "$three" --gone >/dev/null 2>&1; }
+  rc=0; out=$(ob press -b "$B" Three --window "$WO" 2>&1) || rc=$?
+  check_match "three windows opened: one listed, a line for each of the others" \
+    '^0 .*focus moved to 0x[0-9a-f]+ [^ ]+ "(First|Second|Third) of three": [0-9]+ button "(First|Second|Third) OK".* also opened: 0x[0-9a-f]+ [^ ]+ "(First|Second|Third) of three" also opened: 0x[0-9a-f]+ [^ ]+ "(First|Second|Third) of three" $' "$rc $(one "$out")"
+  check_eq "...each of the three said once" "First Second Third" "$(grep -oE '"(First|Second|Third) of three"' <<<"$out" | tr -d '"' | cut -d' ' -f1 | sort | xargs)"
+  check "...they close" three_gone
+  rc=0; out=$(ob press -b "$B" Three --window "$WO" --json 2>/dev/null) || rc=$?
+  check_eq "...--json: also_opened, their addresses, none the listed one's" \
+    "0 2 $(ob windows -b "$B" --json | jq -r '[.[] | select(.title | endswith(" of three")).address] | sort | join(" ")')" \
+    "$rc $(jq -r '"\(.also_opened | length) \([.also_opened[].address, (.focus_moved // .opened_not_focused).address] | sort | join(" "))"' <<<"$out" 2>&1)"
+  check "...they close" three_gone
+  rc=0; out=$(ob press -b "$B" Nothing --window "$WO" --json 2>/dev/null) || rc=$?
+  check_eq "...none opened: empty; --no-changes: null" "0 [] null" \
+    "$rc $(jq -c .also_opened <<<"$out" 2>&1) $(ob press -b "$B" Nothing --window "$WO" --no-changes --json 2>/dev/null | jq -c 'if has("also_opened") then .also_opened else "no key" end' 2>&1)"
+  # A title that holds the text given on stdin: not said there either.
+  rc=0; out=$(printf %s "sk-Three-9041" | ob press -b "$B" Word --window "$WO" --text - --enter 2>&1) || rc=$?
+  check_match "...titles holding a text given on stdin: two lines, the text hidden" \
+    '^0 .* also opened: 0x[0-9a-f]+ [^ ]+ "(First|Second|Third) \(hidden: 13 characters\)" also opened: 0x[0-9a-f]+ [^ ]+ "(First|Second|Third) \(hidden: 13 characters\)" $' "$rc $(one "$out")"
+  check_fails "...the text nowhere" grep -q 'sk-Three' <<<"$out"
   check "down" ob down "$B"
 }
 
@@ -31640,14 +31763,14 @@ t_gpu_shared_nvidia() {
 
 UNIT=(t_unit_json t_unit_frames t_unit_fd_exposed t_unit_flag_forms t_unit_exit_codes t_unit_cli_contract t_unit_tree_layer t_unit_tree_controls t_unit_ns_fds t_unit_rec_ff t_unit_gdb_crashes t_unit_home_secrets t_unit_down_jail_race t_unit_calibrate t_unit_git_dirs t_unit_on_box_kill t_unit_monitors t_unit_agent_session t_unit_orphan t_unit_clip t_unit_keys_to_box t_unit_shot_hidden t_unit_config t_unit_shot_fit t_unit_bar_seed_note t_unit_bar_filter t_unit_wait t_unit_wait_facts t_unit_pixel t_unit_gpu t_unit_cpu t_unit_pointer t_unit_window_select t_unit_guard_exec_host t_unit_guard_omarchy_shell t_unit_guard_theme_set t_unit_guard_dispatcher t_unit_layout t_unit_parse_mode t_unit_record t_unit_scene t_unit_duration t_unit_deprecated t_unit_mount_rules t_unit_refusals t_unit_run_named_dead t_unit_cli t_unit_uwsm_guard t_unit_install t_unit_host_session t_unit_guard_settings t_unit_guard_codex_merge t_unit_theme_dir t_unit_plugin_cmd t_unit_plugin_link t_unit_shell_warnings t_unit_xwayland t_unit_desk_shell t_unit_no_seed t_unit_desk_fonts t_unit_version t_unit_skill_tools t_unit_bash_changes t_unit_omarchy_contract t_unit_omarchy45 t_unit_inotifywait t_unit_monitor_add_window t_unit_signal_cleanup t_unit_capture_errors t_unit_jailed_caller t_unit_broker_side t_unit_cli_opts t_unit_skill_opts t_unit_rust_ignored t_unit_saves t_unit_host_dispatch t_unit_bench_checks t_unit_mutants
   t_unit_aquamarine t_unit_aq_runpath t_unit_theme_check t_unit_aq_worktree t_unit_setup t_unit_docs t_unit_release t_unit_package_retries t_unit_no_theme t_unit_hyprland t_unit_quickshell t_unit_registry t_unit_leak_scan t_unit_evidence t_unit_jail_policy t_unit_jail_covers t_unit_jail_paths t_unit_relay t_unit_broker_units t_unit_inspect t_unit_parallel t_unit_which t_unit_brief t_unit_run_job t_unit_replace_others t_unit_link_out t_unit_user_unit t_unit_run_cwd_note t_unit_check t_unit_standin_mounts t_unit_doctor t_unit_session_scan t_unit_desk_copy t_unit_autostart t_unit_desk_shell_lua t_unit_missing_hook t_unit_inbox_refusals)
-BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_home_linked t_desk_dms t_desk_waybar t_desk_source t_up_pkg t_pkg_stamp t_pkg_prune t_aur_build t_aur_recipe t_aur_home t_aur_out t_pkg_caches t_pkg_tools t_tools_ns t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_tree_webkit t_run_splash t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_ask t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_edges t_record_input t_record_hold t_record_frames_log t_frames t_frames_nvidia t_gpu_shared t_record_shared t_handover t_vulkan_nvidia t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_reaper_kept t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_file_transfer t_stock_bar t_saves t_save_killed t_save_paused t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
+BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_home_linked t_desk_dms t_desk_waybar t_desk_source t_up_pkg t_pkg_stamp t_pkg_prune t_aur_build t_aur_recipe t_aur_home t_aur_out t_pkg_caches t_pkg_tools t_tools_ns t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_tree_webkit t_run_splash t_run_wait_closed t_run_wait_closed_menu t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_ask t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_edges t_record_input t_record_hold t_record_frames_log t_frames t_frames_nvidia t_gpu_shared t_record_shared t_handover t_vulkan_nvidia t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_reaper_kept t_caller_fds t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_file_transfer t_stock_bar t_saves t_save_killed t_save_paused t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
   t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_password t_controls t_controls_cmd t_act t_press t_press_opened t_shot_after t_press_text t_press_more t_press_answers t_press_reach t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_bar t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_seed_unloaded t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_hyprland_folder_libs t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
 
 # The tests of what only Omarchy has (#247): its shell, bar and widget, plugins, themes, the desk's
 # look, its Hyprland modules. Where Omarchy is not (omarchy_here) every box is plain and refuses what
 # they need, so each is one skip line, not run. A test with some Omarchy checks among plain ones runs,
 # and skips those.
-OMARCHY_ONLY=(t_widget t_widget_list t_widget_mark t_plugin_check t_plugin_bar t_plugin_hosted t_plugin_link t_plugin_add t_no_seed
+OMARCHY_ONLY=(t_run_wait_closed_menu t_widget t_widget_list t_widget_mark t_plugin_check t_plugin_bar t_plugin_hosted t_plugin_link t_plugin_add t_no_seed
   t_shell_restart_race t_shell_restart_dup t_shell_crash t_shell_hung t_shell_other_crash t_omarchy_restart t_quickshell
   t_click_layer t_dnd_dock t_desk_backgrounds t_stock t_stock_bar t_desk_shell t_theme t_theme_links t_theme_dir t_omarchy_tree t_lock
   t_setup_prompts t_extensions_secret t_seed_unloaded t_user_hypr t_clean t_desk_omarchy t_desk_wallpaper)

@@ -428,22 +428,9 @@ fn start_holder(name: &[u8], d: &[u8], size: u64, scope: bool) -> Result<Vec<u8>
 /// start_holder's one try; None when what starts it (systemd-run, setsid) could not.
 fn run_holder(name: &[u8], d: &[u8], size: u64, scope: bool) -> Option<Result<Vec<u8>, Vec<u8>>> {
     use std::io::Read;
-    let mut c = if scope {
-        let mut c = crate::sig::command("systemd-run");
-        c.args(["--user", "--scope", "--quiet", "--collect", "--unit"])
-            .arg(shell::path(&cat!(
-                "omabox-",
-                name,
-                "-home-",
-                std::process::id().to_string()
-            )))
-            .args(["--", "setsid"]);
-        c
-    } else {
-        crate::sig::command("setsid")
-    };
-    c.arg("-f")
-        .arg(crate::root().join("bin/omabox"))
+    let unit = cat!("omabox-", name, "-home-", std::process::id().to_string());
+    let mut c = crate::exec::detached(scope.then_some(&unit[..]));
+    c.arg(crate::root().join("bin/omabox"))
         .arg("_homeram")
         .arg(shell::path(d))
         .arg(size.to_string())

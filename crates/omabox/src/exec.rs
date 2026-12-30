@@ -205,6 +205,39 @@ pub fn background(c: &mut Command) {
     }
 }
 
+/// `setsid -f`, for one of omabox's own that outlives this command (a box's reaper, its RAM HOME's
+/// holder, ask's waiter): the program and its arguments, and its stdio, are the caller's to add. With
+/// UNIT in a transient systemd scope of that name. It gets its stdio and no other fd: one that came
+/// with this command from its caller (the lock of `flock LOCK omabox up`) stayed open for as long as
+/// the box was up (#669).
+pub fn detached(unit: Option<&[u8]>) -> Command {
+    let mut c = match unit {
+        Some(u) => {
+            let mut c = crate::sig::command("systemd-run");
+            c.args(["--user", "--scope", "--quiet", "--collect", "--unit"])
+                .arg(OsStr::from_bytes(u))
+                .args(["--", "setsid"]);
+            c
+        }
+        None => crate::sig::command("setsid"),
+    };
+    c.arg("-f");
+    // SAFETY: a plain syscall, between fork and exec, on the child's own fds. Closed at the exec, not
+    // here: std tells a failed exec through one of them. (Refused before Linux 5.11: as without it.)
+    unsafe {
+        c.pre_exec(|| {
+            libc::syscall(
+                libc::SYS_close_range,
+                3u32,
+                u32::MAX,
+                libc::CLOSE_RANGE_CLOEXEC,
+            );
+            Ok(())
+        });
+    }
+    c
+}
+
 pub fn command(argv: &[Vec<u8>], fds: Fds) -> Command {
     let mut c = crate::sig::command(OsStr::from_bytes(argv.first().map_or(&b""[..], |a| a)));
     c.args(argv.iter().skip(1).map(|a| OsStr::from_bytes(a)));

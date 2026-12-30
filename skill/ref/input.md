@@ -114,7 +114,7 @@ Sections:
   `clicked at X,Y: ...` (no action to take, or `--pointer`). Then what changed, by number: `new:`,
   `changed:` (old -> new), `gone:`, `N unchanged`, `focus moved to WINDOW:` with its listing (a
   dialog of its own; `opened, not focused: WINDOW:` for one its app opened without the focus, or that
-  another app's window took it from: it is there, waiting; of several only one is listed: `omabox windows`), or `closed`.
+  another app's window took it from: it is there, waiting; of several one is listed, each other one a line, `also opened: WINDOW`), or `closed`.
   `read in part ...` (over 4000 nodes, a busy app): what was not
   reached is not said as new or gone, and may still be there. `not listed after the press: WHY` (a
   page with no controls, a busy app): exit 0, it was pressed: look, never press again. A number whose control is gone, or whose name or row is no longer what was printed, is
@@ -230,6 +230,10 @@ Sections:
   only on its toasts; Omarchy 4.5's, mapped with none, is not named then), `no window from pid 1240 yet` (run -d); then `no window, layer or focus changed`, or what did (a window
   opened off screen). When it says both, look (`windows`, `tree`, a shot) before sending again; the
   input was sent. `unknown` (1) adds nothing. The exit code is the screen's, never the desktop's.
+- `run -d --wait` while a splash or another window has just closed, and the command has no window or
+  layer yet (a menu it opens through the shell is one, a toast is not): it waits up to 5 s more for
+  one (within `--timeout`). `none of the command's has opened yet` in a satisfied line: nothing of
+  the app's is on the screen, `wait window CLASS` before a shot.
 - While Hyprland's "Application Not Responding" dialog is up, the line ends with `APP is not
   responding (Hyprland's dialog, since N s)` (`; but ...` after a satisfied one), as `wait still`
   says it; with `--window`, only for that window's app. The wait is not made longer and the exit

@@ -201,22 +201,14 @@ pub fn start(ctx: &Ctx, scope: bool) {
         let Ok(log2) = log.try_clone() else {
             return true;
         };
-        let mut c = if scope {
-            let mut c = crate::sig::command("systemd-run");
-            c.args(["--user", "--scope", "--quiet", "--collect", "--unit"])
-                .arg(shell::path(&cat!(
-                    "omabox-",
-                    ctx.name,
-                    "-reap-",
-                    std::process::id().to_string()
-                )))
-                .args(["--", "setsid"]);
-            c
-        } else {
-            crate::sig::command("setsid")
-        };
-        c.arg("-f")
-            .arg(crate::root().join("bin/omabox"))
+        let unit = cat!(
+            "omabox-",
+            ctx.name,
+            "-reap-",
+            std::process::id().to_string()
+        );
+        let mut c = crate::exec::detached(scope.then_some(&unit[..]));
+        c.arg(crate::root().join("bin/omabox"))
             .arg("_reap")
             .arg(shell::path(&ctx.name))
             .arg(shell::path(&created))

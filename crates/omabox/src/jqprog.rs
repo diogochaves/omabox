@@ -79,6 +79,7 @@ macro_rules! desk_facts_jq { () => { concat!(ws_key_jq!(), plain_jq!(), r#"
   def win: {address, class, title, workspace: (.workspace.name // null)};
   def fsm: (.fullscreen // 0) as $f | if $f >= 2 then "fullscreen" elif $f == 1 then "maximized" else "none" end;
   def wins: [.clients[]? | select(.mapped)];
+  def same($o): .address == $o.address and .pid == $o.pid and .stableId == $o.stableId;
   def lays: [.layers | objects | .[] | .levels? // {} | .[] | .[]
     | select(.w > 1 and .h > 1) | {ns: (if (.namespace // "") == "" then .address else .namespace end), address, at: {x, y, w, h}}];
   def shown: [.monitors[]? | .activeWorkspace, .specialWorkspace | wsk] | map(select(. != 0 and . != null));
@@ -89,12 +90,12 @@ macro_rules! desk_facts_jq { () => { concat!(ws_key_jq!(), plain_jq!(), r#"
       + (. as $w | if any($all[]; .address != $w.address and .class == $w.class) then " (\(.address))" else "" end);
   ($a.active.address // null) as $fa | ($b.active.address // null) as $fb
   | ($a | shown) as $ashown
-  | [$aw[] | . as $w | select(all($bw[]; .address != $w.address))] as $opened
+  | [$aw[] | . as $w | select(all($bw[]; same($w) | not))] as $opened
   | [ ($opened[] | (.address == $fa) as $f
         | {kind: "window_opened", window: win, focused: $f, rank: 1,
            text: ("window opened" + (. as $w | if any($ashown[]; . == ($w.workspace | wsk)) then "" else " on workspace \($w.workspace.name)" end)
              + (if $f then ", focused" else "" end) + ": \(name)")}),
-      ($bw[] | . as $w | select(all($aw[]; .address != $w.address))
+      ($bw[] | . as $w | select(all($aw[]; same($w) | not))
         | {kind: "window_closed", window: win, rank: 2, text: "window closed: \(name)"}),
       (($b | lays) as $bl | ($a | lays) as $al
         | ([$bl[].ns, $al[].ns] | unique[]) as $n
@@ -110,7 +111,7 @@ macro_rules! desk_facts_jq { () => { concat!(ws_key_jq!(), plain_jq!(), r#"
           rank: (if $fa != null and any($opened[]; .address == $fa) then null else 5 end),
           text: ("focus: " + (if $fa then $a.active | name else "none" end))}
        else empty end),
-      ($aw[] | . as $w | first($bw[] | select(.address == $w.address)) as $o
+      ($aw[] | . as $w | first($bw[] | select(same($w))) as $o
         | (if $o.title != $w.title then
              {kind: "title", window: ($w | win), from: $o.title, to: $w.title,
               rank: (if $w.address == $fa then 6 else 10 end), text: "\($w | cname) title now \($w.title | cut | tojson)"}

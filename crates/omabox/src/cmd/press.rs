@@ -386,12 +386,21 @@ fn focus_moved(acted: &str, before: &str, after: &str) -> bool {
     !after.is_empty() && after != acted && after != before
 }
 
-/// A window of the box, known by all three: Hyprland gives a closed one's address to the next at once.
-#[derive(Clone, Debug, PartialEq)]
+/// A window of the box, known by the first three: Hyprland gives a closed one's address to the next at
+/// once.
+#[derive(Clone, Debug)]
 struct BoxWin {
     address: String,
     stable_id: String,
     pid: i64,
+    /// As Hyprland lists it, for its words: its title may change, and it is the same window.
+    raw: Value,
+}
+
+impl PartialEq for BoxWin {
+    fn eq(&self, o: &Self) -> bool {
+        (&self.address, &self.stable_id, self.pid) == (&o.address, &o.stable_id, o.pid)
+    }
 }
 
 /// The box's windows, in the order Hyprland lists them.
@@ -403,22 +412,32 @@ fn windows(ctx: &Ctx) -> Res<Vec<BoxWin>> {
             address: s(w, "address"),
             stable_id: s(w, "stableId"),
             pid: w["pid"].as_i64().unwrap_or(-1),
+            raw: w.clone(),
         })
         .collect())
 }
 
-/// The window the app of PID opened (#649): one of AFTER that was not in BEFORE; of several, the
-/// ACTIVE one, else the last.
+/// The windows the app of PID opened, those of AFTER that were not in BEFORE: the one to list (#649:
+/// the ACTIVE one, else the last), and the others in their order (#652).
 fn opened<'a>(
     before: &[BoxWin],
     after: &'a [BoxWin],
     pid: i64,
     active: &str,
-) -> Option<&'a BoxWin> {
-    let new = || after.iter().filter(|w| w.pid == pid && !before.contains(w));
-    new()
-        .find(|w| w.address == active)
-        .or_else(|| new().next_back())
+) -> (Option<&'a BoxWin>, Vec<&'a BoxWin>) {
+    let mut new: Vec<&BoxWin> = after
+        .iter()
+        .filter(|w| w.pid == pid && !before.contains(w))
+        .collect();
+    let at = new.iter().position(|w| w.address == active);
+    let one = at.or(new.len().checked_sub(1)).map(|i| new.remove(i));
+    (one, new)
+}
+
+/// A window the app opened that is not the one listed (#652): its words (`0x… class "title"`).
+struct Other {
+    what: String,
+    address: String,
 }
 
 /// The window focus moved to, or that the app opened (OPENED), with the focus or not: its words
@@ -448,6 +467,9 @@ struct Answer<'a> {
     /// None: not looked at (--no-changes), or the box did not say.
     closed: Option<bool>,
     focus: Option<Focus>,
+    /// The app's other new windows. None: not looked at (--no-changes, a layer's control), or the box
+    /// did not say.
+    others: Option<Vec<Other>>,
 }
 
 /// A value for a changed line: quoted, or `none`.
@@ -496,7 +518,8 @@ fn gone_line(g: &Numbered) -> String {
 
 impl Answer<'_> {
     /// The text: the first line, then `closed`, or the difference (`new:`, `changed:`, `gone:`, `N
-    /// unchanged`); then `focus moved to WINDOW:` (or `opened, not focused: WINDOW:`) and its listing.
+    /// unchanged`); then `focus moved to WINDOW:` (or `opened, not focused: WINDOW:`) and its listing,
+    /// and `also opened: WINDOW` for each other window the app opened.
     fn text(&self) -> String {
         let mut v = vec![first_line(&self.how, self.control)];
         if self.closed == Some(true) {
@@ -538,6 +561,8 @@ impl Answer<'_> {
                 None => v.push(format!("{how} {} (its controls not read)", f.what)),
             }
         }
+        let others = self.others.iter().flatten();
+        v.extend(others.map(|w| format!("also opened: {}", w.what)));
         v.join("\n") + "\n"
     }
 
@@ -578,7 +603,7 @@ impl Answer<'_> {
     }
 
     /// The --json object: `how, control, new, changed, gone, unchanged, read, read_why, focus_moved,
-    /// opened_not_focused, closed` (the difference's keys null with --no-changes, once the window closed or when it was not read; `new` null
+    /// opened_not_focused, also_opened, closed` (the difference's keys null with --no-changes, once the window closed or when it was not read; `new` null
     /// too when the read before the press was cut short, `gone` when the one after was).
     fn json(&self) -> Value {
         let pair = |o: Value, n: Value| json!([o, n]);
@@ -648,6 +673,11 @@ impl Answer<'_> {
             "read_why": read_why,
             "focus_moved": focus(true),
             "opened_not_focused": focus(false),
+            "also_opened": self.others.as_ref().map(|l| {
+                l.iter()
+                    .map(|w| json!({"window": w.what, "address": w.address}))
+                    .collect::<Vec<_>>()
+            }),
             "closed": self.closed,
         })
     }
@@ -1168,20 +1198,27 @@ fn refused(t: &Numbered) -> Option<String> {
 }
 
 /// The window the answer goes on to, once the press went out: one its app (ACTED's pid) opened since
-/// BEFORE, focused or not (#649), else the one the focus moved to. None: neither.
+/// BEFORE, focused or not (#649), else the one the focus moved to (None: neither); and the others its
+/// app opened (#652; None: not known).
 fn followed(
     ctx: &mut Ctx,
     o: &Opts,
     (place, acted, closed): (&Place, Option<&BoxWin>, bool),
     (before, active_before): (&[BoxWin], &str),
-) -> Option<Focus> {
+) -> (Option<Focus>, Option<Vec<Other>>) {
     let active = tried(|| active_address(ctx)).unwrap_or_default();
-    let after = tried(|| windows(ctx)).unwrap_or_default();
-    let new = acted.and_then(|a| opened(before, &after, a.pid, &active));
+    let after = tried(|| windows(ctx)).ok();
+    let (new, others) = match (acted, &after) {
+        (Some(a), Some(l)) => {
+            let (one, rest) = opened(before, l, a.pid, &active);
+            (one, Some(rest.into_iter().map(|w| other(o, w)).collect()))
+        }
+        _ => (None, None),
+    };
     let address = match new {
         Some(w) => w.address.clone(),
         None if focus_moved(&place.address, active_before, &active) => active.clone(),
-        None => return None,
+        None => return (None, others),
     };
     let mut f = Focus {
         opened: new.is_some(),
@@ -1194,7 +1231,7 @@ fn followed(
     if closed && !f.opened {
         // The window acted on is gone (a dialog answered): where focus went, not its listing.
         f.what = o.title(window_words(ctx, &f.address));
-        return Some(f);
+        return (Some(f), others);
     }
     let sels = [f.address.clone().into_bytes()];
     match list_numbered(ctx, o, &sels, &[]) {
@@ -1205,7 +1242,16 @@ fn followed(
         }
         Err(_) => f.what = o.title(f.address.clone()),
     }
-    Some(f)
+    (Some(f), others)
+}
+
+/// W, one of the app's other new windows, as it may be printed.
+fn other(o: &Opts, w: &BoxWin) -> Other {
+    let what = crate::win::win_desc(w.raw.to_string().as_bytes());
+    Other {
+        what: o.title(String::from_utf8_lossy(&what).into_owned()),
+        address: w.address.clone(),
+    }
 }
 
 /// The screen let settle (rule 11), as ST watched it; no change begun within --start (a window not
@@ -1294,6 +1340,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             unread: None,
             closed: None,
             focus: None,
+            others: None,
         };
         emit(&o, &a)?;
         o.sa.pause();
@@ -1337,7 +1384,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         }
         Some(Err(why)) => (Vec::new(), None, Some(why)),
     };
-    let focus = followed(
+    let (focus, others) = followed(
         ctx,
         &o,
         (&place, acted_on, closed),
@@ -1390,6 +1437,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         unread,
         closed: up.ok().map(|u| !u),
         focus,
+        others,
     };
     emit(&o, &a)?;
     o.sa.take(ctx)?;
@@ -1592,28 +1640,41 @@ mod tests {
             address: address.into(),
             stable_id: stable_id.into(),
             pid,
+            raw: Value::Null,
         };
         let main = w("0xa", "1", 7);
         let (dialog, reused, other) = (w("0xd", "2", 7), w("0xd", "3", 7), w("0xe", "4", 9));
         let before = [main.clone(), dialog.clone()];
         let at = |after: &[BoxWin], active: &str| {
-            opened(&before, after, 7, active).map(|w| w.stable_id.clone())
+            let id = |w: &BoxWin| w.stable_id.clone();
+            let (one, others) = opened(&before, after, 7, active);
+            (one.map(id), others.into_iter().map(id).collect::<Vec<_>>())
         };
-        assert_eq!(at(&before, "0xd"), None, "a dialog already open");
+        let none = (None, vec![]);
+        let one = |n: &str| (Some(n.to_string()), Vec::<String>::new());
+        assert_eq!(at(&before, "0xd"), none, "a dialog already open");
+        let mut renamed = before.clone();
+        renamed[1].raw = json!({"title": "another"});
+        assert_eq!(at(&renamed, "0xd"), none, "...its title changed since");
         assert_eq!(
             at(&[main.clone(), other.clone()], "0xe"),
-            None,
+            none,
             "another app's"
         );
         assert_eq!(
             at(&[main.clone(), reused.clone(), other], "0xe"),
-            Some("3".into()),
+            one("3"),
             "the closed dialog's address, another window; another app's has the focus"
         );
         let last = w("0xf", "5", 7);
-        let two = [main, reused, last];
-        assert_eq!(at(&two, "0xd"), Some("3".into()), "of two, the active one");
-        assert_eq!(at(&two, "0xa"), Some("5".into()), "...else the last");
+        let three = [main, reused, w("0x9", "6", 7), last];
+        let ids = |one: &str, rest: [&str; 2]| (Some(one.into()), rest.map(String::from).to_vec());
+        assert_eq!(
+            at(&three, "0x9"),
+            ids("6", ["3", "5"]),
+            "of three, the active one"
+        );
+        assert_eq!(at(&three, "0xa"), ids("5", ["3", "6"]), "...else the last");
     }
 
     #[test]
@@ -1673,6 +1734,7 @@ mod tests {
                 }]),
                 cut: None,
             }),
+            others: Some(Vec::new()),
         };
         assert_eq!(
             a.text(),
@@ -1688,6 +1750,7 @@ mod tests {
         let j = a.json();
         let keys: Vec<&String> = j.as_object().unwrap().keys().collect();
         let mut want = vec![
+            "also_opened",
             "changed",
             "closed",
             "control",
@@ -1735,6 +1798,21 @@ mod tests {
         let j = a.json();
         assert_eq!(j["focus_moved"], Value::Null);
         assert_eq!(j["opened_not_focused"]["controls"][0]["n"], 9);
+        assert_eq!(j["also_opened"], json!([]));
+
+        // #652: and the others it opened, a line each.
+        a.others = Some(vec![Other {
+            what: "0xe app \"Really?\"".into(),
+            address: "0xe".into(),
+        }]);
+        assert!(
+            a.text()
+                .ends_with("9 button \"OK\"\nalso opened: 0xe app \"Really?\"\n")
+        );
+        assert_eq!(
+            a.json()["also_opened"],
+            json!([{"window": "0xe app \"Really?\"", "address": "0xe"}])
+        );
 
         // #603: the same difference from reads cut short says nothing as new, nothing as gone.
         let a = Answer {
@@ -1743,6 +1821,7 @@ mod tests {
                 Some("its deadline".into()),
             ),
             focus: None,
+            others: Some(Vec::new()),
             ..a
         };
         assert_eq!(
@@ -1781,6 +1860,7 @@ mod tests {
             unread: None,
             closed: Some(true),
             focus: None,
+            others: None,
         };
         assert_eq!(
             a.text(),
@@ -1805,6 +1885,7 @@ mod tests {
                 }]),
                 cut: None,
             }),
+            others: Some(Vec::new()),
         };
         assert_eq!(
             f.text(),
@@ -1829,6 +1910,7 @@ mod tests {
             unread: None,
             closed: None,
             focus: None,
+            others: None,
         };
         assert_eq!(n.text(), "pressed by action click: 3 button \"Quit\"\n");
         assert_eq!(
@@ -1837,6 +1919,7 @@ mod tests {
             "--no-changes: nothing known of the difference"
         );
         assert_eq!(n.json()["read"], Value::Null);
+        assert_eq!(n.json()["also_opened"], Value::Null);
         // #602: the window could not be read after the press: the press first, then why.
         let u = Answer {
             unread: Some("0xa app \"Calc\": publishes no controls".into()),

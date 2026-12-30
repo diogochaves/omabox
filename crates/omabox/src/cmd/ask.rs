@@ -156,9 +156,8 @@ fn detach(ctx: &Ctx, o: &Opts, text: &[u8]) -> Res<u32> {
                 e.to_string()
             ))
         })?;
-    let mut c = crate::sig::command("setsid");
-    c.arg("-f")
-        .arg(crate::self_bin())
+    let mut c = crate::exec::detached(None);
+    c.arg(crate::self_bin())
         .arg("_ask-wait")
         .arg(shell::path(&ctx.name))
         .arg(o.timeout_ms.to_string())
