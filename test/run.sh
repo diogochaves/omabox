@@ -11903,25 +11903,32 @@ PY
     else no "...a click at its bounds' middle checks it" "no bounds in [$out]"; fi
     rc=0; out=$(ob tree -b "$B" --window 'Tree demo GTK4' --find 'no such words' 2>&1) || rc=$?
     check_eq "...--find with nothing matching: 1, and says so" "1 yes" "$rc $(grep -q 'nothing in the window holds "no such words"' <<<"$out" && echo yes)"
-    # An app on the bus that answers nothing: libatspi warns about it on every read (finding 349). Its
-    # cache fails GetItems: libatspi from at-spi2-core 2.61 is quiet about a missing one (finding 368).
+    # A window whose application answers with what libatspi cannot read: it warns, and a read that fails
+    # keeps the warning (finding 349). (Its failed GetItems was one until ATSPI_DISABLE_P2P, #667.)
     cat > "$H/mute-a11y.py" <<'PY'
-from gi.repository import Gio, GLib
+import gi, os, sys
+if len(sys.argv) == 1: os.environ['NO_AT_BRIDGE'] = '1'   # else the window has its own tree too
+gi.require_version('Gtk', '3.0')
+from gi.repository import Gio, GLib, Gtk
 s = Gio.bus_get_sync(Gio.BusType.SESSION)
 addr = s.call_sync('org.a11y.Bus', '/org/a11y/bus', 'org.a11y.Bus', 'GetAddress', None, GLib.VariantType('(s)'), 0, -1, None).unpack()[0]
 c = Gio.DBusConnection.new_for_address_sync(addr, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
-cache = Gio.DBusNodeInfo.new_for_xml("<node><interface name='org.a11y.atspi.Cache'><method name='GetItems'/></interface></node>").interfaces[0]
-c.register_object('/org/a11y/atspi/cache', cache, lambda *a: a[-1].return_dbus_error('org.omabox.Test.Failed', 'answers nothing'), None, None)
+acc = Gio.DBusNodeInfo.new_for_xml("""<node><interface name='org.a11y.atspi.Accessible'>
+<method name='GetChildAtIndex'><arg type='i' direction='in'/><arg type='s' direction='out'/></method>
+<property name='ChildCount' type='i' access='read'/><property name='Name' type='s' access='read'/></interface></node>""").interfaces[0]
+c.register_object('/org/a11y/atspi/accessible/root', acc, lambda *a: a[-1].return_value(GLib.Variant('(s)', ('no child',))),
+                  lambda *a: GLib.Variant('i', 1) if a[4] == 'ChildCount' else GLib.Variant('s', 'mute'), None)
 c.call_sync('org.a11y.atspi.Registry', '/org/a11y/atspi/accessible/root', 'org.a11y.atspi.Socket', 'Embed',
             GLib.Variant('((so))', ((c.get_unique_name(), '/org/a11y/atspi/accessible/root'),)), None, 0, -1, None)
-GLib.MainLoop().run()
+w = Gtk.Window(title='t349 mute' if len(sys.argv) == 1 else 't349 both'); w.show(); Gtk.main()
 PY
     ob run -b "$B" -d -- python3 -I /home/sbx/mute-a11y.py >/dev/null 2>&1
     # shellcheck disable=SC2329 # called through until_ok
-    warned() { local o; o=$("$CLI" tree -b "$B" --window 'Tree demo GTK4' --find 'no such words' 2>&1); grep -qE '(dbind|atspi)-WARNING.*Error in GetItems' <<<"$o"; }
-    check "a failed tree keeps libatspi's warnings (an app on the bus that answers nothing)" until_ok 10 warned
-    out=$(ob tree -b "$B" --window 'Tree demo GTK4' 2>&1)
-    check_match "...a tree that was read leaves them out" '^frame "Tree demo GTK4" ' "$out"
+    warned() { local o; o=$("$CLI" tree -b "$B" --window 'title:^t349 mute$' 2>&1); grep -q 'atspi-WARNING.*AT-SPI: ' <<<"$o"; }
+    check "a failed tree keeps libatspi's warnings (an app that answers what it cannot read)" until_ok 10 warned
+    ob run -b "$B" -d --wait -- python3 -I /home/sbx/mute-a11y.py both >/dev/null 2>&1
+    out=$(ob tree -b "$B" --window 'title:^t349 both$' 2>&1)
+    check_match "...a tree that was read leaves them out" '^frame "t349 both" ' "$out"
     check_fails "...no warning line in it" grep -q 'WARNING\|omabox: tree:' <<<"$out"
     # #302: an app that publishes one of its windows (egui's root viewport, not its child ones): its only
     # frame is not the tree of a window of another size, nor of one of two windows of its size. The
@@ -24544,6 +24551,9 @@ if title != "t658 blank":
     w.add(box)
 said = Gtk.Label(label="Ready"); box.pack_start(said, False, False, 0)
 line = Gtk.Label(label="Error: disk full"); box.pack_start(line, False, False, 0)
+btn = Gtk.Frame(); inner = Gtk.Box(); btn.add(inner); lbl = Gtk.Label(label="T658INNER"); inner.pack_start(lbl, False, False, 0)
+lbl.get_accessible().set_name("Log")
+btn.get_accessible().set_name("Log viewer"); box.pack_start(btn, False, False, 0)
 rows = Gtk.ListBox(); sc = Gtk.ScrolledWindow(); sc.add(rows); box.pack_start(sc, True, True, 0)
 def do(what):
     if what == "clear": line.set_text("")
@@ -24583,6 +24593,8 @@ PY
   t658_abs --window "$W" --absent "disk FULL"
   check_match "tree --absent TEXT, there: 1, the line holding it (#658)" '^1 [^'$'\n'']*label "Error: disk full"' "$rc $out"
   check_match "...said" 'tree: "disk FULL" is there: 1 line of window .* holds it' "$(cat "$err")"
+  t658_abs --window "$W" --absent T658INNER
+  check_eq "...in a label whose own name is part of the one above it (#658): there, 1" 1 "$rc"
   t658_abs --window "$W" --absent "disk full" --json
   check_eq "...--json" "1 false whole 1 true" "$rc $(jq -r '"\(.absent) \(.read) \(.found | length) \(.found[0] | contains("disk full"))"' <<<"$out" 2>&1)"
   t658_do clear
