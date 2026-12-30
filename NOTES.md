@@ -18960,7 +18960,6 @@ from them.
     - The cost, a read that stops at 4000 nodes (medians of 6, in turns with the old build): GTK 3 has such
       connections and goes from 0.45 to 0.96 s, about 0.13 ms more a node; GTK 4 is within its noise (2.6 and 2.7 s). The
       trees read were the same.
-
 969. **What `tree`'s text view leaves out, counted** (2026-12-30, #657, #659; follows 869 and 913).
     - Rows neither SHOWING nor VISIBLE are none of a list's 50. They still count for the 500 children, so a list
       with 440 hidden rows is gone through: 0.06 s instead of 0.02 (Qt 6.12.1, a list of 490 rows).
@@ -18974,7 +18973,6 @@ from them.
       up to 450 rows in every long list.
     - The note on cut strings is always said, not only when stdout is a pipe: the helper runs in the box and a caller's
       terminal is not its own. Under `--find` it names only `--json`, since the lines `--find` prints are cut too.
-
 970. **`--find` looks through a text to its end, in parts** (2026-12-30, #671; follows #314's 4000 characters, and #603).
     - Measured, one `tree --find` of a text of 9 million characters, the first 8388608 looked through (TEXT_MOST):
       0.13 s in GTK 3, 0.33 s in Qt 6.12.1 (Qt Quick), against 0.03 s without `--find`. Asked for 262144 characters at a
@@ -19001,6 +18999,21 @@ from them.
       the read that found nothing.
     - `--window-stays` keeps the first window found, by its address. With no --window the active one is picked again at
       each read, and when a dialog's app dies the next window, which never had the text, would satisfy the wait.
+972. **What a look may stop** (2026-12-30, #665; changes 735's "`look app` is `run -d --replace`"). By the whole command,
+    as `--replace` matches, the last look's app stayed when an argument changed, and tiled beside the new one it halved the
+    shot. By the program alone, a look would end what the caller started with `run -d`. So a look marks its job's record
+    (`look: true`, written by look once `run -d` is back: no option of `run`'s), and only marked jobs of the same program are
+    stopped. The program is `program_word`'s, resolved when the job starts and kept in the record (`program`): a script's
+    path is relative to that directory, not to the next look's. `sh -c CODE` has none: its whole command must match.
+    Nor has a launcher (`timeout 600 foot`, `flatpak run ID`, `cargo run`: `runs_another`'s list), or a look of one app
+    would stop another started through it. Not looked through: each has options of its own, and one misread stops the
+    wrong app. What another look left through the same launcher is named instead.
+974. **A label is code to ImageMagick** (2026-12-30, #672; 7.1.2-36). `-label` is applied to the images read *after* it, and
+    one given last is dropped with no word: look's sheet had none since it was made. Its text is read, not drawn: `%w`,
+    `\n`, `&lt;`, and `@FILE` is that file's text, at the start or after spaces (`%@FILE` and `a@FILE` are not). `\`
+    before `@`, `&` and `\`, and `%%`, give the text as it is (`shots::magick_label`). Two things stay: a label wider than
+    its picture is drawn over the next one's (so `name_label` cuts it), and a character the font has not is left out with
+    no box in its place, so a name all in one of those scripts draws nothing.
 976. **Another window's fading out passed for the app drawing** (2026-12-30, #670). `run -d --wait` started right after a
     window closed was satisfied in 0.4 s, by the fade alone.
     - The closing is in the events log *before* the watch's mark (Hyprland says `closewindow` as the fade begins), so it

@@ -286,7 +286,8 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         " (pid ",
         pid,
         " in the box), ",
-        date
+        date,
+        crate::jobs::gdb_of_job(ctx, &pid)
     );
     let mut argv = w(&["timeout", "10", "sh", "-c", GDB_LOG_SH, "sh"]);
     argv.push(log.clone());

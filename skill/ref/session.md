@@ -169,6 +169,7 @@ Sections:
 - `--desktop plain` and `--shell CMD`: Plain boxes, in builds.md.
 - A crash in a box leaves no core file and no crash notification on the user's desktop (the core
   limit is 1 byte). To get a core: `omabox run -- bash -c 'ulimit -c unlimited; exec ./app'`.
+  A backtrace needs none: "killed by SIGSEGV" in checks.md.
 - Logs: `omabox log` prints them (below); `omabox path --logs` says where each file is.
 - `run -d` jobs: each is its own session, with a log (`run-*.log`) named on stderr, as the host has it
   and as the box does (`/home/sbx/run-*.log`: the one to give a command in the box, `wait until --

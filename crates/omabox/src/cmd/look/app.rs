@@ -2,6 +2,7 @@
 //! waited for, keys sent, shot (a page's contact sheet), its output (a page's console) read.
 
 use super::*;
+use crate::cmd::sheet::{Picture, make};
 
 /// After a look app's program ended before its window, as E (`exited with status 126`), its log
 /// TAIL: jobs::exit_hint's line for 126 and 127, as the look that runs it.
@@ -533,6 +534,10 @@ pub(super) fn app_in(ctx: &Ctx, a: &App, name: &[u8], me: u32) -> Res<()> {
         seen.shot = one_shot(a, name, sel, b"5s", true, &mut l);
         seen.window = window_end(name, &j, w, false, &mut l);
         args_missing(ctx, a, name, &j.run_err, &mut l);
+        if let Some(p) = j.pid {
+            let p = p.to_string().into_bytes();
+            l.notes.extend(crate::jobs::cpu_notes(ctx, Some(&p)));
+        }
     }
     job_report(ctx, a, name, &j, l, seen, |output, l| {
         l.problems.extend(problem_lines(&output));
@@ -618,9 +623,9 @@ pub(super) struct Seen {
 }
 
 /// The program, a job of the box's (its log is its output), then its window, or its end, or the
-/// timeout. In a box that was up: the same program still running from the last look is stopped first
-/// (--replace; PREP runs before that start, after the windows there were read), and its window is the
-/// job's, else one that was not there before it (never another program's). None: it ended at once,
+/// timeout. In a box that was up: the same program still running from an earlier look is stopped first,
+/// whatever its arguments, and said (look_replace; PREP runs before that, after the windows there were
+/// read), one `run -d` started never (#665); and its window is the job's, else one that was not there before it (never another program's). None: it ended at once,
 /// and L holds its report.
 pub(super) fn launch(
     ctx: &Ctx,
@@ -635,11 +640,10 @@ pub(super) fn launch(
         Vec::new()
     };
     prep();
-    let mut run: Vec<&[u8]> = vec![b"run", b"-b", name, b"-d", b"-q", b"--print-log"];
     if a.own {
-        run.push(b"--replace");
+        l.notes.extend(crate::jobs::look_replace(ctx, &a.cmd)?);
     }
-    run.push(b"--");
+    let mut run: Vec<&[u8]> = vec![b"run", b"-b", name, b"-d", b"-q", b"--print-log", b"--"];
     run.extend(a.cmd.iter().map(Vec::as_slice));
     let r = ob(&run);
     // A program named relative to a folder the box lacks: run's note, as the look's (finding 743),
@@ -669,6 +673,7 @@ pub(super) fn launch(
         return Err(ctx.die("look: the program could not be started in the box"));
     }
     let log = shell::subst(&r.out);
+    crate::jobs::look_mark(ctx, &log);
     let pid = job_pid(name, &log);
     let start = Instant::now();
     let mut win = None;
@@ -836,7 +841,7 @@ pub(super) fn sheet_shots(
         || cat!(shot.clone().unwrap_or_default(), "-sheet.png"),
         |o| suffixed(o, "sheet"),
     );
-    match contact_sheet(&paths, a.shots.min(4), &out_s) {
+    match contact_sheet(&paths, paths.len().clamp(1, 4), &out_s) {
         Ok(p) => (shot, Some(p)),
         Err(why) => {
             l.note(cat!(
@@ -910,65 +915,92 @@ pub(super) fn job_report(
     l.finish()
 }
 
-/// PATH with -SUFFIX before its extension (`/x/a.png`, `panel`: `/x/a-panel.png`).
-/// look --shots N's contact sheet of PATHS (COLS a row) at OUT (finding 749): each shot read as the
-/// regular file it is (no link followed: a shot's -o may be in a box HOME) into a folder of omabox's
-/// own, montaged there by magick as PNGs (`png:`, no coder taken from a name), and the sheet put at
-/// OUT in its folder held, made and renamed there: never through a link at OUT or OUT.part, never
-/// over a file that is not an image. OUT resolved, or the words for why there is none.
-pub(super) fn contact_sheet(paths: &[Vec<u8>], cols: u32, out: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
-    use crate::shots::{OutFile, open_regular, png_arg};
-    let to = OutFile::at(out, true)?;
-    let magick = || b"ImageMagick's magick montage".to_vec();
-    let Ok((_, tmp)) = shell::mktemp_args(&[b"-d"]) else {
-        return Err(magick());
-    };
-    let r = (|| {
-        let mut args: Vec<Vec<u8>> = vec![b"montage".to_vec()];
-        for (n, p) in paths.iter().enumerate() {
-            // (each in a folder of its own, under its own name: magick's %t label is its name)
-            let d = cat!(tmp, "/", (n + 1).to_string());
-            let f = cat!(d, "/", shell::basename(p));
-            let mut src = open_regular(p).ok_or_else(|| cat!("cannot read the shot ", p))?;
-            std::fs::create_dir(shell::path(&d))
-                .and_then(|()| std::fs::File::create_new(shell::path(&f)))
-                .and_then(|mut dst| std::io::copy(&mut src, &mut dst))
-                .map_err(|_| magick())?;
-            args.push(png_arg(&f));
-        }
-        let made = cat!(tmp, "/sheet.png");
-        args.extend(
-            [
-                "-tile".to_string(),
-                format!("{cols}x"),
-                "-geometry".into(),
-                "480x+4+4".into(),
-                "-label".into(),
-                "%t".into(),
-            ]
-            .map(String::into_bytes),
-        );
-        args.push(png_arg(&made));
-        let mut m = std::process::Command::new("magick");
-        m.args(args.iter().map(|a| OsStr::from_bytes(a)))
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        if !m.status().is_ok_and(|st| st.success()) {
-            return Err(magick());
-        }
-        let mut f = open_regular(&made).ok_or_else(magick)?;
-        to.put(&mut f)?;
-        Ok(to.path())
-    })();
-    let _ = std::fs::remove_dir_all(shell::path(&tmp));
-    r
+/// look --shots N's contact sheet of PATHS (COLS a row, each one's name under it: #672) at OUT
+/// (cmd/sheet.rs): each shot read as the regular file it is, no link followed (a shot's -o may be in
+/// a box HOME: finding 749). OUT resolved, or the words for why there is none.
+fn contact_sheet(paths: &[Vec<u8>], cols: usize, out: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
+    let mut pictures = Vec::new();
+    for p in paths {
+        pictures.push(Picture {
+            name: p.clone(),
+            file: crate::shots::open_regular(p).ok_or_else(|| cat!("cannot read the shot ", p))?,
+            label: crate::shots::name_label(p),
+        });
+    }
+    make(pictures, cols, out).map(|s| s.path)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::cmd::look::tests::w;
+
+    /// #672: each picture's name under it, as it is: nothing in a name is magick's to read (`@FILE`
+    /// a file's text, `%w` a width, `&lt;` a character), and no two names draw the same.
+    #[test]
+    #[ignore = "runs magick: run by test/run.sh (cargo test -- --ignored)"]
+    fn contact_sheet_names_each_picture() {
+        let t = std::env::temp_dir().join(format!("omabox-lnames-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        std::fs::create_dir_all(&t).unwrap();
+        let magick = |a: &[&str]| {
+            let o = std::process::Command::new("magick")
+                .args(a)
+                .output()
+                .unwrap();
+            assert!(o.status.success(), "magick {a:?}");
+            String::from_utf8(o.stdout).unwrap()
+        };
+        // The sheet of one 480x100 picture of that name: its height, and the row under the picture.
+        let row = |name: &str| {
+            let f = t.join(name);
+            let made = t.join("made.png").display().to_string();
+            magick(&["-size", "480x100", "xc:red", &format!("png:{made}")]);
+            std::fs::rename(&made, &f).unwrap();
+            let out = t.join("sheet.png");
+            let (f, out) = (shell::bytes(&f).to_vec(), shell::bytes(&out).to_vec());
+            assert_eq!(contact_sheet(&[f], 1, &out), Ok(out.clone()));
+            let out = format!("png:{}", String::from_utf8(out).unwrap());
+            let r = magick(&[
+                &out,
+                "-crop",
+                "x20+0+106",
+                "+repage",
+                "-format",
+                "%h %k %#",
+                "info:",
+            ]);
+            let mut r = r.split(' ').map(String::from);
+            let mut next = || r.next().unwrap_or_default();
+            let (h, colours, sum) = (next(), next(), next());
+            assert_eq!(h, "20", "{name}: room for a label under it");
+            assert!(colours.parse::<u64>().unwrap() > 1, "{name}: a label");
+            (magick(&[&out, "-format", "%h", "info:"]), sum)
+        };
+        // (cargo runs a test in the crate's folder: @Cargo.toml would be that file's text)
+        let names = [
+            "plain.png",
+            "other.png",
+            "@Cargo.toml.png",
+            "Cargo.toml.png",
+            "%w.png",
+            "480.png",
+            "a\\nb.png",
+            "anb.png",
+            "&lt;.png",
+            "<.png",
+        ];
+        let rows: Vec<_> = names.iter().map(|n| row(n)).collect();
+        for (n, r) in names.iter().zip(&rows) {
+            assert_eq!(r.0, rows[0].0, "{n}: one line, as a plain name");
+        }
+        for (i, r) in rows.iter().enumerate() {
+            for (j, q) in rows.iter().enumerate().skip(i + 1) {
+                assert_ne!(r.1, q.1, "{} and {} drawn alike", names[i], names[j]);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&t);
+    }
 
     /// Finding 749: look --shots' sheet never written through a link at its name, a shot read
     /// through none (a box's -o), a text file at the name kept; else made, a PNG.

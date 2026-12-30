@@ -18,6 +18,7 @@ pub const COMMANDS: &[&str] = &[
     "up",
     "run",
     "shot",
+    "sheet",
     "record",
     "pixel",
     "calibrate",

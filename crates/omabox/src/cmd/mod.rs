@@ -56,6 +56,7 @@ pub mod run;
 pub mod save;
 pub mod scene;
 pub mod setup;
+pub mod sheet;
 pub mod shot;
 pub mod shot_after;
 pub mod snapshot;
@@ -106,6 +107,7 @@ pub fn by_name(name: &str) -> Option<Run> {
         "pointer" => Some(pointer::run),
         "drag" => Some(drag::run),
         "shot" | "screenshot" => Some(shot::run),
+        "sheet" => Some(sheet::run),
         "calibrate" => Some(calibrate::run),
         "keys-to-box" => Some(keys_to_box::run),
         "dnd" => Some(dnd::run),

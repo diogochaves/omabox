@@ -673,7 +673,13 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         r.split(" (").next().unwrap_or(r).to_string()
     });
     let interactive = BoxMeta::load(&ctx.d).interactive();
-    let notes = notes(interactive, software.as_deref());
+    let mut notes = notes(interactive, software.as_deref());
+    // (one app of a box whose others draw on the GPU, #655)
+    notes.extend(
+        crate::jobs::cpu_notes(ctx, None)
+            .iter()
+            .map(|n| String::from_utf8_lossy(n).into_owned()),
+    );
     if json {
         let r3 = |v: f64| (v * 1000.0).round() / 1000.0;
         let timed = s.intervals > 0;

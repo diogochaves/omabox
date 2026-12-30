@@ -141,6 +141,11 @@ Sections:
   events come once and a shell or widget that works on each event is not held up at any pace (a grim
   a frame stalled its timers). `N of M frames identical to the one before` on stderr: nothing new
   drawn between them.
+- Several shots to compare (an app at several sizes, in several themes or languages, a flow's steps):
+  `omabox sheet a.png b.png c.png -o all.png`, one picture to read instead of one each, numbered and
+  named under each (`dark/home.png` and `light/home.png` by their paths). No box needed, no script of
+  your own. Take each with `shot --window SEL`, which fails when the app is gone; a shot of the screen
+  shows an empty desktop then, and exits 0. 480 px each: read small text in the shot itself.
 
 - A look compared with a baseline over time, no person looking (an app's or a plugin's screens after
   a change): `omabox check`, next section.
@@ -257,7 +262,10 @@ Sections:
   present modes (VkResult error -13)` (its own viewport captures come out right all the same), vkcube
   crashes, and wgpu's fail with `RequestAdapterError(NotFound { active_backends: VULKAN |
   GL })` or `No GPU adapter found that can configure the display surface`; wgpu does not fall back
-  to GL there. `run --wait`, `wait window` and `look app` say so when that is why no window came. Use
+  to GL there. `run --wait`, `wait window` and `look app` say so when that is why no window came.
+  A toolkit on wgpu may fall back to a CPU renderer of its own (its log: `can't present to this window`): the
+  window and shots look right, the frame times are not the GPU's. `run --wait`, `look app` and `frames` say
+  `may be drawing on the CPU` when the log of a `run -d` job shows it; measure on the other node. Use
   the app's GL renderer (`godot --rendering-driver opengl3`, eframe's `glow`), or run it in a box on the
   AMD/Mesa render node, whose Vulkan (RADV) a box has: `OMABOX_RENDER_NODE=/dev/dri/renderDN omabox
   up --new` (`omabox config gpu` lists them).

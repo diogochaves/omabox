@@ -2455,6 +2455,55 @@ t_unit_shot_fit() {
   check "...removing its line" bash -c "! grep -q shot-fit '$h/.config/omabox/config'"
 }
 
+# sheet (#668): PNGs already taken on one sheet, each named under it; what it reads and writes over.
+t_unit_sheet() {
+  local d=$TMP/sheet out rc f; rm -rf "$d"; mkdir -p "$d/dark" "$d/light"
+  magick -size 960x400 xc:red "png:$d/dark/home.png"; magick -size 300x500 xc:blue "png:$d/light/home.png"
+  magick -size 100x50 xc:green "png:$d/last.png"
+  # sh_ ARGS: its exit code, then all it says, from the pictures' folder
+  sh_() { local o r=0; o=$(cd "$d" && "$CLI" sheet "$@" 2>&1) || r=$?; echo "$r $o"; }
+  out=$(cd "$d" && "$CLI" sheet dark/home.png light/home.png last.png -o all.png 2>"$d/err"); rc=$?
+  check_eq "sheet: the sheet's path on stdout" "0 $d/all.png" "$rc $out"
+  # (each cell 480 px and its margins; the tallest picture, and a row for the labels under it)
+  check_match "...3 a row, each at most 480 px wide, a row for the names" '^1464x5[2-4][0-9]$' "$(magick identify -format %wx%h "$d/all.png" 2>&1)"
+  check_eq "...said on stderr" "omabox: sheet: 3 pictures, 3 a row, $(magick identify -format %wx%h "$d/all.png" 2>/dev/null)" "$(cat "$d/err")"
+  for f in 0 488 976; do
+    check "...a label under the picture at $f" test "$(magick "$d/all.png" -crop "480x18+$f+510" +repage -format %k info: 2>/dev/null || echo 0)" -gt 1
+  done
+  check_match "...of one picture, over an earlier sheet" "^0 .*sheet: 1 picture, 1 a row, 488x" "$(sh_ last.png --output all.png)"
+  # A name is drawn as it is (finding 974): one with \n in it on one line, the sheet as high as a plain
+  # name's. (Not @FILE: magick reads it only at a label's start, where the number is; shots.rs's
+  # labels_are_the_names and look's contact_sheet_names_each_picture have it.)
+  echo text > "$d/notes"; cp "$d/last.png" "$d/plain"; cp "$d/last.png" "$d/a\\nb\\nc\\nd"; cp "$d/last.png" "$d/-x.png"
+  check_match "...a picture with a plain name" "^0 " "$(sh_ plain -o p.png)"
+  check_match "...one with \\n in its name" "^0 " "$(sh_ 'a\nb\nc\nd' -o q.png)"
+  check_eq "...on one line, as it is" "$(magick identify -format %h "$d/p.png" 2>&1)" "$(magick identify -format %h "$d/q.png" 2>&1)"
+  check_match "...one named -x.png, after --" "^0 " "$(sh_ -o x.png -- -x.png)"
+  # What it refuses: no sheet made, the files there as they were.
+  local was; was=$(cat "$d/last.png" "$d/notes" | sha256sum)
+  mkfifo "$d/fifo.png"; head -c 60 "$d/dark/home.png" > "$d/cut.png"; ln -s last.png "$d/link.png"
+  check_match "sheet with no picture: refused (2)" "^2 omabox: sheet: the PNGs to put on it" "$(sh_ -o n.png)"
+  check_match "...no -o" "^2 omabox: sheet: -o OUT.png, where the sheet goes" "$(sh_ last.png)"
+  check_match "...two -o" "^2 omabox: sheet -o: two files, a.png and b.png" "$(sh_ last.png -o a.png -o b.png)"
+  check_match "...-b: it is about no box" "^2 omabox: sheet takes no -b: it is not about one box$" "$(sh_ -b x last.png -o n.png)"
+  check_match "...-b before it too" "^omabox: sheet takes no -b: it is not about one box$" "$("$CLI" -b x sheet last.png -o n.png 2>&1)"
+  check_match "...an unknown option" "^2 omabox: sheet: unknown option --bogus" "$(sh_ last.png --bogus -o n.png)"
+  check_match "...a picture that is not there: named (1)" "^1 omabox: sheet: cannot read gone.png: No such file" "$(sh_ last.png gone.png -o n.png)"
+  check_match "...a text file" "^1 omabox: sheet: notes is not a PNG" "$(sh_ last.png notes -o n.png)"
+  check_match "...a PNG cut short: named, not drawn half" "^1 omabox: sheet: cut.png is damaged" "$(sh_ last.png cut.png -o n.png)"
+  check_match "...a FIFO, never waited on" "^1 omabox: sheet: cannot read fifo.png: it is not a regular file" "$(cd "$d" && timeout 10 "$CLI" sheet fifo.png -o n.png 2>&1 | sed 's/^/1 /')"
+  check "...and no sheet, nor a part of one, left" bash -c '! ls "$1"/n.png* 2>/dev/null' _ "$d"
+  check_match "...-o a text file" "^1 omabox: sheet: notes is there and is not a PNG" "$(sh_ last.png -o notes)"
+  check_match "...-o one of the pictures" "^1 omabox: sheet: -o ./last.png is one of the pictures" "$(sh_ dark/home.png last.png -o ./last.png)"
+  check_match "...-o a link" "^1 omabox: sheet: link.png is a link" "$(sh_ dark/home.png -o link.png)"
+  check_eq "...the files there as they were" "$was" "$(cat "$d/last.png" "$d/notes" | sha256sum)"
+  # A link of yours is followed; one in a box's folder, which the box can plant, is not.
+  check_match "...a picture that is a link of the user's: read" "^0 " "$(sh_ link.png -o l.png)"
+  local bx=$d/rt/omabox/b1/run; mkdir -p "$bx"; ln -s "$d/last.png" "$bx/in.png"
+  check_match "...a link in a box's folder: refused" "cannot read .*/in.png: it is a link in a box's folder" \
+    "$(XDG_RUNTIME_DIR=$d/rt "$CLI" sheet "$bx/in.png" -o "$d/n.png" 2>&1)"
+}
+
 # calibrate (#188): the card's marks, the fitting of readings to them, the answer's forms, the verdict.
 t_unit_calibrate() {
   local d=$TMP/calib; mkdir -p "$d"
@@ -5019,6 +5068,7 @@ t_unit_broker_side() {
   for c in host peek guard broker setup save saves which calibrate nosuch keys-to-box; do
     cx_want=(rc=1 out= "err=omabox: omabox $c is not for an agent inside ai-jail"); cx_case "broker: $c refused" "$c"
   done
+  cx_want=(rc=1 out= 'err~^omabox: omabox sheet is not for an agent inside ai-jail yet: '); cx_case "broker: sheet refused (#668)" sheet a.png -o b.png
   cx_want=(rc=1 out= 'err=omabox: omabox saves is not for an agent inside ai-jail'); cx_case "broker: saves rm refused" saves rm s
   # (every internal word refused through the broker, the suite's probe too: read-only, but internal
   # all the same, never a jailed agent's)
@@ -29484,6 +29534,51 @@ os.write(os.open("/proc/self/comm", os.O_WRONLY), b"x\x1b[1my\nz"); open("/tmp/t
   ob down "$B" >/dev/null 2>&1
 }
 
+# #666: an app that crashes in a box leads to a backtrace: the warning names gdb --pid --watch for the
+# next crash, and the gdb log once a watch caught it; the command it names has the backtrace.
+t_gdb_app_crash() {
+  local B=$P-gac out pid log D
+  local app='import ctypes, os, time
+while not os.path.exists("/tmp/go"): time.sleep(0.05)
+ctypes.string_at(0)'
+  command -v gdb >/dev/null || { skip "an app's crash under gdb --watch" "no gdb here (a box runs the host's)"; return; }
+  up_ok "$B" --no-shell --net isolated || { no "up" "$UP_OUT"; return; }
+  D=$(ob path "$B")
+  gac_run() { # an app that crashes when told to; its pid, its log, once it is up
+    ob run -b "$B" -- rm -f /tmp/go
+    pid=$(ob run -b "$B" -d -q -- python3 -c "$app")
+    log=$(cd "$D/home" && printf '%s\n' run-*.log | sort | tail -n 1)
+  }
+  gac_end() { # the crash, and what the next command says of it
+    ob run -b "$B" -- touch /tmp/go
+    check "the app crashed" until_ok 15 test -s "$D/run/omabox.${log%.log}.exit"
+    out=$(ob windows -b "$B" 2>&1 >/dev/null)
+  }
+  gac_run; gac_end
+  check_match "an app killed by SIGSEGV: the next command leads to a backtrace of the next crash" \
+    "\(pid $pid\) was killed by SIGSEGV \(139\) .*"$'\n'"omabox: a backtrace of the next crash: run it again, omabox gdb -b $B --pid PID --watch \(the new pid\) before it crashes, then omabox log -b $B gdb --crash$" "$out"
+  gac_run
+  check "gdb --pid PID --watch on the new one" ob gdb -b "$B" --pid "$pid" --watch
+  gac_end
+  check_match "...its crash: the gdb log named" \
+    "\(pid $pid\) was killed by SIGSEGV \(139\) .*"$'\n'"omabox: its backtrace: omabox log -b $B gdb --crash$" "$out"
+  check_match "...which has it" "\(pid $pid in the box\).*received signal SIGSEGV.*"$'\n'"#0 " "$(ob log -b "$B" gdb --crash 2>&1)"
+  # Under a wrapper script the job's pid is the shell's, and the one watched is the app's.
+  local child
+  ob run -b "$B" -- rm -f /tmp/go
+  pid=$(ob run -b "$B" -d -q -- sh -c 'python3 -c "$1"; exit $?' sh "$app")
+  log=$(cd "$D/home" && printf '%s\n' run-*.log | sort | tail -n 1)
+  child=$(ob run -b "$B" -- timeout 10 sh -c 'until pgrep -P "$1"; do sleep 0.1; done' sh "$pid" 2>/dev/null)
+  check "gdb --watch on a wrapper script's app (pid ${child:-?}, the job $pid)" ob gdb -b "$B" --pid "${child:-0}" --watch
+  gac_end
+  check_match "...its crash: the gdb log named for the job" \
+    "\(pid $pid\) was killed by SIGSEGV \(139\) .*"$'\n'"omabox: its backtrace: omabox log -b $B gdb --crash$" "$out"
+  out=$(ob run -b "$B" -d -q --wait --start 3s -- sh -c 'sleep 1; kill -SEGV $$' 2>&1 >/dev/null)
+  check_match "a crash under run -d --wait: the same" \
+    "was killed by SIGSEGV \(139\) before the screen settled.*"$'\n'"omabox: a backtrace of the next crash: " "$out"
+  ob down "$B" >/dev/null 2>&1
+}
+
 # (hypr_lost, hung_text, hypr_gone and hypr_end, #232, findings 181-182, 350: hypr.rs
 # hypr_lost_as_bash, its box's processes and states stand-ins; #324 wave 6-suite.)
 
@@ -30877,7 +30972,7 @@ QML
 # what the box lacks refused by name; and the plain look: the box now, with only what was logged since
 # the last look. Its own test: it makes no look-* box.
 t_look_box() {
-  local B=$P-lkb out rc d=$TMP/$P-lkb-plugin
+  local B=$P-lkb out rc j d=$TMP/$P-lkb-plugin
   if ! omarchy_here; then skip "look in a box that is up" "no Omarchy here"; return; fi
   check_match "look -b NAME with no such box up: said, no throwaway in its place" "no box '$B' is up" "$(ob look -b "$B" 2>&1)"
   check_match "...look app too" "no box '$B' is up" "$(ob look app -b "$B" -- foot 2>&1)"
@@ -30893,6 +30988,27 @@ t_look_box() {
   check_eq "...again: 0" 0 "$rc"
   check_match "...up's options said as ignored" "is already up: --size 800x600 ignored \(look --fresh" "$out"
   check_eq "...the first one replaced: one window" 1 "$(ob windows -b "$B" --json | jq length)"
+  # #665: other arguments too: the last look's job, never another program's nor one run -d started.
+  out=$(ob look app -b "$B" -- foot -T lk2 sh -c 'sleep 600' 2>&1); rc=$?
+  check_eq "look app of the same program with other arguments: 0 ($out)" 0 "$rc"
+  check_eq "...the last look's stopped: only the new window" lk2 "$(ob windows -b "$B" --json | jq -r '[.[].title] | join(" ")')"
+  check_match "...said, by its words and pid" $'\n'"note: stopped foot -T lk1 sh -c sleep 600 \(pid [0-9]+\), left running by an earlier look" "$out"
+  out=$(ob look app -b "$B" -- sh -c 'foot -T lk3 sh -c "sleep 600"' 2>&1)
+  check_eq "...another program: both stay" "lk2 lk3" "$(ob windows -b "$B" --json | jq -r '[.[].title] | sort | join(" ")')"
+  check_eq "...nothing said of it" "" "$(grep -E 'stopped|beside' <<<"$out")"
+  ob stop -b "$B" --all >/dev/null 2>&1
+  # A launcher's name is not its app's: what another look started through it stays, said.
+  ob look app -b "$B" -- timeout 600 foot -T lk4 sh -c 'sleep 600' >/dev/null 2>&1
+  out=$(ob look app -b "$B" -- timeout 600 sh -c 'exec foot -T lk5 sh -c "sleep 600"' 2>&1)
+  check_eq "...another command of the same launcher: both stay" "lk4 lk5" "$(ob windows -b "$B" --json | jq -r '[.[].title] | sort | join(" ")')"
+  check_match "...said, with what stops it" $'\n'"note: timeout 600 foot -T lk4 sh -c sleep 600 \(pid ([0-9]+)\), left by an earlier look, runs beside it: .* omabox stop -b $B [0-9]+ stops it" "$out"
+  ob stop -b "$B" --all >/dev/null 2>&1
+  j=$(ob run -b "$B" -d -q -- foot -T lk1 sh -c 'sleep 600' 2>/dev/null)
+  ob wait -b "$B" window 'title:^lk1$' >/dev/null 2>&1
+  out=$(ob look app -b "$B" -- foot -T lk1 sh -c 'sleep 600' 2>&1)
+  check_eq "...a job run -d started: not stopped, even with the same arguments" "lk1 lk1" "$(ob windows -b "$B" --json | jq -r '[.[].title] | join(" ")')"
+  check_match "...said, with what stops it" $'\n'"note: foot -T lk1 sh -c sleep 600 \(pid $j\) runs beside it, started by run -d: omabox stop -b $B $j" "$out"
+  ob stop -b "$B" "$j" >/dev/null 2>&1
   check_match "--fresh with -b: refused" "look: --fresh starts a box of its own: not with -b NAME" "$(ob look app --fresh -b "$B" -- foot 2>&1)"
   # The plain look: only what is new.
   out=$(ob look -b "$B" 2>&1); rc=$?
@@ -30966,6 +31082,11 @@ HTML
   check_eq "look page on a game: 0 ($out)" 0 "$rc"
   check_match "...a contact sheet" $'\n'"sheet: ${shot%.png}-sheet.png"$'\n' "$out"
   check "...written" test -s "${shot%.png}-sheet.png"
+  # #672: each shot's name under it: a row of its own below the 480 px wide pictures
+  local sh sw lh
+  read -r sw sh < <(magick identify -format '%w %h\n' "${shot%.png}-1.png")
+  lh=$(magick identify -format %h "${shot%.png}-sheet.png")
+  check "...its shots labelled (the sheet $lh high, its pictures $((sh * 480 / sw)))" test "$((lh - sh * 480 / sw))" -gt 20
   # (the square's left edge in the first and the last shot: it moved while the key was held)
   x1=$(magick "${shot%.png}-1.png" -fill black +opaque '#4fc3f7' -trim -format %X info: 2>/dev/null)
   x4=$(magick "${shot%.png}-4.png" -fill black +opaque '#4fc3f7' -trim -format %X info: 2>/dev/null)
@@ -32115,6 +32236,22 @@ t_vulkan_nvidia() {
   else skip "a GTK 4 app that opens no window: nothing said of Vulkan" "no GTK 4 for python3 here"; fi
   ob run -b "$B" -d -q --wait -- foot -T vk643 sh -c 'echo "Selected GPU 0: NVIDIA" >&2; exec sleep 60' >/dev/null 2>&1
   check_fails "an app with its window up: nothing said of Vulkan" grep -q "uses Vulkan" <<<"$(ob wait -b "$B" --timeout 1s window class:nope 2>&1)"
+  out=$(ob frames -b "$B" 500ms 2>&1)
+  check_match "frames, no failure in the app's log: its report" "GPU: nvidia" "$out"
+  check_fails "...nothing said of the CPU" grep -q "drawing on the CPU" <<<"$out"
+  ob run -b "$B" -- pkill -x foot >/dev/null 2>&1
+  # #655: Vulkan failed, the app drew by itself: its window is up, and only its log says so.
+  local cpu="may be drawing on the CPU, .*$fix" fell='echo "toolkit: the window stays on the CPU renderer: the GPU adapter can'"'"'t present to this window" >&2; exec foot -T vk655 sleep 60'
+  [ -z "$o" ] || cpu="may be drawing on the CPU, .*for GPU rendering: $fix"
+  out=$(ob run -b "$B" -d --wait -- sh -c "$fell" 2>&1)
+  check_match "run --wait, a window drawn without Vulkan after it failed: its answer (#655)" "satisfied: .*window opened" "$out"
+  check_match "...and that it may be the CPU's" "omabox: note: the app $cpu" "$out"
+  check_fails "...not that no window can come" grep -q "uses Vulkan" <<<"$out"
+  check_match "frames: the job named" $'\n'"job [0-9]+ \(sh\) $cpu" "$(ob frames -b "$B" 500ms 2>&1)"
+  out=$(ob frames -b "$B" 500ms --json 2>/dev/null)
+  check "frames --json: in its notes" jq -e '[.notes[] | select(test("^job [0-9]+ .*may be drawing on the CPU"))] | length == 1' <<<"$out"
+  ob run -b "$B" -- pkill -x foot >/dev/null 2>&1
+  check_match "look app: a note" $'\n'"note: the app $cpu" "$(ob look app -b "$B" -- sh -c "$fell" 2>&1)"
   check "down" ob down "$B"
 }
 
@@ -32144,9 +32281,9 @@ t_gpu_shared_nvidia() {
 
 # --- runner --------------------------------------------------------------------------------------
 
-UNIT=(t_unit_json t_unit_frames t_unit_fd_exposed t_unit_flag_forms t_unit_exit_codes t_unit_cli_contract t_unit_tree_layer t_unit_tree_controls t_unit_ns_fds t_unit_rec_ff t_unit_gdb_crashes t_unit_home_secrets t_unit_down_jail_race t_unit_calibrate t_unit_git_dirs t_unit_on_box_kill t_unit_monitors t_unit_agent_session t_unit_orphan t_unit_clip t_unit_keys_to_box t_unit_shot_hidden t_unit_config t_unit_shot_fit t_unit_bar_seed_note t_unit_bar_filter t_unit_wait t_unit_wait_facts t_unit_pixel t_unit_gpu t_unit_cpu t_unit_pointer t_unit_window_select t_unit_guard_exec_host t_unit_guard_omarchy_shell t_unit_guard_theme_set t_unit_guard_dispatcher t_unit_layout t_unit_parse_mode t_unit_record t_unit_scene t_unit_duration t_unit_deprecated t_unit_mount_rules t_unit_refusals t_unit_run_named_dead t_unit_cli t_unit_uwsm_guard t_unit_install t_unit_host_session t_unit_guard_settings t_unit_guard_codex_merge t_unit_theme_dir t_unit_plugin_cmd t_unit_plugin_link t_unit_shell_warnings t_unit_xwayland t_unit_desk_shell t_unit_no_seed t_unit_desk_fonts t_unit_version t_unit_skill_tools t_unit_bash_changes t_unit_omarchy_contract t_unit_omarchy45 t_unit_inotifywait t_unit_monitor_add_window t_unit_signal_cleanup t_unit_capture_errors t_unit_jailed_caller t_unit_broker_side t_unit_cli_opts t_unit_skill_opts t_unit_rust_ignored t_unit_saves t_unit_host_dispatch t_unit_bench_checks t_unit_mutants
+UNIT=(t_unit_json t_unit_frames t_unit_fd_exposed t_unit_flag_forms t_unit_exit_codes t_unit_cli_contract t_unit_tree_layer t_unit_tree_controls t_unit_ns_fds t_unit_rec_ff t_unit_gdb_crashes t_unit_home_secrets t_unit_down_jail_race t_unit_calibrate t_unit_sheet t_unit_git_dirs t_unit_on_box_kill t_unit_monitors t_unit_agent_session t_unit_orphan t_unit_clip t_unit_keys_to_box t_unit_shot_hidden t_unit_config t_unit_shot_fit t_unit_bar_seed_note t_unit_bar_filter t_unit_wait t_unit_wait_facts t_unit_pixel t_unit_gpu t_unit_cpu t_unit_pointer t_unit_window_select t_unit_guard_exec_host t_unit_guard_omarchy_shell t_unit_guard_theme_set t_unit_guard_dispatcher t_unit_layout t_unit_parse_mode t_unit_record t_unit_scene t_unit_duration t_unit_deprecated t_unit_mount_rules t_unit_refusals t_unit_run_named_dead t_unit_cli t_unit_uwsm_guard t_unit_install t_unit_host_session t_unit_guard_settings t_unit_guard_codex_merge t_unit_theme_dir t_unit_plugin_cmd t_unit_plugin_link t_unit_shell_warnings t_unit_xwayland t_unit_desk_shell t_unit_no_seed t_unit_desk_fonts t_unit_version t_unit_skill_tools t_unit_bash_changes t_unit_omarchy_contract t_unit_omarchy45 t_unit_inotifywait t_unit_monitor_add_window t_unit_signal_cleanup t_unit_capture_errors t_unit_jailed_caller t_unit_broker_side t_unit_cli_opts t_unit_skill_opts t_unit_rust_ignored t_unit_saves t_unit_host_dispatch t_unit_bench_checks t_unit_mutants
   t_unit_aquamarine t_unit_aq_runpath t_unit_theme_check t_unit_aq_worktree t_unit_setup t_unit_docs t_unit_release t_unit_package_retries t_unit_no_theme t_unit_hyprland t_unit_quickshell t_unit_registry t_unit_leak_scan t_unit_evidence t_unit_jail_policy t_unit_jail_covers t_unit_jail_paths t_unit_relay t_unit_broker_units t_unit_inspect t_unit_parallel t_unit_which t_unit_brief t_unit_run_job t_unit_replace_others t_unit_link_out t_unit_user_unit t_unit_run_cwd_note t_unit_check t_unit_standin_mounts t_unit_doctor t_unit_session_scan t_unit_desk_copy t_unit_autostart t_unit_desk_shell_lua t_unit_missing_hook t_unit_inbox_refusals)
-BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_home_linked t_desk_dms t_desk_waybar t_desk_source t_up_pkg t_pkg_stamp t_pkg_prune t_aur_build t_aur_recipe t_aur_home t_aur_out t_pkg_caches t_pkg_tools t_tools_ns t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_tree_webkit t_run_splash t_run_wait_closed t_run_wait_closed_menu t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_ask t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_edges t_record_input t_record_hold t_record_frames_log t_frames t_frames_nvidia t_gpu_shared t_record_shared t_handover t_vulkan_nvidia t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_reaper_kept t_caller_fds t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_file_transfer t_stock_bar t_saves t_save_killed t_save_paused t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
+BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_home_linked t_desk_dms t_desk_waybar t_desk_source t_up_pkg t_pkg_stamp t_pkg_prune t_aur_build t_aur_recipe t_aur_home t_aur_out t_pkg_caches t_pkg_tools t_tools_ns t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_gdb_app_crash t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_tree_webkit t_run_splash t_run_wait_closed t_run_wait_closed_menu t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_ask t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_edges t_record_input t_record_hold t_record_frames_log t_frames t_frames_nvidia t_gpu_shared t_record_shared t_handover t_vulkan_nvidia t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_reaper_kept t_caller_fds t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_file_transfer t_stock_bar t_saves t_save_killed t_save_paused t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
   t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_qt_log t_tree_cuts t_tree_long_text t_tree_absent t_tree_password t_controls t_controls_cmd t_act t_press t_press_opened t_shot_after t_press_text t_press_more t_press_answers t_press_reach t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_bar t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_seed_unloaded t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_hyprland_folder_libs t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
 
 # The tests of what only Omarchy has (#247): its shell, bar and widget, plugins, themes, the desk's

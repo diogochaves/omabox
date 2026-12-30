@@ -137,6 +137,62 @@ pub fn png_arg(p: &[u8]) -> Vec<u8> {
     cat!("png:", p)
 }
 
+/// TEXT as magick's -label draws it as it is: magick reads `%w`, `\\n`, `&lt;` and, at its start,
+/// `@FILE` (that file's text) in a label, so what makes them is escaped (#672).
+pub fn magick_label(text: &[u8]) -> Vec<u8> {
+    let mut o = Vec::with_capacity(text.len());
+    for &c in text {
+        match c {
+            b'%' => o.push(b'%'),
+            b'\\' | b'&' | b'@' => o.push(b'\\'),
+            _ => {}
+        }
+        o.push(c);
+    }
+    o
+}
+
+/// A PNG's name as a label under its picture on a sheet (label_text).
+pub fn name_label(p: &[u8]) -> Vec<u8> {
+    label_text(&shell::basename(p))
+}
+
+/// NAME (a PNG's, or its path) as a label under its picture: without `.png`, one line, a long one's
+/// middle left out (a picture is 480 px wide, and a wider label runs into the next one's).
+pub fn label_text(name: &[u8]) -> Vec<u8> {
+    /// What fits, a capital or a character past ASCII counted as two.
+    const FITS: usize = 54;
+    let n = name.len().saturating_sub(4);
+    let stem = match name.get(n..) {
+        Some(e) if n > 0 && e.eq_ignore_ascii_case(b".png") => &name[..n],
+        _ => name,
+    };
+    let text = String::from_utf8_lossy(stem);
+    let text: Vec<char> = text
+        .chars()
+        .map(|c| if c.is_control() { '?' } else { c })
+        .collect();
+    let w = |c: &char| 1 + usize::from(c.is_uppercase() || !c.is_ascii());
+    if text.iter().map(w).sum::<usize>() <= FITS {
+        return text.iter().collect::<String>().into_bytes();
+    }
+    let half = |it: &mut dyn Iterator<Item = &char>| {
+        let mut sum = 0;
+        it.take_while(|c| {
+            sum += w(c);
+            sum <= (FITS - 3) / 2
+        })
+        .count()
+    };
+    let (a, b) = (half(&mut text.iter()), half(&mut text.iter().rev()));
+    let s: String = text[..a]
+        .iter()
+        .chain(&['.', '.', '.'])
+        .chain(&text[text.len() - b..])
+        .collect();
+    s.into_bytes()
+}
+
 /// A file a caller named, open for reading as the regular file it is: never through a link at its
 /// name, never a FIFO or a device (None for those, or for nothing there). Hand it to a tool as its
 /// stdin (`png:-`), so no `coder:` prefix in the name means anything to it.
@@ -1367,6 +1423,25 @@ pub fn other_gpu(driver: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #672: a label's text is no code to magick (`@FILE`, `%w`, `\n`, `&lt;`), and a name's fits.
+    #[test]
+    fn labels_are_the_names() {
+        assert_eq!(magick_label(b"@a %w\\n &lt;"), b"\\@a %%w\\\\n \\&lt;");
+        assert_eq!(name_label(b"/x/home dark.png"), b"home dark");
+        assert_eq!(name_label(b"a.PNG"), b"a");
+        assert_eq!(name_label(b".png"), b".png");
+        assert_eq!(name_label(b"a\nb\xff.jpg"), "a?b\u{fffd}.jpg".as_bytes());
+        let long = cat!("start-", vec![b'x'; 60], "-end.png");
+        assert_eq!(
+            name_label(&long),
+            cat!("start-", vec![b'x'; 19], "...", vec![b'x'; 21], "-end")
+        );
+        assert_eq!(
+            name_label(&[b'W'; 40]),
+            cat!(vec![b'W'; 12], "...", vec![b'W'; 12])
+        );
+    }
 
     /// #338's review: a folder on the way to a shot's -o swapped for a link after shot_path's checks
     /// (a box HOME is the box's) does not send the write: the file is made and renamed in the folder

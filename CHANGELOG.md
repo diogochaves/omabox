@@ -8,22 +8,29 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 ### Added
 - `press` says each other window one press opened: `also opened: WINDOW` after the one it lists, and `also_opened` in
   `--json` ([#652](https://github.com/diogochaves/omabox/issues/652)).
-
 - `tree --absent TEXT` checks that a window does not show something: 0 only when the window is up, was read whole and
   nothing in it holds TEXT; 1 when it is there, 2 with no such window, 124 when no read was whole. `! tree --find TEXT`
   also passed with the app dead or the read cut short ([#658](https://github.com/diogochaves/omabox/issues/658)).
 - `wait tree TEXT --gone --window-stays`: the text gone with its window still up. When the window closes, or none
   matched, the wait ends unknown (1); without the option that still counts as gone
   ([#658](https://github.com/diogochaves/omabox/issues/658)).
+- `omabox sheet A.png B.png... -o OUT.png`: PNGs you already have on one contact sheet, each numbered and named under it,
+  to compare an app at several sizes, in several themes or languages, in one look. It needs no box
+  ([#668](https://github.com/diogochaves/omabox/issues/668)).
 
 ### Changed
 - [Trying someone else's shell](docs/trying-a-shell.md) starts from `up --pkg` and `omabox aur build`, with the command
   for Dux Shell, Noctalia, Waybar and Caelestia, and says what a shell's profile does
   ([#673](https://github.com/diogochaves/omabox/issues/673)).
-
 - `tree` says on stderr when it cut a name or text at 80 characters or a value at 40, on one line with a cut list: a
   `tree | grep` for words past the cut found nothing and was told nothing
   ([#659](https://github.com/diogochaves/omabox/issues/659)).
+- An app started with `run -d` that crashes: the warning says how to get a backtrace of the next crash
+  (`omabox gdb --pid PID --watch`), or where this one's is when gdb was attached (`omabox log gdb --crash`).
+  `omabox help` and the skill say that `gdb` works for any app in the box
+  ([#666](https://github.com/diogochaves/omabox/issues/666)).
+- `look app` in a box that is up never stops a job you started with `run -d`, even one with the same arguments: it
+  names it and starts beside it ([#665](https://github.com/diogochaves/omabox/issues/665)).
 
 ### Fixed
 - A lock held around `omabox up` (`flock LOCK omabox up`) stayed held for as long as the box was up: the box's idle
@@ -32,7 +39,6 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 - `run -d --wait` right after another window closed (a restart by hand) took that window's fading out for the app drawing.
   It goes on to the app's own window now, up to 5 s, and says so when none has opened. A window that got the address of
   the one just closed is said as opened, not as a new title ([#670](https://github.com/diogochaves/omabox/issues/670)).
-
 - `wait tree TEXT --layer NAMESPACE:top` (or another edge) never found the layer, which `tree --layer` does, so `--gone`
   was satisfied with the text on it ([#658](https://github.com/diogochaves/omabox/issues/658)).
 - `tree` counted rows that are not showing (a closed dialog's, a hidden help text's) towards the 50 it reads of a list:
@@ -45,6 +51,16 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 - `tree`, `controls` and `press` filled a Qt app's own log with accessibility warnings, one for each slider, spin box
   and progress bar, so `log run` showed those and not what the app said. A very large GTK 3 window takes longer to read
   for it (4000 nodes: 1 s, was half) ([#667](https://github.com/diogochaves/omabox/issues/667)).
+- An app whose Vulkan fails on an NVIDIA GPU and that then draws on the CPU opened its window with nothing said, and
+  `frames` gave the CPU's times beside the GPU's name. When the app's log shows it, `run --wait`, `look app` and `frames`
+  (`notes` in `--json`) say that it may be drawing on the CPU, and which GPU's box to use
+  ([#655](https://github.com/diogochaves/omabox/issues/655)).
+- `look app` left the last look's app running when the arguments differed, and did not say so. It stops the same
+  program left by an earlier look, whatever its arguments, and says what it stopped. Through a launcher (`timeout`,
+  `flatpak run`, `cargo run`, `sh -c`) only the same whole command is the same program; another one is named and stays
+  ([#665](https://github.com/diogochaves/omabox/issues/665)).
+- `look page --shots N`'s sheet had no labels: each shot's name is under it now
+  ([#672](https://github.com/diogochaves/omabox/issues/672)).
 
 ## 1.20.0 — 2026-12-30
 

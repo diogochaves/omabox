@@ -16,9 +16,13 @@ after each rebuild or edit the same line again is the check, in a second or two.
 with `--fresh` (a clean box whatever is up), a throwaway `look-PID`, taken down however it ends. The
 report has `box: NAME` when it was a box that stays. In such a box:
 
-- `look app` stops the same program left by the last look (`run -d --replace`) and leaves the new one
-  running (`note: left running in the box: omabox stop -b NAME PID`); its window is its own, never
-  another program's.
+- `look app` stops the same program left by an earlier look, whatever its arguments (`note: stopped
+  CMD (pid N), ...`), and leaves the new one running (`note: left running in the box: omabox stop -b
+  NAME PID`); its window is its own, never another program's. A job you started with `run -d` is never
+  stopped: a `note:` names it, with what stops it (tiled, both share the screen, so the shot is of a
+  narrower window). Started through a launcher (`timeout`, `flatpak run`, `cargo run`, `sh -c`), only the
+  same whole command is stopped; another is named and stays. To see two variants side by side, start the
+  first with `run -d`.
 - `look plugin DIR` restarts the shell (so it shows the files as they are, and its warnings are this
   run's only), or puts the plugin in first when the box does not have it (`plugin add`). `--open`
   leaves the panel open.
@@ -153,7 +157,7 @@ answers with an error page of its own is not: check the shot).
 - **Held keys**: `--hold Right 1500ms` is `down:Right -s 1500ms up:Right`: the page sees the key held
   over that many frames. `--keys` takes `keys`' words as they are (combos, `down:K`, `-s 1s`, `up:K`).
 - **`--shots N`** (1 to 24): the keys sent while N shots of the window are taken over `--after` (2 s
-  by default), then put side by side as `sheet:` (ImageMagick's montage; `-o a.png` names them
+  by default), then put side by side as `sheet:` (each named under it; `-o a.png` names them
   `a-1.png`... and `a-sheet.png`). Motion shows as the object's place changing from shot to shot.
 - **Its console**, from Chromium's log (`--enable-logging=stderr`): `output:` is each console line as
   `message (file:line)`, Chromium's own lines about the box (no system bus, protocol versions)

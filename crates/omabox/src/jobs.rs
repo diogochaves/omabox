@@ -93,6 +93,7 @@ fn job_note_with(ctx: &Ctx, live: impl Fn(&std::path::Path) -> bool) {
         .rev()
         .find(|l| shell::re_match(r"^run-[0-9]+\.log$", l));
     let re_exit = Re::new(r"^omabox\.run-([0-9]{1,19})\.exit$");
+    let mut next_said = false;
     for n in fresh {
         let Some(ns) = re_exit.as_ref().and_then(|r| r.group(&n, 1)) else {
             job_noted(ctx, &[n]);
@@ -165,7 +166,7 @@ fn job_note_with(ctx: &Ctx, live: impl Fn(&std::path::Path) -> bool) {
         } else {
             words
         };
-        let pid = if pid.is_empty() {
+        let in_words = if pid.is_empty() {
             Vec::new()
         } else {
             cat!(" (pid ", pid, ")")
@@ -173,7 +174,7 @@ fn job_note_with(ctx: &Ctx, live: impl Fn(&std::path::Path) -> bool) {
         say(cat!(
             "warning: run -d job ",
             words,
-            pid,
+            in_words,
             " ",
             job_how(&st),
             format!(" after {}.{}s", ms / 1000, ms % 1000 / 100),
@@ -186,8 +187,81 @@ fn job_note_with(ctx: &Ctx, live: impl Fn(&std::path::Path) -> bool) {
             wher,
             ")"
         ));
+        // (how to get the next one's: once, however many crashed)
+        match crash_route(ctx, &st, &pid) {
+            Some((true, l)) => say(l),
+            Some((false, l)) if !next_said => {
+                next_said = true;
+                say(l);
+            }
+            _ => {}
+        }
         say_proto_error(ctx, &log);
     }
+}
+
+/// The signals `omabox gdb --watch` stops at (cmd/gdb.rs), as a job's exit status has them.
+fn crash_sig(st: &[u8]) -> Option<&'static str> {
+    match st {
+        b"132" => Some("SIGILL"),
+        b"134" => Some("SIGABRT"),
+        b"135" => Some("SIGBUS"),
+        b"136" => Some("SIGFPE"),
+        b"139" => Some("SIGSEGV"),
+        _ => None,
+    }
+}
+
+/// Where the backtrace of a job that crashed is, said after its end (#666): PID (in the box) ended with
+/// status ST. (true, the gdb log) when a `gdb --watch` of it caught the signal; else (false, how to
+/// have the next one's): PID is dead by now, so it is run again. None for any other end.
+fn crash_route(ctx: &Ctx, st: &[u8], pid: &[u8]) -> Option<(bool, Vec<u8>)> {
+    let sig = crash_sig(st)?;
+    let caught = shell::is_num(pid)
+        && crate::boxes::box_home_file(&ctx.d, "gdb.log")
+            .is_some_and(|f| gdb_caught(&crate::boxes::tail_file(f, 1_048_576), pid, sig));
+    let log = cat!("omabox log -b ", ctx.name, " gdb --crash");
+    Some(if caught {
+        (true, cat!("its backtrace: ", log))
+    } else {
+        (
+            false,
+            cat!(
+                "a backtrace of the next crash: run it again, omabox gdb -b ",
+                ctx.name,
+                " --pid PID --watch (the new pid) before it crashes, then ",
+                log
+            ),
+        )
+    })
+}
+
+/// What gdb --watch's header ends with when the process it watches is of a `run -d` job: a wrapper
+/// script's crash is its app's, watched by a pid that is not the job's.
+pub fn gdb_of_job(ctx: &Ctx, pid: &[u8]) -> Vec<u8> {
+    job_named(&jobs_now(ctx), pid).map_or_else(Vec::new, |j| cat!(", of run -d job ", j.pid))
+}
+
+/// Whether the gdb log TEXT has a watch of job PID (of it, or of a process of its: gdb_of_job) and,
+/// after it, SIG received. Watches share the log, so another's header may stand between the two: only
+/// a new watch of the job starts over.
+fn gdb_caught(text: &[u8], pid: &[u8], sig: &str) -> bool {
+    let of = cat!(" (pid ", pid, " in the box), ");
+    let its = cat!(", of run -d job ", pid);
+    let got = Re::new(&format!(
+        r"^(Thread [0-9]+ .*|Program) received signal {sig},"
+    ));
+    let (mut watched, mut caught) = (false, false);
+    for l in text.split(|&c| c == b'\n') {
+        if l.starts_with(b"== omabox gdb --watch ") {
+            if crate::exit::contains(l, &of) || l.ends_with(&its) {
+                (watched, caught) = (true, false);
+            }
+        } else if watched && got.as_ref().is_some_and(|r| r.is_match(l)) {
+            caught = true;
+        }
+    }
+    caught
 }
 
 /// The line libwayland-client writes (wl_log, to stderr) when the compositor sends the error it
@@ -669,6 +743,9 @@ fn job_record_with(ctx: &Ctx, pid: &[u8], log: &[u8], argv: &[Vec<u8>], procs: V
         "argv".into(),
         Value::Array(argv.iter().map(|a| crate::json::bytes(a)).collect()),
     );
+    if let Some(p) = program(argv) {
+        m.insert("program".into(), crate::json::bytes(&p));
+    }
     let text = cat!(json::compact(&Value::Object(m)), "\n");
     let _ = std::fs::write(
         dir.join(std::ffi::OsStr::new(
@@ -914,6 +991,254 @@ pub fn job_replace(ctx: &Ctx, quiet: bool, argv: &[Vec<u8>]) -> crate::exit::Res
             " is still there; nothing started"
         ))),
     }
+}
+
+/// ARGV's program for `look app` (#665): its first word, or an interpreter's script (`python3 a.py`
+/// and `python3 b.py` are two programs), as resolved from this directory. None: an interpreter given
+/// its code (`sh -c x`) or what starts another program (runs_another), whose program only its whole
+/// command names.
+fn program(argv: &[Vec<u8>]) -> Option<Vec<u8>> {
+    let (w, script) = program_word(argv)?;
+    if !script && runs_another(&shell::basename(w)) {
+        return None;
+    }
+    Some(if script {
+        crate::repo::realpath_ms(w).unwrap_or_else(|| w.clone())
+    } else {
+        job_exe(w)
+    })
+}
+
+/// Whether NAME runs the program its arguments name (`timeout 600 foot`, `flatpak run ID`, `cargo run`,
+/// `qml F`): by its own name, two apps started through it would be one program. One not listed here is
+/// taken for a program itself.
+fn runs_another(name: &[u8]) -> bool {
+    const THEM: &[&str] = &[
+        // a command, given limits, a session, a sandbox, a debugger
+        "timeout",
+        "nice",
+        "ionice",
+        "chrt",
+        "taskset",
+        "prlimit",
+        "nohup",
+        "setsid",
+        "stdbuf",
+        "time",
+        "script",
+        "xargs",
+        "systemd-run",
+        "systemd-inhibit",
+        "dbus-run-session",
+        "dbus-launch",
+        "uwsm",
+        "app2unit",
+        "strace",
+        "ltrace",
+        "gdb",
+        "lldb",
+        "rr",
+        "valgrind",
+        "heaptrack",
+        "perf",
+        "bwrap",
+        "unshare",
+        "firejail",
+        "ai-jail",
+        "mangohud",
+        "gamemoderun",
+        "gamescope",
+        "prime-run",
+        "xvfb-run",
+        "apitrace",
+        "renderdoccmd",
+        "sudo",
+        "doas",
+        "pkexec",
+        // an app, by its id or file
+        "gio",
+        "omarchy",
+        "flatpak",
+        "snap",
+        "distrobox",
+        "distrobox-enter",
+        "toolbox",
+        "podman",
+        "docker",
+        "wine",
+        "wine64",
+        "qml",
+        "qml6",
+        "qmlscene",
+        "qs",
+        "quickshell",
+        "love",
+        // a project's app, or a tool that builds and runs it
+        "cargo",
+        "go",
+        "npm",
+        "npx",
+        "pnpm",
+        "yarn",
+        "bun",
+        "bunx",
+        "deno",
+        "uv",
+        "uvx",
+        "pipx",
+        "poetry",
+        "pdm",
+        "hatch",
+        "dotnet",
+        "flutter",
+        "gradle",
+        "gradlew",
+        "mvn",
+        "make",
+        "ninja",
+        "meson",
+        "cmake",
+        "just",
+        "mise",
+        "nix",
+        "nix-shell",
+        "direnv",
+    ];
+    is_launcher(&[name.to_vec()]) || THEM.iter().any(|t| t.as_bytes() == name)
+}
+
+/// The mark, in the record of the job whose log is LOG, that a look started it (#665): the next look
+/// of its program stops it. A job without it is `run -d`'s, which no look stops.
+pub fn look_mark(ctx: &Ctx, log: &[u8]) {
+    for f in job_files(ctx) {
+        let Some(Value::Object(mut m)) = record(&f) else {
+            continue;
+        };
+        if m.get("log") != Some(&crate::json::bytes(log)) {
+            continue;
+        }
+        m.insert("look".into(), Value::Bool(true));
+        // (written beside the records and moved over: one half written would be dropped as no record.
+        // By the record's own name: another look at once in this box writes another's)
+        let own = f.file_name().unwrap_or_default().to_string_lossy();
+        let new = ctx.at(&format!("jobs-look-{own}.new"));
+        let text = cat!(json::compact(&Value::Object(m)), "\n");
+        if std::fs::write(&new, text).is_ok() {
+            let _ = std::fs::rename(&new, &f);
+        }
+        return;
+    }
+}
+
+/// The jobs of ARGV's program (the same whole command, for one `program` does not name) that run as
+/// LIVE says: those a look started, then `run -d`'s. Last, for such a one, the looks' jobs through the
+/// same launcher or interpreter with other words: maybe its program, maybe another.
+fn look_jobs(
+    ctx: &Ctx,
+    argv: &[Vec<u8>],
+    live: impl Fn(&std::path::Path) -> bool,
+) -> (Vec<Job>, Vec<Job>, Vec<Job>) {
+    let words: Vec<Value> = core_words(argv)
+        .iter()
+        .map(|a| crate::json::bytes(a))
+        .collect();
+    let prog = program(argv).map(|p| crate::json::bytes(&p));
+    let first = |w: Option<&[u8]>| w.map(shell::basename);
+    let by = first(core_words(argv).first().map(Vec::as_slice));
+    let (mut looks, mut runs, mut maybe) = (Vec::new(), Vec::new(), Vec::new());
+    for f in job_files(ctx) {
+        let Some(v) = record(&f) else { continue };
+        let look = v.get("look") == Some(&Value::Bool(true));
+        let had = v
+            .get("argv")
+            .and_then(Value::as_array)
+            .map_or(&[][..], |a| core_values(a));
+        let to = match (&prog, v.get("program")) {
+            (Some(p), Some(q)) if p == q => Some(look),
+            (Some(_), Some(_)) => None,
+            _ if had == words.as_slice() => Some(look),
+            (None, None)
+                if look && first(had.first().and_then(Value::as_str).map(str::as_bytes)) == by =>
+            {
+                if live(&f) {
+                    maybe.extend(job_of(&f));
+                }
+                None
+            }
+            _ => None,
+        };
+        let Some(look) = to.filter(|_| live(&f)) else {
+            continue;
+        };
+        if look { &mut looks } else { &mut runs }.extend(job_of(&f));
+    }
+    (looks, runs, maybe)
+}
+
+/// Before `look app` starts ARGV in a box that was up (#665): the jobs of its program that earlier
+/// looks left are stopped, whatever their arguments, and their windows gone (job_stop). What to say
+/// of it: each one stopped, and each that stays (`run -d`'s, or one that may be another program). Refuses, before
+/// anything is started, when one cannot be stopped or a window of it stays.
+pub fn look_replace(ctx: &Ctx, argv: &[Vec<u8>]) -> crate::exit::Res<Vec<Vec<u8>>> {
+    let (looks, runs, maybe) = look_jobs(ctx, argv, |f| {
+        !job_live(ctx, std::slice::from_ref(&f.to_path_buf())).is_empty()
+    });
+    // (one line each, whatever the words hold)
+    let named = |j: &Job| {
+        let w = j.words().replace(char::is_control, " ");
+        cat!(w, " (pid ", j.pid, ")")
+    };
+    let mut said = Vec::new();
+    if !looks.is_empty() {
+        let recs: Vec<std::path::PathBuf> = looks.iter().map(|j| j.file.clone()).collect();
+        let all = || looks.iter().map(named).collect::<Vec<_>>().join(&b", "[..]);
+        match job_stop(ctx, &recs)? {
+            Stop::Done { .. } => said.extend(looks.iter().map(|j| {
+                cat!(
+                    "stopped ",
+                    named(j),
+                    ", left running by an earlier look (one started with omabox run -d is kept)"
+                )
+            })),
+            Stop::Stuck(_) => {
+                return Err(ctx.die(cat!(
+                    "look: ",
+                    all(),
+                    ", left by an earlier look, still runs after SIGKILL; nothing started"
+                )));
+            }
+            Stop::Window(still) => {
+                return Err(ctx.die(cat!(
+                    "look: ",
+                    all(),
+                    ", left by an earlier look, ended, but its window ",
+                    still.join(&b' '),
+                    " is still there; nothing started"
+                )));
+            }
+        }
+    }
+    said.extend(runs.iter().map(|j| {
+        cat!(
+            named(j),
+            " runs beside it, started by run -d: omabox stop -b ",
+            ctx.name,
+            " ",
+            j.pid,
+            " stops it"
+        )
+    }));
+    said.extend(maybe.iter().map(|j| {
+        cat!(
+            named(j),
+            ", left by an earlier look, runs beside it: only its whole command says what program it is; omabox stop -b ",
+            ctx.name,
+            " ",
+            j.pid,
+            " stops it"
+        )
+    }));
+    Ok(said)
 }
 
 /// What job_stop did.
@@ -1385,6 +1710,9 @@ pub fn job_ended(
             " before the screen settled, and left nothing running",
             zero
         ));
+        if let Some((_, l)) = crash_route(ctx, &st, jpid) {
+            say(l);
+        }
     } else {
         // (a launcher's status 0 is its hand-off: nothing of its own left is how it works, #533)
         let left: &[u8] = if st == b"0" && is_launcher(argv) {
@@ -1578,8 +1906,11 @@ fn proc_script(pid: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// The lines a Vulkan app leaves when it could make no surface to show (#643): Godot's, wgpu's two, and
-/// vkcube's last before it crashes.
-const NO_SURFACE: &str = r"Couldn't get Vulkan surface present modes|RequestAdapterError\(NotFound|No GPU adapter found that can configure|^Selected GPU [0-9]+: NVIDIA";
+/// a toolkit's on wgpu that then draws on the CPU (#655).
+const NO_SURFACE: &str = r"Couldn't get Vulkan surface present modes|RequestAdapterError\(NotFound|No GPU adapter found that can configure|can't present to this window";
+
+/// vkcube's last line before it crashes: no failure by itself, so a sign only with no window.
+const VKCUBE_LAST: &str = "^Selected GPU [0-9]+: NVIDIA";
 
 /// Why no window came, when NVIDIA's Vulkan is why (#643): the box is on an NVIDIA GPU without
 /// /dev/nvidia-modeset (#580), so that Vulkan cannot show one, and a `run -d` job with no window or
@@ -1588,13 +1919,7 @@ const NO_SURFACE: &str = r"Couldn't get Vulkan surface present modes|RequestAdap
 /// apps, which may have closed its window) or has a line of NO_SURFACE's in its log. PID: the job asked about; None: any that
 /// runs, or the latest.
 pub fn vulkan_note(ctx: &Ctx, pid: Option<&[u8]>) -> Option<Vec<u8>> {
-    if crate::boxmeta::BoxMeta::load(&ctx.d).render.driver != b"nvidia" {
-        return None;
-    }
-    let BoxPid::Pid(root) = box_pid(&ctx.d) else {
-        return None;
-    };
-    if shell::path(&cat!("/proc/", root, "/root/dev/nvidia-modeset")).exists() {
+    if !vulkan_shows_none(ctx) {
         return None;
     }
     let jobs: Vec<Job> = match pid {
@@ -1605,51 +1930,115 @@ pub fn vulkan_note(ctx: &Ctx, pid: Option<&[u8]>) -> Option<Vec<u8>> {
             now.into_iter().chain(last).collect()
         }
     };
-    let line = Re::new(NO_SURFACE)?;
+    let line = Re::new(&format!("{NO_SURFACE}|{VKCUBE_LAST}"))?;
     let suspects: Vec<Job> = jobs
         .into_iter()
         .filter(|j| {
-            let file = String::from_utf8_lossy(&shell::basename(&j.log)).into_owned();
             j.procs.iter().any(|(host, _)| {
                 procfs::read(host, "maps").is_some_and(|m| {
                     crate::exit::contains(&m, b"/libnvidia-glvkspirv.so")
                         && !crate::exit::contains(&m, b"/libgtk-4.so")
                 })
-            }) || crate::boxes::box_home_read(&ctx.d, &file, crate::boxes::READ_CAP)
-                .is_some_and(|t| t.split(|&c| c == b'\n').any(|l| line.is_match(l)))
+            }) || log_has(ctx, j, &line)
         })
         .collect();
     if suspects.is_empty() {
         return None;
     }
-    let shown: Vec<Value> = ["clients", "layers"]
-        .iter()
-        .filter_map(|q| serde_json::from_slice(&crate::hypr::hypr_json(ctx, &[q]).ok()?).ok())
-        .collect();
-    if shown.len() < 2
-        || suspects.iter().all(|j| {
-            j.procs
-                .iter()
-                .any(|(_, p)| shown.iter().any(|v| has_pid(v, p)))
-        })
-    {
+    let shown = shown_now(ctx)?;
+    if suspects.iter().all(|j| is_shown(&shown, j)) {
         return None;
     }
+    Some(cat!(
+        "note: the app uses Vulkan, which cannot show a window on this box's NVIDIA GPU while an NVIDIA card has a screen connected; ",
+        other_gpu("a box on another GPU can: ")
+    ))
+}
+
+/// The running `run -d` jobs with a window or layer that may be drawing on the CPU, when NVIDIA's
+/// Vulkan is why (#655): the same box as vulkan_note's, and a line of NO_SURFACE's in the job's log. By
+/// the log alone: GTK 4 has the driver's compiler mapped with its window drawn on the GPU (finding 958).
+/// What to say of each, without a `note: `. PID: the job asked about; None: all, each named.
+pub fn cpu_notes(ctx: &Ctx, pid: Option<&[u8]>) -> Vec<Vec<u8>> {
+    let Some(line) = Re::new(NO_SURFACE).filter(|_| vulkan_shows_none(ctx)) else {
+        return Vec::new();
+    };
+    let mut jobs = match pid {
+        Some(p) => job_find(ctx, p).into_iter().collect(),
+        None => jobs_now(ctx),
+    };
+    jobs.retain(|j| log_has(ctx, j, &line));
+    if jobs.is_empty() {
+        return Vec::new();
+    }
+    let Some(shown) = shown_now(ctx) else {
+        return Vec::new();
+    };
+    jobs.iter()
+        .filter(|j| is_shown(&shown, j))
+        .map(|j| {
+            let who = match (pid, j.argv.first()) {
+                (Some(_), _) => b"the app".to_vec(),
+                (None, Some(a)) => cat!("job ", j.pid, " (", word(&shell::basename(a.as_bytes())), ")"),
+                (None, None) => cat!("job ", j.pid),
+            };
+            cat!(
+                who,
+                " may be drawing on the CPU, its frame times not the GPU's: its log says Vulkan could not show its window (on this box's NVIDIA GPU it cannot while an NVIDIA card has a screen connected); ",
+                other_gpu("for GPU rendering: ")
+            )
+        })
+        .collect()
+}
+
+/// Whether NVIDIA's Vulkan can show no window in this box: it is on an NVIDIA GPU without
+/// /dev/nvidia-modeset (#580).
+fn vulkan_shows_none(ctx: &Ctx) -> bool {
+    if crate::boxmeta::BoxMeta::load(&ctx.d).render.driver != b"nvidia" {
+        return false;
+    }
+    let BoxPid::Pid(root) = box_pid(&ctx.d) else {
+        return false;
+    };
+    !shell::path(&cat!("/proc/", root, "/root/dev/nvidia-modeset")).exists()
+}
+
+/// Whether a line of job J's log matches LINE.
+fn log_has(ctx: &Ctx, j: &Job, line: &Re) -> bool {
+    let file = String::from_utf8_lossy(&shell::basename(&j.log)).into_owned();
+    crate::boxes::box_home_read(&ctx.d, &file, crate::boxes::READ_CAP)
+        .is_some_and(|t| t.split(|&c| c == b'\n').any(|l| line.is_match(l)))
+}
+
+/// The box's windows and layers, as hyprctl gives them (None: not both).
+fn shown_now(ctx: &Ctx) -> Option<Vec<Value>> {
+    ["clients", "layers"]
+        .iter()
+        .map(|q| serde_json::from_slice(&crate::hypr::hypr_json(ctx, &[q]).ok()?).ok())
+        .collect()
+}
+
+/// Whether a process of job J has a window or layer in SHOWN (shown_now's).
+fn is_shown(shown: &[Value], j: &Job) -> bool {
+    j.procs
+        .iter()
+        .any(|(_, p)| shown.iter().any(|v| has_pid(v, p)))
+}
+
+/// What to do about a GPU whose Vulkan shows nothing: LEAD and the box on another GPU, if there is one.
+fn other_gpu(lead: &str) -> Vec<u8> {
     let other = crate::render::render_nodes()
         .into_iter()
         .find(|n| !n.is_nvidia() && !crate::render::software_only_in(n.as_bytes(), b"/"));
-    let fix = match other {
+    match other {
         Some(n) => cat!(
-            "a box on another GPU can: OMABOX_RENDER_NODE=",
+            lead,
+            "OMABOX_RENDER_NODE=",
             n.as_bytes(),
             " omabox up --new"
         ),
         None => b"there is no other GPU here: start the app with its OpenGL renderer".to_vec(),
-    };
-    Some(cat!(
-        "note: the app uses Vulkan, which cannot show a window on this box's NVIDIA GPU while an NVIDIA card has a screen connected; ",
-        fix
-    ))
+    }
 }
 
 /// Whether an object in V (hyprctl's clients or layers) has PID as its `pid`.
@@ -1894,6 +2283,25 @@ pub fn run_mark_end(ctx: &Ctx, mark: Option<(i64, bool)>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #655: the lines of a failed Vulkan surface; vkcube's choice of a GPU is no failure by itself.
+    #[test]
+    fn a_vulkan_surface_that_failed() {
+        let re = Re::new(NO_SURFACE).unwrap();
+        for l in [
+            "app: the window stays on the CPU renderer for now (try 1 of 3): the GPU adapter can't present to this window",
+            "Error: RequestAdapterError(NotFound { active_backends: VULKAN | GL })",
+            "ERROR: Couldn't get Vulkan surface present modes (VkResult error -13).",
+        ] {
+            assert!(re.is_match(l.as_bytes()), "{l}");
+        }
+        assert!(!re.is_match(b"Selected GPU 0: NVIDIA GeForce, type: DiscreteGpu"));
+        assert!(
+            Re::new(VKCUBE_LAST)
+                .unwrap()
+                .is_match(b"Selected GPU 0: NVIDIA GeForce")
+        );
+    }
 
     #[test]
     fn env_prefix_is_looked_through() {
@@ -2771,6 +3179,110 @@ mod tests {
         }
     }
 
+    /// #665: which jobs a look stops: a look's of the same program, whatever its arguments; one
+    /// `run -d` started is only named.
+    #[test]
+    fn the_jobs_a_look_stops() {
+        let d = std::env::temp_dir().join(format!("omabox-lj-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("jobs")).unwrap();
+        let mut ctx = Ctx::new(b"look", Vec::new());
+        ctx.d = shell::bytes(&d).to_vec();
+        let words =
+            |s: &str| -> Vec<Vec<u8>> { s.split(' ').map(|w| w.as_bytes().to_vec()).collect() };
+        for (pid, look, cmd) in [
+            ("11", true, "foot -T one"),
+            ("12", false, "foot -T two"),
+            ("13", true, "env A=1 foot -T three"),
+            ("14", true, "python3 a.py x"),
+            ("15", true, "sh -c foot"),
+            ("16", true, "foot -T ended"),
+            ("17", true, "timeout 600 foot -T five"),
+            ("18", true, "flatpak run org.a.A"),
+            ("19", false, "/usr/bin/timeout 9 foot"),
+        ] {
+            let log = cat!(ctx.d, "/home/run-10", pid, ".log");
+            job_record_with(&ctx, pid.as_bytes(), &log, &words(cmd), Vec::new());
+            if look {
+                look_mark(&ctx, &log);
+            }
+        }
+        let of = |cmd: &str| {
+            let (a, b, c) = look_jobs(&ctx, &words(cmd), |f| !f.ends_with("16"));
+            let pids = |v: Vec<Job>| {
+                let p: Vec<_> = v
+                    .iter()
+                    .map(|j| String::from_utf8_lossy(&j.pid).into_owned())
+                    .collect();
+                p.join(" ")
+            };
+            (pids(a), pids(b), pids(c))
+        };
+        // (the third: a look's through the same launcher or `sh -c`, which may be another program's)
+        for (cmd, looks, runs, maybe) in [
+            ("foot -T four", "11 13", "12", ""),
+            ("foot -T two", "11 13", "12", ""),
+            ("kitty -T one", "", "", ""),
+            ("python3 ./a.py y", "14", "", ""),
+            ("python3 b.py x", "", "", ""),
+            ("sh -c foot", "15", "", ""),
+            ("sh -c kitty", "", "", "15"),
+            ("timeout 600 foot -T five", "17", "", ""),
+            ("env A=1 timeout 600 foot -T five", "17", "", ""),
+            ("timeout 600 kitty", "", "", "17"),
+            ("flatpak run org.a.B", "", "", "18"),
+            ("flatpak run org.a.A", "18", "", ""),
+            ("/usr/bin/timeout 9 foot", "", "19", "17"),
+        ] {
+            assert_eq!(
+                of(cmd),
+                (looks.to_string(), runs.to_string(), maybe.to_string()),
+                "{cmd}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// #665: looks at once in one box each mark their own job's record, never write over another's.
+    #[test]
+    fn looks_at_once_mark_their_own() {
+        let d = std::env::temp_dir().join(format!("omabox-lm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("jobs")).unwrap();
+        let ds = shell::bytes(&d).to_vec();
+        let pids = ["11", "12", "13", "14"];
+        let ctx = || {
+            let mut c = Ctx::new(b"look", Vec::new());
+            c.d.clone_from(&ds);
+            c
+        };
+        for p in pids {
+            let log = cat!(ds, "/home/run-10", p, ".log");
+            job_record_with(&ctx(), p.as_bytes(), &log, &[b"foot".to_vec()], Vec::new());
+        }
+        std::thread::scope(|s| {
+            for p in pids {
+                let (c, log) = (ctx(), cat!(ds, "/home/run-10", p, ".log"));
+                s.spawn(move || {
+                    for _ in 0..300 {
+                        look_mark(&c, &log);
+                    }
+                });
+            }
+        });
+        for p in pids {
+            let v = record(&d.join("jobs").join(p)).unwrap_or_default();
+            assert_eq!(v["pid"], serde_json::json!(p), "{v}");
+            assert_eq!(v["look"], Value::Bool(true), "{v}");
+        }
+        assert_eq!(
+            std::fs::read_dir(&d).unwrap().count(),
+            1,
+            "nothing left beside jobs/"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     // job_note and a log that holds that line: said after the job's warning; a log that is a link
     // to a host file is not read (the box writes its HOME).
     #[test]
@@ -2826,6 +3338,98 @@ mod tests {
         assert!(
             out.contains("(pid 3)") && !out.contains("protocol"),
             "no such line: only the end: {out}"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // #666: a job that crashed: how to have the next one's backtrace, once a command, or where its own
+    // is when a gdb --watch of it caught the signal; nothing of the kind for another end.
+    #[test]
+    fn job_note_leads_to_a_backtrace() {
+        let d = std::env::temp_dir().join(format!("omabox-jcr-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        for x in ["run", "home", "jobs"] {
+            std::fs::create_dir_all(d.join(x)).unwrap();
+        }
+        std::fs::write(d.join("jobs-noted"), "").unwrap();
+        let ds = d.display().to_string();
+        let mut ctx = Ctx::new(b"shot", Vec::new());
+        ctx.name = b"u".to_vec();
+        ctx.d = ds.as_bytes().to_vec();
+        let now = now_us() / 1_000_000;
+        let job = |k: u32, st: &str| {
+            let t0 = now - 5;
+            let ns = format!("{t0}{k:09}");
+            std::fs::write(d.join(format!("home/run-{ns}.log")), "").unwrap();
+            let f = d.join(format!("run/omabox.run-{ns}.exit"));
+            std::fs::write(&f, format!("{st}\n")).unwrap();
+            set_mtime(&f, t0 * 1000 + 2200);
+            let v = serde_json::json!({"pid": k.to_string(), "start": "1",
+                "log": format!("{ds}/home/run-{ns}.log"), "exe": "x", "argv": ["./app"]});
+            std::fs::write(d.join("jobs").join(k.to_string()), format!("{v}\n")).unwrap();
+        };
+        let note = || crate::exit::heard(|| job_note_with(&ctx, |_| false)).1;
+        let next = "omabox: a backtrace of the next crash: run it again, omabox gdb -b u --pid PID --watch (the new pid) before it crashes, then omabox log -b u gdb --crash\n";
+        let its = "omabox: its backtrace: omabox log -b u gdb --crash\n";
+        job(7, "139");
+        assert_eq!(
+            note(),
+            format!(
+                "omabox: warning: run -d job ./app (pid 7) was killed by SIGSEGV (139) after 2.2s, since the last command (log: omabox log -b u run)\n{next}"
+            )
+        );
+        for (k, st) in [(8, "132"), (9, "134"), (10, "135"), (11, "136")] {
+            job(k, st);
+        }
+        let out = note();
+        assert_eq!(out.matches("was killed by SIG").count(), 4, "{out}");
+        assert_eq!(
+            out.matches(next).count(),
+            1,
+            "four crashes: said once: {out}"
+        );
+        for (k, st) in [(12, "1"), (13, "137"), (14, "143")] {
+            job(k, st);
+            let out = note();
+            assert!(
+                out.contains(&format!("(pid {k})")) && !out.contains("backtrace"),
+                "no crash ({st}): {out}"
+            );
+        }
+        // Two watches in one log: the crash of the first comes after the header of the second.
+        let watched = "\n== omabox gdb --watch app (pid 15 in the box), T1\n\n== omabox gdb --watch app (pid 16 in the box), T2\n\nThread 1 \"app\" received signal SIGSEGV, Segmentation fault.\n";
+        std::fs::write(d.join("home/gdb.log"), watched).unwrap();
+        job(15, "139");
+        let out = note();
+        assert!(out.ends_with(its) && !out.contains(next), "watched: {out}");
+        job(5, "139");
+        let out = note();
+        assert!(out.ends_with(next), "pid 5 is not pid 15: {out}");
+        job(16, "134");
+        let out = note();
+        assert!(out.ends_with(next), "watched, no such signal in it: {out}");
+        // A watch of the app under a wrapper script, whose pid is the job's: gdb.rs names the job.
+        let under = "\n== omabox gdb --watch app (pid 19 in the box), T3, of run -d job 18\n\nProgram received signal SIGSEGV, Segmentation fault.\n";
+        std::fs::write(d.join("home/gdb.log"), under).unwrap();
+        job(18, "139");
+        let out = note();
+        assert!(
+            out.ends_with(its) && !out.contains(next),
+            "its app watched: {out}"
+        );
+        job(1, "139");
+        let out = note();
+        assert!(out.ends_with(next), "job 1 is not job 18: {out}");
+        let host = d.join("host-file");
+        std::fs::write(&host, watched).unwrap();
+        std::fs::remove_file(d.join("home/gdb.log")).unwrap();
+        std::os::unix::fs::symlink(&host, d.join("home/gdb.log")).unwrap();
+        job(17, "139");
+        std::fs::write(&host, watched.replace("16", "17")).unwrap();
+        let out = note();
+        assert!(
+            out.ends_with(next),
+            "a link out of the box is not read: {out}"
         );
         let _ = std::fs::remove_dir_all(&d);
     }

@@ -556,7 +556,9 @@ waited on, 1 MiB at most (finding 805).
 
 Quickshell's crash reports are read through `box_home_file`, 64 KiB each, 256 folders at most
 (finding 802). A file named to ImageMagick is read as a PNG (`png:PATH`, a calibrate card from a
-file opened here), never by a coder its name might name (`msl:`, `ephemeral:`, `@FILE`).
+file opened here), never by a coder its name might name (`msl:`, `ephemeral:`, `@FILE`), and a name
+drawn as a label is escaped, so `@FILE` in it is no file's text (`shots.rs`'s `magick_label`, finding
+974). `sheet`'s pictures are opened as `record sheet`'s video is.
 
 **Enforced in:**
 
@@ -634,7 +636,9 @@ file opened here), never by a coder its name might name (`msl:`, `ephemeral:`, `
   class with OSC 52: `windows`, a refusal and shot's warning plain);
 - `scene.rs`'s `a_scene_file_is_read_bounded`, `t_unit_scene` (a FIFO, `/dev/zero`, past 1 MiB:
   refused, never waited on);
-- `t_unit_calibrate` (an `msl:` card runs nothing);
+- `t_unit_calibrate` (an `msl:` card runs nothing), `t_unit_sheet` (a FIFO, a link in a box's folder);
+- `shots.rs`'s `labels_are_the_names` and `look/app.rs`'s `contact_sheet_names_each_picture` (`@FILE`
+  in a name is drawn as it is; the second an `#[ignore]` test `t_unit_rust_ignored` runs);
 - `record_stop.rs`'s `box_copy_is_capped` and `box_copy_bounds_a_fifo` (a file swapped for a FIFO
   after its stat is read under a time, not for ever: an `#[ignore]` test `t_unit_rust_ignored`
   runs);
@@ -713,6 +717,8 @@ It refuses boxes another jail or you started, folders and a network the jail was
 outside the jail to write a shot to, `omabox host`, and `up --net host` (#313: your network
 namespace, which no jail's policy names), in a jail with a network too, and `up --home-ram` (#520:
 your RAM, reached on the host only through a holder's `/proc` path, which no jail's policy names).
+
+It refuses `sheet` too (#668): its pictures would be opened outside the jail.
 
 A jail's box takes no plugin after `up` (`plugin add` refuses it, from the jail or not), since its
 covers are checked on up's mounts only. A jail's shots and recordings are written (and a video for a
