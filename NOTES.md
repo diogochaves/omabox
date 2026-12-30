@@ -18961,6 +18961,17 @@ from them.
       connections and goes from 0.45 to 0.96 s, about 0.13 ms more a node; GTK 4 is within its noise (2.6 and 2.7 s). The
       trees read were the same.
 
+969. **What `tree`'s text view leaves out, counted** (2026-12-30, #657, #659; follows 869 and 913).
+    - Rows neither SHOWING nor VISIBLE are none of a list's 50. They still count for the 500 children and the 4000 nodes,
+      so a list with 440 hidden rows is gone through: 0.06 s instead of 0.02 (Qt 6.12.1, a list of 490 rows).
+    - Rows only scrolled out of view (VISIBLE, not SHOWING) keep counting: a page publishes every row of a long list, and
+      without them it would use the budget again (869).
+    - A list is said to be cut only when a row that shows is left out. The look for one stops at the first, so a long list
+      costs a call or two more. The price: hidden rows after that one are in `+N`. An exact count would ask the states of
+      up to 450 rows in every long list.
+    - The note on cut strings is always said, not only when stdout is a pipe: the helper runs in the box and a caller's
+      terminal is not its own. Under `--find` it names only `--json`, since the lines `--find` prints are cut too.
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.

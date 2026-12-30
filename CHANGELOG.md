@@ -9,8 +9,15 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 
 ### Changed
 
+- `tree` says on stderr when it cut a name or text at 80 characters or a value at 40, on one line with a cut list: a
+  `tree | grep` for words past the cut found nothing and was told nothing
+  ([#659](https://github.com/diogochaves/omabox/issues/659)).
+
 ### Fixed
 
+- `tree` counted rows that are not showing (a closed dialog's, a hidden help text's) towards the 50 it reads of a list:
+  it said a list was cut when nothing on screen was left out, and could miss a control after them
+  ([#657](https://github.com/diogochaves/omabox/issues/657)).
 - `tree`, `controls` and `press` filled a Qt app's own log with accessibility warnings, one for each slider, spin box
   and progress bar, so `log run` showed those and not what the app said. A very large GTK 3 window takes longer to read
   for it (4000 nodes: 1 s, was half) ([#667](https://github.com/diogochaves/omabox/issues/667)).

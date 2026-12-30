@@ -152,13 +152,16 @@
 #define VALUE_W 40       // a value's
 #define MAX_CHILDREN 500 // children of one node read at most
 #define LIST_CAP 50      // the text view's children of one node (a list's rows), #542: what is beside a
-                         // long list is read too; --find, --click, --json and --all read them all
+                         // long list is read too; --find, --click, --json and --all read them all. One
+                         // that is not showing is none of the 50 (#657)
 #define MAX_DEPTH 64
 
 static int opt_all, opt_json, opt_controls, win_w = -1, win_h = -1, opt_layer, layer_ox, layer_oy, active_hint = -1, twins;
 static const char *find, *click, *layer_ns;
 static int nodes, lines, matched, truncated, click_index;
 static int cut_lists, cut_rows;  // lists the text view capped at LIST_CAP, and the rows left out (#567)
+static int cut_names, cut_texts, cut_vals; // strings the text view printed cut (#659)
+static int was_unshown; // walk's word to its caller: the node was left out as not showing (#657)
 // --deadline-ms (#542): the walk stops between nodes once it is past (late), and keeps what it read;
 // a call the app did not answer in time stops it too (stalled, #532: an app's bridge blocked for
 // seconds would otherwise cost the call's timeout on every node after it).
@@ -218,6 +221,7 @@ static GPtrArray *hits;
 // The printed ancestors of the node being read, for --find's path: as the text view says them, and
 // whole for --json.
 static char *path[MAX_DEPTH], *path_full[MAX_DEPTH];
+static int path_cut[MAX_DEPTH]; // its name is cut there and not counted yet (cut_names)
 static int path_n;
 
 static const struct { AtspiStateType st; const char *word; } SHOWN[] = {
@@ -250,6 +254,9 @@ static void cut_to(GString *g, glong n) {
         g_string_append(g, "…");
     }
 }
+
+// Whether the text view cuts s, of at most n characters there.
+static int longer(const char *s, glong n) { return s && g_utf8_strlen(s, -1) > n; }
 
 // s as the text view says it: at most n characters.
 static char *cut(const char *s, glong n) {
@@ -539,8 +546,11 @@ static int holds_states(const char *role, const char *name, const char *text, co
     return r;
 }
 
-static void emit(int depth, const char *role, const char *name, const char *text, const char *val,
-                 GPtrArray *states, int *b) {
+// Prints a node's line, or not (--find); whether it printed the name cut (counted: its path entry is not
+// counted again).
+static int emit(int depth, const char *role, const char *name, const char *text, const char *val,
+                GPtrArray *states, int *b) {
+    int name_cut = 0;
     // --find matches the whole strings (#314), whatever the text view shows of them.
     GString *body = line_of(role, name, text, val, states, 0);
     lines++;
@@ -574,11 +584,16 @@ static void emit(int depth, const char *role, const char *name, const char *text
         } else {
             if (find) {
                 // The window itself (path[0]) is the one asked for: not repeated on every line.
-                for (int i = 1; i < path_n; i++) g_string_append_printf(out, "%s > ", path[i]);
+                for (int i = 1; i < path_n; i++) {
+                    g_string_append_printf(out, "%s > ", path[i]);
+                    cut_names += path_cut[i], path_cut[i] = 0;
+                }
             } else {
                 for (int i = 0; i < depth; i++) g_string_append(out, "  ");
             }
             GString *shown = line_of(role, name, text, val, states, 1);
+            cut_names += name_cut = longer(name, NAME_W);
+            cut_texts += longer(text, NAME_W), cut_vals += longer(val, VALUE_W);
             g_string_append(out, shown->str);
             g_string_free(shown, TRUE);
             if (b) g_string_append_printf(out, " @%d,%d %dx%d", b[0] + layer_ox, b[1] + layer_oy, b[2], b[3]);
@@ -586,6 +601,7 @@ static void emit(int depth, const char *role, const char *name, const char *text
         }
     }
     g_string_free(body, TRUE);
+    return name_cut;
 }
 
 // The overlap of rectangles a and b into o; whether there is any.
@@ -618,11 +634,16 @@ static void hit(const char *role, const char *name, const char *text, const char
     g_ptr_array_add(hits, h);
 }
 
+// A's key in `seen`, or NULL.
+static char *seen_key(AtspiAccessible *a) {
+    AtspiObject *o = ATSPI_OBJECT(a);
+    if (!o->app || !o->app->bus_name || !o->path) return NULL;
+    return g_strdup_printf("%s %s", o->app->bus_name, o->path);
+}
 // A node already read (under another parent): not again.
 static int read_before(AtspiAccessible *a) {
-    AtspiObject *o = ATSPI_OBJECT(a);
-    if (!o->app || !o->app->bus_name || !o->path) return 0;
-    return !g_hash_table_add(seen, g_strdup_printf("%s %s", o->app->bus_name, o->path));
+    char *k = seen_key(a);
+    return k && !g_hash_table_add(seen, k);
 }
 
 // A Chromium or Electron app's page (#544): its frame's attributes asked first (tree_main), and a
@@ -899,9 +920,45 @@ static void emit_control(AtspiAccessible *a, const char *role, const char *name,
     g_free(act);
 }
 
+// Neither showing nor visible: what the text view leaves out, with all that is under it.
+static int is_stateless(AtspiStateSet *ss) {
+    return ss && !atspi_state_set_contains(ss, ATSPI_STATE_SHOWING) && !atspi_state_set_contains(ss, ATSPI_STATE_VISIBLE);
+}
+
+// The first of A's children FROM..TO-1 that the text view would have had to read (one that shows, not read
+// already), or TO: whether a capped list left anything out (#657). It stops at that one, so a long list
+// costs a call or two and only hidden rows are gone through.
+static int next_shown(AtspiAccessible *a, int from, int to) {
+    for (int i = from; i < to; i++) {
+        if (deadline_at && now() > deadline_at) { late = 1; return i; }
+        GError *e = NULL;
+        AtspiAccessible *c = atspi_accessible_get_child_at_index(a, i, &e);
+        int no = no_answer(e);
+        g_clear_error(&e);
+        if (no) { stalled = 1; return i; }
+        if (!c) continue;
+        char *k = seen_key(c);
+        int shown = !(k && g_hash_table_contains(seen, k));
+        g_free(k);
+        if (shown) {
+            AtspiStateSet *ss = atspi_accessible_get_state_set(c);
+            if (is_stateless(ss)) {
+                char *r = role_of(c);
+                shown = !tab_off && leads_to_page(c, r, 0);
+                g_free(r);
+            }
+            if (ss) g_object_unref(ss);
+        }
+        g_object_unref(c);
+        if (shown) return i;
+    }
+    return to;
+}
+
 // Walks A; 1 when A was a placeholder document that Chromium replaced while it waited (nothing said
 // for it: its parent reads that child again).
 static int walk(AtspiAccessible *a, int depth, const char *parent_name, const int *parent_b) {
+    was_unshown = 0;
     if (nodes >= BUDGET) { truncated = 1; return 0; }
     if (stalled || tgt.found) return 0;
     if (deadline_at && now() > deadline_at) { late = 1; return 0; }
@@ -920,7 +977,7 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
     int was_secret = secret;
     memcpy(was_clip, clip, sizeof clip);
     memcpy(was_doc, doc_clip, sizeof doc_clip);
-    int stateless = ss && !HAS(ATSPI_STATE_SHOWING) && !HAS(ATSPI_STATE_VISIBLE);
+    int stateless = is_stateless(ss), unshown = 0;
     int page_above = stateless && depth > 0 && !tab_off && leads_to_page(a, role, 0);
     int was_tab = tab_off;
     if (!strcmp(role, "page tab") && ss && !HAS(ATSPI_STATE_SELECTED)) tab_off = 1;
@@ -957,7 +1014,7 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
     if (opt_controls && unseen) hidden = 1;
     if (click) {
         if (unseen) hidden = 1;
-    } else if (stateless && depth > 0 && !page_above && !opt_all) skip = 1;
+    } else if (stateless && depth > 0 && !page_above && !opt_all) skip = unshown = 1;
     // Wholly outside the window (scrolled out of a long page): a shot would not show it either.
     // --controls (and --act) keep it (#597 step 5): listed with in_view false, for --scroll and a
     // press by action, which reach it there.
@@ -1023,12 +1080,9 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
             n = child_count(a);
             if (n > 0) break;
             if (defunct(a)) {
-                AtspiObject *o = ATSPI_OBJECT(a);
-                if (o->app && o->app->bus_name && o->path) {
-                    char *k = g_strdup_printf("%s %s", o->app->bus_name, o->path);
-                    g_hash_table_remove(seen, k);
-                    g_free(k);
-                }
+                char *k = seen_key(a);
+                if (k) g_hash_table_remove(seen, k);
+                g_free(k);
                 gone = 1, nodes--;
                 goto done;
             }
@@ -1108,7 +1162,7 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
         }
         anc_n++, anc_pushed = 1;
     }
-    int pushed = 0;
+    int pushed = 0, name_cut = 0;
     if (printed && said) {
         if (*name) g_hash_table_add(said, g_utf8_casefold(name, -1));
         if (*text) g_hash_table_add(said, g_utf8_casefold(text, -1));
@@ -1116,10 +1170,11 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
     if (printed) {
         if (click) hit(role, name, text, val, states, hasb ? b : NULL, hasvis ? vis : NULL,
                        ss && !HAS(ATSPI_STATE_SENSITIVE) && !HAS(ATSPI_STATE_ENABLED));
-        else if (!opt_controls) emit(path_n, role, name, text, val, states, hasb ? b : NULL);
+        else if (!opt_controls) name_cut = emit(path_n, role, name, text, val, states, hasb ? b : NULL);
         // Popped below only when pushed here: past MAX_DEPTH a pop would free an ancestor's slot.
         if (path_n < MAX_DEPTH) {
             char *shown = cut(name, NAME_W);
+            path_cut[path_n] = !name_cut && longer(name, NAME_W);
             path[path_n] = *name ? g_strdup_printf("%s \"%s\"", role, shown) : g_strdup(role);
             path_full[path_n++] = *name ? g_strdup_printf("%s \"%s\"", role, name) : g_strdup(role);
             g_free(shown);
@@ -1135,29 +1190,34 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
         in_dlg++, dlg_here = 1;
     }
     if (!strcmp(role, "combo box")) under_combo = 1;
-    int cap = MIN(n, MAX_CHILDREN);
-    if (!opt_all && !opt_json && !find && !click && !opt_controls && cap > LIST_CAP) cap = LIST_CAP;
+    int cap = MIN(n, MAX_CHILDREN), rows = 0;
+    int most = !opt_all && !opt_json && !find && !click && !opt_controls ? LIST_CAP : cap;
     int i = 0;
-    for (; i < cap && nodes < BUDGET && !stalled && !late && !tgt.found; i++) {
+    for (; i < cap && rows < most && nodes < BUDGET && !stalled && !late && !tgt.found; i++) {
         GError *e = NULL;
         AtspiAccessible *ch = atspi_accessible_get_child_at_index(a, i, &e);
         if (no_answer(e)) stalled = 1;
         g_clear_error(&e);
+        rows++;
         if (!ch) continue;
         // (a placeholder replaced: its parent's child I again, the page's document now)
         for (int again = 0; walk(ch, depth + 1, printed ? (*name ? name : text) : parent_name, hasb ? b : NULL) && again < 3; again++) {
             g_object_unref(ch);
             if (!(ch = child_at(a, i))) break;
         }
+        rows -= was_unshown, was_unshown = 0;
         if (ch) g_object_unref(ch);
     }
-    if (n > MAX_CHILDREN && cap == MAX_CHILDREN) truncated = 1;
     // The budget spent with children left: walk is never entered for them, so it is said here (#603).
-    if (nodes >= BUDGET && i < MIN(n, MAX_CHILDREN) && !tgt.found) truncated = 1;
-    if (cap < MIN(n, MAX_CHILDREN) && !stalled && !late && nodes < BUDGET) {
+    if (nodes >= BUDGET && i < cap && !tgt.found) truncated = 1;
+    // (the rows not showing on the way to the first left out are not counted; those after it are not looked at)
+    int left = most == LIST_CAP && rows >= most && i < cap && !stalled && !late && nodes < BUDGET ? next_shown(a, i, cap) : cap;
+    if (left < cap && !stalled && !late) {
         for (int i = 0; i < path_n; i++) g_string_append(out, "  ");
-        g_string_append_printf(out, "[+%d more: tree --find TEXT, or --all, reads them]\n", n - cap);
-        cut_lists++, cut_rows += n - cap;
+        g_string_append_printf(out, "[+%d more: tree --find TEXT, or --all, reads them]\n", n - left);
+        cut_lists++, cut_rows += n - left;
+    } else if (n > MAX_CHILDREN && (most != LIST_CAP || (!stalled && !late))) {
+        truncated = 1; // (its children past those: no read has them)
     }
     if (dlg_here) in_dlg--;
     if (anc_pushed) {
@@ -1173,6 +1233,7 @@ done:
 #undef HAS
     off_x = ox, off_y = oy, hidden = was_hidden, have_clip = had_clip, have_doc = had_doc, doc_scale = was_scale;
     secret = was_secret, under_combo = was_combo, tab_off = was_tab;
+    was_unshown = unshown;
     memcpy(clip, was_clip, sizeof clip);
     memcpy(doc_clip, was_doc, sizeof doc_clip);
     g_ptr_array_free(states, TRUE);
@@ -2353,6 +2414,7 @@ static int act_run(void) {
 static int tree_main(int argc, char **argv);
 static int found_or_not(void);
 static void walk_cut_note(void);
+static void text_cut_note(void);
 static int no_reply_exit(void);
 static void walk_popups(GPtrArray *apps, AtspiAccessible *win);
 
@@ -2363,6 +2425,7 @@ static int text_only(void) {
     if (click) return pick();
     if (opt_json) g_string_append(out, out->len ? "]\n" : "[]\n");
     fputs(out->str, stdout);
+    text_cut_note();
     return found_or_not();
 }
 
@@ -2642,11 +2705,7 @@ static int tree_main(int argc, char **argv) {
         fprintf(stderr, "omabox-tree: a Chromium or Electron window shows its page in the tree only when "
                         "started with --force-renderer-accessibility\n");
     if (truncated) fprintf(stderr, "omabox-tree: stopped at %d nodes (or %d children of one)\n", BUDGET, MAX_CHILDREN);
-    // #567: the marker in the tree is one more line of stdout, which a `| grep` drops: said here too,
-    // where a pipe leaves it.
-    if (cut_lists)
-        fprintf(stderr, "omabox-tree: %d list%s cut at %d rows (+%d not read): --find TEXT, or --all, reads them\n",
-                cut_lists, cut_lists == 1 ? "" : "s", LIST_CAP, cut_rows);
+    text_cut_note();
     walk_cut_note();
     int rf = found_or_not();
     // (#597 step 3: one stable line the CLI matches whole, its words above for people)
@@ -2712,6 +2771,29 @@ static void walk_cut_note(void) {
     else if (noreply)
         fprintf(stderr, "omabox-tree: a call got no reply in %d ms: a name or a text may be missing from what it read "
                         "(%d nodes)\n", call_ms, nodes);
+}
+
+// What the text view left out, on one line of stderr (#567, #659): its marks, a `[+N more: ...]` line and an
+// ellipsis, are on stdout, where a `| grep` drops them.
+static void text_cut_note(void) {
+    int strings = cut_names + cut_texts + cut_vals;
+    if (!cut_lists && !strings) return;
+    const char *sep = "omabox-tree: ";
+    if (cut_lists) {
+        fprintf(stderr, "%s%d list%s cut at %d rows (+%d not read)", sep, cut_lists, cut_lists == 1 ? "" : "s", LIST_CAP, cut_rows);
+        sep = ", ";
+    }
+    const struct { int n; const char *what; int at; } S[] = {{cut_names, "name", NAME_W}, {cut_texts, "text", NAME_W}, {cut_vals, "value", VALUE_W}};
+    for (size_t i = 0; i < G_N_ELEMENTS(S); i++) {
+        if (!S[i].n) continue;
+        fprintf(stderr, "%s%d %s%s cut at %d characters", sep, S[i].n, S[i].what, S[i].n == 1 ? "" : "s", S[i].at);
+        sep = ", ";
+    }
+    const char *it = strings == 1 ? "it" : "them";
+    if (!strings) fputs(": --find TEXT, or --all, reads them\n", stderr);
+    else if (cut_lists) fputs(": --json prints all of it whole, --find TEXT looks in all of it\n", stderr);
+    else if (find) fprintf(stderr, ": --json prints %s whole\n", it);
+    else fprintf(stderr, ": --json prints %s whole, --find TEXT matches %s whole\n", it, it);
 }
 
 // What a read ends with: exit 1 when --find matched nothing.

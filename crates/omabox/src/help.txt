@@ -912,9 +912,10 @@ order, the rest of TEXT before them: `"Dark mode" [checked]` finds `check box "D
 checked]`, never `[unchecked]`.
 The text view cuts a name or text at 80 characters and a value at 40 (ending in …); --find matches
 them whole, and --json carries them whole (up to 4000 characters). It reads 50 children of one node
-(a long list's rows) and says `[+N more: …]`, so what is beside the list is read too; --find,
---json and --all read them all. A cut list is said on stderr as well, so a `tree | grep` that
-drops the marker still shows it: a script reads with --find or --all. A read that runs out of time,
+(a long list's rows; one that is not showing is not counted) and says `[+N more: …]`, so what is
+beside the list is read too; --find, --json and --all read them all. A cut list, name, text or value
+is said on stderr as well, so a `tree | grep` that drops the mark still shows it: a script reads
+with --find or --json. A read that runs out of time,
 whose app stops answering, or that reaches 4000 nodes prints what it read and says so; --find then
 says "nothing in the part of the window read holds ...", which is not that it is not there.
 --json: an array, one object a node printed. GTK, Qt, WebKitGTK and egui/winit (AccessKit) apps have a tree
