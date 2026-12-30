@@ -21,6 +21,7 @@
 s1-bind-source	S1	cargo:check_bind_is_the_oracle cargo:no_seat_path_gets_through	bwrap.rs check_bind: a bind's source no longer checked against the seat's paths
 s1-self-check	S1	t_seat_check	up's look at the started box's own mounts (seat_mounts): a mount under the runtime dir's path no longer ends the box
 s2-desk-secret-scan	S2	t_unit_desk_shell	desk_files' walk (--desk-shell): a file that holds a key or token copied all the same
+s2-desk-source-scan	S2	cargo:a_shells_source_is_judged_as_source t_desk_source	a desk shell's own source (#628): a file that holds a key or token copied all the same
 s2-look-secret-scan	S2	t_extensions_secret	the look's copy (theme, extensions/): a file that holds a key or token copied all the same
 s2-tree-password-text	S2	t_tree_password	tree.c text_of: a password field's text read as any field's (#586)	no python3-gobject with GTK 4
 s2-tree-password-child	S2	t_tree_password	tree.c walk: what is under a password field read as usual (#586; its proof needs qml6)	no python3-gobject with GTK 4|no qml6

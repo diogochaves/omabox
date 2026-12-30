@@ -1,0 +1,13 @@
+diff --git i/crates/omabox/src/deskcopy.rs w/crates/omabox/src/deskcopy.rs
+index dd549e0..8703c47 100644
+--- i/crates/omabox/src/deskcopy.rs
++++ w/crates/omabox/src/deskcopy.rs
+@@ -858,7 +858,7 @@ impl Walk<'_> {
+         let refused = if image {
+             None
+         } else if self.source(r) {
+-            seed::source_content_refused(&to)
++            seed::source_content_refused(&to).filter(|_| false)
+         } else {
+             seed::desk_content_refused(&to)
+         };
