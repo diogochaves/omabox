@@ -618,9 +618,9 @@ pub(super) struct Seen {
 }
 
 /// The program, a job of the box's (its log is its output), then its window, or its end, or the
-/// timeout. In a box that was up: the same program still running from the last look is stopped first
-/// (--replace; PREP runs before that start, after the windows there were read), and its window is the
-/// job's, else one that was not there before it (never another program's). None: it ended at once,
+/// timeout. In a box that was up: the same program still running from an earlier look is stopped first,
+/// whatever its arguments, and said (look_replace; PREP runs before that, after the windows there were
+/// read), one `run -d` started never (#665); and its window is the job's, else one that was not there before it (never another program's). None: it ended at once,
 /// and L holds its report.
 pub(super) fn launch(
     ctx: &Ctx,
@@ -635,11 +635,10 @@ pub(super) fn launch(
         Vec::new()
     };
     prep();
-    let mut run: Vec<&[u8]> = vec![b"run", b"-b", name, b"-d", b"-q", b"--print-log"];
     if a.own {
-        run.push(b"--replace");
+        l.notes.extend(crate::jobs::look_replace(ctx, &a.cmd)?);
     }
-    run.push(b"--");
+    let mut run: Vec<&[u8]> = vec![b"run", b"-b", name, b"-d", b"-q", b"--print-log", b"--"];
     run.extend(a.cmd.iter().map(Vec::as_slice));
     let r = ob(&run);
     // A program named relative to a folder the box lacks: run's note, as the look's (finding 743),
@@ -669,6 +668,7 @@ pub(super) fn launch(
         return Err(ctx.die("look: the program could not be started in the box"));
     }
     let log = shell::subst(&r.out);
+    crate::jobs::look_mark(ctx, &log);
     let pid = job_pid(name, &log);
     let start = Instant::now();
     let mut win = None;

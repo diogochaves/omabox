@@ -30369,7 +30369,7 @@ QML
 # what the box lacks refused by name; and the plain look: the box now, with only what was logged since
 # the last look. Its own test: it makes no look-* box.
 t_look_box() {
-  local B=$P-lkb out rc d=$TMP/$P-lkb-plugin
+  local B=$P-lkb out rc j d=$TMP/$P-lkb-plugin
   if ! omarchy_here; then skip "look in a box that is up" "no Omarchy here"; return; fi
   check_match "look -b NAME with no such box up: said, no throwaway in its place" "no box '$B' is up" "$(ob look -b "$B" 2>&1)"
   check_match "...look app too" "no box '$B' is up" "$(ob look app -b "$B" -- foot 2>&1)"
@@ -30385,6 +30385,21 @@ t_look_box() {
   check_eq "...again: 0" 0 "$rc"
   check_match "...up's options said as ignored" "is already up: --size 800x600 ignored \(look --fresh" "$out"
   check_eq "...the first one replaced: one window" 1 "$(ob windows -b "$B" --json | jq length)"
+  # #665: other arguments too: the last look's job, never another program's nor one run -d started.
+  out=$(ob look app -b "$B" -- foot -T lk2 sh -c 'sleep 600' 2>&1); rc=$?
+  check_eq "look app of the same program with other arguments: 0 ($out)" 0 "$rc"
+  check_eq "...the last look's stopped: only the new window" lk2 "$(ob windows -b "$B" --json | jq -r '[.[].title] | join(" ")')"
+  check_match "...said, by its words and pid" $'\n'"note: stopped foot -T lk1 sh -c sleep 600 \(pid [0-9]+\), left running by an earlier look" "$out"
+  out=$(ob look app -b "$B" -- sh -c 'foot -T lk3 sh -c "sleep 600"' 2>&1)
+  check_eq "...another program: both stay" "lk2 lk3" "$(ob windows -b "$B" --json | jq -r '[.[].title] | sort | join(" ")')"
+  check_eq "...nothing said of it" "" "$(grep -E 'stopped|beside' <<<"$out")"
+  ob stop -b "$B" --all >/dev/null 2>&1
+  j=$(ob run -b "$B" -d -q -- foot -T lk1 sh -c 'sleep 600' 2>/dev/null)
+  ob wait -b "$B" window 'title:^lk1$' >/dev/null 2>&1
+  out=$(ob look app -b "$B" -- foot -T lk1 sh -c 'sleep 600' 2>&1)
+  check_eq "...a job run -d started: not stopped, even with the same arguments" "lk1 lk1" "$(ob windows -b "$B" --json | jq -r '[.[].title] | join(" ")')"
+  check_match "...said, with what stops it" $'\n'"note: foot -T lk1 sh -c sleep 600 \(pid $j\) runs beside it, started by run -d: omabox stop -b $B $j" "$out"
+  ob stop -b "$B" "$j" >/dev/null 2>&1
   check_match "--fresh with -b: refused" "look: --fresh starts a box of its own: not with -b NAME" "$(ob look app --fresh -b "$B" -- foot 2>&1)"
   # The plain look: only what is new.
   out=$(ob look -b "$B" 2>&1); rc=$?

@@ -669,6 +669,9 @@ fn job_record_with(ctx: &Ctx, pid: &[u8], log: &[u8], argv: &[Vec<u8>], procs: V
         "argv".into(),
         Value::Array(argv.iter().map(|a| crate::json::bytes(a)).collect()),
     );
+    if let Some(p) = program(argv) {
+        m.insert("program".into(), crate::json::bytes(&p));
+    }
     let text = cat!(json::compact(&Value::Object(m)), "\n");
     let _ = std::fs::write(
         dir.join(std::ffi::OsStr::new(
@@ -914,6 +917,130 @@ pub fn job_replace(ctx: &Ctx, quiet: bool, argv: &[Vec<u8>]) -> crate::exit::Res
             " is still there; nothing started"
         ))),
     }
+}
+
+/// ARGV's program for `look app` (#665): its first word, or an interpreter's script (`python3 a.py`
+/// and `python3 b.py` are two programs), as resolved from this directory. None: an interpreter given
+/// its code (`sh -c x`), whose program only its whole command names.
+fn program(argv: &[Vec<u8>]) -> Option<Vec<u8>> {
+    let (w, script) = program_word(argv)?;
+    Some(if script {
+        crate::repo::realpath_ms(w).unwrap_or_else(|| w.clone())
+    } else {
+        job_exe(w)
+    })
+}
+
+/// The mark, in the record of the job whose log is LOG, that a look started it (#665): the next look
+/// of its program stops it. A job without it is `run -d`'s, which no look stops.
+pub fn look_mark(ctx: &Ctx, log: &[u8]) {
+    for f in job_files(ctx) {
+        let Some(Value::Object(mut m)) = record(&f) else {
+            continue;
+        };
+        if m.get("log") != Some(&crate::json::bytes(log)) {
+            continue;
+        }
+        m.insert("look".into(), Value::Bool(true));
+        // (written beside the records and moved over: one half written would be dropped as no record)
+        let new = ctx.at("jobs-look.new");
+        let text = cat!(json::compact(&Value::Object(m)), "\n");
+        if std::fs::write(&new, text).is_ok() {
+            let _ = std::fs::rename(&new, &f);
+        }
+        return;
+    }
+}
+
+/// The jobs of ARGV's program (the same whole command, for one `program` does not name) that run as
+/// LIVE says: those a look started, then `run -d`'s.
+fn look_jobs(
+    ctx: &Ctx,
+    argv: &[Vec<u8>],
+    live: impl Fn(&std::path::Path) -> bool,
+) -> (Vec<Job>, Vec<Job>) {
+    let words: Vec<Value> = core_words(argv)
+        .iter()
+        .map(|a| crate::json::bytes(a))
+        .collect();
+    let prog = program(argv).map(|p| crate::json::bytes(&p));
+    let (mut looks, mut runs) = (Vec::new(), Vec::new());
+    for f in job_files(ctx) {
+        let Some(v) = record(&f) else { continue };
+        let same = match (&prog, v.get("program")) {
+            (Some(p), Some(q)) => p == q,
+            _ => v
+                .get("argv")
+                .and_then(Value::as_array)
+                .is_some_and(|a| core_values(a) == words.as_slice()),
+        };
+        if !same || !live(&f) {
+            continue;
+        }
+        let Some(j) = job_of(&f) else { continue };
+        if v.get("look") == Some(&Value::Bool(true)) {
+            looks.push(j);
+        } else {
+            runs.push(j);
+        }
+    }
+    (looks, runs)
+}
+
+/// Before `look app` starts ARGV in a box that was up (#665): the jobs of its program that earlier
+/// looks left are stopped, whatever their arguments, and their windows gone (job_stop). What to say
+/// of it: each one stopped, and each `run -d` job of the program, which stays. Refuses, before
+/// anything is started, when one cannot be stopped or a window of it stays.
+pub fn look_replace(ctx: &Ctx, argv: &[Vec<u8>]) -> crate::exit::Res<Vec<Vec<u8>>> {
+    let (looks, runs) = look_jobs(ctx, argv, |f| {
+        !job_live(ctx, std::slice::from_ref(&f.to_path_buf())).is_empty()
+    });
+    // (one line each, whatever the words hold)
+    let named = |j: &Job| {
+        let w = j.words().replace(char::is_control, " ");
+        cat!(w, " (pid ", j.pid, ")")
+    };
+    let mut said = Vec::new();
+    if !looks.is_empty() {
+        let recs: Vec<std::path::PathBuf> = looks.iter().map(|j| j.file.clone()).collect();
+        let all = || looks.iter().map(named).collect::<Vec<_>>().join(&b", "[..]);
+        match job_stop(ctx, &recs)? {
+            Stop::Done { .. } => said.extend(looks.iter().map(|j| {
+                cat!(
+                    "stopped ",
+                    named(j),
+                    ", left running by an earlier look (one started with omabox run -d is kept)"
+                )
+            })),
+            Stop::Stuck(_) => {
+                return Err(ctx.die(cat!(
+                    "look: ",
+                    all(),
+                    ", left by an earlier look, still runs after SIGKILL; nothing started"
+                )));
+            }
+            Stop::Window(still) => {
+                return Err(ctx.die(cat!(
+                    "look: ",
+                    all(),
+                    ", left by an earlier look, ended, but its window ",
+                    still.join(&b' '),
+                    " is still there; nothing started"
+                )));
+            }
+        }
+    }
+    said.extend(runs.iter().map(|j| {
+        cat!(
+            named(j),
+            " runs beside it, started by run -d: omabox stop -b ",
+            ctx.name,
+            " ",
+            j.pid,
+            " stops it"
+        )
+    }));
+    Ok(said)
 }
 
 /// What job_stop did.
@@ -2769,6 +2896,56 @@ mod tests {
         ] {
             assert_eq!(of(cmd), want.map(|(w, s)| (w.to_string(), s)), "{cmd}");
         }
+    }
+
+    /// #665: which jobs a look stops: a look's of the same program, whatever its arguments; one
+    /// `run -d` started is only named.
+    #[test]
+    fn the_jobs_a_look_stops() {
+        let d = std::env::temp_dir().join(format!("omabox-lj-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("jobs")).unwrap();
+        let mut ctx = Ctx::new(b"look", Vec::new());
+        ctx.d = shell::bytes(&d).to_vec();
+        let words =
+            |s: &str| -> Vec<Vec<u8>> { s.split(' ').map(|w| w.as_bytes().to_vec()).collect() };
+        for (pid, look, cmd) in [
+            ("11", true, "foot -T one"),
+            ("12", false, "foot -T two"),
+            ("13", true, "env A=1 foot -T three"),
+            ("14", true, "python3 a.py x"),
+            ("15", true, "sh -c foot"),
+            ("16", true, "foot -T ended"),
+        ] {
+            let log = cat!(ctx.d, "/home/run-10", pid, ".log");
+            job_record_with(&ctx, pid.as_bytes(), &log, &words(cmd), Vec::new());
+            if look {
+                look_mark(&ctx, &log);
+            }
+        }
+        let of = |cmd: &str| {
+            let (a, b) = look_jobs(&ctx, &words(cmd), |f| !f.ends_with("16"));
+            let pids = |v: Vec<Job>| {
+                let p: Vec<_> = v
+                    .iter()
+                    .map(|j| String::from_utf8_lossy(&j.pid).into_owned())
+                    .collect();
+                p.join(" ")
+            };
+            (pids(a), pids(b))
+        };
+        for (cmd, looks, runs) in [
+            ("foot -T four", "11 13", "12"),
+            ("foot -T two", "11 13", "12"),
+            ("kitty -T one", "", ""),
+            ("python3 ./a.py y", "14", ""),
+            ("python3 b.py x", "", ""),
+            ("sh -c foot", "15", ""),
+            ("sh -c kitty", "", ""),
+        ] {
+            assert_eq!(of(cmd), (looks.to_string(), runs.to_string()), "{cmd}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     // job_note and a log that holds that line: said after the job's warning; a log that is a link

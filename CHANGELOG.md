@@ -8,8 +8,13 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 ### Added
 
 ### Changed
+- `look app` in a box that is up never stops a job you started with `run -d`, even one with the same arguments: it
+  names it and starts beside it ([#665](https://github.com/diogochaves/omabox/issues/665)).
 
 ### Fixed
+- `look app` left the last look's app running when the arguments differed, and did not say so. It stops the same
+  program left by an earlier look, whatever its arguments, and says what it stopped
+  ([#665](https://github.com/diogochaves/omabox/issues/665)).
 
 ## 1.20.0 — 2026-12-30
 
