@@ -7,6 +7,13 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 
 ### Added
 
+- `tree --absent TEXT` checks that a window does not show something: 0 only when the window is up, was read whole and
+  nothing in it holds TEXT; 1 when it is there, 2 with no such window, 124 when no read was whole. `! tree --find TEXT`
+  also passed with the app dead or the read cut short ([#658](https://github.com/diogochaves/omabox/issues/658)).
+- `wait tree TEXT --gone --window-stays`: the text gone with its window still up. When the window closes, or none
+  matched, the wait ends unknown (1); without the option that still counts as gone
+  ([#658](https://github.com/diogochaves/omabox/issues/658)).
+
 ### Changed
 
 - `tree` says on stderr when it cut a name or text at 80 characters or a value at 40, on one line with a cut list: a
@@ -15,6 +22,8 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 
 ### Fixed
 
+- `wait tree TEXT --layer NAMESPACE:top` (or another edge) never found the layer, which `tree --layer` does, so `--gone`
+  was satisfied with the text on it ([#658](https://github.com/diogochaves/omabox/issues/658)).
 - `tree` counted rows that are not showing (a closed dialog's, a hidden help text's) towards the 50 it reads of a list:
   it said a list was cut when nothing on screen was left out, and could miss a control after them
   ([#657](https://github.com/diogochaves/omabox/issues/657)).

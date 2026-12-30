@@ -59,7 +59,7 @@ omabox: a contained, invisible Hyprland desktop for agents, Omarchy's or plain.
   omabox scene [-b NAME] (FILE | -) [--timeout 10s] [--json]   the windows a scene file lists, opened and put on their workspaces
   omabox jobs [-b NAME] [--json]                         the box's run -d jobs: pid, age, processes, log, command
   omabox stop [-b NAME] (JOB... | --all)                 stop run -d jobs (JOB: a pid jobs lists), their windows gone
-  omabox tree [-b NAME] [--window SEL | --layer SEL] [--find TEXT] [--json] [--all]   a window's (or a layer's) accessibility tree as text
+  omabox tree [-b NAME] [--window SEL | --layer SEL] [--find TEXT | --absent TEXT] [--json] [--all]   a window's (or a layer's) accessibility tree as text
   omabox controls [-b NAME] [--window SEL | --layer SEL] [--find TEXT [--scroll]] [--role ROLE] [--limit N] [--json]
                                                          what can be pressed there, numbered: a line a control
   omabox press [-b NAME] (N | NAME | --name NAME) [--window SEL | --layer SEL] [--role ROLE] [--pointer] [--no-changes]
@@ -105,7 +105,7 @@ omabox: a contained, invisible Hyprland desktop for agents, Omarchy's or plain.
                | image FILE [--gone] [--similar 0.95] [-g GEOM | --window SEL]   find --image's, polled
                | until -- CMD [ARG...]
                | job [JOB] [--gone] | log [JOB] RE [-i]   a run -d job's end; a line in its log
-               | tree TEXT [--window SEL | --layer SEL] [--gone] [--shot FILE]
+               | tree TEXT [--window SEL | --layer SEL] [--gone [--window-stays]] [--shot FILE]
                | log LOG (RE | --grep RE) [-i] [--since OFFSET]   a new line in a box log: shell, hyprland, ...
                | notification RE [-i] [--since OFFSET]   a notice whose summary or body RE matches
                | badge RE [-i] [--since OFFSET]   an app's unread count, as log notifications has it
@@ -919,6 +919,11 @@ is said on stderr as well, so a `tree | grep` that drops the mark still shows it
 with --find or --json. A read that runs out of time,
 whose app stops answering, or that reaches 4000 nodes prints what it read and says so; --find then
 says "nothing in the part of the window read holds ...", which is not that it is not there.
+To check that a window does not show TEXT: --absent TEXT, never `! tree --find TEXT`, which passes too when
+the app has died or nothing could be read. 0 only when the window is up, was read whole and no line holds
+TEXT; 1 it is there (its lines printed); 2 no such window (or layer); 124 no whole read in 3 s: cut short,
+the app has no tree, publishes only its frame, or is stopped. What is hidden or scrolled out of view is not
+there for it, as for --find. Its --json: {absent (null: not known), read (whole, part, none), read_why, found}.
 --json: an array, one object a node printed. GTK, Qt, WebKitGTK and egui/winit (AccessKit) apps have a tree
 (`tree` sets org.a11y.Status.IsEnabled, which Qt and AccessKit wait for). AccessKit needs
 accesskit_unix 0.22+ (eframe 0.37+) with at-spi2-core 2.61+: an older one waits only for
@@ -1193,7 +1198,9 @@ again at each read) or on the layer --layer SEL (-l SEL): satisfied at the first
 the line saying the one holding it, so a state that lasts a moment (a toast, a sheet) is caught.
 --gone: until two reads in a row do not (or the window or layer is gone); a read cut short (its
 time, 4000 nodes, a busy app) never counts as one without it: 124, "not known gone". A text too long for --find
-to look through to its end does count, and the line says so. A window not there yet,
+to look through to its end does count, and the line says so.
+--window-stays with --gone: only while its window (or layer) is up. The first one found is the one, to the
+end; when it closes, or none is there at all, the wait ends "unknown", 1, not satisfied. A window not there yet,
 or not on the bus yet, is waited for. A 124 says what the tree had instead: the lines holding TEXT's name (its "quoted" part, or
 what comes before its states) when there are any, else why (omabox-tree's words, "no window
 matches SEL"). --shot FILE takes a shot (as `shot -o FILE`) the moment it holds, named on the line.
@@ -1681,8 +1688,8 @@ HOME, `*` a glob in one part) adds to it, --all shows everything. --seed starts 
 Exit codes, the same in every command:
   0         done, or the condition held (wait, events --until; check run: nothing changed); press: sent
   1         it ran and failed, or the answer is no: no such box up, a refusal, wait's "unknown" (the
-            box went down), tree or controls finding nothing, which's "not in a box"; check: a
-            checkpoint changed; check wants: none of its IDs taken this run; ask --wait: dismissed
+            box went down), tree or controls finding nothing (tree --absent: finding it), which's
+            "not in a box"; check: a checkpoint changed; check wants: none of its IDs taken this run; ask --wait: dismissed
   2         called wrong: an unknown option or command (the nearest one named), a value missing or
             not of its form, a word too many or too few; said with omabox help COMMAND. Also: --window
             SEL matching no window or several (listed), which PID for a process gone, check's errors
@@ -1691,7 +1698,7 @@ Exit codes, the same in every command:
   75        the box is lent to the user (peek --take): keys, click, press, scroll, drag, pointer, window
             and any input refused, nothing sent (a --wait already waiting gives way, its input sent);
             omabox wait released waits for it to be given back; ask on a lent box
-  124       not in time: wait, --wait (keys, click, scroll, drag, run -d, ask), press, events --until
+  124       not in time: wait, --wait (keys, click, scroll, drag, run -d, ask), press, events --until, tree --absent
   125       run: omabox's own failure (no box, a bad option, a throwaway that did not start, the box
             going down while the command ran), never the command's
   126, 127  run: the command could not be run / was not found in the box

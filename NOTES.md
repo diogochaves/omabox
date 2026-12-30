@@ -18983,6 +18983,16 @@ from them.
       unit short is taken to end there, and the next starts a unit earlier.
     - Names come whole in one message whatever is asked, so they are only kept longer. `--json` still prints 4000
       characters of each: `--wait --tree` compares those, so a change past them is not seen.
+971. **What shows that a text is not in a window** (2026-12-30, #658; `tree --absent`, `wait tree --gone --window-stays`).
+    - Rejected: an exit code of its own for `tree --find`'s "not read". Codes are kept through 1.x, and `! tree --find`
+      passes on any of them.
+    - Two reads end well with nothing left out by the tool, and still show nothing: a window with only its frame (an app
+      that draws by itself, one not ready yet), and Chromium's without its page. Both are 124, told by the tool's own
+      words (its line count, its Chromium note), so a box started by an older omabox answers the same.
+    - A window can close and its app go on answering for it (GTK 3's `hide`), so the window is looked for again after
+      the read that found nothing.
+    - `--window-stays` keeps the first window found, by its address. With no --window the active one is picked again at
+      each read, and when a dialog's app dies the next window, which never had the text, would satisfy the wait.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

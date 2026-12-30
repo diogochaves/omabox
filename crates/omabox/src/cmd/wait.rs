@@ -656,6 +656,8 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     let (mut sels, mut ns, mut cmd): (Vec<Vec<u8>>, Vec<u8>, Vec<Vec<u8>>) =
         (Vec::new(), Vec::new(), Vec::new());
     let mut want = "";
+    // wait tree TEXT --gone --window-stays (#658)
+    let mut stays = false;
     let (mut jobw, mut logw, mut icase): (Vec<u8>, Vec<Vec<u8>>, bool) =
         (Vec::new(), Vec::new(), false);
     let mut mon = Vec::new();
@@ -784,6 +786,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
                 i += 1;
             }
             b"--gone" => want = "gone",
+            b"--window-stays" => stays = true,
             b"--focused" => want = "focused",
             b"-i" => icase = true,
             b"--" => {
@@ -849,6 +852,11 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     if (!layer.is_empty() || !shot.is_empty()) && cond != b"tree" && !cond.is_empty() {
         return Err(ctx.die(
             "wait: --layer and --shot go with tree (wait layer takes its NAMESPACE as a word)",
+        ));
+    }
+    if stays && !(cond == b"tree" && want == "gone") {
+        return Err(ctx.die(
+            "wait: --window-stays goes with tree TEXT --gone (the text gone, its window still there)",
         ));
     }
     // --since is a SHOT for change (#344) and a byte offset into the log for log (#330).
@@ -1264,6 +1272,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             let p = crate::treewait::TreeProbe {
                 want: crate::treewait::TreeWant { text, sels, layer },
                 gone,
+                stays: stays.then(crate::treewait::Stay::default),
                 shot,
                 need,
                 streak: std::cell::Cell::new(0),

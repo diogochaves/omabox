@@ -99,6 +99,24 @@ fn layer_hits(all: &[u8], sel: &[u8]) -> (Vec<u8>, Option<&'static str>) {
     (hits(base), edge)
 }
 
+/// The layers of LYS (`hyprctl -j layers`) SEL names, and of those the ones drawn (at the edge it
+/// names, if any), as layer_select takes them, nothing said; None when LYS is no list of layers.
+pub fn layer_found(lys: &[u8], sel: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+    let a = jq::jq(&["-c", LAYER_LIST_JQ], Some(lys), jq::Err::Null);
+    if !a.ok() {
+        return None;
+    }
+    let (hits, edge) = layer_hits(&a.text(), sel);
+    let big = jq::jq(
+        &["-c", crate::jqprog::LAYER_BIG_JQ],
+        Some(&hits),
+        jq::Err::Inherit,
+    )
+    .text();
+    let big = edge.map_or(big.clone(), |e| at_edge(&big, e));
+    Some((hits, big))
+}
+
 /// Of the layers BIG (a JSON list, each with x, y, w, h), those at EDGE: the top and bottom ones
 /// among the wide (w >= h), the left and right ones among the tall, or among all when none is so;
 /// the one nearest that edge, each that ties with it.

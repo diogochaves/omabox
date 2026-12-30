@@ -12906,6 +12906,13 @@ QML
     "^2 omabox: t494 matches 2 layers: name one by its edge of the screen \(t494:top, :bottom, :left or :right\) or its address" "$rc $out"
   check_match "...--layer t494:right --find: the tall one's button" '^button "right edge" @' "$(ob tree -b "$B" --layer t494:right --find 'edge' 2>&1)"
   check_match "...--layer t494:bottom: the wide one's" '^button "bottom edge" @' "$(ob tree -b "$B" --layer t494:bottom --find 'edge' 2>&1)"
+  # (#658: wait tree looked for a layer named t494:right, found none, and --gone was satisfied)
+  out=$(ob wait -b "$B" --timeout 1s tree 'right edge' --layer t494:right --gone 2>&1); rc=$?
+  check_match "wait tree --gone --layer t494:right: the edge's layer, its text still there: 124" '^124 unsatisfied: tree "right edge" on layer t494:right still there' "$rc $out"
+  out=$(ob tree -b "$B" --layer t494:right --absent 'right edge' 2>/dev/null); rc=$?
+  check_match "tree --layer --absent, there: 1" '^1 .*button "right edge" @' "$rc $out"
+  out=$(ob tree -b "$B" --layer t494:right --absent 'bottom edge' 2>&1); rc=$?
+  check_match "...not on that layer: 0" '^0 absent: nothing in the layer holds "bottom edge"' "$rc $out"
   out=$(ob tree -b "$B" --layer t254 2>&1); rc=$?
   check_eq "tree --layer: the frame and its named button, in the screen's coordinates (the layer at $x,$y)" \
     "0 frame @$x,$y 400x120"$'\n'"  button \"a named button\" @$((x + 150)),$((y + 40)) 120x50" "$rc $out"
@@ -24392,6 +24399,141 @@ QML
   ob down "$B" >/dev/null
 }
 
+# tree --absent TEXT and wait tree TEXT --gone --window-stays (#658): a check that a window does not show
+# something, which passes only when the window is up and was read whole. Never for an app that closed or
+# died, a selector that matches nothing, a read cut short or an app with no tree.
+t_tree_absent() {
+  local B=$P-tabs H out err=$TMP/tabs.err rc W='title:^t658 main'
+  if ! python3 -c 'import gi; gi.require_version("Gtk", "3.0")' >/dev/null 2>&1; then
+    skip "tree --absent" "no python3-gobject with GTK 3 here"; return
+  fi
+  up_ok "$B" --no-shell --net isolated || { no "up" "$UP_OUT"; return; }
+  H=$(ob path -b "$B" --home)
+  # A window that does what the last word written to t658.do says; its title changes with it.
+  cat > "$H/t658.py" <<'PY'
+import gi, os, sys, time
+gi.require_version('Gtk', '3.0')
+from gi.repository import Gtk, GLib
+title = sys.argv[1]
+w = Gtk.Window(title=title); w.set_default_size(500, 300)
+box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+if title != "t658 blank":
+    w.add(box)
+said = Gtk.Label(label="Ready"); box.pack_start(said, False, False, 0)
+line = Gtk.Label(label="Error: disk full"); box.pack_start(line, False, False, 0)
+rows = Gtk.ListBox(); sc = Gtk.ScrolledWindow(); sc.add(rows); box.pack_start(sc, True, True, 0)
+def do(what):
+    if what == "clear": line.set_text("")
+    elif what == "error": line.set_text("Error: disk full")
+    elif what == "many":
+        for i in range(600): rows.add(Gtk.Label(label="row %d" % i))
+        rows.show_all()
+    elif what == "few":
+        for r in rows.get_children(): rows.remove(r)
+    elif what == "clear-later": GLib.timeout_add(1500, lambda: do("clear"))
+    elif what == "quit-later": GLib.timeout_add(1500, Gtk.main_quit)
+    elif what == "hide-later": GLib.timeout_add(1500, w.hide)
+    said.set_text("did " + what); w.set_title(title + " " + what)
+def look():
+    try:
+        s = open("/home/sbx/t658.do").read(); os.unlink("/home/sbx/t658.do")
+    except OSError:
+        return True
+    do(s)
+    return True
+if title == "t658 main": GLib.timeout_add(50, look)
+w.connect("destroy", Gtk.main_quit); w.show_all(); Gtk.main()
+PY
+  t658_do() {
+    printf %s "$1" > "$H/t658.part"; mv "$H/t658.part" "$H/t658.do"
+    ob wait -b "$B" --timeout 20s tree "did $1" --window "$W" >/dev/null 2>&1 || no "the window did $1"
+  }
+  t658_start() {
+    ob run -b "$B" -d -- python3 /home/sbx/t658.py "$1" >/dev/null 2>&1
+    ob wait -b "$B" --timeout 20s window "title:^$1" >/dev/null 2>&1 || no "$1 came up"
+  }
+  # t658_abs ARGS: rc, out (stdout) and $err of tree --absent
+  t658_abs() { rc=0; out=$(ob tree -b "$B" "$@" 2>"$err") || rc=$?; }
+  t658_gone() { rc=0; out=$(ob wait -b "$B" tree "$@" 2>&1) || rc=$?; }
+
+  t658_start "t658 main"
+  t658_abs --window "$W" --absent "disk FULL"
+  check_match "tree --absent TEXT, there: 1, the line holding it (#658)" '^1 [^'$'\n'']*label "Error: disk full"' "$rc $out"
+  check_match "...said" 'tree: "disk FULL" is there: 1 line of window .* holds it' "$(cat "$err")"
+  t658_abs --window "$W" --absent "disk full" --json
+  check_eq "...--json" "1 false whole 1 true" "$rc $(jq -r '"\(.absent) \(.read) \(.found | length) \(.found[0] | contains("disk full"))"' <<<"$out" 2>&1)"
+  t658_do clear
+  t658_abs --window "$W" --absent "disk full"
+  check_match "...not there, the window read whole: 0" '^0 absent: nothing in the window holds "disk full" \([0-9]+ lines\)$' "$rc $out"
+  t658_abs --window "$W" --absent "disk full" --json
+  check_eq "...--json" "0 true whole null 0" "$rc $(jq -r '"\(.absent) \(.read) \(.read_why) \(.found | length)"' <<<"$out" 2>&1)"
+  t658_abs --absent "disk full"
+  check_match "...with no --window, the active one" '^0 absent: ' "$rc $out"
+  t658_abs --window t658-none --absent "disk full"
+  check_match "...no such window: 2, never 0" '^2 $' "$rc $out"
+  check_match "...said, with the box's windows" 'no window matches t658-none.*t658 main' "$(tr '\n' ' ' < "$err")"
+  t658_abs --window t658-none --absent "disk full" --json
+  check_eq "...--json: the error" "2 no_window" "$rc $(jq -r .error.code <<<"$out" 2>&1)"
+  t658_abs --layer t658-none --absent "disk full"
+  check_match "...no such layer: 2" '^2 $' "$rc $out"
+  t658_abs --window "$W" --absent ""
+  check_match "...an empty TEXT (a script's unset variable): 2" '^2 .*tree: --absent needs a value' "$rc $out$(cat "$err")"
+  t658_abs --window "$W" --absent " "
+  check_match "...a blank one: 2" '^2 .*tree: --absent takes the text that must not be there' "$rc $out$(cat "$err")"
+  t658_abs --window "$W" --absent a --find b
+  check_match "...with --find: 2" '^2 .*tree: --absent or --find, not both' "$rc $out$(cat "$err")"
+  # 600 rows: more than are read of one node, so no read is whole.
+  t658_do many
+  t658_abs --window "$W" --absent "disk full"
+  check_match "...a window no read has whole: 124" '^124 .*tree: "disk full" not known absent: .*stopped at' "$rc $out$(cat "$err")"
+  t658_abs --window "$W" --absent "disk full" --json
+  check_eq "...--json" "124 null part true" "$rc $(jq -r '"\(.absent) \(.read) \(.read_why | contains("stopped at"))"' <<<"$out" 2>&1)"
+  t658_abs --window "$W" --absent "row 3"
+  check_match "...there in the part read: 1" '^1 .*row 3' "$rc $out"
+  t658_do few
+  # A window that publishes nothing but its frame, and one with no tree at all.
+  t658_start "t658 blank"
+  t658_abs --window 'title:^t658 blank' --absent "disk full"
+  check_match "...an app that publishes only its frame: 124" '^124 .*not known absent: .*nothing under its frame' "$rc $out$(cat "$err")"
+  if command -v foot >/dev/null 2>&1; then
+    ob run -b "$B" -d -- foot -a t658foot >/dev/null 2>&1; ob wait -b "$B" --timeout 20s window t658foot >/dev/null 2>&1
+    t658_abs --window t658foot --absent "disk full"
+    check_match "...a window with no tree: 124" '^124 .*not known absent: ' "$rc $out$(cat "$err")"
+    ob run -b "$B" -- pkill -x foot >/dev/null 2>&1 || true
+  fi
+  ob run -b "$B" -- pkill -STOP -f 't658.py t658 main' >/dev/null 2>&1
+  t658_abs --window "$W" --absent "disk full"
+  check_match "...a stopped app: 124" '^124 .*is stopped' "$rc $out$(cat "$err")"
+  ob run -b "$B" -- pkill -CONT -f 't658.py t658 main' >/dev/null 2>&1
+
+  # wait tree --gone --window-stays
+  t658_do error
+  t658_do clear-later
+  t658_gone "disk full" --window "$W" --gone --window-stays
+  check_match "wait tree --gone --window-stays: the text goes, the window up: 0" '^0 satisfied: tree "disk full" in window .* gone after' "$rc $out"
+  t658_gone "disk full" --window t658-none --gone
+  check_match "...(without it, a window that never was counts as gone)" '^0 satisfied: ' "$rc $out"
+  t658_gone "disk full" --window t658-none --gone --window-stays
+  check_match "...a window that never was: unknown, 1" '^1 unknown: no window matches t658-none.*not known gone' "$rc $out"
+  t658_gone "disk full" --layer t658-none --gone --window-stays --json
+  check_eq "...a layer that never was, --json" "1 unknown no layer" "$rc $(jq -r '"\(.result) \(.detail)"' <<<"$out" 2>&1)"
+  t658_do error
+  t658_do hide-later
+  t658_gone "disk full" --window "$W" --gone --window-stays
+  check_match "...the window closes, its app still running: unknown, 1" '^1 unknown: .*closed.*not known gone' "$rc $out"
+  ob run -b "$B" -- pkill -f 't658.py t658 main' >/dev/null 2>&1 || true
+  t658_start "t658 main"
+  # (no --window: the active one, and no other once it closed: t658 blank is there to take its place)
+  t658_do quit-later
+  t658_gone "disk full" --gone --window-stays
+  check_match "...the active window's app ends, another takes the focus: unknown, 1" '^1 unknown: .*closed.*not known gone' "$rc $out"
+  t658_abs --window "$W" --absent "disk full"
+  check_match "tree --absent once the app ended: 2" '^2 $' "$rc $out"
+  t658_gone a --window-stays
+  check_match "--window-stays without --gone: refused" '^[12] .*wait: --window-stays goes with tree TEXT --gone' "$rc $out"
+  ob down "$B" >/dev/null
+}
+
 # #543: a GTK 3 menu open as a top-level of its own (beside the window's frame) is read after the
 # frame, at the window's coordinates, and click --find picks from it; a control behind a libadwaita
 # alert dialog drawn in the window is refused, and the dialog's own buttons are not.
@@ -29869,7 +30011,7 @@ t_unit_wait() {
   check_match "...no -g" "wait tree: -g, --quiet, --strict and --ignore go with still and change" "$(ob wait -b "$P-x" tree a -g "1,1 5x5" 2>&1)"
   check_match "...--layer and --shot only with tree" "wait: --layer and --shot go with tree" "$(ob wait -b "$P-x" still --shot x.png 2>&1)"
   check_match "...read (no box here)" "no box '$P-x'" "$(ob wait -b "$P-x" tree '"Save"' --shot x.png 2>&1)"
-  check_match "...help says tree" "tree TEXT \[--window SEL \| --layer SEL\] \[--gone\] \[--shot FILE\]" "$(ob help wait 2>&1)"
+  check_match "...help says tree" "tree TEXT \[--window SEL \| --layer SEL\] \[--gone \[--window-stays\]\] \[--shot FILE\]" "$(ob help wait 2>&1)"
   check_match "--expect goes with --wait" "--expect and --tree go with --wait" "$(ob keys -b "$P-x" --expect tree x a 2>&1)"
   check_match "...takes tree TEXT" "--expect takes tree TEXT" "$(ob keys -b "$P-x" --wait --expect window x a 2>&1)"
   check_match "...a TEXT" "--expect takes tree TEXT" "$(ob click -b "$P-x" --wait --expect tree 2>&1)"
@@ -31844,7 +31986,7 @@ t_gpu_shared_nvidia() {
 UNIT=(t_unit_json t_unit_frames t_unit_fd_exposed t_unit_flag_forms t_unit_exit_codes t_unit_cli_contract t_unit_tree_layer t_unit_tree_controls t_unit_ns_fds t_unit_rec_ff t_unit_gdb_crashes t_unit_home_secrets t_unit_down_jail_race t_unit_calibrate t_unit_git_dirs t_unit_on_box_kill t_unit_monitors t_unit_agent_session t_unit_orphan t_unit_clip t_unit_keys_to_box t_unit_shot_hidden t_unit_config t_unit_shot_fit t_unit_bar_seed_note t_unit_bar_filter t_unit_wait t_unit_wait_facts t_unit_pixel t_unit_gpu t_unit_cpu t_unit_pointer t_unit_window_select t_unit_guard_exec_host t_unit_guard_omarchy_shell t_unit_guard_theme_set t_unit_guard_dispatcher t_unit_layout t_unit_parse_mode t_unit_record t_unit_scene t_unit_duration t_unit_deprecated t_unit_mount_rules t_unit_refusals t_unit_run_named_dead t_unit_cli t_unit_uwsm_guard t_unit_install t_unit_host_session t_unit_guard_settings t_unit_guard_codex_merge t_unit_theme_dir t_unit_plugin_cmd t_unit_plugin_link t_unit_shell_warnings t_unit_xwayland t_unit_desk_shell t_unit_no_seed t_unit_desk_fonts t_unit_version t_unit_skill_tools t_unit_bash_changes t_unit_omarchy_contract t_unit_omarchy45 t_unit_inotifywait t_unit_monitor_add_window t_unit_signal_cleanup t_unit_capture_errors t_unit_jailed_caller t_unit_broker_side t_unit_cli_opts t_unit_skill_opts t_unit_rust_ignored t_unit_saves t_unit_host_dispatch t_unit_bench_checks t_unit_mutants
   t_unit_aquamarine t_unit_aq_runpath t_unit_theme_check t_unit_aq_worktree t_unit_setup t_unit_docs t_unit_release t_unit_package_retries t_unit_no_theme t_unit_hyprland t_unit_quickshell t_unit_registry t_unit_leak_scan t_unit_evidence t_unit_jail_policy t_unit_jail_covers t_unit_jail_paths t_unit_relay t_unit_broker_units t_unit_inspect t_unit_parallel t_unit_which t_unit_brief t_unit_run_job t_unit_replace_others t_unit_link_out t_unit_user_unit t_unit_run_cwd_note t_unit_check t_unit_standin_mounts t_unit_doctor t_unit_session_scan t_unit_desk_copy t_unit_autostart t_unit_desk_shell_lua t_unit_missing_hook t_unit_inbox_refusals)
 BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_home_linked t_desk_dms t_desk_waybar t_desk_source t_up_pkg t_pkg_stamp t_pkg_prune t_aur_build t_aur_recipe t_aur_home t_aur_out t_pkg_caches t_pkg_tools t_tools_ns t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_tree_webkit t_run_splash t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_ask t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_edges t_record_input t_record_hold t_record_frames_log t_frames t_frames_nvidia t_gpu_shared t_record_shared t_handover t_vulkan_nvidia t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_reaper_kept t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_file_transfer t_stock_bar t_saves t_save_killed t_save_paused t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
-  t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_qt_log t_tree_cuts t_tree_long_text t_tree_password t_controls t_controls_cmd t_act t_press t_press_opened t_shot_after t_press_text t_press_more t_press_answers t_press_reach t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_bar t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_seed_unloaded t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_hyprland_folder_libs t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
+  t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_qt_log t_tree_cuts t_tree_long_text t_tree_absent t_tree_password t_controls t_controls_cmd t_act t_press t_press_opened t_shot_after t_press_text t_press_more t_press_answers t_press_reach t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_bar t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_seed_unloaded t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_hyprland_folder_libs t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
 
 # The tests of what only Omarchy has (#247): its shell, bar and widget, plugins, themes, the desk's
 # look, its Hyprland modules. Where Omarchy is not (omarchy_here) every box is plain and refuses what
