@@ -187,8 +187,8 @@ user about a bar, a theme or Omarchy's menus in a plain box: it has none.
   or deadlocked too, and leaves it as it was (`-- -ex 'info threads'`: gdb's own commands). A crash:
   `omabox gdb --watch` before the step that crashes it; the box then goes down as it would have, and
   `omabox log gdb` has the fatal signal, the backtrace of the thread it hit, then every thread's
-  (`log gdb --crash`: that thread alone; the box writes no core and no Hyprland crash report). `--shell` for the shell, `--pid PID` for any process of the box. A gdb run
-  with `omabox run` is refused (`ptrace: Operation not permitted`). Symbols: what the binaries carry
+  (`log gdb --crash`: that thread alone; the box writes no core and no Hyprland crash report). `--shell` for the shell, `--pid PID` for any app or process of the box. A gdb run
+  with `omabox run` cannot attach (`ptrace: Operation not permitted`); it can start the app itself (checks.md, "killed by SIGSEGV"). Symbols: what the binaries carry
   (a debug build has them); Arch's are on debuginfod, offline from the addresses.
 
 ## A Quickshell build of your own

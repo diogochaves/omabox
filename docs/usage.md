@@ -53,6 +53,7 @@ omabox record start --audio            # ...and the video with its sound, in ste
 omabox shot --no-pointer               # a still for people (pointer hide: none until pointer show)
 omabox output drop [NAME] --for 300ms  # a screen gone and back, as a monitor waking up
 omabox gdb [--watch]                   # backtraces of the box's Hyprland: a hang, or a crash
+omabox gdb --pid PID --watch           # ...of an app in it, when it crashes: omabox log gdb --crash
 omabox keys super+space                # key combos reach Hyprland binds and the focused app
 omabox keys -t 'hello world' Return    # type text, then press a key
 omabox keys --wait super+space         # ...and return once the screen has settled (no sleeps)

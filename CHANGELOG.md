@@ -8,6 +8,10 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 ### Added
 
 ### Changed
+- An app started with `run -d` that crashes: the warning says how to get a backtrace of the next crash
+  (`omabox gdb --pid PID --watch`), or where this one's is when gdb was attached (`omabox log gdb --crash`).
+  `omabox help` and the skill say that `gdb` works for any app in the box
+  ([#666](https://github.com/diogochaves/omabox/issues/666)).
 - `look app` in a box that is up never stops a job you started with `run -d`, even one with the same arguments: it
   names it and starts beside it ([#665](https://github.com/diogochaves/omabox/issues/665)).
 

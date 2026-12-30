@@ -152,7 +152,7 @@ omabox: a contained, invisible Hyprland desktop for agents, Omarchy's or plain.
   omabox log [-b NAME] gdb --crash                       only the backtrace of the thread a crash hit
   omabox log [-b NAME] commands [-n 100|all] [--grep RE [-i]] [-f] [--json]   the omabox commands run against it, by whom, how they ended
   omabox log [-b NAME] missing [--json]                  the programs something in it tried to run that aren't there
-  omabox gdb [-b NAME] [--shell | --pid PID] [--watch | -- GDB ARGS]   a backtrace of the box's Hyprland (or shell)
+  omabox gdb [-b NAME] [--shell | --pid PID] [--watch | -- GDB ARGS]   a backtrace of the box's Hyprland, its shell or any app in it
   omabox events [-b NAME] [--since MARK] [--grep RE [-i]] [-n N] [--json]   Hyprland's events
   omabox events [-b NAME] --mark [MARK] [--json]         from here: prints the offset, keeps MARK for --since
   omabox events [-b NAME] [--since MARK] (--until RE [--timeout 10s] | -f) [--json]
@@ -1303,11 +1303,13 @@ nothing (a C execvp, a caught FileNotFoundError, Quickshell.execDetached). --jso
 program (program, count, callers: process, pid (null from a log), command, from (hook, or the log),
 count). A dead box's too, until down.
 @ gdb
-`gdb` prints every thread's backtrace of the box's Hyprland (--shell: the shell; --pid PID: a
-process of the box), stopped or deadlocked too, and leaves it as it was; -- ARGS replace the backtrace
+`gdb` prints every thread's backtrace of the box's Hyprland (--shell: the shell; --pid PID: any
+app or process of the box, PID as `run -d` prints it), stopped or deadlocked too, and leaves it as it was; -- ARGS replace the backtrace
 with gdb's own (-ex 'info threads'). --watch attaches until a crash: the backtrace of the fatal
 signal goes to `omabox log gdb` (the thread it hit first, then every thread; `log gdb --crash` for
-that one alone), then the crash goes on. gdb gets CAP_SYS_PTRACE in the box's user
+that one alone), then the crash goes on. An app that crashed: run it again, then --pid PID --watch
+with its new pid; one that crashes too soon for that: `omabox run -- gdb -nx -batch -ex run -ex bt
+--args ./app`, gdb starting it. gdb gets CAP_SYS_PTRACE in the box's user
 namespace only: it traces the box's processes, never the host's. No symbols beyond the binaries'
 own (debuginfod off).
 @ events

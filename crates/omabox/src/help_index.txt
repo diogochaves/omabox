@@ -47,7 +47,7 @@ Measure and debug
   cpu, gpu        CPU and memory; GPU time
   frames          frame times and late frames
   audio, polkit   an --audio box's sound; its polkit agent
-  gdb             a backtrace of Hyprland or the shell
+  gdb             a backtrace: Hyprland or any app
   ports           the boxes' servers your 127.0.0.1 reaches
   which, pid      a host process's box; a box's host PID
   env             exports for host-side Wayland tools

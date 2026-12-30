@@ -93,6 +93,7 @@ fn job_note_with(ctx: &Ctx, live: impl Fn(&std::path::Path) -> bool) {
         .rev()
         .find(|l| shell::re_match(r"^run-[0-9]+\.log$", l));
     let re_exit = Re::new(r"^omabox\.run-([0-9]{1,19})\.exit$");
+    let mut next_said = false;
     for n in fresh {
         let Some(ns) = re_exit.as_ref().and_then(|r| r.group(&n, 1)) else {
             job_noted(ctx, &[n]);
@@ -165,7 +166,7 @@ fn job_note_with(ctx: &Ctx, live: impl Fn(&std::path::Path) -> bool) {
         } else {
             words
         };
-        let pid = if pid.is_empty() {
+        let in_words = if pid.is_empty() {
             Vec::new()
         } else {
             cat!(" (pid ", pid, ")")
@@ -173,7 +174,7 @@ fn job_note_with(ctx: &Ctx, live: impl Fn(&std::path::Path) -> bool) {
         say(cat!(
             "warning: run -d job ",
             words,
-            pid,
+            in_words,
             " ",
             job_how(&st),
             format!(" after {}.{}s", ms / 1000, ms % 1000 / 100),
@@ -186,8 +187,73 @@ fn job_note_with(ctx: &Ctx, live: impl Fn(&std::path::Path) -> bool) {
             wher,
             ")"
         ));
+        // (how to get the next one's: once, however many crashed)
+        match crash_route(ctx, &st, &pid) {
+            Some((true, l)) => say(l),
+            Some((false, l)) if !next_said => {
+                next_said = true;
+                say(l);
+            }
+            _ => {}
+        }
         say_proto_error(ctx, &log);
     }
+}
+
+/// The signals `omabox gdb --watch` stops at (cmd/gdb.rs), as a job's exit status has them.
+fn crash_sig(st: &[u8]) -> Option<&'static str> {
+    match st {
+        b"132" => Some("SIGILL"),
+        b"134" => Some("SIGABRT"),
+        b"135" => Some("SIGBUS"),
+        b"136" => Some("SIGFPE"),
+        b"139" => Some("SIGSEGV"),
+        _ => None,
+    }
+}
+
+/// Where the backtrace of a job that crashed is, said after its end (#666): PID (in the box) ended with
+/// status ST. (true, the gdb log) when a `gdb --watch` of it caught the signal; else (false, how to
+/// have the next one's): PID is dead by now, so it is run again. None for any other end.
+fn crash_route(ctx: &Ctx, st: &[u8], pid: &[u8]) -> Option<(bool, Vec<u8>)> {
+    let sig = crash_sig(st)?;
+    let caught = shell::is_num(pid)
+        && crate::boxes::box_home_file(&ctx.d, "gdb.log")
+            .is_some_and(|f| gdb_caught(&crate::boxes::tail_file(f, 1_048_576), pid, sig));
+    let log = cat!("omabox log -b ", ctx.name, " gdb --crash");
+    Some(if caught {
+        (true, cat!("its backtrace: ", log))
+    } else {
+        (
+            false,
+            cat!(
+                "a backtrace of the next crash: run it again, omabox gdb -b ",
+                ctx.name,
+                " --pid PID --watch (the new pid) before it crashes, then ",
+                log
+            ),
+        )
+    })
+}
+
+/// Whether the gdb log TEXT has a watch of PID and, after it, SIG received. Watches share the log, so
+/// another's header may stand between the two: only a new watch of PID starts over.
+fn gdb_caught(text: &[u8], pid: &[u8], sig: &str) -> bool {
+    let of = cat!(" (pid ", pid, " in the box), ");
+    let got = Re::new(&format!(
+        r"^(Thread [0-9]+ .*|Program) received signal {sig},"
+    ));
+    let (mut watched, mut caught) = (false, false);
+    for l in text.split(|&c| c == b'\n') {
+        if l.starts_with(b"== omabox gdb --watch ") {
+            if crate::exit::contains(l, &of) {
+                (watched, caught) = (true, false);
+            }
+        } else if watched && got.as_ref().is_some_and(|r| r.is_match(l)) {
+            caught = true;
+        }
+    }
+    caught
 }
 
 /// The line libwayland-client writes (wl_log, to stderr) when the compositor sends the error it
@@ -1512,6 +1578,9 @@ pub fn job_ended(
             " before the screen settled, and left nothing running",
             zero
         ));
+        if let Some((_, l)) = crash_route(ctx, &st, jpid) {
+            say(l);
+        }
     } else {
         // (a launcher's status 0 is its hand-off: nothing of its own left is how it works, #533)
         let left: &[u8] = if st == b"0" && is_launcher(argv) {
@@ -3003,6 +3072,86 @@ mod tests {
         assert!(
             out.contains("(pid 3)") && !out.contains("protocol"),
             "no such line: only the end: {out}"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // #666: a job that crashed: how to have the next one's backtrace, once a command, or where its own
+    // is when a gdb --watch of it caught the signal; nothing of the kind for another end.
+    #[test]
+    fn job_note_leads_to_a_backtrace() {
+        let d = std::env::temp_dir().join(format!("omabox-jcr-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        for x in ["run", "home", "jobs"] {
+            std::fs::create_dir_all(d.join(x)).unwrap();
+        }
+        std::fs::write(d.join("jobs-noted"), "").unwrap();
+        let ds = d.display().to_string();
+        let mut ctx = Ctx::new(b"shot", Vec::new());
+        ctx.name = b"u".to_vec();
+        ctx.d = ds.as_bytes().to_vec();
+        let now = now_us() / 1_000_000;
+        let job = |k: u32, st: &str| {
+            let t0 = now - 5;
+            let ns = format!("{t0}{k:09}");
+            std::fs::write(d.join(format!("home/run-{ns}.log")), "").unwrap();
+            let f = d.join(format!("run/omabox.run-{ns}.exit"));
+            std::fs::write(&f, format!("{st}\n")).unwrap();
+            set_mtime(&f, t0 * 1000 + 2200);
+            let v = serde_json::json!({"pid": k.to_string(), "start": "1",
+                "log": format!("{ds}/home/run-{ns}.log"), "exe": "x", "argv": ["./app"]});
+            std::fs::write(d.join("jobs").join(k.to_string()), format!("{v}\n")).unwrap();
+        };
+        let note = || crate::exit::heard(|| job_note_with(&ctx, |_| false)).1;
+        let next = "omabox: a backtrace of the next crash: run it again, omabox gdb -b u --pid PID --watch (the new pid) before it crashes, then omabox log -b u gdb --crash\n";
+        let its = "omabox: its backtrace: omabox log -b u gdb --crash\n";
+        job(7, "139");
+        assert_eq!(
+            note(),
+            format!(
+                "omabox: warning: run -d job ./app (pid 7) was killed by SIGSEGV (139) after 2.2s, since the last command (log: omabox log -b u run)\n{next}"
+            )
+        );
+        for (k, st) in [(8, "132"), (9, "134"), (10, "135"), (11, "136")] {
+            job(k, st);
+        }
+        let out = note();
+        assert_eq!(out.matches("was killed by SIG").count(), 4, "{out}");
+        assert_eq!(
+            out.matches(next).count(),
+            1,
+            "four crashes: said once: {out}"
+        );
+        for (k, st) in [(12, "1"), (13, "137"), (14, "143")] {
+            job(k, st);
+            let out = note();
+            assert!(
+                out.contains(&format!("(pid {k})")) && !out.contains("backtrace"),
+                "no crash ({st}): {out}"
+            );
+        }
+        // Two watches in one log: the crash of the first comes after the header of the second.
+        let watched = "\n== omabox gdb --watch app (pid 15 in the box), T1\n\n== omabox gdb --watch app (pid 16 in the box), T2\n\nThread 1 \"app\" received signal SIGSEGV, Segmentation fault.\n";
+        std::fs::write(d.join("home/gdb.log"), watched).unwrap();
+        job(15, "139");
+        let out = note();
+        assert!(out.ends_with(its) && !out.contains(next), "watched: {out}");
+        job(5, "139");
+        let out = note();
+        assert!(out.ends_with(next), "pid 5 is not pid 15: {out}");
+        job(16, "134");
+        let out = note();
+        assert!(out.ends_with(next), "watched, no such signal in it: {out}");
+        let host = d.join("host-file");
+        std::fs::write(&host, watched).unwrap();
+        std::fs::remove_file(d.join("home/gdb.log")).unwrap();
+        std::os::unix::fs::symlink(&host, d.join("home/gdb.log")).unwrap();
+        job(17, "139");
+        std::fs::write(&host, watched.replace("16", "17")).unwrap();
+        let out = note();
+        assert!(
+            out.ends_with(next),
+            "a link out of the box is not read: {out}"
         );
         let _ = std::fs::remove_dir_all(&d);
     }
