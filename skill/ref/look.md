@@ -20,7 +20,9 @@ report has `box: NAME` when it was a box that stays. In such a box:
   CMD (pid N), ...`), and leaves the new one running (`note: left running in the box: omabox stop -b
   NAME PID`); its window is its own, never another program's. A job you started with `run -d` is never
   stopped: a `note:` names it, with what stops it (tiled, both share the screen, so the shot is of a
-  narrower window). To see two variants side by side, start the first with `run -d`.
+  narrower window). Started through a launcher (`timeout`, `flatpak run`, `cargo run`, `sh -c`), only the
+  same whole command is stopped; another is named and stays. To see two variants side by side, start the
+  first with `run -d`.
 - `look plugin DIR` restarts the shell (so it shows the files as they are, and its warnings are this
   run's only), or puts the plugin in first when the box does not have it (`plugin add`). `--open`
   leaves the panel open.

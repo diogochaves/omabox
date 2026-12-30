@@ -30489,6 +30489,12 @@ t_look_box() {
   check_eq "...another program: both stay" "lk2 lk3" "$(ob windows -b "$B" --json | jq -r '[.[].title] | sort | join(" ")')"
   check_eq "...nothing said of it" "" "$(grep -E 'stopped|beside' <<<"$out")"
   ob stop -b "$B" --all >/dev/null 2>&1
+  # A launcher's name is not its app's: what another look started through it stays, said.
+  ob look app -b "$B" -- timeout 600 foot -T lk4 sh -c 'sleep 600' >/dev/null 2>&1
+  out=$(ob look app -b "$B" -- timeout 600 sh -c 'exec foot -T lk5 sh -c "sleep 600"' 2>&1)
+  check_eq "...another command of the same launcher: both stay" "lk4 lk5" "$(ob windows -b "$B" --json | jq -r '[.[].title] | sort | join(" ")')"
+  check_match "...said, with what stops it" $'\n'"note: timeout 600 foot -T lk4 sh -c sleep 600 \(pid ([0-9]+)\), left by an earlier look, runs beside it: .* omabox stop -b $B [0-9]+ stops it" "$out"
+  ob stop -b "$B" --all >/dev/null 2>&1
   j=$(ob run -b "$B" -d -q -- foot -T lk1 sh -c 'sleep 600' 2>/dev/null)
   ob wait -b "$B" window 'title:^lk1$' >/dev/null 2>&1
   out=$(ob look app -b "$B" -- foot -T lk1 sh -c 'sleep 600' 2>&1)

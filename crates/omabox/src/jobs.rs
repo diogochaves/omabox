@@ -995,14 +995,116 @@ pub fn job_replace(ctx: &Ctx, quiet: bool, argv: &[Vec<u8>]) -> crate::exit::Res
 
 /// ARGV's program for `look app` (#665): its first word, or an interpreter's script (`python3 a.py`
 /// and `python3 b.py` are two programs), as resolved from this directory. None: an interpreter given
-/// its code (`sh -c x`), whose program only its whole command names.
+/// its code (`sh -c x`) or what starts another program (runs_another), whose program only its whole
+/// command names.
 fn program(argv: &[Vec<u8>]) -> Option<Vec<u8>> {
     let (w, script) = program_word(argv)?;
+    if !script && runs_another(&shell::basename(w)) {
+        return None;
+    }
     Some(if script {
         crate::repo::realpath_ms(w).unwrap_or_else(|| w.clone())
     } else {
         job_exe(w)
     })
+}
+
+/// Whether NAME runs the program its arguments name (`timeout 600 foot`, `flatpak run ID`, `cargo run`,
+/// `qml F`): by its own name, two apps started through it would be one program. One not listed here is
+/// taken for a program itself.
+fn runs_another(name: &[u8]) -> bool {
+    const THEM: &[&str] = &[
+        // a command, given limits, a session, a sandbox, a debugger
+        "timeout",
+        "nice",
+        "ionice",
+        "chrt",
+        "taskset",
+        "prlimit",
+        "nohup",
+        "setsid",
+        "stdbuf",
+        "time",
+        "script",
+        "xargs",
+        "systemd-run",
+        "systemd-inhibit",
+        "dbus-run-session",
+        "dbus-launch",
+        "uwsm",
+        "app2unit",
+        "strace",
+        "ltrace",
+        "gdb",
+        "lldb",
+        "rr",
+        "valgrind",
+        "heaptrack",
+        "perf",
+        "bwrap",
+        "unshare",
+        "firejail",
+        "ai-jail",
+        "mangohud",
+        "gamemoderun",
+        "gamescope",
+        "prime-run",
+        "xvfb-run",
+        "apitrace",
+        "renderdoccmd",
+        "sudo",
+        "doas",
+        "pkexec",
+        // an app, by its id or file
+        "gio",
+        "omarchy",
+        "flatpak",
+        "snap",
+        "distrobox",
+        "distrobox-enter",
+        "toolbox",
+        "podman",
+        "docker",
+        "wine",
+        "wine64",
+        "qml",
+        "qml6",
+        "qmlscene",
+        "qs",
+        "quickshell",
+        "love",
+        // a project's app, or a tool that builds and runs it
+        "cargo",
+        "go",
+        "npm",
+        "npx",
+        "pnpm",
+        "yarn",
+        "bun",
+        "bunx",
+        "deno",
+        "uv",
+        "uvx",
+        "pipx",
+        "poetry",
+        "pdm",
+        "hatch",
+        "dotnet",
+        "flutter",
+        "gradle",
+        "gradlew",
+        "mvn",
+        "make",
+        "ninja",
+        "meson",
+        "cmake",
+        "just",
+        "mise",
+        "nix",
+        "nix-shell",
+        "direnv",
+    ];
+    is_launcher(&[name.to_vec()]) || THEM.iter().any(|t| t.as_bytes() == name)
 }
 
 /// The mark, in the record of the job whose log is LOG, that a look started it (#665): the next look
@@ -1029,46 +1131,56 @@ pub fn look_mark(ctx: &Ctx, log: &[u8]) {
 }
 
 /// The jobs of ARGV's program (the same whole command, for one `program` does not name) that run as
-/// LIVE says: those a look started, then `run -d`'s.
+/// LIVE says: those a look started, then `run -d`'s. Last, for such a one, the looks' jobs through the
+/// same launcher or interpreter with other words: maybe its program, maybe another.
 fn look_jobs(
     ctx: &Ctx,
     argv: &[Vec<u8>],
     live: impl Fn(&std::path::Path) -> bool,
-) -> (Vec<Job>, Vec<Job>) {
+) -> (Vec<Job>, Vec<Job>, Vec<Job>) {
     let words: Vec<Value> = core_words(argv)
         .iter()
         .map(|a| crate::json::bytes(a))
         .collect();
     let prog = program(argv).map(|p| crate::json::bytes(&p));
-    let (mut looks, mut runs) = (Vec::new(), Vec::new());
+    let first = |w: Option<&[u8]>| w.map(shell::basename);
+    let by = first(core_words(argv).first().map(Vec::as_slice));
+    let (mut looks, mut runs, mut maybe) = (Vec::new(), Vec::new(), Vec::new());
     for f in job_files(ctx) {
         let Some(v) = record(&f) else { continue };
-        let same = match (&prog, v.get("program")) {
-            (Some(p), Some(q)) => p == q,
-            _ => v
-                .get("argv")
-                .and_then(Value::as_array)
-                .is_some_and(|a| core_values(a) == words.as_slice()),
+        let look = v.get("look") == Some(&Value::Bool(true));
+        let had = v
+            .get("argv")
+            .and_then(Value::as_array)
+            .map_or(&[][..], |a| core_values(a));
+        let to = match (&prog, v.get("program")) {
+            (Some(p), Some(q)) if p == q => Some(look),
+            (Some(_), Some(_)) => None,
+            _ if had == words.as_slice() => Some(look),
+            (None, None)
+                if look && first(had.first().and_then(Value::as_str).map(str::as_bytes)) == by =>
+            {
+                if live(&f) {
+                    maybe.extend(job_of(&f));
+                }
+                None
+            }
+            _ => None,
         };
-        if !same || !live(&f) {
+        let Some(look) = to.filter(|_| live(&f)) else {
             continue;
-        }
-        let Some(j) = job_of(&f) else { continue };
-        if v.get("look") == Some(&Value::Bool(true)) {
-            looks.push(j);
-        } else {
-            runs.push(j);
-        }
+        };
+        if look { &mut looks } else { &mut runs }.extend(job_of(&f));
     }
-    (looks, runs)
+    (looks, runs, maybe)
 }
 
 /// Before `look app` starts ARGV in a box that was up (#665): the jobs of its program that earlier
 /// looks left are stopped, whatever their arguments, and their windows gone (job_stop). What to say
-/// of it: each one stopped, and each `run -d` job of the program, which stays. Refuses, before
+/// of it: each one stopped, and each that stays (`run -d`'s, or one that may be another program). Refuses, before
 /// anything is started, when one cannot be stopped or a window of it stays.
 pub fn look_replace(ctx: &Ctx, argv: &[Vec<u8>]) -> crate::exit::Res<Vec<Vec<u8>>> {
-    let (looks, runs) = look_jobs(ctx, argv, |f| {
+    let (looks, runs, maybe) = look_jobs(ctx, argv, |f| {
         !job_live(ctx, std::slice::from_ref(&f.to_path_buf())).is_empty()
     });
     // (one line each, whatever the words hold)
@@ -1110,6 +1222,16 @@ pub fn look_replace(ctx: &Ctx, argv: &[Vec<u8>]) -> crate::exit::Res<Vec<Vec<u8>
         cat!(
             named(j),
             " runs beside it, started by run -d: omabox stop -b ",
+            ctx.name,
+            " ",
+            j.pid,
+            " stops it"
+        )
+    }));
+    said.extend(maybe.iter().map(|j| {
+        cat!(
+            named(j),
+            ", left by an earlier look, runs beside it: only its whole command says what program it is; omabox stop -b ",
             ctx.name,
             " ",
             j.pid,
@@ -3075,6 +3197,9 @@ mod tests {
             ("14", true, "python3 a.py x"),
             ("15", true, "sh -c foot"),
             ("16", true, "foot -T ended"),
+            ("17", true, "timeout 600 foot -T five"),
+            ("18", true, "flatpak run org.a.A"),
+            ("19", false, "/usr/bin/timeout 9 foot"),
         ] {
             let log = cat!(ctx.d, "/home/run-10", pid, ".log");
             job_record_with(&ctx, pid.as_bytes(), &log, &words(cmd), Vec::new());
@@ -3083,7 +3208,7 @@ mod tests {
             }
         }
         let of = |cmd: &str| {
-            let (a, b) = look_jobs(&ctx, &words(cmd), |f| !f.ends_with("16"));
+            let (a, b, c) = look_jobs(&ctx, &words(cmd), |f| !f.ends_with("16"));
             let pids = |v: Vec<Job>| {
                 let p: Vec<_> = v
                     .iter()
@@ -3091,18 +3216,29 @@ mod tests {
                     .collect();
                 p.join(" ")
             };
-            (pids(a), pids(b))
+            (pids(a), pids(b), pids(c))
         };
-        for (cmd, looks, runs) in [
-            ("foot -T four", "11 13", "12"),
-            ("foot -T two", "11 13", "12"),
-            ("kitty -T one", "", ""),
-            ("python3 ./a.py y", "14", ""),
-            ("python3 b.py x", "", ""),
-            ("sh -c foot", "15", ""),
-            ("sh -c kitty", "", ""),
+        // (the third: a look's through the same launcher or `sh -c`, which may be another program's)
+        for (cmd, looks, runs, maybe) in [
+            ("foot -T four", "11 13", "12", ""),
+            ("foot -T two", "11 13", "12", ""),
+            ("kitty -T one", "", "", ""),
+            ("python3 ./a.py y", "14", "", ""),
+            ("python3 b.py x", "", "", ""),
+            ("sh -c foot", "15", "", ""),
+            ("sh -c kitty", "", "", "15"),
+            ("timeout 600 foot -T five", "17", "", ""),
+            ("env A=1 timeout 600 foot -T five", "17", "", ""),
+            ("timeout 600 kitty", "", "", "17"),
+            ("flatpak run org.a.B", "", "", "18"),
+            ("flatpak run org.a.A", "18", "", ""),
+            ("/usr/bin/timeout 9 foot", "", "19", "17"),
         ] {
-            assert_eq!(of(cmd), (looks.to_string(), runs.to_string()), "{cmd}");
+            assert_eq!(
+                of(cmd),
+                (looks.to_string(), runs.to_string(), maybe.to_string()),
+                "{cmd}"
+            );
         }
         let _ = std::fs::remove_dir_all(&d);
     }

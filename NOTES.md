@@ -18955,6 +18955,9 @@ from them.
     (`look: true`, written by look once `run -d` is back: no option of `run`'s), and only marked jobs of the same program are
     stopped. The program is `program_word`'s, resolved when the job starts and kept in the record (`program`): a script's
     path is relative to that directory, not to the next look's. `sh -c CODE` has none: its whole command must match.
+    Nor has a launcher (`timeout 600 foot`, `flatpak run ID`, `cargo run`: `runs_another`'s list), or a look of one app
+    would stop another started through it. Not looked through: each has options of its own, and one misread stops the
+    wrong app. What another look left through the same launcher is named instead.
 974. **A label is code to ImageMagick** (2026-12-30, #672; 7.1.2-36). `-label` is applied to the images read *after* it, and
     one given last is dropped with no word: look's sheet had none since it was made. Its text is read, not drawn: `%w`,
     `\n`, `&lt;`, and `@FILE` is that file's text, at the start or after spaces (`%@FILE` and `a@FILE` are not). `\`

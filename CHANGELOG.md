@@ -24,7 +24,8 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
   (`notes` in `--json`) say that it may be drawing on the CPU, and which GPU's box to use
   ([#655](https://github.com/diogochaves/omabox/issues/655)).
 - `look app` left the last look's app running when the arguments differed, and did not say so. It stops the same
-  program left by an earlier look, whatever its arguments, and says what it stopped
+  program left by an earlier look, whatever its arguments, and says what it stopped. Through a launcher (`timeout`,
+  `flatpak run`, `cargo run`, `sh -c`) only the same whole command is the same program; another one is named and stays
   ([#665](https://github.com/diogochaves/omabox/issues/665)).
 - `look page --shots N`'s sheet had no labels: each shot's name is under it now
   ([#672](https://github.com/diogochaves/omabox/issues/672)).
