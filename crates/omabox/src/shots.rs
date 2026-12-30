@@ -152,16 +152,20 @@ pub fn magick_label(text: &[u8]) -> Vec<u8> {
     o
 }
 
-/// A PNG's name as a label under its picture on a sheet: without `.png`, one line, a long one's
-/// middle left out (a picture is 480 px wide, and a wider label runs into the next one's).
+/// A PNG's name as a label under its picture on a sheet (label_text).
 pub fn name_label(p: &[u8]) -> Vec<u8> {
+    label_text(&shell::basename(p))
+}
+
+/// NAME (a PNG's, or its path) as a label under its picture: without `.png`, one line, a long one's
+/// middle left out (a picture is 480 px wide, and a wider label runs into the next one's).
+pub fn label_text(name: &[u8]) -> Vec<u8> {
     /// What fits, a capital or a character past ASCII counted as two.
     const FITS: usize = 54;
-    let name = shell::basename(p);
     let n = name.len().saturating_sub(4);
     let stem = match name.get(n..) {
         Some(e) if n > 0 && e.eq_ignore_ascii_case(b".png") => &name[..n],
-        _ => &name[..],
+        _ => name,
     };
     let text = String::from_utf8_lossy(stem);
     let text: Vec<char> = text

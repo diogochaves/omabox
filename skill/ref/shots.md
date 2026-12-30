@@ -141,6 +141,11 @@ Sections:
   events come once and a shell or widget that works on each event is not held up at any pace (a grim
   a frame stalled its timers). `N of M frames identical to the one before` on stderr: nothing new
   drawn between them.
+- Several shots to compare (an app at several sizes, in several themes or languages, a flow's steps):
+  `omabox sheet a.png b.png c.png -o all.png`, one picture to read instead of one each, numbered and
+  named under each (`dark/home.png` and `light/home.png` by their paths). No box needed, no script of
+  your own. Take each with `shot --window SEL`, which fails when the app is gone; a shot of the screen
+  shows an empty desktop then, and exits 0. 480 px each: read small text in the shot itself.
 
 - A look compared with a baseline over time, no person looking (an app's or a plugin's screens after
   a change): `omabox check`, next section.

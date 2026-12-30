@@ -178,7 +178,7 @@ user's files: `shot`, `pixel`, `windows`, `window`, `tree`, `controls`, `press`,
   --interactive`, or a box's `run` from a throwaway's `--ro-bind`, `--seed`, `--plugin`,
   `--desk-shell` or `run --env-file FILE`); `down` (`--all`), `save`, `saves`, `gpu` (`gpu release`
   ends other boxes); `record` (`record sheet VIDEO` reads any video), `check` (`check run` runs a
-  scenario on the host); `env`, `which`, `--version` (harmless, rare).
+  scenario on the host); `sheet` (reads any PNG); `env`, `which`, `--version` (harmless, rare).
 - **What the listed ones write on the host:** only the images named with `-o` (`shot`, `drag
   --shot`, `calibrate CARD`; a burst's `-o DIR` frames), at a new path or over an earlier image or
   an empty file: a link, a folder or any other file there is refused (`is there and is not a PNG`),

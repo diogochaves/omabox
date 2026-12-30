@@ -17,7 +17,7 @@ Look
   windows         the box's windows, what covers them
   pixel, find     the colour at X Y; where an image is
   tray            the tray's items and menus
-  record          a video, a recorded action, a contact sheet
+  record, sheet   a video, a recorded action; PNGs on one sheet
   check           visual checks against a baseline
   calibrate       do your clicks need --fit?
   peek            a live view of a box on your desktop

@@ -6,6 +6,9 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 ## Unreleased
 
 ### Added
+- `omabox sheet A.png B.png... -o OUT.png`: PNGs you already have on one contact sheet, each numbered and named under it,
+  to compare an app at several sizes, in several themes or languages, in one look. It needs no box
+  ([#668](https://github.com/diogochaves/omabox/issues/668)).
 
 ### Changed
 - An app started with `run -d` that crashes: the warning says how to get a backtrace of the next crash

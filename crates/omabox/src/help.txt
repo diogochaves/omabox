@@ -39,6 +39,7 @@ omabox: a contained, invisible Hyprland desktop for agents, Omarchy's or plain.
               [--changed [--since SHOT] [--ignore "X,Y WxH"]...]    only what changed since the last shot of it
               [--grid N [--cell C3]]                  lettered cells to aim with, no tree; --cell: that cell, closer
               [--burst N [--every DURATION] [--diff] [--sheet] [-o DIR] [--after -- ACTION...]]   frames over time
+  omabox sheet A.png B.png... -o OUT.png                 PNGs you have on one contact sheet, each named under it (no box needed)
   omabox record [-b NAME] (start [-o FILE] [--monitor NAME|all] [--fps 30] [--crf 18] [--no-pointer] [--audio] [--glide DURATION]
                 | mark TEXT [--hold DURATION] | hold DURATION | stop [SHEET] [POLISH] | status [--json])   a video of the screen
   omabox record [-b NAME] [-o FILE] [--monitor NAME|all] [--fps 30] [--crf 18] [--hold 1s] [--no-pointer] [--audio] [--glide DURATION]
@@ -204,7 +205,7 @@ guess, by directory.
 @+ up run look shot record pixel find calibrate windows window scene jobs stop tree controls press tray check keys keys-to-box click scroll pointer drag wait hyprctl lua log gdb pid events peek ask restart-shell plugin dnd dock reload mode output monitor gpu frames cpu audio polkit ports env path down save snapshot diff clip brief
 -b NAME (or --box NAME) picks the box, in every command that takes one; it goes before the command
 too (omabox -b NAME windows).
-@+ shot record calibrate check
+@+ shot sheet record calibrate check
 -o (or --output) names what the command writes.
 @short shot pixel find tree controls press check keys click scroll pointer drag wait window
 --window SEL (or -w SEL): a window: active (or --active), 0x... (its address), pid:N, class:RE, title:RE, a word
@@ -881,6 +882,15 @@ since): a whole shot, said why. A caret blinking alone (4 px thin, 40 long at mo
 pointer was before it moved are not changes; --ignore "X,Y WxH" (up to 16, in the shot's
 coordinates: the window's with --window, the screen's with --layer) leaves out an animation or a
 caret elsewhere. --since SHOT compares with that whole shot instead (not from a jail).
+@ sheet
+`sheet` puts PNGs you already have side by side, 4 a row, each at most 480 px wide with its number and
+name under it: one picture to read for an app at several sizes, in several themes or languages, or a
+flow's steps. Files of the same name are named by their paths (dark/home, light/home). It prints
+OUT's path, and the sheet's size on stderr. Up to 100 PNGs, in the order given. One that is missing or
+damaged is an error that names it, and no sheet is made. OUT is written over only if it is a PNG, and
+never one of the pictures. Read small text in the PNG itself, not on the sheet. Shoot an app with
+`shot --window SEL`: once the app is gone that fails, where a shot of the screen shows an empty
+desktop. Not for an agent inside ai-jail yet.
 @ calibrate
 A harness may show its model a big image scaled down, and some models then give points in the
 smaller image: `click X Y` off a full-size shot lands short, up and to the left, and nothing says

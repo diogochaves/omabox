@@ -558,6 +558,11 @@ pub fn refusal(cmd: &[u8], args: &[Vec<u8>]) -> Option<Vec<u8>> {
             b"omabox ask is not for an agent inside ai-jail: it reaches the user's desktop, as peek does (say it in the chat)"
                 .to_vec(),
         ),
+        // sheet (#668): its pictures would be opened here, outside the jail (S9).
+        b"sheet" => Some(
+            b"omabox sheet is not for an agent inside ai-jail yet: its pictures would be opened outside the jail (read them one by one, or join them in the jail with magick montage)"
+                .to_vec(),
+        ),
         // Never on the allowed list: it hands the user's clipboard over (finding 119).
         b"clip" => Some(
             b"omabox clip is not for agents: the user hands their clipboard over themselves"
@@ -966,6 +971,7 @@ mod tests {
             "saves",
             "which",
             "calibrate",
+            "sheet",
         ] {
             assert!(check(&c, x.as_bytes(), &[]).is_err(), "{x}");
         }

@@ -16,7 +16,7 @@ The same in every command (`omabox help exit-codes`):
 | Code | Means |
 |---|---|
 | 0 | Done, or the condition held (`wait`, `events --until`; `check run`: nothing changed). `press`: it went out, also when the window could not be listed after it (said). |
-| 1 | It ran and failed, or the answer is no: no such box up, a refusal, `wait`'s `unknown` (the box went down), `tree` or `controls` finding nothing (or reading nothing published), `which`'s `not in a box`; `check`: a checkpoint changed. |
+| 1 | It ran and failed, or the answer is no: no such box up, a refusal, `wait`'s `unknown` (the box went down), `tree` or `controls` finding nothing (or reading nothing published), `which`'s `not in a box`; `check`: a checkpoint changed; `sheet`: a picture missing or damaged (named), no sheet made. |
 | 2 | Called wrong: an unknown option or command (the nearest one is named: "did you mean --window?"), a value missing or not of its form, a word too many or too few. The message says which, and `omabox help CMD`: fix the call, do not retry it. Also `--window SEL` matching no window or several (they are listed), `which PID` for a process gone, every error of `check`'s. |
 | 3 | `press`: no control matched, several did (they are listed), or a number is stale or retired: list again with `omabox controls`; `press --text` on a combo box: no such option (they are listed); `controls --find --scroll`: several found. `check run`: the scenario itself failed. |
 | 4 | `check run`: no baseline to compare with. |

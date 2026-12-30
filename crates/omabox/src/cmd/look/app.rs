@@ -2,6 +2,7 @@
 //! waited for, keys sent, shot (a page's contact sheet), its output (a page's console) read.
 
 use super::*;
+use crate::cmd::sheet::{Picture, make};
 
 /// After a look app's program ended before its window, as E (`exited with status 126`), its log
 /// TAIL: jobs::exit_hint's line for 126 and 127, as the look that runs it.
@@ -840,7 +841,7 @@ pub(super) fn sheet_shots(
         || cat!(shot.clone().unwrap_or_default(), "-sheet.png"),
         |o| suffixed(o, "sheet"),
     );
-    match contact_sheet(&paths, a.shots.min(4), &out_s) {
+    match contact_sheet(&paths, paths.len().clamp(1, 4), &out_s) {
         Ok(p) => (shot, Some(p)),
         Err(why) => {
             l.note(cat!(
@@ -915,64 +916,18 @@ pub(super) fn job_report(
 }
 
 /// look --shots N's contact sheet of PATHS (COLS a row, each one's name under it: #672) at OUT
-/// (finding 749): each shot read as the
-/// regular file it is (no link followed: a shot's -o may be in a box HOME) into a folder of omabox's
-/// own, montaged there by magick as PNGs (`png:`, no coder taken from a name), and the sheet put at
-/// OUT in its folder held, made and renamed there: never through a link at OUT or OUT.part, never
-/// over a file that is not an image. OUT resolved, or the words for why there is none.
-pub(super) fn contact_sheet(paths: &[Vec<u8>], cols: u32, out: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
-    use crate::shots::{OutFile, magick_label, name_label, open_regular, png_arg};
-    let to = OutFile::at(out, true)?;
-    let magick = || b"ImageMagick's magick montage".to_vec();
-    let Ok((_, tmp)) = shell::mktemp_args(&[b"-d"]) else {
-        return Err(magick());
-    };
-    let r = (|| {
-        let mut args: Vec<Vec<u8>> = vec![b"montage".to_vec()];
-        let font = crate::grid::font("sans");
-        if !font.is_empty() {
-            args.extend([b"-font".to_vec(), font]);
-        }
-        for (n, p) in paths.iter().enumerate() {
-            let f = cat!(tmp, "/", (n + 1).to_string(), ".png");
-            let mut src = open_regular(p).ok_or_else(|| cat!("cannot read the shot ", p))?;
-            std::fs::File::create_new(shell::path(&f))
-                .and_then(|mut dst| std::io::copy(&mut src, &mut dst))
-                .map_err(|_| magick())?;
-            // (before its picture: magick puts a label only on what it reads after it, #672)
-            args.extend([
-                b"-label".to_vec(),
-                magick_label(&name_label(p)),
-                png_arg(&f),
-            ]);
-        }
-        let made = cat!(tmp, "/sheet.png");
-        args.extend(
-            [
-                "-tile".to_string(),
-                format!("{cols}x"),
-                "-geometry".into(),
-                "480x+4+4".into(),
-                "-pointsize".into(),
-                "16".into(),
-            ]
-            .map(String::into_bytes),
-        );
-        args.push(png_arg(&made));
-        let mut m = std::process::Command::new("magick");
-        m.args(args.iter().map(|a| OsStr::from_bytes(a)))
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        if !m.status().is_ok_and(|st| st.success()) {
-            return Err(magick());
-        }
-        let mut f = open_regular(&made).ok_or_else(magick)?;
-        to.put(&mut f)?;
-        Ok(to.path())
-    })();
-    let _ = std::fs::remove_dir_all(shell::path(&tmp));
-    r
+/// (cmd/sheet.rs): each shot read as the regular file it is, no link followed (a shot's -o may be in
+/// a box HOME: finding 749). OUT resolved, or the words for why there is none.
+fn contact_sheet(paths: &[Vec<u8>], cols: usize, out: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
+    let mut pictures = Vec::new();
+    for p in paths {
+        pictures.push(Picture {
+            name: p.clone(),
+            file: crate::shots::open_regular(p).ok_or_else(|| cat!("cannot read the shot ", p))?,
+            label: crate::shots::name_label(p),
+        });
+    }
+    make(pictures, cols, out).map(|s| s.path)
 }
 
 #[cfg(test)]
