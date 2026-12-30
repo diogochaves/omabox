@@ -37,9 +37,14 @@
 #define MAX_TRANSFERS 256     // open at once: past it the oldest goes
 #define MAX_FILES 65536       // in one transfer
 
+// A key's random bytes, two characters each. 24 characters, as the real portal's: GTK 4 reads the key into a
+// buffer that doubles from 16 bytes and does not end it (its NUL is written to a stream already closed), so
+// one of 16 or 32 characters came back with what lay after it, and the drop was refused (finding 966).
+#define KEY_BYTES 12
+
 struct transfer {
     struct transfer *next;
-    char key[33], *sender, **files;
+    char key[2 * KEY_BYTES + 1], *sender, **files;
     size_t n, cap;
     int writable, autostop;
 };
@@ -90,7 +95,7 @@ static int on_start(sd_bus_message *m, void *data, sd_bus_error *e) {
     }
     if (r < 0) return r;
 
-    unsigned char rnd[16];
+    unsigned char rnd[KEY_BYTES];
     struct transfer *t = calloc(1, sizeof(*t));
     if (!t || !(t->sender = strdup(sd_bus_message_get_sender(m)))) { free(t); return -ENOMEM; }
     if (getrandom(rnd, sizeof(rnd), 0) != sizeof(rnd)) {
