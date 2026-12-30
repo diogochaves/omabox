@@ -24,7 +24,7 @@ Sections:
   several in view is exit 2 with them numbered (`--index N`), and a hidden, scrolled-out or disabled
   one is refused, exit 1, saying which (scroll first). `tree` alone prints the whole window
   (no SEL: the active one); a dense one (an editor, a long page) costs more than its shot, so ask
-  with `--find`. `--json` for a script; exit 1 when nothing holds TEXT. GTK, Qt and egui/winit
+  with `--find`. `--json` for a script; exit 1 when nothing holds TEXT. GTK, Qt, WebKitGTK (Tauri, Wails) and egui/winit
   (AccessKit) apps have a tree (`tree` turns Qt's and AccessKit's on). AccessKit needs
   accesskit_unix 0.22+ (eframe 0.37+) on at-spi2-core 2.61+ (Arch has it): an older one never joins
   the bus, `tree` says so, and only updating the app's AccessKit helps; Chromium and Electron only

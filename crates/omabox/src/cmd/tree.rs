@@ -336,7 +336,7 @@ pub fn fail(ctx: &mut Ctx, cmd: &str, r: &Reading) -> Res<()> {
                 layer_qs_note(ctx, &r.l);
             } else {
                 say(
-                    "GTK, Qt and egui/winit (AccessKit) apps have one; Chromium and Electron only when started with --force-renderer-accessibility; terminals (foot) have none: look with a shot (shot --window SEL). The shell's bar, panels and menus are layers: tree --layer NAMESPACE",
+                    "GTK, Qt, WebKitGTK and egui/winit (AccessKit) apps have one; Chromium and Electron only when started with --force-renderer-accessibility; terminals (foot) have none: look with a shot (shot --window SEL). The shell's bar, panels and menus are layers: tree --layer NAMESPACE",
                 );
             }
             Err(Exit(1))

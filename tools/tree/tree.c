@@ -647,6 +647,40 @@ static void unscale(int b[4], double f) {
     int x1 = (int)lround((b[0] + b[2]) / f), y1 = (int)lround((b[1] + b[3]) / f);
     b[0] = x0, b[1] = y0, b[2] = x1 - x0, b[3] = y1 - y0;
 }
+// WebKitGTK's own nodes above a page (#660): between the toolkit's widget and the page's document sit a
+// `filler` and a `scroll pane` (on GTK 3 a socket's `filler` too) with neither SHOWING nor VISIBLE,
+// though the document has both. One of those roles that leads to a showing document within 4 levels
+// shows as its parent does. In a tab not shown GTK 4's widget above it is hidden; GTK 3 has it under a
+// `page tab` that shows and is not selected (tab_off).
+// Everything from the filler down is placed from the page's own corner, and its screen coordinates from
+// the window's (Wayland: the window's screen origin is 0,0 to it): the difference is the page's place.
+static int tab_off;
+static void page_place(AtspiAccessible *a, int b[4]) {
+    int s[4];
+    if (!have_frame_screen || !extents_in(a, ATSPI_COORD_TYPE_SCREEN, s)) return;
+    off_x += s[0] - frame_sx - b[0], off_y += s[1] - frame_sy - b[1];
+    b[0] = s[0] - frame_sx, b[1] = s[1] - frame_sy;
+}
+static int leads_to_page(AtspiAccessible *a, const char *role, int depth) {
+    if (strcmp(role, "filler") && strcmp(role, "scroll pane")) return 0;
+    int found = 0;
+    gint n = child_count(a);
+    for (int i = 0; i < MIN(n, 4) && !found; i++) {
+        AtspiAccessible *c = child_at(a, i);
+        if (!c) continue;
+        char *r = role_of(c);
+        if (!strcmp(r, "document web")) {
+            AtspiStateSet *ss = atspi_accessible_get_state_set(c);
+            found = ss && atspi_state_set_contains(ss, ATSPI_STATE_SHOWING);
+            if (ss) g_object_unref(ss);
+        } else if (depth < 3) {
+            found = leads_to_page(c, r, depth + 1);
+        }
+        g_free(r);
+        g_object_unref(c);
+    }
+    return found;
+}
 static double placeholder_wait; // seconds spent waiting for placeholder documents, in all
 static int saw_document;        // a page's document was read
 #define PLACEHOLDER_WAIT 1.0
@@ -882,7 +916,12 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
     int was_secret = secret;
     memcpy(was_clip, clip, sizeof clip);
     memcpy(was_doc, doc_clip, sizeof doc_clip);
+    int stateless = ss && !HAS(ATSPI_STATE_SHOWING) && !HAS(ATSPI_STATE_VISIBLE);
+    int page_above = stateless && depth > 0 && !tab_off && leads_to_page(a, role, 0);
+    int was_tab = tab_off;
+    if (!strcmp(role, "page tab") && ss && !HAS(ATSPI_STATE_SELECTED)) tab_off = 1;
     int b[4], hasb = extents(a, depth, role, b) && b[2] > 0 && b[3] > 0;
+    if (hasb && page_above) page_place(a, b);
     if (hasb && !doc_scale && depth > 0 && !strcmp(role, "document web")) doc_scale = scale_of(b, parent_b);
     int was_combo = under_combo, unclip = 0; // unclip: its own bounds do not cut what is in it
     if (under_combo && in(role, COMBO_LISTS)) {
@@ -900,6 +939,9 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
         have_clip = 1;
     }
     if (unclip) have_clip = 0;
+    // GTK 3 has a notebook's page inside its tab, a small label: the tab does not cut what the page holds,
+    // nor does a WebKit page's socket, which gives the tab's bounds for its own.
+    if (gtk3 && (page_above || !strcmp(role, "page tab"))) have_clip = had_clip, memcpy(clip, was_clip, sizeof clip);
     char *text = NULL, *val = NULL;
     GPtrArray *states = g_ptr_array_new();
     gint n = 0;
@@ -907,10 +949,11 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
     char *cval = NULL; // --controls: the control's value, before the line's repeats are dropped
 
     // --controls lists what tree lists, and says whether it shows as --click weighs it (#597)
-    if (opt_controls && depth > 0 && ss && !(HAS(ATSPI_STATE_SHOWING) && HAS(ATSPI_STATE_VISIBLE))) hidden = 1;
+    int unseen = depth > 0 && ss && !(HAS(ATSPI_STATE_SHOWING) && HAS(ATSPI_STATE_VISIBLE)) && !page_above;
+    if (opt_controls && unseen) hidden = 1;
     if (click) {
-        if (depth > 0 && ss && !(HAS(ATSPI_STATE_SHOWING) && HAS(ATSPI_STATE_VISIBLE))) hidden = 1;
-    } else if (ss && !HAS(ATSPI_STATE_SHOWING) && !HAS(ATSPI_STATE_VISIBLE) && depth > 0 && !opt_all) skip = 1;
+        if (unseen) hidden = 1;
+    } else if (stateless && depth > 0 && !page_above && !opt_all) skip = 1;
     // Wholly outside the window (scrolled out of a long page): a shot would not show it either.
     // --controls (and --act) keep it (#597 step 5): listed with in_view false, for --scroll and a
     // press by action, which reach it there.
@@ -1125,7 +1168,7 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
 done:
 #undef HAS
     off_x = ox, off_y = oy, hidden = was_hidden, have_clip = had_clip, have_doc = had_doc, doc_scale = was_scale;
-    secret = was_secret, under_combo = was_combo;
+    secret = was_secret, under_combo = was_combo, tab_off = was_tab;
     memcpy(clip, was_clip, sizeof clip);
     memcpy(doc_clip, was_doc, sizeof doc_clip);
     g_ptr_array_free(states, TRUE);

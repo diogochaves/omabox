@@ -917,7 +917,7 @@ them whole, and --json carries them whole (up to 4000 characters). It reads 50 c
 drops the marker still shows it: a script reads with --find or --all. A read that runs out of time,
 whose app stops answering, or that reaches 4000 nodes prints what it read and says so; --find then
 says "nothing in the part of the window read holds ...", which is not that it is not there.
---json: an array, one object a node printed. GTK, Qt and egui/winit (AccessKit) apps have a tree
+--json: an array, one object a node printed. GTK, Qt, WebKitGTK and egui/winit (AccessKit) apps have a tree
 (`tree` sets org.a11y.Status.IsEnabled, which Qt and AccessKit wait for). AccessKit needs
 accesskit_unix 0.22+ (eframe 0.37+) with at-spi2-core 2.61+: an older one waits only for
 ScreenReaderEnabled, which those no longer have (`tree` sets it where it is), so it never joins the
