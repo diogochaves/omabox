@@ -11,6 +11,10 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 
 ### Fixed
 
+- `tree`, `controls` and `press` filled a Qt app's own log with accessibility warnings, one for each slider, spin box
+  and progress bar, so `log run` showed those and not what the app said. A very large GTK 3 window takes longer to read
+  for it (4000 nodes: 1 s, was half) ([#667](https://github.com/diogochaves/omabox/issues/667)).
+
 ## 1.20.0 — 2026-12-30
 
 omabox against real apps: a file manager, a video editor, a theme editor, an office suite and a disk map were worked in

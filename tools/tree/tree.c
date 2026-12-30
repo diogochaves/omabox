@@ -375,11 +375,15 @@ static char *text_of(AtspiAccessible *a, const char *role, int editable) {
     return s;
 }
 
+// The window's application is a Qt one (main).
+static int qt_app;
+// A value's own text ("50 %"), else its number. Qt has no text for a value and warns of each asking in
+// the app's own log (#667, finding 968): there the number is asked at once.
 static char *value_of(AtspiAccessible *a) {
     AtspiValue *v = atspi_accessible_get_value_iface(a);
     if (!v) return NULL;
     GError *e = NULL;
-    char *txt = atspi_value_get_text(v, NULL), *r = NULL;
+    char *txt = qt_app ? NULL : atspi_value_get_text(v, NULL), *r = NULL;
     if (txt && *txt) r = clean(txt, FULL);
     else {
         gdouble cur = atspi_value_get_current_value(v, &e);
@@ -2508,6 +2512,9 @@ static int tree_main(int argc, char **argv) {
         if (!opt_controls) qt = qtext_load(pid);
     }
 
+    // No peer-to-peer connection to the app: libatspi asks each one for its address, and a Qt app, which
+    // has none, warns of that in its own log (#667, finding 968). Read by libatspi, so set before its init.
+    g_setenv("ATSPI_DISABLE_P2P", "1", TRUE);
     int was_off = a11y_bus();
     if (was_off < 0 && qt == QT_OK) return text_only();
     if (was_off < 0) return 4;
@@ -2600,6 +2607,12 @@ static int tree_main(int argc, char **argv) {
     // With the flag it is on already; the call is one more, and changes nothing.
     chromium = toolkit && !strcasecmp(toolkit, "Chromium");
     gtk3 = toolkit && !strcmp(toolkit, "gtk"); // (GTK 4 says GTK)
+    // (the window's own application: a Quickshell process has an empty GTK one beside its Qt one)
+    AtspiAccessible *own = atspi_accessible_get_application(win, NULL);
+    char *own_kit = own ? atspi_accessible_get_toolkit_name(own, NULL) : NULL;
+    qt_app = own_kit && !strcasecmp(own_kit, "Qt");
+    g_free(own_kit);
+    if (own) g_object_unref(own);
     if (chromium) {
         GError *e = NULL;
         GHashTable *h = atspi_accessible_get_attributes(win, &e);

@@ -18949,6 +18949,17 @@ from them.
     - Its first-run dialog is modal in the toolkit alone: Hyprland focuses the document and gives it the keys.
     - Calc on plain X11 (`SAL_USE_VCLPLUGIN=gen`, no tree): clicks, a drag over cells, menus and a drag held at the edge
       (it scrolls) land the same at scale 1 and 1.5, checked by the saved files.
+968. **What a tree read makes a Qt app warn of in its own log** (2026-12-30, #667; Qt 6.12.1, at-spi2-core 2.62.2). Two
+    calls, both seen on the box's accessibility bus:
+    - `atspi_value_get_text` is a `Get` of the Value interface's `Text` property. Qt has none and warns `valueInterface
+      does not implement "GetText"`, once a value a read. omabox-tree asks a Qt app for the number at once. The toolkit
+      is the one of the window's own application: a Quickshell process has an empty GTK application too.
+    - libatspi asks every application it meets on the bus for `GetApplicationBusAddress`, for a peer-to-peer connection.
+      Qt warns once a read, the box's own shell included, whichever window is read. `ATSPI_DISABLE_P2P=1`, set before
+      `atspi_init`, stops it. It is for the whole process: there is no asking GTK alone.
+    - The cost, a read that stops at 4000 nodes (medians of 6, in turns with the old build): GTK 3 has such
+      connections and goes from 0.45 to 0.96 s, about 0.13 ms more a node; GTK 4 is within its noise (2.6 and 2.7 s). The
+      trees read were the same.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
