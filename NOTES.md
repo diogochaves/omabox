@@ -18955,7 +18955,9 @@ from them.
       is looked for by the lines' time, up to 1.5 s before the watch.
     - **A new window often has the address of the one just closed**: told apart by address alone, the app's window was
       "none opened" and "title now". Windows are compared by address, pid and `stableId`.
-    - A new layer counts only from a program that had none: the shell's toast beside its bar is not the app.
+    - A menu the command opens through the running shell is a layer of the *shell's* process, which has the bar: told by
+      the process alone, it was "none has opened" with the menu on the screen, 5 s late. A drawn layer counts from a
+      program that had none, or by a name not drawn before. Not a toast or an OSD (by name): those come by themselves.
     - Rejected: waiting whenever nothing opened. A program that draws no window would take 5 s more each time. As it is,
       only one started within 1.5 s of a closing, and still running, does: it cannot be told from an app slow to open.
 

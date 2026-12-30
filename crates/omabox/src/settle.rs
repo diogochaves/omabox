@@ -391,9 +391,10 @@ pub struct Settle {
     first_t0: Option<i64>,
 }
 
-/// Whether snapshot NOW has a mapped window BEFORE had not, or a layer of a program that had none (a
-/// shell's toast or menu, beside its bar, is not the app drawing: #670). By its process and id too: a
-/// new window often gets the address of the one just closed.
+/// Whether snapshot NOW has a mapped window BEFORE had not, or a drawn layer of a program that had none,
+/// or of another name than those drawn (a menu the command opened through the running shell, whose
+/// process has the bar too). A toast or an OSD is not the app drawing (#670). Windows by their process
+/// and id too: a new one often gets the address of the one just closed.
 fn opened_now(before: &[u8], now: &[u8]) -> bool {
     if now.is_empty() {
         return false;
@@ -403,10 +404,14 @@ fn opened_now(before: &[u8], now: &[u8]) -> bool {
         .kv("--argjson", "a", now)
         .arg(
             r#"def ls: [.layers[]?.levels[]?[]?];
+            def drawn: .w > 1 and .h > 1;
+            def toast: .namespace // "" | test("notif|toast|osd|mako|dunst"; "i");
             def same($o): .address == $o.address and .pid == $o.pid and .stableId == $o.stableId;
             [$b.clients[]? | select(.mapped)] as $o | ($b | ls) as $l
             | any($a.clients[]?; .mapped and (. as $x | all($o[]; same($x) | not)))
-              or any($a | ls[]; . as $n | all($l[]; if $n.pid then .pid != $n.pid else .address != $n.address end))"#,
+              or any($a | ls[]; drawn and (toast | not) and (. as $n
+                | ($n.pid != null and all($l[]; .pid != $n.pid))
+                  or all($l[]; (drawn | not) or .namespace != $n.namespace)))"#,
         )
         .run(None, jq::Err::Null);
     r.ok() && r.text() == b"true"
@@ -2289,13 +2294,28 @@ mod tests {
             r#""window opened, focused: foot \"N\"; window closed: foot \"K\"""#,
             "...and said as one opened, not a new title"
         );
-        let l = |pid: u32| {
+        let l = |ns: &str, pid: u32, w: u32| {
             format!(
-                r#".layers["HEADLESS-2"].levels["3"] += [{{address: "0x9", namespace: "x", pid: {pid}}}]"#
+                r#".layers["HEADLESS-2"].levels["3"] += [{{address: "0x9", namespace: "{ns}", pid: {pid}, w: {w}, h: 50}}]"#
             )
         };
-        assert!(o(&l(8)), "a new program's layer");
-        assert!(!o(&l(7)), "...the shell's toast: not");
+        assert!(o(&l("x", 8, 50)), "a new program's layer");
+        assert!(o(&l("omarchy-bar", 8, 50)), "...by any name");
+        assert!(!o(&l("x", 8, 1)), "...not drawn yet: not");
+        assert!(o(&l("x", 7, 50)), "one the running shell opened for it");
+        assert!(
+            o(r#".layers["HEADLESS-2"].levels["3"][0] += {w: 600, h: 480}"#),
+            "...its menu, mapped at 1x1 before"
+        );
+        assert!(!o(&l("omarchy-bar", 7, 50)), "...one more of its bar: not");
+        for ns in [
+            "omarchy-notifications",
+            "omarchy-osd",
+            "swaync-Notification-window",
+        ] {
+            assert!(!o(&l(ns, 7, 50)), "a toast is nobody's: {ns}");
+            assert!(!o(&l(ns, 8, 50)), "...a notification daemon's own: {ns}");
+        }
     }
 
     // t_unit_wait_facts (#274): settle_end with the facts. The line keeps its start, the facts after
