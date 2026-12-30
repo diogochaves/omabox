@@ -24285,6 +24285,18 @@ QML
     "omabox: tree: 1 list cut at 50 rows (+2 not read): --find TEXT, or --all, reads them" "$err"
   check_match "...in the tree too" '\[\+2 more: tree --find TEXT, or --all, reads them\]' "$(cat "$TMP/t657.out")"
 
+  # (hidden rows are none of the 4000 nodes either: they took them all, and what shows was lost)
+  t657_win t657c '    Label { text: "t657c is up" }
+    Repeater { model: 9; delegate: Group { Accessible.name: "closed " + index; height: 2; Rows { model: 490; say: "unseen"; on: false } } }
+    Button { text: "after the lists" }'
+  err=$(ob tree -b "$B" --window t657c 2>&1 >"$TMP/t657.out"); rc=$?
+  check_match "a control after 4410 hidden rows is read" 'button "after the lists"' "$(cat "$TMP/t657.out")"
+  check_eq "...and nothing is said to be cut" "0 " "$rc $err"
+  t657_win t657d '    Label { text: "t657d is up" }
+    Repeater { model: 20; delegate: Group { Accessible.name: "closed " + index; height: 2; Rows { model: 490; say: "unseen"; on: false } } }
+    Button { text: "after the lists" }'
+  check_match "...after 9800 too" 'button "after the lists"' "$(ob tree -b "$B" --window t657d 2>/dev/null)"
+
   local long; long="the import ended and most of its files are in place, but one of them was not $(printf 'x%.0s' {1..20})"
   t657_win t659 "    Label { text: \"t659 is up\" }
     Group { Accessible.name: \"notes\"; Label { text: \"$long FAILED-MARK\" } TextField { width: 300; text: \"typed $long TEXT-MARK\" } }"

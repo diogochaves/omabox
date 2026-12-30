@@ -18962,8 +18962,11 @@ from them.
       trees read were the same.
 
 969. **What `tree`'s text view leaves out, counted** (2026-12-30, #657, #659; follows 869 and 913).
-    - Rows neither SHOWING nor VISIBLE are none of a list's 50. They still count for the 500 children and the 4000 nodes,
-      so a list with 440 hidden rows is gone through: 0.06 s instead of 0.02 (Qt 6.12.1, a list of 490 rows).
+    - Rows neither SHOWING nor VISIBLE are none of a list's 50. They still count for the 500 children, so a list
+      with 440 hidden rows is gone through: 0.06 s instead of 0.02 (Qt 6.12.1, a list of 490 rows).
+    - Nor are they of the 4000 nodes, or nine closed lists of 490 rows took them all and a button after them, which
+      50 rows of each had left room for, was lost. The first 4000 hidden rows of a read are free (HIDDEN_MOST); those
+      after them count in both again, so a page of hidden lists still ends.
     - Rows only scrolled out of view (VISIBLE, not SHOWING) keep counting: a page publishes every row of a long list, and
       without them it would use the budget again (869).
     - A list is said to be cut only when a row that shows is left out. The look for one stops at the first, so a long list

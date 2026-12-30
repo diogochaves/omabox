@@ -148,6 +148,8 @@
 #include "controls.h"
 
 #define BUDGET 4000      // nodes visited at most (a long page is tens of thousands)
+#define HIDDEN_MOST 4000 // the text view: rows not showing that are none of BUDGET and of LIST_CAP (#657);
+                         // those after them count in both, or a page of hidden lists would take all day
 #define FULL 4000        // characters of a name, text or value printed at most (#314: --json; the text view
                          // cuts them at NAME_W and VALUE_W). --find and --click look past them (#671)
 #define TEXT_PART 262144 // --find: characters of a long text asked for at a time
@@ -169,6 +171,7 @@ static int cut_names, cut_texts, cut_vals; // strings the text view printed cut 
 static int cut_full;             // one of those is longer than --json prints (FULL)
 static glong full = FULL;        // characters of a name or value kept: all of them for --find and --click (#671)
 static int text_left = TEXT_MOST, texts_left; // --find: what is left of TEXT_MOST; texts not looked through to their end
+static int hidden_left = HIDDEN_MOST;
 static int was_unshown; // walk's word to its caller: the node was left out as not showing (#657)
 // --deadline-ms (#542): the walk stops between nodes once it is past (late), and keeps what it read;
 // a call the app did not answer in time stops it too (stalled, #532: an app's bridge blocked for
@@ -1328,7 +1331,8 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
             g_object_unref(ch);
             if (!(ch = child_at(a, i))) break;
         }
-        rows -= was_unshown, was_unshown = 0;
+        if (was_unshown && most == LIST_CAP && hidden_left > 0) hidden_left--, rows--, nodes--;
+        was_unshown = 0;
         if (ch) g_object_unref(ch);
     }
     // The budget spent with children left: walk is never entered for them, so it is said here (#603).
