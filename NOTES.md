@@ -18993,7 +18993,10 @@ from them.
       passes on any of them.
     - Two reads end well with nothing left out by the tool, and still show nothing: a window with only its frame (an app
       that draws by itself, one not ready yet), and Chromium's without its page. Both are 124, told by the tool's own
-      words (its line count, its Chromium note), so a box started by an older omabox answers the same.
+      words (its line count, its Chromium note).
+    - A box keeps the omabox-tree it started with, and one from before 970 looks at 4000 characters of each text and
+      says nothing of it. So the tool says when it looks to the end (`find: to the end`), and without that line a text
+      not found is not known absent: 124 at once. `wait tree --gone` still ends there, its line saying it.
     - A window can close and its app go on answering for it (GTK 3's `hide`), so the window is looked for again after
       the read that found nothing.
     - `--window-stays` keeps the first window found, by its address. With no --window the active one is picked again at

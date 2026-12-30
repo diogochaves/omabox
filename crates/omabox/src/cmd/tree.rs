@@ -179,7 +179,9 @@ fn absent(ctx: &mut Ctx, w: TreeWant, json: bool, all: bool) -> Res<()> {
             ),
             _ => return fail(ctx, "tree", &r),
         };
-        if mono_ms() - t0 < ABSENT_RETRY {
+        // (a text too long, an old helper: the next read has them too)
+        let settled = r.whole && r.long.is_some();
+        if !settled && mono_ms() - t0 < ABSENT_RETRY {
             crate::sig::sleep(std::time::Duration::from_millis(200));
             up(ctx, &w, &pin, &q)?;
             continue;
@@ -323,7 +325,8 @@ pub struct Reading {
     /// node limit, an app that stopped answering) does not hold everything: what it lacks is not
     /// known to be gone. `why` says it in words, for people.
     pub whole: bool,
-    /// --find's: the texts too long to be looked through to their end, said (#671). Not `whole`'s
+    /// --find's: the texts too long to be looked through to their end, said (#671), or that the box's
+    /// helper is an older one, which looks through none past its 4000th character. Not `whole`'s
     /// matter: every read of that window has them, so a --gone waiting for one without never ends.
     pub long: Option<Vec<u8>>,
     pub why: Vec<u8>,
@@ -366,6 +369,7 @@ pub fn read_within(
     capture: bool,
     secs: &[u8],
 ) -> Res<Reading> {
+    let finding = targs.iter().any(|a| a == b"--find");
     let t = on_box(
         ctx,
         &[
@@ -462,8 +466,7 @@ pub fn read_within(
     let _ = err.read_to_end(&mut text);
     let words = tool_words(&text);
     let whole = crate::controls::walk_whole(&words);
-    let long = long_words(&words);
-    let why = crate::controls::why_words(&words);
+    let (why, long) = said(&words, rc == 1 && finding, &ctx.name);
     let _ = std::fs::remove_file(shell::path(&path));
     Ok(Reading {
         rc,
@@ -624,6 +627,30 @@ pub fn fail(ctx: &mut Ctx, cmd: &str, r: &Reading) -> Res<()> {
     }
 }
 
+/// Reading's `why` and `long` from the helper's WORDS (tool_words), box NAME's; NOT_FOUND: a --find
+/// that found nothing.
+fn said(words: &[u8], not_found: bool, name: &[u8]) -> (Vec<u8>, Option<Vec<u8>>) {
+    let why = crate::controls::why_words(words);
+    match long_words(words) {
+        None if not_found && !crate::controls::looks_to_the_end(words) => {
+            let l = old_helper(name);
+            (cat!(why, "\n", l), Some(l))
+        }
+        long => (why, long),
+    }
+}
+
+/// What a --find that found nothing says in box NAME, whose helper is from before #671.
+fn old_helper(name: &[u8]) -> Vec<u8> {
+    cat!(
+        "only the first 4000 characters of each text were looked through: box '",
+        name,
+        "' was started by an older omabox (omabox down ",
+        name,
+        ", then up again)"
+    )
+}
+
 /// The helper's line on texts --find did not look through to their end, among its WORDS (tool_words):
 /// `1 long text not looked through ...`. The line before it quotes what was looked for, so only a line
 /// that begins so counts.
@@ -684,13 +711,14 @@ mod tests {
 
     #[test]
     fn reads_that_show_no_absence() {
-        let r = |why: &str| {
+        let by = |why: &str| {
             let words = tool_words(why.as_bytes());
+            let (why, long) = said(&words, true, b"b");
             Reading {
                 rc: 1,
                 whole: crate::controls::walk_whole(&words),
-                long: long_words(&words),
-                why: crate::controls::why_words(&words),
+                long,
+                why,
                 out: Vec::new(),
                 what: Vec::new(),
                 win: Vec::new(),
@@ -699,7 +727,15 @@ mod tests {
                 lys: Vec::new(),
             }
         };
+        let r = |why: &str| by(&format!("{why}omabox-tree: find: to the end\n"));
         let how = |why: &str| not_whole(&r(why)).map(|(p, _)| p);
+        // (a box from an omabox of before #671: its helper may have left a text's end out, and the same
+        // words show no absence)
+        let old = by("omabox-tree: nothing in the window holds \"x\" (12 lines)\n");
+        let (part, why) = not_whole(&old).unwrap();
+        assert_eq!(part, "part");
+        assert!(why.starts_with(b"only the first 4000 characters of each text were looked through: box 'b' was started by an older omabox"));
+        assert!(old.whole && old.why.ends_with(&why));
         assert_eq!(
             how("omabox-tree: nothing in the window holds \"x\" (12 lines)\n"),
             None
@@ -740,6 +776,7 @@ mod tests {
             .replace("\"\n                        \"", "");
         assert!(c.contains(std::str::from_utf8(CHROMIUM_PAGE).unwrap()));
         assert!(c.contains(" holds \\\"%s\\\" (%d lines)"));
+        assert!(c.contains("\"omabox-tree: find: to the end\\n\""));
     }
 
     #[test]

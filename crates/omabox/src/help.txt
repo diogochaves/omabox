@@ -922,7 +922,8 @@ says "nothing in the part of the window read holds ...", which is not that it is
 To check that a window does not show TEXT: --absent TEXT, never `! tree --find TEXT`, which passes too when
 the app has died or nothing could be read. 0 only when the window is up, was read whole and no line holds
 TEXT; 1 it is there (its lines printed); 2 no such window (or layer); 124 no whole read in 3 s: cut short,
-the app has no tree, publishes only its frame, or is stopped. What is hidden or scrolled out of view is not
+the app has no tree, publishes only its frame, or is stopped, or the box was started by an omabox before 1.21
+(its tree looks at 4000 characters of a text). What is hidden or scrolled out of view is not
 there for it, as for --find. Its --json: {absent (null: not known), read (whole, part, none), read_why, found}.
 --json: an array, one object a node printed. GTK, Qt, WebKitGTK and egui/winit (AccessKit) apps have a tree
 (`tree` sets org.a11y.Status.IsEnabled, which Qt and AccessKit wait for). AccessKit needs

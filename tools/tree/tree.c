@@ -80,7 +80,9 @@
 // short (its deadline, its node budget, an app that stopped answering) adds the line
 // `omabox-tree: read: cut` on stderr, alone and always in those words, after the words for people, in
 // every mode but --click and --act (whose answers say it): the CLI matches it whole (Reading.whole),
-// and takes nothing that such a read does not hold as gone (#603).
+// and takes nothing that such a read does not hold as gone (#603). A --find that found nothing adds
+// `omabox-tree: find: to the end`: this helper looks through a text past its 4000th character (#671); one
+// in a box started by an older omabox does not, and does not say so.
 //
 // --act VERB --bus BUS --path PATH --role ROLE --name NAME [--option TEXT [--index N]] (#597 step 3,
 // NOTES finding 929): walks as --controls does, finds the control whose bus name and object path are
@@ -2932,6 +2934,8 @@ static int found_or_not(void) {
         fprintf(stderr, "omabox-tree: nothing in the %s%s holds \"%s\" (%d lines)\n", cut_short() ? "part of the " : "",
                 cut_short() ? (opt_layer ? "layer read" : "window read") : opt_layer ? "layer" : "window", find, lines);
     }
+    // (for the CLI, matched whole)
+    if (find && !matched) fputs("omabox-tree: find: to the end\n", stderr);
     // (a line of its own, which `wait tree` matches: Reading.long)
     if (texts_left)
         fprintf(stderr, "omabox-tree: %d long text%s not looked through to the end (--find looks through %d characters of them)\n",
