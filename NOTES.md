@@ -18955,6 +18955,12 @@ from them.
     (`look: true`, written by look once `run -d` is back: no option of `run`'s), and only marked jobs of the same program are
     stopped. The program is `program_word`'s, resolved when the job starts and kept in the record (`program`): a script's
     path is relative to that directory, not to the next look's. `sh -c CODE` has none: its whole command must match.
+974. **A label is code to ImageMagick** (2026-12-30, #672; 7.1.2-36). `-label` is applied to the images read *after* it, and
+    one given last is dropped with no word: look's sheet had none since it was made. Its text is read, not drawn: `%w`,
+    `\n`, `&lt;`, and `@FILE` is that file's text, at the start or after spaces (`%@FILE` and `a@FILE` are not). `\`
+    before `@`, `&` and `\`, and `%%`, give the text as it is (`shots::magick_label`). Two things stay: a label wider than
+    its picture is drawn over the next one's (so `name_label` cuts it), and a character the font has not is left out with
+    no box in its place, so a name all in one of those scripts draws nothing.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

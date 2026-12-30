@@ -23,6 +23,8 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 - `look app` left the last look's app running when the arguments differed, and did not say so. It stops the same
   program left by an earlier look, whatever its arguments, and says what it stopped
   ([#665](https://github.com/diogochaves/omabox/issues/665)).
+- `look page --shots N`'s sheet had no labels: each shot's name is under it now
+  ([#672](https://github.com/diogochaves/omabox/issues/672)).
 
 ## 1.20.0 — 2026-12-30
 

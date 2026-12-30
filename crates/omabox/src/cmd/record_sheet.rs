@@ -6,8 +6,7 @@ use super::record::{
     Err2, REC_FF_FLOOR, SheetMore, SheetOpts, num, rec_dir, rec_max, rm, sys_cap, sys_q, w,
 };
 use super::record_stop::{
-    FF_SECS, Ff, Tmps, box_copy, bytes_h, ff_bound, rec_ff, rec_ff_with, replace_all, size_of,
-    write_in_box,
+    FF_SECS, Ff, Tmps, box_copy, bytes_h, ff_bound, rec_ff, rec_ff_with, size_of, write_in_box,
 };
 
 use crate::cat;
@@ -833,7 +832,6 @@ pub(super) fn record_sheet(
             ));
         }
     }
-    // magick reads % and \ in a label as escapes.
     let mut args: Vec<Vec<u8>> = vec![b"montage".to_vec()];
     let font = crate::grid::font("sans");
     if !font.is_empty() {
@@ -844,9 +842,8 @@ pub(super) fn record_sheet(
         .take(usize::try_from(cnt).unwrap_or(0))
         .enumerate()
     {
-        let l = replace_all(&replace_all(l, b"\\", b"\\\\"), b"%", b"%%");
         args.push(b"-label".to_vec());
-        args.push(l);
+        args.push(crate::shots::magick_label(l));
         args.push(format!("png:{}", frame(i)).into_bytes());
     }
     // magick writes into a folder of omabox's own (the frames' copies, or beside a host sheet's

@@ -914,14 +914,14 @@ pub(super) fn job_report(
     l.finish()
 }
 
-/// PATH with -SUFFIX before its extension (`/x/a.png`, `panel`: `/x/a-panel.png`).
-/// look --shots N's contact sheet of PATHS (COLS a row) at OUT (finding 749): each shot read as the
+/// look --shots N's contact sheet of PATHS (COLS a row, each one's name under it: #672) at OUT
+/// (finding 749): each shot read as the
 /// regular file it is (no link followed: a shot's -o may be in a box HOME) into a folder of omabox's
 /// own, montaged there by magick as PNGs (`png:`, no coder taken from a name), and the sheet put at
 /// OUT in its folder held, made and renamed there: never through a link at OUT or OUT.part, never
 /// over a file that is not an image. OUT resolved, or the words for why there is none.
 pub(super) fn contact_sheet(paths: &[Vec<u8>], cols: u32, out: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
-    use crate::shots::{OutFile, open_regular, png_arg};
+    use crate::shots::{OutFile, magick_label, name_label, open_regular, png_arg};
     let to = OutFile::at(out, true)?;
     let magick = || b"ImageMagick's magick montage".to_vec();
     let Ok((_, tmp)) = shell::mktemp_args(&[b"-d"]) else {
@@ -929,16 +929,22 @@ pub(super) fn contact_sheet(paths: &[Vec<u8>], cols: u32, out: &[u8]) -> Result<
     };
     let r = (|| {
         let mut args: Vec<Vec<u8>> = vec![b"montage".to_vec()];
+        let font = crate::grid::font("sans");
+        if !font.is_empty() {
+            args.extend([b"-font".to_vec(), font]);
+        }
         for (n, p) in paths.iter().enumerate() {
-            // (each in a folder of its own, under its own name: magick's %t label is its name)
-            let d = cat!(tmp, "/", (n + 1).to_string());
-            let f = cat!(d, "/", shell::basename(p));
+            let f = cat!(tmp, "/", (n + 1).to_string(), ".png");
             let mut src = open_regular(p).ok_or_else(|| cat!("cannot read the shot ", p))?;
-            std::fs::create_dir(shell::path(&d))
-                .and_then(|()| std::fs::File::create_new(shell::path(&f)))
+            std::fs::File::create_new(shell::path(&f))
                 .and_then(|mut dst| std::io::copy(&mut src, &mut dst))
                 .map_err(|_| magick())?;
-            args.push(png_arg(&f));
+            // (before its picture: magick puts a label only on what it reads after it, #672)
+            args.extend([
+                b"-label".to_vec(),
+                magick_label(&name_label(p)),
+                png_arg(&f),
+            ]);
         }
         let made = cat!(tmp, "/sheet.png");
         args.extend(
@@ -947,8 +953,8 @@ pub(super) fn contact_sheet(paths: &[Vec<u8>], cols: u32, out: &[u8]) -> Result<
                 format!("{cols}x"),
                 "-geometry".into(),
                 "480x+4+4".into(),
-                "-label".into(),
-                "%t".into(),
+                "-pointsize".into(),
+                "16".into(),
             ]
             .map(String::into_bytes),
         );
@@ -973,6 +979,73 @@ pub(super) fn contact_sheet(paths: &[Vec<u8>], cols: u32, out: &[u8]) -> Result<
 mod tests {
     use super::*;
     use crate::cmd::look::tests::w;
+
+    /// #672: each picture's name under it, as it is: nothing in a name is magick's to read (`@FILE`
+    /// a file's text, `%w` a width, `&lt;` a character), and no two names draw the same.
+    #[test]
+    #[ignore = "runs magick: run by test/run.sh (cargo test -- --ignored)"]
+    fn contact_sheet_names_each_picture() {
+        let t = std::env::temp_dir().join(format!("omabox-lnames-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        std::fs::create_dir_all(&t).unwrap();
+        let magick = |a: &[&str]| {
+            let o = std::process::Command::new("magick")
+                .args(a)
+                .output()
+                .unwrap();
+            assert!(o.status.success(), "magick {a:?}");
+            String::from_utf8(o.stdout).unwrap()
+        };
+        // The sheet of one 480x100 picture of that name: its height, and the row under the picture.
+        let row = |name: &str| {
+            let f = t.join(name);
+            let made = t.join("made.png").display().to_string();
+            magick(&["-size", "480x100", "xc:red", &format!("png:{made}")]);
+            std::fs::rename(&made, &f).unwrap();
+            let out = t.join("sheet.png");
+            let (f, out) = (shell::bytes(&f).to_vec(), shell::bytes(&out).to_vec());
+            assert_eq!(contact_sheet(&[f], 1, &out), Ok(out.clone()));
+            let out = format!("png:{}", String::from_utf8(out).unwrap());
+            let r = magick(&[
+                &out,
+                "-crop",
+                "x20+0+106",
+                "+repage",
+                "-format",
+                "%h %k %#",
+                "info:",
+            ]);
+            let mut r = r.split(' ').map(String::from);
+            let mut next = || r.next().unwrap_or_default();
+            let (h, colours, sum) = (next(), next(), next());
+            assert_eq!(h, "20", "{name}: room for a label under it");
+            assert!(colours.parse::<u64>().unwrap() > 1, "{name}: a label");
+            (magick(&[&out, "-format", "%h", "info:"]), sum)
+        };
+        // (cargo runs a test in the crate's folder: @Cargo.toml would be that file's text)
+        let names = [
+            "plain.png",
+            "other.png",
+            "@Cargo.toml.png",
+            "Cargo.toml.png",
+            "%w.png",
+            "480.png",
+            "a\\nb.png",
+            "anb.png",
+            "&lt;.png",
+            "<.png",
+        ];
+        let rows: Vec<_> = names.iter().map(|n| row(n)).collect();
+        for (n, r) in names.iter().zip(&rows) {
+            assert_eq!(r.0, rows[0].0, "{n}: one line, as a plain name");
+        }
+        for (i, r) in rows.iter().enumerate() {
+            for (j, q) in rows.iter().enumerate().skip(i + 1) {
+                assert_ne!(r.1, q.1, "{} and {} drawn alike", names[i], names[j]);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&t);
+    }
 
     /// Finding 749: look --shots' sheet never written through a link at its name, a shot read
     /// through none (a box's -o), a text file at the name kept; else made, a PNG.

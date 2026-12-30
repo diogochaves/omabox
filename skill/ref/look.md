@@ -155,7 +155,7 @@ answers with an error page of its own is not: check the shot).
 - **Held keys**: `--hold Right 1500ms` is `down:Right -s 1500ms up:Right`: the page sees the key held
   over that many frames. `--keys` takes `keys`' words as they are (combos, `down:K`, `-s 1s`, `up:K`).
 - **`--shots N`** (1 to 24): the keys sent while N shots of the window are taken over `--after` (2 s
-  by default), then put side by side as `sheet:` (ImageMagick's montage; `-o a.png` names them
+  by default), then put side by side as `sheet:` (each named under it; `-o a.png` names them
   `a-1.png`... and `a-sheet.png`). Motion shows as the object's place changing from shot to shot.
 - **Its console**, from Chromium's log (`--enable-logging=stderr`): `output:` is each console line as
   `message (file:line)`, Chromium's own lines about the box (no system bus, protocol versions)

@@ -30508,6 +30508,11 @@ HTML
   check_eq "look page on a game: 0 ($out)" 0 "$rc"
   check_match "...a contact sheet" $'\n'"sheet: ${shot%.png}-sheet.png"$'\n' "$out"
   check "...written" test -s "${shot%.png}-sheet.png"
+  # #672: each shot's name under it: a row of its own below the 480 px wide pictures
+  local sh sw lh
+  read -r sw sh < <(magick identify -format '%w %h\n' "${shot%.png}-1.png")
+  lh=$(magick identify -format %h "${shot%.png}-sheet.png")
+  check "...its shots labelled (the sheet $lh high, its pictures $((sh * 480 / sw)))" test "$((lh - sh * 480 / sw))" -gt 20
   # (the square's left edge in the first and the last shot: it moved while the key was held)
   x1=$(magick "${shot%.png}-1.png" -fill black +opaque '#4fc3f7' -trim -format %X info: 2>/dev/null)
   x4=$(magick "${shot%.png}-4.png" -fill black +opaque '#4fc3f7' -trim -format %X info: 2>/dev/null)

@@ -635,6 +635,7 @@ fn last_line(o: &[u8]) -> Option<Vec<u8>> {
         .map(<[u8]>::to_vec)
 }
 
+/// PATH with -SUFFIX before its extension (`/x/a.png`, `panel`: `/x/a-panel.png`).
 fn suffixed(path: &[u8], suffix: &str) -> Vec<u8> {
     let slash = path.iter().rposition(|&c| c == b'/').map_or(0, |i| i + 1);
     match path[slash..].iter().rposition(|&c| c == b'.') {
