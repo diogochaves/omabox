@@ -1008,8 +1008,10 @@ pub fn look_mark(ctx: &Ctx, log: &[u8]) {
             continue;
         }
         m.insert("look".into(), Value::Bool(true));
-        // (written beside the records and moved over: one half written would be dropped as no record)
-        let new = ctx.at("jobs-look.new");
+        // (written beside the records and moved over: one half written would be dropped as no record.
+        // By the record's own name: another look at once in this box writes another's)
+        let own = f.file_name().unwrap_or_default().to_string_lossy();
+        let new = ctx.at(&format!("jobs-look-{own}.new"));
         let text = cat!(json::compact(&Value::Object(m)), "\n");
         if std::fs::write(&new, text).is_ok() {
             let _ = std::fs::rename(&new, &f);
@@ -3094,6 +3096,46 @@ mod tests {
         ] {
             assert_eq!(of(cmd), (looks.to_string(), runs.to_string()), "{cmd}");
         }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// #665: looks at once in one box each mark their own job's record, never write over another's.
+    #[test]
+    fn looks_at_once_mark_their_own() {
+        let d = std::env::temp_dir().join(format!("omabox-lm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("jobs")).unwrap();
+        let ds = shell::bytes(&d).to_vec();
+        let pids = ["11", "12", "13", "14"];
+        let ctx = || {
+            let mut c = Ctx::new(b"look", Vec::new());
+            c.d.clone_from(&ds);
+            c
+        };
+        for p in pids {
+            let log = cat!(ds, "/home/run-10", p, ".log");
+            job_record_with(&ctx(), p.as_bytes(), &log, &[b"foot".to_vec()], Vec::new());
+        }
+        std::thread::scope(|s| {
+            for p in pids {
+                let (c, log) = (ctx(), cat!(ds, "/home/run-10", p, ".log"));
+                s.spawn(move || {
+                    for _ in 0..300 {
+                        look_mark(&c, &log);
+                    }
+                });
+            }
+        });
+        for p in pids {
+            let v = record(&d.join("jobs").join(p)).unwrap_or_default();
+            assert_eq!(v["pid"], serde_json::json!(p), "{v}");
+            assert_eq!(v["look"], Value::Bool(true), "{v}");
+        }
+        assert_eq!(
+            std::fs::read_dir(&d).unwrap().count(),
+            1,
+            "nothing left beside jobs/"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 
