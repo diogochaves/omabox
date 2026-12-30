@@ -3,7 +3,15 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update: [docs/install.md](docs/install.md).
 
-## Unreleased
+## 1.21.0 — 2026-12-30
+
+omabox no longer says yes when it does not know. A wait took another window closing for the app drawing, a search said that
+a long text's last line was not there, a list or a name was cut with no word of it, and a check that something is absent
+passed with the app dead: each now gives the right answer, or says that it has none. All of it came from agents working on
+real apps.
+
+**Start your boxes again after the update**: `omabox down NAME`, then `omabox up` as before. A box started before it works
+on, but `tree` there still reads as 1.20.0 did, and `tree --absent` does not take its word (exit 124).
 
 ### Added
 - `press` says each other window one press opened: `also opened: WINDOW` after the one it lists, and `also_opened` in
