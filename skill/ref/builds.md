@@ -140,7 +140,8 @@ user about a bar, a theme or Omarchy's menus in a plain box: it has none.
   (makepkg as the box's user, checksums checked) and keeps the package, marked unsigned, from that
   commit (`omabox aur ls`). `omabox up try --desktop plain --net isolated --pkg aur/NAME,REPO_PKG ...`
   lays it in; plain `--pkg NAME` never takes it. An AUR dependency of an AUR package: build it first the
-  same way (each recipe read on its own). Refused: signed sources (validpgpkeys), sources that are not
+  same way (each recipe read on its own), and name it in `--pkg` too (`--pkg aur/NAME,aur/OTHER`; `up` says
+  which is missing). Refused: signed sources (validpgpkeys), sources that are not
   https/http files or git+https repositories.
 - A plain box has no bar, launcher, tray host, notification server or wallpaper but what its
   `--shell` runs: a tray or notification test needs a shell that has them (`omabox tray` says when
@@ -218,15 +219,26 @@ user about a bar, a theme or Omarchy's menus in a plain box: it has none.
 
 ## Someone else's shell
 
-`omabox up --desktop plain --net isolated --shell 'qs -p DIR'` runs a published Quickshell shell from
-its folder, its builds brought in by `--ro-bind`, its fonts or starting files by `--seed`. Never run
-its install script (it writes to the real `~/.config` and uses sudo). What a box blocks for this and
-what it does not (the network without `--net isolated`, code nobody read): `docs/trying-a-shell.md`
-in omabox's repo; tell the user before starting a shell whose code you have not read.
+Start from its package, nothing installed (Arch; "A shell tried without installing it" above):
+
+- Dux Shell: `omabox up try --desktop plain --net isolated --pkg dux-shell,matugen --shell 'dms run'`
+- Noctalia: `omabox up try --desktop plain --net isolated --pkg noctalia --shell noctalia`
+- Waybar: `omabox up try --desktop plain --net isolated --pkg waybar --shell waybar`
+- Caelestia, where it is installed: `omabox up try --desktop plain --net isolated --shell 'caelestia
+  shell -d'`. `omabox aur build` cannot build it yet (it stops at an AUR package that its AUR packages
+  need): tell the user, don't build it on the host.
+- Another one in the AUR: `omabox aur build` (above), then `--pkg aur/NAME`.
+- A Quickshell config in a folder: `omabox up try --desktop plain --net isolated --ro-bind DIR --shell
+  'qs -p DIR'`, its builds brought in by `--ro-bind`, its fonts or starting files by `--seed`.
+
+Never run its install script (it writes to the real `~/.config` and uses sudo). What a box blocks for
+this and what it does not (the network without `--net isolated`, code nobody read):
+`docs/trying-a-shell.md` in omabox's repo; tell the user before starting a shell whose code you have
+not read.
 
 - **A box is always a first run**: a fresh HOME meets the bugs a real user meets once. When
   something "never updates", look for a folder or file the shell expects at start and `--seed` it
-  (Caelestia's colour schemes applied only once its empty state folder was seeded).
+  (Caelestia's colour schemes applied only once its empty state folder was there; its profile makes it).
 - **Edge gestures**: a panel that opens on a drag from the screen's last pixels wants a slow drag
   with a hold, `drag --steps 40 --hold 300ms` from the edge (`--glide 700ms` missed it at times).
   Its keybinds are in its own Hyprland config, which a plain box does not load: find where its panels

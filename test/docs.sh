@@ -10,6 +10,8 @@
 #   codes     an exit code in `omabox help exit-codes` with no row in skill/ref/cli.md, or a row it
 #             does not have; an `Exit(N)` in the code, or an "exit N" in a document, in neither
 #   rules     "S1-SN" in AGENTS.md or test/mutants.tsv that stops before SECURITY.md's last rule
+#   shells    a shell with a profile in share/desk-shells and a program of its own (not `qs -c NAME`) with no
+#             `omabox up` command that starts it in docs/trying-a-shell.md or skill/ref/builds.md (#673)
 #   sizes     a document over its cap (CAPS below); a new finding over 3 KB; a line of SECURITY.md
 #             over SECURITY_LINE
 set -euo pipefail
@@ -171,6 +173,21 @@ for f in ("AGENTS.md", "test/mutants.tsv"):
     for m in said:
         if int(m.group(1)) != last:
             no(f, line_of(f, m.start()), f"{m.group()}: SECURITY.md's last rule is S{last}")
+
+# shells -----------------------------------------------------------------------------------------
+starts_of = {}
+for f in text:
+    m = f.startswith("share/desk-shells/") and re.search(r"(?m)^start (.+)$", text[f])
+    if m and m.group(1).split()[0] not in ("qs", "quickshell"):
+        starts_of[f] = m.group(1)
+if not starts_of:
+    sys.exit("docs.sh: no shell with a program of its own in share/desk-shells: its layout changed, so change docs.sh too")
+for page in ("docs/trying-a-shell.md", "skill/ref/builds.md"):
+    said = re.sub(r"\s+", " ", text.get(page, ""))
+    for f, start in sorted(starts_of.items()):
+        cmd = f"'{start}'" if " " in start else start
+        if not re.search(rf"omabox up (?:(?!omabox )[^`])*--shell {re.escape(cmd)}(?![\w-])", said):
+            no(page, 1, f"no `omabox up ... --shell {cmd}` ({f})")
 
 # sizes ------------------------------------------------------------------------------------------
 size = lambda s: len(s.encode())

@@ -18903,6 +18903,8 @@ t_unit_docs() {
   _planted "an exit code only a document has" "docs/usage.md:$(_last docs/usage.md): exit code 77 is not in \`omabox help exit-codes\`"
   n=$(grep -n '(S1-S' "$d/AGENTS.md" | cut -d: -f1); sed -i 's/(S1-S[0-9]*/(S1-S2/' "$d/AGENTS.md"
   _planted "rules that stop early" "AGENTS.md:$n: S1-S2: SECURITY.md's last rule is S$(grep -oE '^#+ +S[0-9]+' "$d/SECURITY.md" | grep -oE '[0-9]+$' | sort -n | tail -n 1)"
+  sed -i 's/--shell noctalia/--shell other/' "$d/docs/trying-a-shell.md"
+  _planted "a known shell with no command on its page" "docs/trying-a-shell.md:1: no \`omabox up ... --shell noctalia\` (share/desk-shells/noctalia)"
   head -c 9000 /dev/zero | tr '\0' x >> "$d/AGENTS.md"
   _planted "a document over its cap" "AGENTS.md:1: $(wc -c < "$d/AGENTS.md") bytes, over its cap of 7900"
   n=$(grep -n '^## Dead ends' "$d/NOTES.md" | cut -d: -f1)

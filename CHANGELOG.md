@@ -8,6 +8,9 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 ### Added
 
 ### Changed
+- [Trying someone else's shell](docs/trying-a-shell.md) starts from `up --pkg` and `omabox aur build`, with the command
+  for Dux Shell, Noctalia, Waybar and Caelestia, and says what a shell's profile does
+  ([#673](https://github.com/diogochaves/omabox/issues/673)).
 
 ### Fixed
 
