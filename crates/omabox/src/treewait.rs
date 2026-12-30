@@ -32,8 +32,9 @@ pub const NOT_KNOWN: &[u8] = b"not known gone: ";
 pub enum Try {
     /// TEXT is there: the lines holding it (as `tree --find` prints them).
     Held(Vec<u8>),
-    /// The tree was read whole and holds no TEXT: omabox-tree's words.
-    Not(Vec<u8>),
+    /// The tree was read whole and holds no TEXT: omabox-tree's words; and, when a text in it was too
+    /// long to be looked through to its end, that (#671): no reason for a --gone to wait on.
+    Not(Vec<u8>, Option<Vec<u8>>),
     /// The read was cut short (its deadline, the node limit, an app that stopped answering) and what
     /// it read holds no TEXT: not known gone (#603). Omabox-tree's words.
     Part(Vec<u8>),
@@ -176,7 +177,13 @@ pub fn try_once(ctx: &mut Ctx, w: &TreeWant, find: &[u8], deadline: i64) -> Res<
     Ok(match r.rc {
         0 => Try::Held(r.out),
         1 if !r.whole => Try::Part(first(&r.why)),
-        1 => Try::Not(first(&r.why)),
+        1 => {
+            let mut why = first(&r.why);
+            if let Some(l) = &r.long {
+                why = cat!(why, "; ", l);
+            }
+            Try::Not(why, r.long)
+        }
         3 | 5 | 6 | 7 => Try::NoTree(cat!(r.what, ": ", first(&r.why))),
         // (killed at the deadline: the app busy or hung, said at the 124)
         124 => Try::NoTree(cat!(r.what, " did not answer in time (busy or hung?)")),
@@ -307,10 +314,10 @@ pub fn answer(ctx: &mut Ctx, p: &TreeProbe, t0: i64, tmo: i64) -> (i32, Vec<u8>)
                 cat!(n.to_string(), " holding it: ", first_and_more(&l)),
             )
         }
-        (Try::Not(_), true) => (true, Vec::new()),
+        (Try::Not(_, long), true) => (true, long.unwrap_or_default()),
         (Try::Absent(why), true) => (true, why),
         (Try::Part(why), true) => (false, cat!(NOT_KNOWN, "the read was cut short: ", why)),
-        (Try::Not(why) | Try::Part(why) | Try::NoTree(why) | Try::Absent(why), false) => {
+        (Try::Not(why, _) | Try::Part(why) | Try::NoTree(why) | Try::Absent(why), false) => {
             // (the last try: what the tree has instead, said)
             let why = if mono_ms() - t0 >= tmo {
                 instead(ctx, w, &why)
@@ -412,7 +419,7 @@ pub fn expect(ctx: &Ctx, w: &TreeWant, left_ms: i64) -> Res<(bool, Vec<u8>)> {
         };
         let why = match got {
             Try::Held(l) => return Ok((true, first_and_more(&l))),
-            Try::Not(why) | Try::Part(why) | Try::NoTree(why) | Try::Absent(why) => why,
+            Try::Not(why, _) | Try::Part(why) | Try::NoTree(why) | Try::Absent(why) => why,
         };
         if mono_ms() - t0 >= left_ms {
             return Ok((false, instead(&mut c, w, &why)));

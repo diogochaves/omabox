@@ -18972,6 +18972,18 @@ from them.
     - The note on cut strings is always said, not only when stdout is a pipe: the helper runs in the box and a caller's
       terminal is not its own. Under `--find` it names only `--json`, since the lines `--find` prints are cut too.
 
+970. **`--find` looks through a text to its end, in parts** (2026-12-30, #671; follows #314's 4000 characters, and #603).
+    - Measured, one `tree --find` of a text of 9 million characters, the first 8388608 looked through (TEXT_MOST):
+      0.13 s in GTK 3, 0.33 s in Qt 6.12.1 (Qt Quick), against 0.03 s without `--find`. Asked for 262144 characters at a
+      time, so neither side holds the whole of it as a message.
+    - Past TEXT_MOST is not "read cut short": every read of that window is so, and `wait tree --gone` waits for a read
+      that is not. It ends, and its line says a text was not looked through to the end. The deadline and an app that
+      stops answering are cuts, there as anywhere.
+    - Qt counts in UTF-16 units: a part that ends inside an emoji comes without it, and so does the next. One a
+      unit short is taken to end there, and the next starts a unit earlier.
+    - Names come whole in one message whatever is asked, so they are only kept longer. `--json` still prints 4000
+      characters of each: `--wait --tree` compares those, so a change past them is not seen.
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.

@@ -107,6 +107,9 @@ pub struct Reading {
     /// node limit, an app that stopped answering) does not hold everything: what it lacks is not
     /// known to be gone. `why` says it in words, for people.
     pub whole: bool,
+    /// --find's: the texts too long to be looked through to their end, said (#671). Not `whole`'s
+    /// matter: every read of that window has them, so a --gone waiting for one without never ends.
+    pub long: Option<Vec<u8>>,
     pub why: Vec<u8>,
     pub out: Vec<u8>,
     pub what: Vec<u8>,
@@ -243,11 +246,13 @@ pub fn read_within(
     let _ = err.read_to_end(&mut text);
     let words = tool_words(&text);
     let whole = crate::controls::walk_whole(&words);
+    let long = long_words(&words);
     let why = crate::controls::why_words(&words);
     let _ = std::fs::remove_file(shell::path(&path));
     Ok(Reading {
         rc,
         whole,
+        long,
         why,
         out,
         what,
@@ -403,6 +408,21 @@ pub fn fail(ctx: &mut Ctx, cmd: &str, r: &Reading) -> Res<()> {
     }
 }
 
+/// The helper's line on texts --find did not look through to their end, among its WORDS (tool_words):
+/// `1 long text not looked through ...`. The line before it quotes what was looked for, so only a line
+/// that begins so counts.
+fn long_words(words: &[u8]) -> Option<Vec<u8>> {
+    words
+        .split(|&c| c == b'\n')
+        .find(|l| {
+            let rest = &l[l.iter().take_while(|c| c.is_ascii_digit()).count()..];
+            rest.len() < l.len()
+                && (rest.starts_with(b" long text not looked through ")
+                    || rest.starts_with(b" long texts not looked through "))
+        })
+        .map(<[u8]>::to_vec)
+}
+
 /// `$(sed 's/^omabox-tree: //' FILE)`: the tool's words, each line's own prefix off.
 fn tool_words(text: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
@@ -420,6 +440,31 @@ fn tool_words(text: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_texts_line() {
+        let l = b"2 long texts not looked through to the end (--find looks through 8 characters of them)";
+        let w = |v: &[u8]| {
+            cat!(
+                "nothing in the window holds \"x\" (3 lines)\n",
+                v,
+                "\nread: cut"
+            )
+        };
+        assert_eq!(long_words(&w(l)), Some(l.to_vec()));
+        assert!(long_words(&w(b"1 long text not looked through to the end")).is_some());
+        assert_eq!(
+            long_words(b"nothing in the window holds \"1 long text not looked through \""),
+            None
+        );
+        assert_eq!(
+            long_words(b" long text not looked through to the end"),
+            None
+        );
+        assert_eq!(long_words(b""), None);
+        // (not a read cut short: a --gone takes it, #671)
+        assert!(crate::controls::walk_whole(l));
+    }
 
     #[test]
     fn tool_prefix_off_each_line() {

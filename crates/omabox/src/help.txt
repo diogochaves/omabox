@@ -911,9 +911,10 @@ TEXT ending in [STATE ...] also finds a line with each of those states among its
 order, the rest of TEXT before them: `"Dark mode" [checked]` finds `check box "Dark mode" [focused
 checked]`, never `[unchecked]`.
 The text view cuts a name or text at 80 characters and a value at 40 (ending in …); --find matches
-them whole, and --json carries them whole (up to 4000 characters). It reads 50 children of one node
-(a long list's rows; one that is not showing is not counted) and says `[+N more: …]`, so what is
-beside the list is read too; --find, --json and --all read them all. A cut list, name, text or value
+them whole (a log's last line, an editor's), and --json carries up to 4000 characters of each. When a window's
+long texts are over 8 million characters in all, --find says how many it did not look through to the end.
+It reads 50 children of one node (a long list's rows; one that is not showing is not counted) and says
+`[+N more: …]`, so what is beside the list is read too; --find, --json and --all read them all. A cut list, name, text or value
 is said on stderr as well, so a `tree | grep` that drops the mark still shows it: a script reads
 with --find or --json. A read that runs out of time,
 whose app stops answering, or that reaches 4000 nodes prints what it read and says so; --find then
@@ -1191,7 +1192,8 @@ read about every 100 ms in the window --window SEL picks (none: the active one, 
 again at each read) or on the layer --layer SEL (-l SEL): satisfied at the first read holding it,
 the line saying the one holding it, so a state that lasts a moment (a toast, a sheet) is caught.
 --gone: until two reads in a row do not (or the window or layer is gone); a read cut short (its
-time, 4000 nodes, a busy app) never counts as one without it: 124, "not known gone". A window not there yet,
+time, 4000 nodes, a busy app) never counts as one without it: 124, "not known gone". A text too long for --find
+to look through to its end does count, and the line says so. A window not there yet,
 or not on the bus yet, is waited for. A 124 says what the tree had instead: the lines holding TEXT's name (its "quoted" part, or
 what comes before its states) when there are any, else why (omabox-tree's words, "no window
 matches SEL"). --shot FILE takes a shot (as `shot -o FILE`) the moment it holds, named on the line.

@@ -18,6 +18,10 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 - `tree` counted rows that are not showing (a closed dialog's, a hidden help text's) towards the 50 it reads of a list:
   it said a list was cut when nothing on screen was left out, and could miss a control after them
   ([#657](https://github.com/diogochaves/omabox/issues/657)).
+- `tree --find` and `wait tree` looked at the first 4000 characters of a name or text and said that a word past them,
+  such as a log's last line, was not there; `--gone` was satisfied with it in the window. They look through all of it,
+  and say when a text is too long for that (over 8 million characters)
+  ([#671](https://github.com/diogochaves/omabox/issues/671)).
 - `tree`, `controls` and `press` filled a Qt app's own log with accessibility warnings, one for each slider, spin box
   and progress bar, so `log run` showed those and not what the app said. A very large GTK 3 window takes longer to read
   for it (4000 nodes: 1 s, was half) ([#667](https://github.com/diogochaves/omabox/issues/667)).

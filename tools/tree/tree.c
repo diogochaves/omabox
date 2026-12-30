@@ -24,7 +24,9 @@
 // document Chromium or Electron gives in physical pixels on a scaled monitor is said in logical ones,
 // as the rest (#585, doc_scale).
 // --find TEXT prints only the lines holding TEXT (any case; not in the bounds), each after its
-// printed ancestors: `list "Options" > check box "Dark mode" [checked] @12,40 140x24`. A TEXT ending
+// printed ancestors (a name or text is looked through whole, past what is printed of it, #671: a very long
+// one up to TEXT_MOST characters, and that is said on a line of its own):
+// `list "Options" > check box "Dark mode" [checked] @12,40 140x24`. A TEXT ending
 // in `[STATE ...]` also matches a line whose states include each of those, in any order, the rest
 // of TEXT held by the line before its states (#319): `"Dark mode" [checked]` finds
 // `check box "Dark mode" [focused checked]`, not `[unchecked]`.
@@ -146,8 +148,10 @@
 #include "controls.h"
 
 #define BUDGET 4000      // nodes visited at most (a long page is tens of thousands)
-#define FULL 4000        // characters of a name, text or value read at most (#314: --json and --find
-                         // see them whole; the text view cuts them, NAME_W and VALUE_W)
+#define FULL 4000        // characters of a name, text or value printed at most (#314: --json; the text view
+                         // cuts them at NAME_W and VALUE_W). --find and --click look past them (#671)
+#define TEXT_PART 262144 // --find: characters of a long text asked for at a time
+#define TEXT_MOST 8388608 // --find: characters of long texts looked through at most, in one read
 #define NAME_W 80        // a name's or text's characters in the text view
 #define VALUE_W 40       // a value's
 #define MAX_CHILDREN 500 // children of one node read at most
@@ -158,9 +162,13 @@
 
 static int opt_all, opt_json, opt_controls, win_w = -1, win_h = -1, opt_layer, layer_ox, layer_oy, active_hint = -1, twins;
 static const char *find, *click, *layer_ns;
+static int qt_app; // the window's application is a Qt one (main)
 static int nodes, lines, matched, truncated, click_index;
 static int cut_lists, cut_rows;  // lists the text view capped at LIST_CAP, and the rows left out (#567)
 static int cut_names, cut_texts, cut_vals; // strings the text view printed cut (#659)
+static int cut_full;             // one of those is longer than --json prints (FULL)
+static glong full = FULL;        // characters of a name or value kept: all of them for --find and --click (#671)
+static int text_left = TEXT_MOST, texts_left; // --find: what is left of TEXT_MOST; texts not looked through to their end
 static int was_unshown; // walk's word to its caller: the node was left out as not showing (#657)
 // --deadline-ms (#542): the walk stops between nodes once it is past (late), and keeps what it read;
 // a call the app did not answer in time stops it too (stalled, #532: an app's bridge blocked for
@@ -266,19 +274,23 @@ static char *cut(const char *s, glong n) {
 }
 
 // One line of text: U+FFFC (an embedded child) and private-use glyphs (icon fonts) out, runs of
-// white space as one space, at most n characters.
-static char *clean(const char *s, glong n) {
-    GString *g = g_string_new(NULL);
-    int space = 0;
+// white space as one space, at most n characters. clean_on: S after what G has of it already (BEGUN: a
+// character was said; SPACE: white space since).
+static void clean_on(GString *g, const char *s, int *begun, int *space) {
     for (const char *p = s ? s : ""; *p; p = g_utf8_next_char(p)) {
         gunichar c = g_utf8_get_char_validated(p, -1);
         if (c == (gunichar)-1 || c == (gunichar)-2) break;
         if (c == 0xFFFC || (c >= 0xE000 && c <= 0xF8FF) || c >= 0xF0000) continue; // (Nerd Fonts: both planes)
-        if (g_unichar_isspace(c)) { space = g->len > 0; continue; }
-        if (space) g_string_append_c(g, ' ');
-        space = 0;
+        if (g_unichar_isspace(c)) { *space = *begun; continue; }
+        if (*space) g_string_append_c(g, ' ');
+        *space = 0, *begun = 1;
         g_string_append_unichar(g, c);
     }
+}
+static char *clean(const char *s, glong n) {
+    GString *g = g_string_new(NULL);
+    int begun = 0, space = 0;
+    clean_on(g, s, &begun, &space);
     cut_to(g, n);
     return g_string_free(g, FALSE);
 }
@@ -291,6 +303,13 @@ static void json_str(GString *g, const char *s) {
         else g_string_append_c(g, *p);
     }
     g_string_append_c(g, '"');
+}
+
+// s as --json prints a name, text or value: at most FULL characters.
+static void json_cut(GString *g, const char *s) {
+    char *c = cut(s, FULL);
+    json_str(g, c);
+    g_free(c);
 }
 
 static char *role_of(AtspiAccessible *a) {
@@ -312,7 +331,7 @@ static char *label_of(AtspiAccessible *a) {
         if (!s && atspi_relation_get_relation_type(r) == ATSPI_RELATION_LABELLED_BY && atspi_relation_get_n_targets(r) > 0) {
             AtspiAccessible *t = atspi_relation_get_target(r, 0);
             if (t) {
-                s = name_of(t, FULL);
+                s = name_of(t, full);
                 if (!*s) g_clear_pointer(&s, g_free);
                 g_object_unref(t);
             }
@@ -366,7 +385,9 @@ static int clickable(AtspiAccessible *a) {
 static int secret_role(const char *role) {
     return !strcmp(role, "password text") || !strcmp(role, "?");
 }
-static char *text_of(AtspiAccessible *a, const char *role, int editable) {
+// MORE (when given): whether the text goes on past what is returned of it.
+static char *text_of(AtspiAccessible *a, const char *role, int editable, int *more) {
+    if (more) *more = 0;
     if (!strcmp(role, "?")) return g_strdup("");
     if (!in(role, TEXT_ROLES) && !(editable && strcmp(role, "combo box") == 0)) return g_strdup("");
     AtspiText *t = atspi_accessible_get_text_iface(a);
@@ -379,11 +400,18 @@ static char *text_of(AtspiAccessible *a, const char *role, int editable) {
     char *raw = n > 0 ? atspi_text_get_text(t, 0, MIN(n, FULL), NULL) : NULL, *s = clean(raw, FULL);
     g_free(raw);
     g_object_unref(t);
+    if (n > FULL) {
+        if (more) *more = 1;
+        if (!g_str_has_suffix(s, "…")) { // (white space taken out: shorter than FULL, and cut all the same)
+            char *c = g_strconcat(s, "…", NULL);
+            g_free(s);
+            s = cut(c, FULL);
+            g_free(c);
+        }
+    }
     return s;
 }
 
-// The window's application is a Qt one (main).
-static int qt_app;
 // A value's own text ("50 %"), else its number. Qt has no text for a value and warns of each asking in
 // the app's own log (#667, finding 968): there the number is asked at once.
 static char *value_of(AtspiAccessible *a) {
@@ -391,7 +419,7 @@ static char *value_of(AtspiAccessible *a) {
     if (!v) return NULL;
     GError *e = NULL;
     char *txt = qt_app ? NULL : atspi_value_get_text(v, NULL), *r = NULL;
-    if (txt && *txt) r = clean(txt, FULL);
+    if (txt && *txt) r = clean(txt, full);
     else {
         gdouble cur = atspi_value_get_current_value(v, &e);
         if (!e) r = g_strdup_printf("%g", cur);
@@ -418,7 +446,7 @@ static char *combo_choice(AtspiAccessible *a) {
             int sel = ss && atspi_state_set_contains(ss, ATSPI_STATE_SELECTED);
             if (ss) g_object_unref(ss);
             if (sel) {
-                char *s = name_of(it, FULL);
+                char *s = name_of(it, full);
                 g_object_unref(it);
                 g_object_unref(menu);
                 if (*s) return s;
@@ -492,6 +520,16 @@ static int holds(const char *s, const char *text) {
     return r;
 }
 
+// A line's part after its text.
+static void line_end(GString *body, const char *v, GPtrArray *states) {
+    if (v) g_string_append_printf(body, " =%s", v);
+    if (states->len) {
+        g_string_append(body, " [");
+        for (guint i = 0; i < states->len; i++) g_string_append_printf(body, "%s%s", i ? " " : "", (char *)states->pdata[i]);
+        g_string_append_c(body, ']');
+    }
+}
+
 // A node's line without its bounds; names, text and values cut as the text view has them when cut.
 static GString *line_of(const char *role, const char *name, const char *text, const char *val, GPtrArray *states,
                         int cut_them) {
@@ -500,12 +538,7 @@ static GString *line_of(const char *role, const char *name, const char *text, co
     GString *body = g_string_new(role);
     if (*n) g_string_append_printf(body, " \"%s\"", n);
     if (*t) g_string_append_printf(body, " '%s'", t);
-    if (v) g_string_append_printf(body, " =%s", v);
-    if (states->len) {
-        g_string_append(body, " [");
-        for (guint i = 0; i < states->len; i++) g_string_append_printf(body, "%s%s", i ? " " : "", (char *)states->pdata[i]);
-        g_string_append_c(body, ']');
-    }
+    line_end(body, v, states);
     g_free(n);
     g_free(t);
     g_free(v);
@@ -513,16 +546,16 @@ static GString *line_of(const char *role, const char *name, const char *text, co
 }
 
 // --find's TEXT ending in `[STATE ...]` (#319): the line's states hold each one named (any case,
-// whole words, any order) and the line before its states holds what TEXT has before them.
-static int holds_states(const char *role, const char *name, const char *text, const char *val,
-                        GPtrArray *states, const char *want) {
+// whole words, any order) and the line before its states holds what TEXT has before them: that part
+// (empty: nothing there), or NULL when WANT names no states or one the line does not have.
+static char *before_states(GPtrArray *states, const char *want) {
     size_t n = strlen(want);
     while (n && want[n - 1] == ' ') n--;
-    if (!n || want[n - 1] != ']') return 0;
+    if (!n || want[n - 1] != ']') return NULL;
     const char *open = NULL;
     for (const char *c = want; c < want + n; c++)
         if (*c == '[') open = c;
-    if (!open || (open > want && open[-1] != ' ')) return 0;
+    if (!open || (open > want && open[-1] != ' ')) return NULL;
     char *inner = g_strndup(open + 1, want + n - 1 - (open + 1));
     char **words = g_strsplit_set(inner, " ", -1);
     int r = 1, any = 0;
@@ -535,26 +568,101 @@ static int holds_states(const char *role, const char *name, const char *text, co
     }
     g_strfreev(words);
     g_free(inner);
-    if (!r || !any) return 0;
-    char *pre = g_strstrip(g_strndup(want, open - want));
+    return r && any ? g_strstrip(g_strndup(want, open - want)) : NULL;
+}
+static int holds_states(const char *role, const char *name, const char *text, const char *val,
+                        GPtrArray *states, const char *want) {
+    char *pre = before_states(states, want);
+    if (!pre) return 0;
     GPtrArray *none = g_ptr_array_new();
     GString *head = line_of(role, name, text, val, none, 0);
-    r = !*pre || holds(head->str, pre);
+    int r = !*pre || holds(head->str, pre);
     g_string_free(head, TRUE);
     g_ptr_array_free(none, TRUE);
     g_free(pre);
     return r;
 }
 
+// Words looked for in a line that comes in parts, any case: of what went by, only as much is kept as
+// they may have begun in.
+struct seek { char *want; GString *tail; int found; };
+static void seek_on(struct seek *k, const char *s) {
+    if (!k->want || k->found) return;
+    char *f = g_utf8_casefold(s, -1);
+    g_string_append(k->tail, f);
+    g_free(f);
+    gsize keep = strlen(k->want);
+    k->found = strstr(k->tail->str, k->want) != NULL;
+    if (k->tail->len > keep) g_string_erase(k->tail, 0, k->tail->len - keep);
+}
+
+static int utf16_units(const char *s) {
+    int n = 0;
+    for (; *s; s++) n += ((unsigned char)*s & 0xC0) != 0x80 ? 1 + ((unsigned char)*s >= 0xF0) : 0;
+    return n;
+}
+
+// --find in the line of A, whose text goes on past FULL (#671): the text asked for in parts, so what is
+// held of it is a part's size whatever its length. One that TEXT_MOST or the app keeps from its end is
+// counted (texts_left), and is no walk cut short: a --gone waits for a read that is not, and with such a
+// text there would never be one. The deadline is one, as everywhere.
+static int long_line_holds(AtspiAccessible *a, const char *role, const char *name, const char *val, GPtrArray *states) {
+    AtspiText *t = atspi_accessible_get_text_iface(a);
+    if (!t) return 0;
+    char *pre = before_states(states, find);
+    struct seek all = {g_utf8_casefold(find, -1), g_string_new(NULL), 0},
+                head = {pre ? g_utf8_casefold(pre, -1) : NULL, g_string_new(NULL), 0};
+    GPtrArray *none = g_ptr_array_new();
+    GString *end = g_string_new("'"), *head_end = g_string_new("'"), *start = line_of(role, name, "", NULL, none, 0);
+    g_string_append(start, " '");
+    line_end(end, val, states);
+    line_end(head_end, val, none);
+    seek_on(&all, start->str), seek_on(&head, start->str);
+    GError *ce = NULL;
+    gint n = atspi_text_get_character_count(t, &ce), at = 0;
+    if (no_answer(ce)) stalled = 1;
+    g_clear_error(&ce);
+    int begun = 0, space = 0;
+    while (at < n && !all.found && !head.found && text_left > 0) {
+        if (deadline_at && now() > deadline_at) { late = 1; break; }
+        gint to = at + MIN(MIN(n - at, TEXT_PART), text_left);
+        GError *e = NULL;
+        char *raw = atspi_text_get_text(t, at, to, &e);
+        if (no_answer(e)) stalled = 1;
+        g_clear_error(&e);
+        if (!raw || !*raw) { g_free(raw); break; }
+        text_left -= to - at;
+        // (Qt counts in UTF-16 units and leaves half a character out: the one a part's end cuts in two is
+        // left to the next part, which has it whole)
+        if (qt_app && to < n && utf16_units(raw) == to - at - 1) to--;
+        GString *g = g_string_new(NULL);
+        clean_on(g, raw, &begun, &space);
+        g_free(raw);
+        seek_on(&all, g->str), seek_on(&head, g->str);
+        g_string_free(g, TRUE);
+        at = to;
+    }
+    if (n >= 0 && at >= n) seek_on(&all, end->str), seek_on(&head, head_end->str);
+    else if (!all.found && !head.found && !late && !stalled) texts_left++;
+    int r = all.found || head.found;
+    g_free(all.want), g_free(head.want), g_free(pre);
+    g_string_free(all.tail, TRUE), g_string_free(head.tail, TRUE);
+    g_string_free(start, TRUE), g_string_free(end, TRUE), g_string_free(head_end, TRUE);
+    g_ptr_array_free(none, TRUE);
+    g_object_unref(t);
+    return r;
+}
+
 // Prints a node's line, or not (--find); whether it printed the name cut (counted: its path entry is not
-// counted again).
+// counted again). LONGER_TEXT: the node, when its text goes on past TEXT.
 static int emit(int depth, const char *role, const char *name, const char *text, const char *val,
-                GPtrArray *states, int *b) {
+                GPtrArray *states, int *b, AtspiAccessible *longer_text) {
     int name_cut = 0;
     // --find matches the whole strings (#314), whatever the text view shows of them.
     GString *body = line_of(role, name, text, val, states, 0);
     lines++;
-    int hit = !find || holds(body->str, find) || holds_states(role, name, text, val, states, find);
+    int hit = !find || holds(body->str, find) || holds_states(role, name, text, val, states, find) ||
+              (longer_text && long_line_holds(longer_text, role, name, val, states));
     if (hit) {
         matched++;
         if (opt_json) {
@@ -562,9 +670,9 @@ static int emit(int depth, const char *role, const char *name, const char *text,
             g_string_append_printf(out, "{\"depth\": %d, \"role\": ", depth);
             json_str(out, role);
             g_string_append(out, ", \"name\": ");
-            json_str(out, name);
-            if (*text) { g_string_append(out, ", \"text\": "); json_str(out, text); }
-            if (val) { g_string_append(out, ", \"value\": "); json_str(out, val); }
+            json_cut(out, name);
+            if (*text) { g_string_append(out, ", \"text\": "); json_cut(out, text); }
+            if (val) { g_string_append(out, ", \"value\": "); json_cut(out, val); }
             g_string_append(out, ", \"states\": [");
             for (guint i = 0; i < states->len; i++) {
                 if (i) g_string_append(out, ", ");
@@ -594,6 +702,8 @@ static int emit(int depth, const char *role, const char *name, const char *text,
             GString *shown = line_of(role, name, text, val, states, 1);
             cut_names += name_cut = longer(name, NAME_W);
             cut_texts += longer(text, NAME_W), cut_vals += longer(val, VALUE_W);
+            // (a name read without --find is FULL long when it was cut there)
+            cut_full |= longer_text || longer(name, FULL - 1) || longer(text, FULL - 1) || longer(val, FULL - 1);
             g_string_append(out, shown->str);
             g_string_free(shown, TRUE);
             if (b) g_string_append_printf(out, " @%d,%d %dx%d", b[0] + layer_ox, b[1] + layer_oy, b[2], b[3]);
@@ -788,10 +898,10 @@ static char *combo_shown(AtspiAccessible *a, int depth) {
         if (!c) continue;
         char *r = role_of(c);
         if (in(r, TEXT_ROLES) && !secret_role(r)) {
-            found = name_of(c, FULL);
+            found = name_of(c, full);
             if (!*found) {
                 g_free(found);
-                found = text_of(c, r, 0);
+                found = text_of(c, r, 0, NULL);
             }
             if (!*found) g_clear_pointer(&found, g_free);
         } else if (depth < 1 && strcmp(r, "menu") && strcmp(r, "list") && strcmp(r, "popup menu") && !secret_role(r)) {
@@ -955,6 +1065,14 @@ static int next_shown(AtspiAccessible *a, int from, int to) {
     return to;
 }
 
+// Whether TEXT is NAME said again; one that goes on (MORE), as far as it was read.
+static int says_name(const char *text, const char *name, int more) {
+    if (!more) return !strcmp(text, name);
+    size_t n = strlen(text);
+    if (g_str_has_suffix(text, "…")) n -= strlen("…");
+    return n && !strncmp(text, name, n);
+}
+
 // Walks A; 1 when A was a placeholder document that Chromium replaced while it waited (nothing said
 // for it: its parent reads that child again).
 static int walk(AtspiAccessible *a, int depth, const char *parent_name, const int *parent_b) {
@@ -966,7 +1084,7 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
     nodes++;
     int gone = 0;
     int in_secret = secret;
-    char *role = role_of(a), *name = in_secret ? g_strdup("") : name_of(a, FULL);
+    char *role = role_of(a), *name = in_secret ? g_strdup("") : name_of(a, full);
     AtspiStateSet *ss = atspi_accessible_get_state_set(a);
 #define HAS(st) (ss && atspi_state_set_contains(ss, (st)))
     // A popup's offset (extents) holds for what is under it, and no further; so do --click's hidden
@@ -1006,7 +1124,7 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
     char *text = NULL, *val = NULL;
     GPtrArray *states = g_ptr_array_new();
     gint n = 0;
-    int printed = 0, skip = 0;
+    int printed = 0, skip = 0, more = 0; // more: its text goes on past what TEXT has
     char *cval = NULL; // --controls: the control's value, before the line's repeats are dropped
 
     // --controls lists what tree lists, and says whether it shows as --click weighs it (#597)
@@ -1041,10 +1159,10 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
     val = in_secret || secret_role(role) ? NULL : value_of(a); // (a password field's value is its text: #586)
     if (!val && !in_secret && strcmp(role, "combo box") == 0) val = combo_choice(a);
     if (!val && !in_secret && opt_controls && strcmp(role, "combo box") == 0) val = combo_shown(a, 0);
-    text = in_secret ? g_strdup("") : text_of(a, role, HAS(ATSPI_STATE_EDITABLE));
+    text = in_secret ? g_strdup("") : text_of(a, role, HAS(ATSPI_STATE_EDITABLE), &more);
     if (opt_controls) cval = val ? g_strdup(val) : *text ? g_strdup(text) : NULL;
     if (val && strcmp(val, name) == 0) g_clear_pointer(&val, g_free);
-    if (strcmp(text, name) == 0) *text = 0;
+    if (says_name(text, name, more)) *text = 0, more = 0;
     for (size_t i = 0; i < G_N_ELEMENTS(SHOWN); i++)
         if (HAS(SHOWN[i].st)) g_ptr_array_add(states, (gpointer)SHOWN[i].word);
     if (HAS(ATSPI_STATE_CHECKABLE) && !HAS(ATSPI_STATE_CHECKED) && in(role, CHECKABLE))
@@ -1056,7 +1174,7 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
         char *ph = attribute_of(a, "placeholder-text");
         if (ph && *ph) {
             g_free(name);
-            name = clean(ph, FULL);
+            name = clean(ph, full);
             g_ptr_array_add(states, "placeholder");
         }
         g_free(ph);
@@ -1100,7 +1218,7 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
             char *cr = role_of(ch);
             if (!strcmp(cr, "label") && child_count(ch) == 0) {
                 g_free(name);
-                name = name_of(ch, FULL);
+                name = name_of(ch, full);
                 n = 0;
             }
             g_free(cr);
@@ -1170,13 +1288,15 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
     if (printed) {
         if (click) hit(role, name, text, val, states, hasb ? b : NULL, hasvis ? vis : NULL,
                        ss && !HAS(ATSPI_STATE_SENSITIVE) && !HAS(ATSPI_STATE_ENABLED));
-        else if (!opt_controls) name_cut = emit(path_n, role, name, text, val, states, hasb ? b : NULL);
+        else if (!opt_controls) name_cut = emit(path_n, role, name, text, val, states, hasb ? b : NULL, more ? a : NULL);
         // Popped below only when pushed here: past MAX_DEPTH a pop would free an ancestor's slot.
         if (path_n < MAX_DEPTH) {
             char *shown = cut(name, NAME_W);
             path_cut[path_n] = !name_cut && longer(name, NAME_W);
             path[path_n] = *name ? g_strdup_printf("%s \"%s\"", role, shown) : g_strdup(role);
-            path_full[path_n++] = *name ? g_strdup_printf("%s \"%s\"", role, name) : g_strdup(role);
+            g_free(shown);
+            shown = cut(name, FULL);
+            path_full[path_n++] = *name ? g_strdup_printf("%s \"%s\"", role, shown) : g_strdup(role);
             g_free(shown);
             pushed = 1;
         }
@@ -1624,14 +1744,14 @@ static void qtext_emit(void) {
     int whole[4] = {0, 0, qwin.w, qwin.h};
     for (guint i = 0; i < qwin.items->len; i++) {
         struct qitem *it = &g_array_index(qwin.items, struct qitem, i);
-        char *s = clean(it->text, FULL), *key = g_utf8_casefold(s, -1);
+        char *s = clean(it->text, full), *key = g_utf8_casefold(s, -1);
         if (*s && !g_hash_table_contains(said, key) && !qtext_copy(i)) {
             GPtrArray *st = it->cut ? cut : none;
             if (click) {
                 int vis[4], in_view = meet(it->b, whole, vis);
                 hit("text", s, "", NULL, st, it->b, in_view ? vis : NULL, 0);
             } else {
-                emit(1, "text", s, "", NULL, st, it->b);
+                emit(1, "text", s, "", NULL, st, it->b, NULL);
             }
         }
         g_free(key);
@@ -1646,7 +1766,7 @@ static void qtext_only(void) {
     GPtrArray *none = g_ptr_array_new();
     int b[4] = {0, 0, qwin.w, qwin.h};
     const char *ns = qwin.ns ? qwin.ns : "";
-    if (!click) emit(0, "frame", ns, "", NULL, none, b);
+    if (!click) emit(0, "frame", ns, "", NULL, none, b, NULL);
     path[0] = g_strdup_printf("frame \"%s\"", ns);
     path_full[0] = g_strdup(path[0]);
     path_n = 1;
@@ -1925,7 +2045,7 @@ static char *choice_now(AtspiAccessible *x) {
     if (!v) v = combo_shown(x, 0);
     // (GTK 4's DropDown says its choice as its own name, measured in step 3, and nothing else does)
     if (!v) {
-        v = name_of(x, FULL);
+        v = name_of(x, full);
         if (!*v) g_clear_pointer(&v, g_free);
     }
     return v;
@@ -1951,7 +2071,7 @@ static void options_scan(AtspiAccessible *x, int depth, GPtrArray *opts, GPtrArr
         char *r = role_of(c);
         if (secret_role(r)) {
         } else if (ctl_in_set(r, OPTION_ROLES)) {
-            char *nm = name_of(c, FULL);
+            char *nm = name_of(c, full);
             if (!*nm) {
                 GString *g = g_string_new(NULL);
                 int l = 40, found = 0;
@@ -2567,6 +2687,7 @@ static int tree_main(int argc, char **argv) {
     seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
     frame_why = g_string_new(NULL);
     if (click) hits = g_ptr_array_new();
+    if (find || click) full = G_MAXLONG;
     // A layer's text (#467): read first, so a layer with nothing on AT-SPI is still read.
     int qt = QT_NONE;
     // (--controls: a text item is no control; a layer with nothing on AT-SPI lists none)
@@ -2790,10 +2911,12 @@ static void text_cut_note(void) {
         sep = ", ";
     }
     const char *it = strings == 1 ? "it" : "them";
+    char whole[32] = "whole";
+    if (cut_full) snprintf(whole, sizeof whole, "(at most %d characters)", FULL);
     if (!strings) fputs(": --find TEXT, or --all, reads them\n", stderr);
-    else if (cut_lists) fputs(": --json prints all of it whole, --find TEXT looks in all of it\n", stderr);
-    else if (find) fprintf(stderr, ": --json prints %s whole\n", it);
-    else fprintf(stderr, ": --json prints %s whole, --find TEXT matches %s whole\n", it, it);
+    else if (cut_lists) fprintf(stderr, ": --json prints all of it %s, --find TEXT looks in all of it\n", whole);
+    else if (find) fprintf(stderr, ": --json prints %s %s\n", it, whole);
+    else fprintf(stderr, ": --json prints %s %s, --find TEXT matches %s whole\n", it, whole, it);
 }
 
 // What a read ends with: exit 1 when --find matched nothing.
@@ -2801,7 +2924,10 @@ static int found_or_not(void) {
     if (find && !matched) {
         fprintf(stderr, "omabox-tree: nothing in the %s%s holds \"%s\" (%d lines)\n", cut_short() ? "part of the " : "",
                 cut_short() ? (opt_layer ? "layer read" : "window read") : opt_layer ? "layer" : "window", find, lines);
-        return 1;
     }
-    return 0;
+    // (a line of its own, which `wait tree` matches: Reading.long)
+    if (texts_left)
+        fprintf(stderr, "omabox-tree: %d long text%s not looked through to the end (--find looks through %d characters of them)\n",
+                texts_left, texts_left == 1 ? "" : "s", TEXT_MOST);
+    return find && !matched;
 }
