@@ -17066,10 +17066,10 @@ else: w.add(nb); w.show_all()
 GLib.MainLoop().run()
 EOF
   for v in 6 4; do
-    ob run -b "$B" -- python3 -c "import gi; gi.require_version('Gtk', '$([ $v = 6 ] && echo 4.0 || echo 3.0)'); gi.require_version('$([ $v = 6 ] && echo WebKit || echo WebKit2)', '$([ $v = 6 ] && echo 6.0 || echo 4.1)')" >/dev/null 2>&1 ||
+    ob run -b "$B" -- python3 -c "import gi; gi.require_version('Gtk', '$([ "$v" = 6 ] && echo 4.0 || echo 3.0)'); gi.require_version('$([ "$v" = 6 ] && echo WebKit || echo WebKit2)', '$([ "$v" = 6 ] && echo 6.0 || echo 4.1)')" >/dev/null 2>&1 ||
       { skip "a WebKitGTK page (engine $v)" "not installed here, or no python3 gi"; continue; }
     n=$((n+1))
-    ob run -b "$B" -d -q --wait -- python3 -I /home/sbx/wk.py $v >/dev/null 2>&1
+    ob run -b "$B" -d -q --wait -- python3 -I /home/sbx/wk.py "$v" >/dev/null 2>&1
     check "engine $v: its page is in the tree" ob wait -b "$B" --timeout 10s tree "front heading" --window "wk$v"
     out=$(ob tree -b "$B" --window "wk$v" 2>&1)
     check_match "...with its button" 'button "front button"' "$out"
