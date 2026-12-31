@@ -8,8 +8,9 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 ### Changed
 - The skill gives way to your word. Asked in the chat or in your instruction file for your real desktop ("run the app on my
   desktop", "open it so I can see it"), an agent starts it there and leaves it alone; told not to use omabox, it does not;
-  and builds, linters and unit tests with no window need no box. A project's file that only says to run the app still means
-  a box ([#699](https://github.com/diogochaves/omabox/issues/699)).
+  and builds, linters and unit tests need no box, unless they open a window or reach the session (D-Bus, the tray, the
+  keyring). A project's file that only says to run the app still means a box. The guard's note and its refusal of `omarchy
+  agent computer` say the same, so its hooks read as outdated until you run `omabox guard on` once ([#699](https://github.com/diogochaves/omabox/issues/699)).
 - The skill says that `OMABOX=NAME` picks the box for a whole script
   ([#686](https://github.com/diogochaves/omabox/issues/686)).
 

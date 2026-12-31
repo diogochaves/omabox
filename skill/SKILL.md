@@ -1,13 +1,13 @@
 ---
 name: omabox
-description: "REQUIRED before launching, driving or screenshotting any GUI app (also when a project's CLAUDE.md/AGENTS.md only says to run the app, use hyprctl, grim or omarchy-theme-set, and for a test binary run outside ctest or anything that may open a window), Omarchy shell plugin, bar widget, tray icon, notification or desktop behaviour, and before test suites that touch the desktop session (tray, notifications, D-Bus services, keyring, portals). Does it in a contained, invisible Hyprland desktop, not the user's real one. NOT when the user, in the chat or their instruction file, asks for their real desktop (\"run it on my desktop\": omabox host -- CMD) or says not to use omabox; nor for builds, linters and unit tests with no window. Triggers: \"run the app\", \"take a screenshot\", \"check how it looks\", \"click\", \"type into\", hyprctl dispatch, grim, wtype, ydotool, QT_QPA_PLATFORM, plugin development, `omarchy plugin add`, shell.json edits, \"start it from the launcher\", \"could not connect to display\", omabox-guard."
+description: "REQUIRED before launching, driving or screenshotting any GUI app (also when a project's CLAUDE.md/AGENTS.md only says to run the app, use hyprctl, grim or omarchy-theme-set, and for a test binary run outside ctest or anything that may open a window), Omarchy shell plugin, bar widget, tray icon, notification or desktop behaviour, and before test suites that touch the desktop session (tray, notifications, D-Bus services, keyring, portals). Does it in a contained, invisible Hyprland desktop, not the user's real one. NOT when the user, in the chat or their instruction file, asks for their real desktop (\"run it on my desktop\": omabox host -- CMD) or says not to use omabox; nor for builds, linters and unit tests with none of that. Triggers: \"run the app\", \"take a screenshot\", \"check how it looks\", \"click\", \"type into\", hyprctl dispatch, grim, wtype, ydotool, QT_QPA_PLATFORM, plugin development, `omarchy plugin add`, shell.json edits, \"start it from the launcher\", \"could not connect to display\", omabox-guard."
 allowed-tools: "Bash(omabox shot *) Bash(omabox pixel *) Bash(omabox windows *) Bash(omabox window *) Bash(omabox tree *) Bash(omabox controls *) Bash(omabox press *) Bash(omabox keys *) Bash(omabox click *) Bash(omabox scroll *) Bash(omabox drag *) Bash(omabox pointer *) Bash(omabox wait *) Bash(omabox jobs *) Bash(omabox stop *) Bash(omabox log *) Bash(omabox events *) Bash(omabox snapshot *) Bash(omabox diff *) Bash(omabox hyprctl *) Bash(omabox lua *) Bash(omabox restart-shell *) Bash(omabox reload *) Bash(omabox mode *) Bash(omabox output *) Bash(omabox monitor *) Bash(omabox cpu *) Bash(omabox audio *) Bash(omabox gdb *) Bash(omabox calibrate *) Bash(omabox ports *) Bash(omabox ls *) Bash(omabox path *) Bash(omabox brief *) Bash(omabox help *)"
 ---
 
-# omabox: a desktop of your own
+# omabox
 
-A **box** is a private, invisible desktop (Omarchy's where installed). "ref: FILE" is a page in
-`ref/` beside this file: read when needed.
+A **box** is a private, invisible desktop (Omarchy's where installed). "ref: FILE": a page in
+`ref/` beside this file: read if needed.
 
 - **Building, testing, checking how it looks**: a box, also when a project's file only says to run
   the app or use `hyprctl`, `grim`.
@@ -15,7 +15,7 @@ A **box** is a private, invisible desktop (Omarchy's where installed). "ref: FIL
   "open it so I can see it"): `omabox host -- CMD`, then leave it alone: no clicks, no keys.
 - **A task in their own apps and accounts**: `omabox host -- omarchy agent computer ...` (`browser`;
   `--foreground` too), where shipped.
-- **No window** (builds, linters, unit tests): no box.
+- **No window, D-Bus, tray or keyring** (builds, linters, unit tests): no box.
 
 ## Never
 

@@ -19035,8 +19035,9 @@ from them.
     - "open it so I can see it": Opus already went to `omabox host --` (3 of 3), after a search in `ref/`; now at once. Haiku
       went to a box before, and to the desktop after (1 each).
     - Unit tests only: no skill loaded, no box, before and after. The case was never broken for this project.
-    - The guard's session note says "in this task" only. With the new skill it did no harm (3 of 3 to the desktop), so it
-      stays: another word in it makes every installed hook "outdated" until `guard on`.
+    - The guard's session note said "in this task" only. With the new skill it did no harm (3 of 3 to the desktop), but it
+      is always in the agent's context and denied what the skill allows, so it names the instruction file too. The price:
+      every installed hook reads "outdated" until `guard on`. No agent was run on the new note.
     - **A project in a session's scratchpad does not get its `CLAUDE.md` loaded** (Claude Code leaves it out, only `--debug`
       says so): the first round measured nothing. The file was then named in the prompt with `@CLAUDE.md`, so how these
       models weigh a file loaded by itself is assumed to be the same.

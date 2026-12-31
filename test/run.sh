@@ -3135,6 +3135,9 @@ t_unit_version() {
   check "...a project's file that only says to run the app is still a box" grep -qF "CLAUDE.md/AGENTS.md only says to run the app" <<<"$sk_desc"
   check "...the body tells the cases apart before its rules" test 4 = \
     "$(awk '/^## /{exit} /^- \*\*(Building|The user asked|A task in their own|No window)/' <<<"$sk_body" | wc -l)"
+  # (a suite with no window can still notify the user, or read their keyring: the guard leaves the session bus)
+  check "...no box only for what reaches neither a window nor the session (#699)" grep -qF 'No window, D-Bus, tray or keyring** (builds, linters, unit tests): no box' <<<"$sk_body"
+  check "...in the description too" grep -qF 'nor for builds, linters and unit tests with none of that' <<<"$sk_desc"
   check "...what they asked to see is started there and left alone" grep -qF 'then leave it alone: no clicks, no keys' <<<"$sk_body"
   check "...and OMABOX=NAME picks the box for a script (#686)" grep -qF '`OMABOX=NAME` picks the box' <<<"$sk_body"
   # #461: the four looks are the first commands it names, each on a line of its own.
@@ -22987,6 +22990,10 @@ $chook")"
   check_eq "...with the guard's xdg-open first on PATH (finding 92)" "$co/share/guard" \
     "$(bash -c '. "$1"; echo "${PATH%%:*}"' _ "$f")"
   check_match "Codex's hook gives the note" "^omabox guard: shell commands here have no display" "$(sh -c "$chook")"
+  # #699: the note is always in the agent's context, so it must not deny what the skill allows.
+  local word='Only when the user asked for their real desktop, in this task or in their instruction file, run that command with: omabox host -- CMD$'
+  check_match "...which takes the user's instruction file for their word (#699)" "$word" "$(sh -c "$chook")"
+  check_match "...as Claude Code's does" "$word" "$(CLAUDE_ENV_FILE=$f sh -c "$hook")"
   CLAUDE_ENV_FILE=$f sh -c "$hook" >/dev/null
   check_eq "...a second session start: the guard's dir once on PATH (#113)" 1 \
     "$(bash -c '. "$1"; tr : "\n" <<<"$PATH" | grep -cxF "$2"' _ "$f" "$co/share/guard")"
@@ -23560,7 +23567,7 @@ t_unit_guard_dispatcher() {
   # apps, their words echoed; the rest of `agent`, phone and launch phone go on.
   check_eq "omarchy agent computer: refused, exit 4" 4 "$("${gx[@]}" omarchy agent computer launch app >/dev/null 2>&1; echo $?)"
   check_match "...naming a box's commands, the user's own apps through omabox host, their words quoted" \
-    "^omabox guard: not running omarchy agent computer here: where this Omarchy has that command, it runs and drives apps as the user, in their real HOME \(on a hidden desktop too\), not a box's\. Building or testing .*omabox up, omabox run -- APP, omabox shot, omabox click, omabox keys\. Only for a task in the user's own apps and accounts that they asked for in this task: omabox host -- omarchy agent computer launch \"a b\" --foreground$" \
+    "^omabox guard: not running omarchy agent computer here: where this Omarchy has that command, it runs and drives apps as the user, in their real HOME \(on a hidden desktop too\), not a box's\. Building or testing .*omabox up, omabox run -- APP, omabox shot, omabox click, omabox keys\. Only for a task in the user's own apps and accounts that they asked for, in this task or in their instruction file: omabox host -- omarchy agent computer launch \"a b\" --foreground$" \
     "$("${gx[@]}" omarchy agent computer launch "a b" --foreground 2>&1)"
   check_eq "...one message, one line" 1 "$("${gx[@]}" omarchy agent computer 2>&1 | wc -l)"
   check_eq "omarchy agent browser: refused, exit 4" 4 "$("${gx[@]}" omarchy agent browser open example.com >/dev/null 2>&1; echo $?)"

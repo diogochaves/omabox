@@ -104,7 +104,7 @@ impl Guard {
     /// GUARD_NOTE: what the hooks tell the agent.
     pub fn note() -> String {
         format!(
-            "omabox guard: shell commands here have no display (WAYLAND_DISPLAY={GUARD}). Anything that may open a window (apps, test binaries run outside ctest), hyprctl, grim, quickshell/qs and keyring checks go through omabox (load the omabox skill). Opening a link or file there (xdg-open, gh --web) is refused too: give the user the link. Never point WAYLAND_DISPLAY, DISPLAY or HYPRLAND_INSTANCE_SIGNATURE back at the real session. The ! commands the user runs are under this guard too: never suggest one that touches their desktop; tell them to run it in their own terminal. Only when the user asked for their real desktop in this task, run that command with: omabox host -- CMD"
+            "omabox guard: shell commands here have no display (WAYLAND_DISPLAY={GUARD}). Anything that may open a window (apps, test binaries run outside ctest), hyprctl, grim, quickshell/qs and keyring checks go through omabox (load the omabox skill). Opening a link or file there (xdg-open, gh --web) is refused too: give the user the link. Never point WAYLAND_DISPLAY, DISPLAY or HYPRLAND_INSTANCE_SIGNATURE back at the real session. The ! commands the user runs are under this guard too: never suggest one that touches their desktop; tell them to run it in their own terminal. Only when the user asked for their real desktop, in this task or in their instruction file, run that command with: omabox host -- CMD"
         )
     }
 
