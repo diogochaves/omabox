@@ -577,7 +577,9 @@ fn detached(
             return code(r);
         }
     }
-    settle_sent(rc, b"the command was started", st.looked);
+    if !st.told {
+        settle_sent(rc, b"the command was started", st.looked);
+    }
     code(rc)
 }
 

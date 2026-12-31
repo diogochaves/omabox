@@ -12218,7 +12218,7 @@ PY
   check_match "--expect not held by --timeout: 124, what the tree had" \
     "unsatisfied: settled after [^|]*; but the tree does not hold \"no such words\" \\(nothing in the window holds" "$out|$rc"
   check_eq "...exit 124" 124 "$rc"
-  check_match "...the click sent all the same, the 124 the tree's" "the click was sent all the same \\(the screen settled; 124 is about the tree\\)" "$out"
+  check_match "...the click sent all the same, the 124 the tree's" "; the click was sent: look before sending again$" "$out"
   rc=0; out=$(ob wait -b "$B" --timeout 3s tree '"Dark mode" [checked]' 2>&1) || rc=$?
   check_match "...[checked] matches a box that is [focused checked]: states are a set" \
     '^satisfied: tree .\"Dark mode\" \[checked\]. after [0-9.]+s: check box "Dark mode" \[focused checked\] [^|]*\|0$' "$out|$rc"
@@ -12290,11 +12290,11 @@ PY
     "$(jq -r '.tree.changes[0] | "\(.role)|\(.hidden)|\(.text)|\(.line)"' <<<"$out" 2>&1)|$(grep -q hunter2 <<<"$out" && echo hunter2 || echo no hunter2)|$rc"
   check_match "...--json: the window it read" '^0x[0-9a-f]+ org\.omabox\.TreeDiff "Tree diff demo"$' "$(jq -r .tree.window <<<"$out" 2>&1)"
   rc=0; out=$(ob click -b "$B" --window 'Tree diff demo' 900 600 --wait --timeout 2s --tree 2>/dev/null) || rc=$?
-  check_match "...nothing changed: said, the 124 the screen's" "^unsatisfied: nothing changed in [^|]*; no change in the app's tree\\|124$" "$out|$rc"
+  check_match "...nothing changed: said, the 124 the screen's" "^unsatisfied: nothing changed in [^|]*; no change in the app's tree; the click was sent: look before sending again\\|124$" "$out|$rc"
   ob run -b "$B" -- pkill -f tree-diff.py >/dev/null 2>&1 || true
   ob wait -b "$B" --timeout 10s window 'title:^Tree diff demo$' --gone >/dev/null 2>&1 || true
   rc=0; out=$(ob keys -b "$B" --wait --timeout 1s --tree a 2>/dev/null) || rc=$?
-  check_match "...no window: no tree to compare, said why, the keys sent" "; no tree to compare \\(no window is active\\)\\|124$" "$out|$rc"
+  check_match "...no window: no tree to compare, said why, the keys sent" "; no tree to compare \\(no window is active\\); the keys were sent: look before sending again\\|124$" "$out|$rc"
   check "down" ob down "$B"
 }
 
@@ -17556,10 +17556,14 @@ t_wait_facts() {
   check_eq "...--json: no changes, the target window" '[] window G' "$(jq -r '"\(.changes) \(.target.kind) \(.target.window.title)"' <<<"$out")"
   check "...and where the events from before the keys are" jq -e '.events_since | numbers' <<<"$out"
   out=$(ob keys -b "$B" --wait --timeout 1s shift 2>&1 >/dev/null)
-  check_eq "...stderr: look before sending again" "omabox: the keys were sent all the same (124 is about the screen): look before sending anything again" "$out"
-  out=$(ob keys -b "$B" --wait shift 2>&1 >/dev/null)
-  check_match "...where --start was the limit: a slow window may come later, --start 5s (#535)" \
-    "nothing began to change within --start 2s \(the default\): a window an app is slow to open .*--start 5s waits longer" "$out"
+  check_eq "...nothing on stderr: the line says it all (#685)" "" "$out"
+  # (what `| tail -1` keeps is the answer, #685)
+  out=$(ob keys -b "$B" --wait --start 1500ms shift 2>&1)
+  check_match "...where --start was the limit: a tip before the answer, --start 5s (#535)" \
+    "^omabox: tip, said once per box: a window slow to open .*--start 5s waits longer.*"$'\n'"unsatisfied: " "$out"
+  check_match "...the last line is the answer, with what was sent (#685)" \
+    '^unsatisfied: nothing changed in .*; the keys went to foot "G" \(focused\); no window, layer or focus changed; the keys were sent: look before sending again$' "$(tail -n 1 <<<"$out")"
+  check_match "...the tip once per box: the answer alone the next time" "^unsatisfied: [^"$'\n'"]*$" "$(ob keys -b "$B" --wait --start 1500ms shift 2>&1)"
   # A layer surface (a button) that opens another (its menu) when clicked.
   cat > "$D/home/t274.qml" <<'QML'
 import QtQuick
@@ -17599,7 +17603,7 @@ QML
     out=$(ob click -b "$B" --wait --timeout 1s $l 2>/dev/null); rc=$?
     check_eq "click --wait that changes nothing: 124" 124 "$rc"
     check_match "...says what was under the click and that nothing moved" \
-      "^unsatisfied: nothing changed in 1\.[0-9]+s.*; the click at ${l/ /,} was on layer t274-button \(over foot \"F\"\); no window, layer or focus changed$" "$out"
+      "^unsatisfied: nothing changed in 1\.[0-9]+s.*; the click at ${l/ /,} was on layer t274-button \(over foot \"F\"\); no window, layer or focus changed; the click was sent: look before sending again$" "$out"
   else no "the button layer maps" "no t274-button layer"; fi
   ob down "$B" >/dev/null
 }
@@ -30562,7 +30566,8 @@ t_wait() {
   local err; out=$(ob keys -b "$B" --wait --start 1s shift 2>"$TMP/wait.err"); rc=$?; err=$(cat "$TMP/wait.err")
   check_eq "keys --wait of a key that changes nothing: 124" 124 "$rc"
   check_match "...nothing changed" "^unsatisfied: nothing changed in 1\.[0-9]+s" "$out"
-  check_match "...and the keys were sent all the same" "keys were sent" "$err"
+  check_match "...and the keys were sent all the same" "keys were sent: look before sending again$" "$out"
+  check_match "...what is on stderr is the tip alone" "^omabox: tip, [^"$'\n'"]*$" "$err"
   out=$(ob keys -b "$B" --wait --json -t x)
   check_eq "--json" "satisfied settle" "$(jq -r '"\(.result) \(.condition)"' <<<"$out")"
   # A caret blinking (foot's beam) is not a change; --strict counts it
@@ -31329,9 +31334,9 @@ t_replace() {
   err=$(ob run -b "$B" -d -q --wait --start 1s -- true 2>&1 >/dev/null); rc=$?
   check_eq "a command that exits 0 at once: still 124 (the screen)" 124 "$rc"
   check_match "...said" "exited with status 0 before the screen settled, and left nothing running: what the screen shows is not its" "$err"
-  err=$(ob run -b "$B" -d -q --wait --start 1s -- sleep 605 2>&1 >/dev/null); rc=$?
+  err=$(ob run -b "$B" -d -q --wait --start 1s -- sleep 605 2>&1); rc=$?
   check_eq "a command still running that draws nothing: 124" 124 "$rc"
-  check_match "...started all the same, as before" "the command was started all the same \(124 is about the screen\)" "$err"
+  check_match "...started, in the last line (#685)" "^unsatisfied: .*; the command was started: look before starting it again$" "$(tail -n 1 <<<"$err")"
   # #297, finding 404: a job dead at once while another window closed: the screen settled on that,
   # and it said satisfied. Now unsatisfied, its end said, its status the exit's; a one-shot that
   # closes it and exits 0 is satisfied, as before.
