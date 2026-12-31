@@ -1556,6 +1556,18 @@ impl Settle {
                 " (a blinking or pulsing dot, a looping spinner; --strict counts it)"
             ));
         }
+        // run -d's app and NVIDIA's Vulkan: a window that came, settled or still drawing (#655); none
+        // (#643).
+        if self.facts == "run" && res != b"unknown" {
+            for n in crate::jobs::cpu_notes(ctx, Some(&self.fpid)) {
+                say(cat!("note: ", n));
+            }
+            if res == b"unsatisfied"
+                && let Some(n) = crate::jobs::vulkan_note(ctx, Some(&self.fpid))
+            {
+                say(n);
+            }
+        }
         // (run -d's, while its command runs: its end, said by run -d after this, is the answer else)
         let sent: &[u8] = if self.facts == "run"
             && !self.fpid.is_empty()
@@ -1662,7 +1674,9 @@ impl Settle {
                 .and_then(|w| String::from_utf8_lossy(&w[1]).parse::<u64>().ok())
                 .unwrap_or(d)
         };
-        let start = ms(b"--start", 2000);
+        // (run -d waits 5 s unless told: its default is not in args)
+        let default = if self.facts == "run" { 5000 } else { 2000 };
+        let start = ms(b"--start", default);
         // (at 5 s or more, --start 5s is no advice)
         if start >= 5000 || start >= ms(b"--timeout", 10_000) {
             return;
@@ -1671,9 +1685,10 @@ impl Settle {
         if noted.is_err_and(|e| e.kind() == std::io::ErrorKind::AlreadyExists) {
             return;
         }
-        say(
-            "tip, said once per box: a window slow to open (a file chooser) can come after --start (2s unless given); --start 5s waits longer for it",
-        );
+        say(format!(
+            "tip, said once per box: a window slow to open (a file chooser) can come after --start ({}s unless given); --start 5s waits longer for it",
+            default / 1000
+        ));
     }
 }
 
@@ -2400,6 +2415,26 @@ mod tests {
             se(nothing, "click", &s, b"", false),
             "omabox: tip, said once per box: a window slow to open (a file chooser) can come after --start (2s unless given); --start 5s waits longer for it\nunsatisfied: nothing changed in 2.00s; the click at 900,450 was on zenity \"Save as\" (its 100,50); the keys were sent: take a shot (omabox shot) before sending again\nrc 124",
             "...the desktop not read after: where the click went, nothing claimed; a shot as before"
+        );
+        // (run -d's own --start is 5 s: the tip only for a shorter one the caller gave, #685)
+        let run = |args: &[&[u8]]| {
+            let mut st = watch(
+                "ready 1920x1080",
+                &[&format!("{nothing}\n")],
+                Duration::ZERO,
+            );
+            st.facts = "run";
+            st.args = args.iter().map(|a| a.to_vec()).collect();
+            let sys = Stub { after: Vec::new() };
+            ended(&mut st, &sys, "settle", false, b"the command was started")
+        };
+        assert!(
+            run(&[]).starts_with("unsatisfied: "),
+            "run -d --wait: no tip"
+        );
+        assert!(
+            run(&[b"--start", b"1000"]).starts_with("omabox: tip, said once per box: a window slow to open (a file chooser) can come after --start (5s unless given); --start 5s"),
+            "...but with a --start under 5 s, its own default said"
         );
         assert_eq!(
             se(yes, "keys", b"", &s, false),

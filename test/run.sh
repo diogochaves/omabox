@@ -17590,6 +17590,10 @@ t_wait_facts() {
   check "...and where the events from before the keys are" jq -e '.events_since | numbers' <<<"$out"
   out=$(ob keys -b "$B" --wait --timeout 1s shift 2>&1 >/dev/null)
   check_eq "...nothing on stderr: the line says it all (#685)" "" "$out"
+  # (run -d waits 5 s by itself: --start 5s is no advice there, nor the box's one tip used up, #685)
+  out=$(ob run -b "$B" -d -q --wait -- sleep 300 2>&1)
+  check_match "run -d --wait that shows nothing in its 5 s: the answer alone, no tip (#685)" \
+    $'^[0-9]+\n''unsatisfied: nothing changed in 5\.[^'$'\n'']*; the command was started: look before starting it again$' "$out"
   # (what `| tail -1` keeps is the answer, #685)
   out=$(ob keys -b "$B" --wait --start 1500ms shift 2>&1)
   check_match "...where --start was the limit: a tip before the answer, --start 5s (#535)" \
@@ -17638,6 +17642,16 @@ QML
     check_match "...says what was under the click and that nothing moved" \
       "^unsatisfied: nothing changed in 1\.[0-9]+s.*; the click at ${l/ /,} was on layer t274-button \(over foot \"F\"\); no window, layer or focus changed; the click was sent: look before sending again$" "$out"
   else no "the button layer maps" "no t274-button layer"; fi
+  # run -d's notes on NVIDIA's Vulkan (#643, #655) come before the answer too (#685). On any GPU: the
+  # box's record says NVIDIA, and no box on another has /dev/nvidia-modeset.
+  local cant="echo \"Couldn't get Vulkan surface present modes\"; exec"
+  jq '.render.driver = "nvidia"' "$D/box.json" >"$TMP/wf.json" && cat "$TMP/wf.json" >"$D/box.json"
+  out=$(ob run -b "$B" -d -q --wait --start 1s -- sh -c "$cant sleep 301" 2>&1)
+  check_match "run -d --wait, no window from Vulkan on NVIDIA: the note" $'\n'"omabox: note: the app uses Vulkan, which cannot show a window" "$out"
+  check_match "...the last line is the answer (#685)" '^unsatisfied: nothing changed in .*; the command was started: look before starting it again$' "$(tail -n 1 <<<"$out")"
+  out=$(ob run -b "$B" -d -q --wait -- sh -c "$cant foot -T V685 sleep 301" 2>&1)
+  check_match "...a window drawn without it: the note" $'\n'"omabox: note: the app may be drawing on the CPU" "$out"
+  check_match "...the last line is the answer" '^satisfied: .*window opened.*foot "V685"' "$(tail -n 1 <<<"$out")"
   ob down "$B" >/dev/null
 }
 
