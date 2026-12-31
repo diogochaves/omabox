@@ -10,10 +10,22 @@ set -u
 mapfile -d '' -u 4 argv
 exec 4<&-
 [ ${#argv[@]} -gt 0 ] || exit 125
+# The log is the job's: this script's stderr goes elsewhere before the job starts, or bash writes
+# "run-job.sh: line N: PID Killed ( ... )" in it as it reaps a job a signal ended (#695).
+exec 5>&2 2>/dev/null
 # A background job of a shell without job control ignores SIGINT and SIGQUIT: the job gets them back.
-(trap - INT QUIT; exec 3>&-; exec setsid -- "${argv[@]}") &
+(trap - INT QUIT; exec 3>&- 2>&5 5>&-; exec setsid -- "${argv[@]}") &
 pid=$!
 echo "$pid" >&3
 exec 3>&-
 wait "$pid"
-echo "$?" > "$1"
+rc=$?
+# What bash's line was good for, said plainly: how a signal ended it, on a line of its own (after
+# output that ended in none), before the status, so whoever sees that finds this. Nothing for the
+# signals bash said nothing of: `omabox stop`'s TERM, INT and PIPE.
+if [ "$rc" -gt 128 ] && sig=$(kill -l "$rc") && [[ $sig != @(TERM|INT|PIPE) ]]; then
+  log=/proc/$$/fd/1
+  [ ! -f "$log" ] || [ -z "$(tail -c1 "$log")" ] || echo
+  echo "omabox: the command was killed by SIG$sig ($rc)"
+fi
+echo "$rc" > "$1"

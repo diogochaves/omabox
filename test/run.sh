@@ -7162,6 +7162,21 @@ t_unit_run_job() {
   check_eq "...its words passed whole" "a  b" "$(cat "$TMP/rj.out" 2>&1)"
   out=$(bash -c '"$1" "$2" 4< <(printf "%s\0" sh -c "kill -TERM \$\$") 3>&1 >/dev/null' _ "$ROOT/share/run-job.sh" "$TMP/rj2.exit")
   check "...a signal's: 128+N" until_ok 5 grep -qx 143 "$TMP/rj2.exit"
+  # #695: a log (its stdout and stderr, as run -d opens it) with nothing of the script's own in it but
+  # how a signal ended the job, on a line of its own; what the job wrote after its start is all there.
+  rj() { bash -c 'exec >"$2.log" 2>&1; "$1" "$2" 4< <(printf "%s\0" sh -c "$3") 3>/dev/null' _ "$ROOT/share/run-job.sh" "$TMP/$1" "$2"; }
+  rj rj3 'printf "no newline"; echo err >&2; printf half; kill -KILL $$'
+  check_eq "...killed: one plain line in its log (#695)" "no newlineerr|half|omabox: the command was killed by SIGKILL (137)" "$(paste -sd'|' "$TMP/rj3.log")"
+  check_eq "...its status kept" 137 "$(cat "$TMP/rj3")"
+  rj rj4 'echo out; kill -SEGV $$'
+  check_eq "...a crash's too" "out|omabox: the command was killed by SIGSEGV (139)" "$(paste -sd'|' "$TMP/rj4.log")"
+  rj rj5 'echo out; kill -TERM $$'
+  check_eq "...nothing for TERM, omabox stop's" "out 143" "$(cat "$TMP/rj5.log" "$TMP/rj5" | paste -sd' ')"
+  rj rj5 'echo out; exit 255'
+  check_eq "...an exit, whatever its status: nothing of omabox's" "out 255" "$(cat "$TMP/rj5.log" "$TMP/rj5" | paste -sd' ')"
+  bash -c 'exec >"$2.log" 2>&1; "$1" "$2" 4< <(printf "%s\0" /nonexistent-695) 3>/dev/null' _ "$ROOT/share/run-job.sh" "$TMP/rj6"
+  check_eq "...a command that is not there: said in its log, 127" "yes 127" \
+    "$(grep -q nonexistent-695 "$TMP/rj6.log" && echo yes) $(cat "$TMP/rj6")"
 }
 
 # (job_note: a `run -d` job that ended within its first 30 s, said once by the box's next command,

@@ -21,6 +21,9 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
   ([#694](https://github.com/diogochaves/omabox/issues/694)).
 - `down` no longer warns an agent about its own box because a script or a `$B` used it last
   ([#694](https://github.com/diogochaves/omabox/issues/694)).
+- A `run -d` app that crashed or was killed (`pkill -9`) no longer leaves a line of omabox's own script in its log, but a
+  plain one: `omabox: the command was killed by SIGKILL (137)`
+  ([#695](https://github.com/diogochaves/omabox/issues/695)).
 
 ## 1.21.0 — 2026-12-30
 
