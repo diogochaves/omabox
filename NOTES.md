@@ -18956,7 +18956,7 @@ from them.
       is the one of the window's own application: a Quickshell process has an empty GTK application too.
     - libatspi asks every application it meets on the bus for `GetApplicationBusAddress`, for a peer-to-peer connection.
       Qt warns once a read, the box's own shell included, whichever window is read. `ATSPI_DISABLE_P2P=1`, set before
-      `atspi_init`, stops it. It is for the whole process: there is no asking GTK alone.
+      `atspi_init`, stops it. It is for the whole process; the one app read is asked by omabox-tree itself since #708 (finding 981).
     - The cost, a read that stops at 4000 nodes (medians of 6, in turns with the old build): GTK 3 has such
       connections and goes from 0.45 to 0.96 s, about 0.13 ms more a node; GTK 4 is within its noise (2.6 and 2.7 s). The
       trees read were the same.
@@ -19036,6 +19036,16 @@ from them.
     - Size and active disagreeing (a resize or a focus on its way to the app) is a refusal, and ACTIVE is read until two
       reads 60 ms apart agree.
     - Rejected: focusing the window for the caller. A read must not change what it reads.
+981. **One application read off the bus, none of the others asked** (2026-12-30, #708; at-spi2-core 2.62.2, its source read).
+    Finding 968's `ATSPI_DISABLE_P2P` took from a GTK 3 read its own connection, and with it half its speed.
+    - The variable is read again for each application, but turning it for one does nothing: `atspi_get_desktop(0)` lists
+      the bus and meets every application in that one call, so libatspi asks all or none.
+    - So it stays off, and omabox-tree asks the window's own application (`GetApplicationBusAddress`), unless its toolkit
+      is Qt, and puts that connection in libatspi's `app->bus` (a public struct), as libatspi does itself. Its cache of the
+      app (`GetItems`) is not asked for: that is all that is left between this and 1.20.0.
+    - omabox-tree alone, in ms, medians of 6 to 12, in turns: 1.20.0, 1.21.0, now. GTK 3, 1600 nodes: 331, 658, 354. Chromium,
+      1080 lines: 239, 418, 259. GTK 4, 800: 398, 460, 400. WebKitGTK, 600: 310, 326, 312 (its page is another process,
+      still read over the bus). The trees were the same. Over the bus, the GTK 3 read went from 12076 calls to 26.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

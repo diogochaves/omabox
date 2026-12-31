@@ -12,6 +12,9 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
   tells, the command refuses, names the ambiguity and says how to focus the window first. In a box started before the
   update these commands refuse such windows until it is started again
   ([#700](https://github.com/diogochaves/omabox/issues/700)).
+- `tree`, `controls`, `press` and `wait tree` read a large GTK 3 window as fast as 1.20.0 did (1.21.0 took some 70 %
+  longer), and a Chromium one too; a Qt app's own log stays free of what a read makes it warn of
+  ([#708](https://github.com/diogochaves/omabox/issues/708)).
 
 ## 1.21.0 — 2026-12-30
 

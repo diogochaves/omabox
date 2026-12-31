@@ -1510,6 +1510,26 @@ static GPtrArray *apps_of(guint pid, int *any, char **toolkit) {
     return found;
 }
 
+// The window's app read over a connection of its own, off the bus: a GTK 3 window's tree takes half the time
+// (#708, finding 981). libatspi would do it by itself, but asks every application on the bus for its address,
+// and Qt ones warn of that in their own logs (#667): it is turned off (main), and only the app read is asked.
+static void own_line(AtspiApplication *app) {
+    DBusConnection *bus = atspi_get_a11y_bus(), *c;
+    if (!bus || !app || app->bus != bus) return;
+    DBusMessage *m = dbus_message_new_method_call(app->bus_name, "/org/a11y/atspi/accessible/root", "org.a11y.atspi.Application",
+                                                  "GetApplicationBusAddress");
+    DBusMessage *r = dbus_connection_send_with_reply_and_block(bus, m, call_ms, NULL);
+    dbus_message_unref(m);
+    if (!r) return;
+    const char *at;
+    if (dbus_message_get_args(r, NULL, DBUS_TYPE_STRING, &at, DBUS_TYPE_INVALID) && *at && (c = dbus_connection_open_private(at, NULL))) {
+        atspi_dbus_connection_setup_with_g_main(c, g_main_context_default());
+        dbus_connection_unref(app->bus);
+        app->bus = c; // (closed with the app, by libatspi)
+    }
+    dbus_message_unref(r);
+}
+
 // libatspi's "AT-SPI: Error in GetItems ... Unknown object '/org/a11y/atspi/cache'" on every read of an
 // app without the cache object (AccessKit before 0.22), whose tree reads fine without it: dropped. Any
 // other dbind message passes on. Its log domain is "atspi" from at-spi2-core 2.61, "dbind" before.
@@ -2803,8 +2823,8 @@ static int tree_main(int argc, char **argv) {
         if (!opt_controls) qt = qtext_load(pid);
     }
 
-    // No peer-to-peer connection to the app: libatspi asks each one for its address, and a Qt app, which
-    // has none, warns of that in its own log (#667, finding 968). Read by libatspi, so set before its init.
+    // libatspi asks no application for a connection of its own: a Qt one warns of that in its own log (#667,
+    // finding 968). It asks them all as it first lists them, so before its init. own_line() asks the one read.
     g_setenv("ATSPI_DISABLE_P2P", "1", TRUE);
     int was_off = a11y_bus();
     if (was_off < 0 && qt == QT_OK) return text_only();
@@ -2902,6 +2922,7 @@ static int tree_main(int argc, char **argv) {
     AtspiAccessible *own = atspi_accessible_get_application(win, NULL);
     char *own_kit = own ? atspi_accessible_get_toolkit_name(own, NULL) : NULL;
     qt_app = own_kit && !strcasecmp(own_kit, "Qt");
+    if (own && own_kit && !qt_app) own_line(own->parent.app);
     g_free(own_kit);
     if (own) g_object_unref(own);
     if (chromium) {

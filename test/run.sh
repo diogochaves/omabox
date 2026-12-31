@@ -24399,6 +24399,35 @@ QML
   check_eq "press of its button: exit 0" 0 "$rc"
   check "...which it felt" ob wait -b "$B" --timeout 10s tree "it was said" --window t667
   check_match "...and its log holds the app's own words alone" '^[^'$'\n'']*pressed once$' "$(t667_said)"
+  # #708 (finding 981): a GTK 3 app, which has a connection of its own to give, is read over it: next to
+  # nothing of the read goes over the bus, where each node took some eight calls; and the Qt app beside it,
+  # which warns when it is asked for one, is not asked.
+  if ! command -v dbus-monitor >/dev/null 2>&1 || ! python3 -c 'import gi; gi.require_version("Gtk", "3.0")' >/dev/null 2>&1; then
+    skip "a GTK 3 window is read off the bus" "no dbus-monitor or no GTK 3"
+  else
+    cat > "$H/t708.py" <<'PY'
+import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk
+w = Gtk.Window(title="t708"); g = Gtk.Grid(); w.add(g)
+for i in range(100): g.attach(Gtk.Button(label="B%d" % i), i % 10, i // 10, 1, 1)
+w.show_all(); Gtk.main()
+PY
+    cat > "$H/t708.sh" <<'SH'
+a=$(gdbus call --session -d org.a11y.Bus -o /org/a11y/bus -m org.a11y.Bus.GetAddress | sed "s/^('//; s/',)$//")
+exec dbus-monitor --address "$a"
+SH
+    ob run -b "$B" -d -- python3 /home/sbx/t708.py >/dev/null 2>&1
+    check "the GTK 3 window's tree is there" ob wait -b "$B" --timeout 20s tree "B99" --window t708
+    ob run -b "$B" -d -- sh -c 'exec sh /home/sbx/t708.sh > /home/sbx/t708.bus 2>&1' >/dev/null 2>&1
+    until_ok 10 test -s "$H/t708.bus" >/dev/null
+    out=$(ob tree -b "$B" --all --window t708 2>&1); rc=$?
+    check_eq "tree of a GTK 3 window: exit 0, all its buttons" "0 100" "$rc $(grep -c 'button "B' <<<"$out")"
+    until_ok 5 grep -q 'path=/org/a11y/atspi/accessible/root' "$H/t708.bus" >/dev/null
+    rc=$(grep -c '^method call' "$H/t708.bus") || rc=0
+    check "...read over the app's own connection: few calls on the bus (#708)" test "$rc" -gt 0 -a "$rc" -lt 100
+    check_match "...and the Qt app's log beside it holds nothing new" '^[^'$'\n'']*pressed once$' "$(t667_said)"
+  fi
   ob down "$B" >/dev/null
 }
 
