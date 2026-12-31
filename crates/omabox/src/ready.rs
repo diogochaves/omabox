@@ -262,6 +262,23 @@ fn render_why_from(log: &[u8], node: &[u8], driver: &[u8], other: &[u8]) -> Vec<
     m
 }
 
+/// What a failed up points at when nothing it read says why (#698). doctor --smoke's own up is told
+/// of the releases alone.
+pub const SMOKE_HINT: &str = "omabox doctor --smoke checks this machine and starts a test box; ";
+
+/// Where to go on when up cannot say why the box did not start: a program newer than this omabox
+/// (passt 2026_12_23, #654) looks like this, and a newer omabox is then the way out.
+pub fn way_on() -> Vec<u8> {
+    cat!(
+        "; ",
+        SMOKE_HINT,
+        "this is omabox ",
+        crate::cmd::version::version_text(),
+        ", newer releases: ",
+        crate::newer::PAGE
+    )
+}
+
 /// died_starting COVERS: a box that ended while up waited for it, said with why its labwc could not
 /// render when it logged that (#396), else Hyprland's last line when it logged one (finding 95),
 /// else why share/session.sh ended it (finding 245), else bwrap's own refusal (a jailed caller's
@@ -298,6 +315,7 @@ pub fn died_starting(ctx: &Ctx, covers: bool) -> Exit {
             );
         }
     }
+    let hint = if why.is_empty() { way_on() } else { Vec::new() };
     ctx.die(cat!(
         "box '",
         ctx.name,
@@ -307,7 +325,8 @@ pub fn died_starting(ctx: &Ctx, covers: bool) -> Exit {
         ctx.d,
         "/home/*.log ",
         ctx.d,
-        "/box.log"
+        "/box.log",
+        hint
     ))
 }
 
@@ -1592,6 +1611,14 @@ mod tests {
         assert!(
             said.starts_with("omabox: box 'u' died while starting; logs: "),
             "{said}"
+        );
+        // ...and then, with no cause to name, the way on, in the same line (#698).
+        let v = String::from_utf8(crate::cmd::version::version_text()).unwrap();
+        assert!(
+            said.ends_with(&format!(
+                "/box.log; omabox doctor --smoke checks this machine and starts a test box; this is omabox {v}, newer releases: https://github.com/diogochaves/omabox/releases\n"
+            )) && said.lines().count() == 1,
+            "...no cause: --smoke, the version and the releases: {said}"
         );
         let _ = std::fs::remove_dir_all(shell::path(&ctx.d));
     }

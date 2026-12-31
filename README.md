@@ -35,7 +35,8 @@ On **Fedora, Debian sid and openSUSE Tumbleweed**, build it:
 1.19.0: `up` says "died while starting". Update to fix it.
 
 Supported systems, updating (no system update brings a new omabox, and it does not look for one unless you turn that on) and removing:
-[docs/install.md](docs/install.md). If a box will not start, `omabox doctor` says what is missing.
+[docs/install.md](docs/install.md). If a box will not start: `omabox doctor --smoke` says what is
+missing, then starts one to be sure.
 
 ## Try it
 

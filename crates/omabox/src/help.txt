@@ -1436,7 +1436,7 @@ Arch, Debian and Ubuntu, Fedora, openSUSE, NixOS; Arch's package names for any o
 and asks for nothing. Exit 1 when a check fails, 0 otherwise (warnings too). --json: {ok, os {id,
 id_like, family}, checks [{id, status ok|info|warn|fail, found, fix [...]}], smoke}. --smoke, when
 every check passes, also starts a headless box (doctor-PID), takes a shot (kept: its path is said)
-and takes the box down.
+and takes the box down: a program newer than this omabox can pass every check and start no box.
 @ setup
 `omabox setup --feedback-skill` links the omabox-feedback skill next to the omabox one, for people
 who want to report what omabox got wrong from their own agent sessions: it runs only when you ask

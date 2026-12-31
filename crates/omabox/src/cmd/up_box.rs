@@ -530,7 +530,8 @@ fn wait_up(
                     ctx.label(),
                     "the box's bwrap did not start; see ",
                     d,
-                    "/box.log"
+                    "/box.log",
+                    ready::way_on()
                 )));
             }
             return Err(ready::died_starting(ctx, r.covers));

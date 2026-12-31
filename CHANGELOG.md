@@ -6,6 +6,9 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 ## Unreleased
 
 ### Changed
+- `up` of a box that dies while starting, when no log says why, goes on in the same line to `omabox doctor --smoke`, this
+  omabox's version and the releases page. `omabox doctor` no longer says that boxes can start here: it says that nothing is
+  missing, and that `--smoke` starts one to be sure ([#698](https://github.com/diogochaves/omabox/issues/698)).
 - An action's `--wait` that is not satisfied says so in its last line, what was sent included: `unsatisfied: nothing changed
   in 2.0s; the keys went to ...; the keys were sent: look before sending again`. Two notes came after it on stderr, so a
   caller that kept the last line never read the answer. The notes now come before it, and the tip on `--start 5s` once per
