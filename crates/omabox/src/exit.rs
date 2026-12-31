@@ -325,9 +325,7 @@ impl Ctx {
 
     /// deprecated OLD NEW (#287): the one helper every deprecation warning goes through, `omabox:
     /// deprecated: OLD: write NEW (refused in X.Y)`, the next minor release of the one this was
-    /// built from; OMABOX_STRICT=1 refuses the form at once (usage_die). 1.0 has no live
-    /// deprecation: nothing calls it yet (bash's was called only by the suite too).
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// built from; OMABOX_STRICT=1 refuses the form at once (usage_die).
     pub fn deprecated(&self, old: &[u8], new: &[u8]) -> Res<()> {
         const VERSION: &str = include_str!("../../../VERSION");
         let mut p = VERSION.trim().split('.');
@@ -355,6 +353,20 @@ impl Ctx {
             format!(" (refused in {v})")
         ));
         Ok(())
+    }
+
+    /// The lines of LOG that deprecated said, each once, without `omabox: `.
+    pub fn deprecated_said(log: &[u8]) -> Vec<Vec<u8>> {
+        let mut v: Vec<Vec<u8>> = Vec::new();
+        for l in log.split(|&c| c == b'\n') {
+            if l.starts_with(b"omabox: deprecated: ") {
+                let l = crate::shell::cut_line(&l[b"omabox: ".len()..], 200).to_vec();
+                if !v.contains(&l) {
+                    v.push(l);
+                }
+            }
+        }
+        v
     }
 
     /// Exit as die would, for a refusal a helper has said already.

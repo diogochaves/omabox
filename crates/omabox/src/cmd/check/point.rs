@@ -82,6 +82,7 @@ pub(super) fn check_point(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     // Proofs (#266): what the screen must show, in words (for whoever judges it), and checked.
     let (mut expects, mut etrees, mut ecmd) = (Vec::new(), Vec::new(), Vec::<Vec<u8>>::new());
     let mut eimgs: Vec<Vec<u8>> = Vec::new();
+    let mut warned = false;
     let mut i = 0;
     while i < args.len() {
         let x = &args[i];
@@ -134,7 +135,7 @@ pub(super) fn check_point(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
                 outd = args[i + 1].clone();
                 i += 1;
             }
-            b"--expect" | b"--expect-tree" => {
+            b"--describe" | b"--expect" | b"--expect-tree" => {
                 optarg(ctx, x, v)?;
                 let t = one_line(&args[i + 1]);
                 if t.iter().all(|&c| c == b' ') {
@@ -144,10 +145,15 @@ pub(super) fn check_point(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
                         " takes a text, got an empty one"
                     )));
                 }
-                if x == b"--expect" {
-                    expects.push(t);
-                } else {
+                if x == b"--expect-tree" {
                     etrees.push(t);
+                } else {
+                    expects.push(t);
+                }
+                // (#565: its name before 1.22 reads as a check, beside --expect-tree; it checks nothing)
+                if x == b"--expect" && !warned {
+                    ctx.deprecated(b"check point --expect", b"check point --describe")?;
+                    warned = true;
                 }
                 i += 1;
             }
@@ -703,7 +709,7 @@ pub(super) fn say_expect(p: &[u8]) -> Res<()> {
     Ok(())
 }
 
-/// A plan's `expect` line for a checkpoint's card (none when it has no --expect).
+/// A plan's `expect` line for a checkpoint's card (none when it has no --describe).
 pub(super) fn plan_expect(p: &[u8]) -> Vec<u8> {
     let e = point_expect(p);
     if e.is_empty() {

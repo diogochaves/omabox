@@ -1521,7 +1521,13 @@ fn smoke_box(quiet: bool) -> Smoke {
             Some((_, o)) => sm.error = format!("shot failed: {}", last(&o)),
             None => sm.error = "shot did not start".into(),
         },
-        Some((_, o)) => sm.error = format!("up failed: {}", last(&o)),
+        // (up's way on names --smoke: this is it)
+        Some((_, o)) => {
+            sm.error = format!(
+                "up failed: {}",
+                last(&o).replace(crate::ready::SMOKE_HINT, "")
+            );
+        }
         None => sm.error = "up did not start".into(),
     }
     let _ = run_capture(&exe, &["down", &name]);
@@ -1587,6 +1593,8 @@ fn text(os: &OsRelease, checks: &[Check], smoke: bool) -> Res<()> {
     let fail = checks.iter().filter(|c| c.st == St::Fail).count();
     let warn = checks.iter().filter(|c| c.st == St::Warn).count();
     let w = |n: usize| if n == 1 { "warning" } else { "warnings" };
+    // (a program too new for this omabox passes every check and starts no box, #698)
+    let unsure = "; --smoke starts a box to be sure";
     o.push_str(&if fail > 0 {
         format!(
             "{fail} failed, {warn} {}: boxes cannot start here until the fixes above are made{}\n",
@@ -1595,15 +1603,15 @@ fn text(os: &OsRelease, checks: &[Check], smoke: bool) -> Res<()> {
         )
     } else if warn > 0 {
         format!(
-            "{warn} {}: boxes can start here; the warnings say what will not work or is out of date{}\n",
+            "{warn} {}, nothing a box needs is missing; the warnings say what will not work or is out of date{}\n",
             w(warn),
-            if smoke { "" } else { " (--smoke starts one)" }
+            if smoke { "" } else { unsure }
         )
     } else {
         format!(
-            "all {} checks pass: this machine can run boxes{}\n",
+            "all {} checks pass: nothing a box needs is missing{}\n",
             checks.len(),
-            if smoke { "" } else { " (--smoke starts one)" }
+            if smoke { "" } else { unsure }
         )
     });
     out(o)

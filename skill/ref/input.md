@@ -235,8 +235,10 @@ Sections:
   `, or possibly on layer omarchy-notifications (it is full height at the right edge: …)` while a
   layer spanning the screen, or its whole height or width, is there with a toast up (it takes input
   only on its toasts; Omarchy 4.5's, mapped with none, is not named then), `no window from pid 1240 yet` (run -d); then `no window, layer or focus changed`, or what did (a window
-  opened off screen). When it says both, look (`windows`, `tree`, a shot) before sending again; the
-  input was sent. `unknown` (1) adds nothing. The exit code is the screen's, never the desktop's.
+  opened off screen). It ends in `the keys were sent: look before sending again` (`windows`, `tree`, a
+  shot): that line is the last one (but for `--tree`'s), notes come before it; with `--json` that is
+  `delivered` and `retry`. A tip on `--start 5s`, for a window slow to open, is said once per box.
+  `unknown` (1) adds nothing of the desktop. The exit code is the screen's, never the desktop's.
 - `run -d --wait` while a splash or another window has just closed, and the command has no window or
   layer yet (a menu it opens through the shell is one, a toast is not): it waits up to 5 s more for
   one (within `--timeout`). `none of the command's has opened yet` in a satisfied line: nothing of

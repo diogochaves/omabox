@@ -577,22 +577,15 @@ fn detached(
     }
     let json = st.json;
     let rc = st.end(ctx, "settle", json, b"")?;
-    // (a window that came, settled or still drawing: #655; none: #643)
-    if matches!(rc, 0 | 124) {
-        for n in crate::jobs::cpu_notes(ctx, Some(&jpid)) {
-            say(cat!("note: ", n));
-        }
-    }
     // Not settled, and the job already over: that, not the screen, is the answer (#215).
-    if rc == 124 {
-        if let Some(n) = crate::jobs::vulkan_note(ctx, Some(&jpid)) {
-            say(n);
-        }
-        if let Some(r) = job_ended(ctx, true, true, &jpid, &lname, &ex, cmd)? {
-            return code(r);
-        }
+    if rc == 124
+        && let Some(r) = job_ended(ctx, true, true, &jpid, &lname, &ex, cmd)?
+    {
+        return code(r);
     }
-    settle_sent(rc, b"the command was started", st.looked);
+    if !st.told {
+        settle_sent(rc, b"the command was started", st.looked);
+    }
     code(rc)
 }
 

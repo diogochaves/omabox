@@ -104,6 +104,11 @@ commands for it. It is off until you turn it on: `doctor` then makes one request
 page on GitHub, at most once a day, which says nothing of you or your machine (as any request, it
 comes from your address); with no network it says nothing.
 
+**If a box will not start,** run `omabox doctor --smoke`: it says what is missing, then starts a box, as a machine
+where nothing is missing can still start none. That happens when a program omabox runs on (passt, bubblewrap,
+labwc) is newer than your omabox: 1.18.0 and earlier start no box with passt 2026_12_23, for one. If every check
+passes and the box still dies, update omabox first.
+
 **From a checkout to the package:** `omabox setup --remove` in the checkout, install the package, then
 `omabox setup` (and `omabox setup --aquamarine` for the build above). If you forget the first, the package's `setup` points the skill and the widget at
 itself, finds the checkout's `~/.local/bin/omabox` (which most PATHs find first) and offers to remove it;

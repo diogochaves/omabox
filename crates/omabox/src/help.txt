@@ -77,7 +77,7 @@ omabox: a contained, invisible Hyprland desktop for agents, Omarchy's or plain.
   omabox check run [--approve [--runs N] | --json] [--base DIR] [-o DIR] [--speck N] [--only ID,GLOB...] [--report-scale N]
                    [UP OPTIONS] -- SCENARIO [ARG...]     a visual check: the scenario's checkpoints against a baseline
   omabox check point ID [-b NAME] [--window SEL] [-g "X,Y WxH"] [--ignore "X,Y WxH"]... [--timeout 15s] [-o DIR]
-                     [--expect TEXT]... [--expect-tree TEXT]... [--expect-image FILE]... [--expect-cmd -- CMD [ARG...]]
+                     [--describe TEXT]... [--expect-tree TEXT]... [--expect-image FILE]... [--expect-cmd -- CMD [ARG...]]
                                                          a checkpoint, in a scenario: once still, a shot (and the tree)
   omabox check wants ID...                               in a scenario: does this run take any of them (--only)? exit 0 yes, 1 no
   omabox check diff A.png B.png [--ignore "X,Y WxH"]... [--speck 32] [-o MARKED.png] [--report R.png [--report-scale N]] [--json]
@@ -1129,7 +1129,7 @@ them wanted; the list is in OMABOX_CHECK_ONLY); with --approve it replaces those
 every other kept as it was. --report-scale N (2 to 4) also draws report.png (baseline.png at
 --approve) N times its size, report@Nx.png, for people (a README, a site, a video): the same layout,
 crops at the shots' own pixels on a box of scale N; report.png stays the agent's. Proofs on a
-checkpoint: --expect TEXT says in words what that screen must show ("the menu is open, Beta
+checkpoint: --describe TEXT (before 1.22: --expect, which still works for now, warned) says in words what that screen must show ("the menu is open, Beta
 selected"; not checked: said under its line in check run and --approve, and on its card in
 report.png and baseline.png, for whoever judges a change or approves a baseline); --expect-tree TEXT
 fails it when `tree --find TEXT` of its --window finds nothing; --expect-image FILE when `find
@@ -1446,7 +1446,7 @@ Arch, Debian and Ubuntu, Fedora, openSUSE, NixOS; Arch's package names for any o
 and asks for nothing. Exit 1 when a check fails, 0 otherwise (warnings too). --json: {ok, os {id,
 id_like, family}, checks [{id, status ok|info|warn|fail, found, fix [...]}], smoke}. --smoke, when
 every check passes, also starts a headless box (doctor-PID), takes a shot (kept: its path is said)
-and takes the box down.
+and takes the box down: a program newer than this omabox can pass every check and start no box.
 @ setup
 `omabox setup --feedback-skill` links the omabox-feedback skill next to the omabox one, for people
 who want to report what omabox got wrong from their own agent sessions: it runs only when you ask

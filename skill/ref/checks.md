@@ -136,13 +136,13 @@ pixels each lie alone (a lock screen whose client died: `hyprctl` says locked, t
 
 ```bash
 omabox run -- omarchy-system-lock
-omabox check point lock --expect "the lock screen, its password field focused" \
+omabox check point lock --describe "the lock screen, its password field focused" \
   --expect-cmd -- omarchy-hyprland-session-locked
-omabox check point menu --window myapp --expect "the menu open, Beta selected" \
+omabox check point menu --window myapp --describe "the menu open, Beta selected" \
   --expect-tree 'list item "Beta" [selected]'
 ```
 
-`--expect TEXT` (repeatable) is for you, not checked: said under the checkpoint's line in `check run`
+`--describe TEXT` (repeatable; `--expect` before 1.22) is for you, not checked: said under the checkpoint's line in `check run`
 (`  expect: ...`, not under `same`) and at `--approve`, on its cards in `report.png` and
 `baseline.png`, and in `--json` (`expect`). Judge a change or a baseline against it. `--expect-tree
 TEXT` (repeatable, needs `--window`) fails the checkpoint when `tree --find TEXT` of its window finds
@@ -172,7 +172,7 @@ with `--keep wallpaper` or after a theme set in the box.
 | Symptom | Next step |
 |---|---|
 | "could not connect to display", `omabox-guard` | The agent guard: do it in a box ("The guard, in detail" in agents.md). |
-| `up` refuses or dies before the box is up (a program missing, no render node, user namespaces, "too old") | `omabox doctor` (read-only; `--json`): each failed check with the line that fixes it. Installing is the user's: tell them that line; never sudo. |
+| `up` refuses or dies before the box is up (a program missing, no render node, user namespaces, "too old") | `omabox doctor` (read-only; `--json`): each failed check with the line that fixes it. Installing is the user's: tell them that line; never sudo. Nothing failed: `omabox doctor --smoke` starts a box, and one that dies there too may need a newer omabox (`up` names the version and the releases): tell the user. |
 | Your own shell died after `pkill -f PATTERN` | It matched its own command line: kill by PID, or `omabox run -- pkill -x NAME`. |
 | After a rebuild the app still shows the old build (a single-instance app raised the old window) | Restart it with `omabox run -d --replace --wait -- CMD`, not a kill and a new `run -d`. |
 | `unsatisfied: nothing changed` (124) after `--wait` | Shot; right window focused (`omabox windows`)? Do not resend. |

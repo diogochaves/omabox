@@ -19134,6 +19134,16 @@ from them.
     - In a desk box the link names your real HOME's path, which on the host leads there (read, not tried).
     So the note stays, as `run -d`'s last lines. A plain `run` says it before the command, which may never end. A path
     inside a config file is still not noted: nothing reads those files.
+988. **A program newer than omabox looks like a box that dies with no cause** (2026-12-30, #698, after #654). passt
+    2026_12_23 with an older omabox: every one of `doctor`'s checks passes (they look for the programs, their versions and
+    the kernel's switches), `up` ends in "died while starting" and no log says why. So `up` then names `doctor --smoke`,
+    this version and the releases, in the one line it ends with: `--smoke` and most callers keep only the last line.
+    - Rejected: a warning when passt is newer than the newest one tested. passt is released about monthly and Arch has it
+      in days, so it would be on nearly always, for boxes that start; nothing in a new passt says it changed what we use.
+    - To run another passt, or a labwc that dies, for one command: bind it over /usr/bin's in a user and mount namespace of
+      your own (t_up_dies). A PATH in front does nothing: omabox resets it to /usr/bin.
+    - Said last or not read (#685): 8 agents saw a tip printed after `--wait`'s verdict 27 times and never the verdict. A
+      note belongs before the answer, and stdout's line must hold all of it: stderr is often dropped or read apart.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

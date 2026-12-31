@@ -363,6 +363,8 @@ pub struct Settle {
     pub masks: usize,
     /// SETTLE_LOOKED: a 124 said where the input went and that nothing moved.
     pub looked: bool,
+    /// What the action did all the same was said by end (#685).
+    pub told: bool,
     /// --expect tree TEXT (#319): the text the tree holds once the screen settled, read in the window
     /// EXPECT_SELS picks (the action's) or on the layer EXPECT_LAYER, else the active window.
     pub expect: Vec<u8>,
@@ -1542,6 +1544,81 @@ impl Settle {
             None => "null".to_owned(),
         };
         self.said = Some((res.clone(), reason.clone(), msg.clone()));
+        // What an action did when the answer is not yes, and every note, before the answer or in its
+        // line: the last lines are what a caller that keeps only those reads (#685).
+        // A spot the tool took for a blinker (#307): the wait went on without it, said.
+        if dash("blink") != b"-" {
+            let more = dec(&get("blinks")).unwrap_or(1).saturating_sub(1);
+            let more = match more {
+                0 => Vec::new(),
+                1 => b", and 1 more place that did".to_vec(),
+                n => cat!(", and ", n.to_string(), " more places that did"),
+            };
+            say(cat!(
+                xywh_words(&get("blink")),
+                " kept coming back to how it looked: left out as a blinker",
+                more,
+                " (a blinking or pulsing dot, a looping spinner; --strict counts it)"
+            ));
+        }
+        // run -d's app and NVIDIA's Vulkan: a window that came, settled or still drawing (#655); none
+        // (#643).
+        if self.facts == "run" && res != b"unknown" {
+            for n in crate::jobs::cpu_notes(ctx, Some(&self.fpid)) {
+                say(cat!("note: ", n));
+            }
+            if res == b"unsatisfied"
+                && let Some(n) = crate::jobs::vulkan_note(ctx, Some(&self.fpid))
+            {
+                say(n);
+            }
+        }
+        // (run -d's, while its command runs: its end, said by run -d after this, is the answer else)
+        let sent: &[u8] = if self.facts == "run"
+            && !self.fpid.is_empty()
+            && crate::jobs::job_over(ctx, &self.fpid).is_none()
+        {
+            b"the command was started"
+        } else {
+            sent
+        };
+        if res != b"satisfied" && !sent.is_empty() {
+            self.told = true;
+            let missed_only = res == b"unsatisfied" && missed;
+            if res == b"unsatisfied" && !missed && reason == b"nothing" {
+                self.start_tip(ctx);
+            }
+            if json {
+                if missed_only {
+                    say(cat!(
+                        sent,
+                        " all the same (the screen settled; 124 is about the tree): look before sending anything again"
+                    ));
+                } else {
+                    let rc = if res == b"unsatisfied" { 124 } else { 1 };
+                    settle_sent(rc, sent, self.looked);
+                }
+            } else if res == b"unsatisfied" {
+                let look: &[u8] = if missed_only || self.looked {
+                    b": look before "
+                } else {
+                    b": take a shot (omabox shot) before "
+                };
+                let again: &[u8] = if self.facts == "run" {
+                    b"starting it again"
+                } else {
+                    b"sending again"
+                };
+                msg = cat!(msg, "; ", sent, look, again);
+            } else {
+                msg = cat!(
+                    msg,
+                    "; ",
+                    sent,
+                    " before the screen could be watched to the end"
+                );
+            }
+        }
         if !self.quiet && json {
             let r = Args::new(&["-nc"])
                 .kv("--arg", "res", &res)
@@ -1582,62 +1659,41 @@ impl Settle {
         } else if !self.quiet {
             let _ = out(cat!(res, ": ", msg, "\n", tree_lines));
         }
-        // A spot the tool took for a blinker (#307): the wait went on without it, said.
-        if dash("blink") != b"-" {
-            let more = dec(&get("blinks")).unwrap_or(1).saturating_sub(1);
-            let more = match more {
-                0 => Vec::new(),
-                1 => b", and 1 more place that did".to_vec(),
-                n => cat!(", and ", n.to_string(), " more places that did"),
-            };
-            say(cat!(
-                xywh_words(&get("blink")),
-                " kept coming back to how it looked: left out as a blinker",
-                more,
-                " (a blinking or pulsing dot, a looping spinner; --strict counts it)"
-            ));
-        }
         Ok(match res.as_slice() {
             b"satisfied" => 0,
-            b"unsatisfied" => {
-                if !sent.is_empty() && missed {
-                    say(cat!(
-                        sent,
-                        " all the same (the screen settled; 124 is about the tree): look before sending anything again"
-                    ));
-                } else if !sent.is_empty() {
-                    settle_sent(124, sent, self.looked);
-                    // (#535: a dialog that took longer than --start to open came 0.15 s after the 124)
-                    // (only where --start was the limit: a --timeout as short or shorter was the
-                    // caller's own)
-                    let ms = |o: &[u8], d: u64| {
-                        self.args
-                            .windows(2)
-                            .find(|w| w[0] == o)
-                            .and_then(|w| String::from_utf8_lossy(&w[1]).parse::<u64>().ok())
-                            .unwrap_or(d)
-                    };
-                    let (start, timeout) = (ms(b"--start", 2000), ms(b"--timeout", 10_000));
-                    if reason == b"nothing" && start < timeout {
-                        let now = if self.args.iter().any(|a| a == b"--start") {
-                            format!("{start}ms")
-                        } else {
-                            "2s (the default)".into()
-                        };
-                        say(format!(
-                            "nothing began to change within --start {now}: a window an app is slow to open (a file chooser, a first dialog) may come later; --start 5s waits longer for it"
-                        ));
-                    }
-                }
-                124
-            }
-            _ => {
-                if !sent.is_empty() {
-                    settle_sent(1, sent, self.looked);
-                }
-                1
-            }
+            b"unsatisfied" => 124,
+            _ => 1,
         })
+    }
+}
+
+impl Settle {
+    /// A dialog that took longer than --start to open came 0.15 s after the 124 (#535): said once per
+    /// box, and only where --start was the limit (a --timeout as short or shorter was the caller's own).
+    fn start_tip(&self, ctx: &Ctx) {
+        let ms = |o: &[u8], d: u64| {
+            self.args
+                .windows(2)
+                .rev()
+                .find(|w| w[0] == o)
+                .and_then(|w| String::from_utf8_lossy(&w[1]).parse::<u64>().ok())
+                .unwrap_or(d)
+        };
+        // (run -d waits 5 s unless told: its default is not in args)
+        let default = if self.facts == "run" { 5000 } else { 2000 };
+        let start = ms(b"--start", default);
+        // (at 5 s or more, --start 5s is no advice)
+        if start >= 5000 || start >= ms(b"--timeout", 10_000) {
+            return;
+        }
+        let noted = std::fs::File::create_new(ctx.at("noted-start"));
+        if noted.is_err_and(|e| e.kind() == std::io::ErrorKind::AlreadyExists) {
+            return;
+        }
+        say(format!(
+            "tip, said once per box: a window slow to open (a file chooser) can come after --start ({}s unless given); --start 5s waits longer for it",
+            default / 1000
+        ));
     }
 }
 
@@ -2169,7 +2225,7 @@ mod tests {
         let one = "satisfied still t=2100 first=40 last=1790 change=1706,59,6,6 ignored=1706,59,6,6 why=blinker late=- blink=1706,59,6,6 blinks=1 frames=60";
         assert_eq!(
             end(one, false),
-            "satisfied: still after 2.10s (last change 1.79s at 1706,59 6x6; ignored 6x6 at 1706,59: blinker)\nomabox: 1706,59 6x6 kept coming back to how it looked: left out as a blinker (a blinking or pulsing dot, a looping spinner; --strict counts it)\nrc 0",
+            "omabox: 1706,59 6x6 kept coming back to how it looked: left out as a blinker (a blinking or pulsing dot, a looping spinner; --strict counts it)\nsatisfied: still after 2.10s (last change 1.79s at 1706,59 6x6; ignored 6x6 at 1706,59: blinker)\nrc 0",
             "a blinker: named in the line, said on stderr"
         );
         let three = one.replace("blinks=1", "blinks=3");
@@ -2255,7 +2311,11 @@ mod tests {
     }
 
     fn jqv(js: &str, prog: &str) -> String {
-        let line = js.lines().next().unwrap_or_default();
+        // (what was said on stderr comes before the document)
+        let line = js
+            .lines()
+            .find(|l| !l.starts_with("omabox: "))
+            .unwrap_or_default();
         String::from_utf8_lossy(
             &jq::jq(&["-c", prog], Some(line.as_bytes()), jq::Err::Inherit).text(),
         )
@@ -2353,13 +2413,33 @@ mod tests {
         );
         assert_eq!(
             se(nothing, "keys", &s, &s, false),
-            "unsatisfied: nothing changed in 2.00s; the keys went to foot \"K\" (focused); no window, layer or focus changed\nomabox: the keys were sent all the same (124 is about the screen): look before sending anything again\nomabox: nothing began to change within --start 2s (the default): a window an app is slow to open (a file chooser, a first dialog) may come later; --start 5s waits longer for it\nrc 124",
+            "omabox: tip, said once per box: a window slow to open (a file chooser) can come after --start (2s unless given); --start 5s waits longer for it\nunsatisfied: nothing changed in 2.00s; the keys went to foot \"K\" (focused); no window, layer or focus changed; the keys were sent: look before sending again\nrc 124",
             "...a 124: where the keys went, and that nothing moved; look before sending again"
         );
         assert_eq!(
             se(nothing, "click", &s, b"", false),
-            "unsatisfied: nothing changed in 2.00s; the click at 900,450 was on zenity \"Save as\" (its 100,50)\nomabox: the keys were sent all the same (124 is about the screen): take a shot (omabox shot) before sending anything again\nomabox: nothing began to change within --start 2s (the default): a window an app is slow to open (a file chooser, a first dialog) may come later; --start 5s waits longer for it\nrc 124",
+            "omabox: tip, said once per box: a window slow to open (a file chooser) can come after --start (2s unless given); --start 5s waits longer for it\nunsatisfied: nothing changed in 2.00s; the click at 900,450 was on zenity \"Save as\" (its 100,50); the keys were sent: take a shot (omabox shot) before sending again\nrc 124",
             "...the desktop not read after: where the click went, nothing claimed; a shot as before"
+        );
+        // (run -d's own --start is 5 s: the tip only for a shorter one the caller gave, #685)
+        let run = |args: &[&[u8]]| {
+            let mut st = watch(
+                "ready 1920x1080",
+                &[&format!("{nothing}\n")],
+                Duration::ZERO,
+            );
+            st.facts = "run";
+            st.args = args.iter().map(|a| a.to_vec()).collect();
+            let sys = Stub { after: Vec::new() };
+            ended(&mut st, &sys, "settle", false, b"the command was started")
+        };
+        assert!(
+            run(&[]).starts_with("unsatisfied: "),
+            "run -d --wait: no tip"
+        );
+        assert!(
+            run(&[b"--start", b"1000"]).starts_with("omabox: tip, said once per box: a window slow to open (a file chooser) can come after --start (5s unless given); --start 5s"),
+            "...but with a --start under 5 s, its own default said"
         );
         assert_eq!(
             se(yes, "keys", b"", &s, false),
@@ -2407,6 +2487,23 @@ mod tests {
             jqv(&out, "[.result, .delivered, .retry]"),
             r#"["unsatisfied","sent","unsafe"]"#,
             "...an action whose change was not seen: sent, not verified, unsafe to send again (#547)"
+        );
+        assert!(
+            out.starts_with("omabox: ")
+                && out.lines().rev().nth(1).is_some_and(|l| l.starts_with('{')),
+            "...said on stderr before the document, which is last (#685): {out}"
+        );
+        let out = se(
+            "unknown lost t=2000 first=- last=- change=- ignored=- why=- frames=60",
+            "keys",
+            &s,
+            &s,
+            false,
+        );
+        assert_eq!(
+            out,
+            "unknown: box 'u': its Hyprland did not answer (hung? omabox log -b u; omabox down u); the keys were sent before the screen could be watched to the end\nrc 1",
+            "...unknown: one line too (#685)"
         );
         let out = se(yes, "run", &wf_snap("."), &wf_snap("."), true);
         assert_eq!(

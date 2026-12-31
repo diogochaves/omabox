@@ -51,6 +51,20 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 - A `run -d` app that crashed or was killed (`pkill -9`) no longer leaves a line of omabox's own script in its log, but a
   plain one: `omabox: the command was killed by SIGKILL (137)`
   ([#695](https://github.com/diogochaves/omabox/issues/695)).
+### Deprecated
+- `check point --expect TEXT` is now `check point --describe TEXT`: it is a caption for whoever judges the shot and checks
+  nothing, unlike `--expect-tree`, `--expect-image` and `--expect-cmd` beside it. `--expect` works until 1.23, with a
+  warning, which `check run` passes on from its scenario; the `expect` field in `--json` keeps its name
+  ([#565](https://github.com/diogochaves/omabox/issues/565)).
+
+### Changed
+- `up` of a box that dies while starting, when no log says why, goes on in the same line to `omabox doctor --smoke`, this
+  omabox's version and the releases page. `omabox doctor` no longer says that boxes can start here: it says that nothing is
+  missing, and that `--smoke` starts one to be sure ([#698](https://github.com/diogochaves/omabox/issues/698)).
+- An action's `--wait` that is not satisfied says so in its last line, what was sent included: `unsatisfied: nothing changed
+  in 2.0s; the keys went to ...; the keys were sent: look before sending again`. Two notes came after it on stderr, so a
+  caller that kept the last line never read the answer. The notes now come before it, `run -d --wait`'s on Vulkan included,
+  and the tip on `--start 5s` once per box. `--json` is as it was ([#685](https://github.com/diogochaves/omabox/issues/685)).
 
 ## 1.21.0 — 2026-12-30
 
