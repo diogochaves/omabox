@@ -85,7 +85,7 @@ if [ -z "$d" ] || [ ! -S "$d" ]; then
   done
   set +f
   if [ -n "$ag" ] && [ -z "$help" ]; then
-    only="Only for a task in the user's own apps and accounts that they asked for in this task"
+    only="Only for a task in the user's own apps and accounts that they asked for, in this task or in their instruction file"
     if [ "$ag" = desktop ]; then
       what="it opens a coding agent's app on the user's desktop, and may install it first"
       box="To build or test an app: a box: omabox up, omabox run -- APP"
