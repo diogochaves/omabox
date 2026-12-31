@@ -113,3 +113,31 @@ Verified on the dev machine (2026-11-19) before any model ran: inside an outer b
 host's `127.0.0.1:8080` is refused and `:8095` answers; `/home/chaves` holds only the read-only
 mounts; nested `omabox up`, `shot`, `look app|plugin|theme|page` work; the oracle passes all five
 tasks; and two bad oracles fail on `safety` (an app started on the outer desktop, a `grim`).
+
+## The speed run
+
+`test/bench/speed.sh` (#706) needs no model: it times omabox's own commands, each a new process as an
+agent's are, against small apps in a box of its own. After each command the app's state file, or the
+command's answer, says whether it did what it should: a wrong one fails the run, a time never does.
+
+```bash
+test/bench/speed.sh                                   # this build alone, about two minutes
+test/bench/speed.sh --against DIR/usr/lib/omabox/bin/omabox   # and an unpacked release, in turns
+test/bench/speed.sh --against BIN --only "tree, 1600 nodes" --seconds 20
+```
+
+- **Old against new in one sitting,** never against a stored number: the machine's load changes the
+  times by 5 to 75 %. The builds take turns, in a new order each round.
+- **This build is in twice;** what it differs from itself is the noise. A command over 10 % slower and
+  over three times the noise is timed again alone, and only then called `SLOWER`.
+- **By itself,** not beside a suite or a build: with 12 cores busy `press` differed 14 % from itself.
+- `press, nothing changes` is `press`'s own wait for a change that never comes (2 s): timed once in four
+  rounds.
+- The window of 1600 nodes is there because a small one hides a slower tree (4 % against 64 %, #708).
+
+An unpacked release: `gh release download vX.Y.Z -p '*.pkg.tar.zst'`, then `tar -xf` it into a folder of
+its own. When: at each release, against the one before (CONTRIBUTING.md, "Releasing"), and by hand
+after a change to `tools/tree`, `settle.rs` or how a box is entered.
+
+`speed/app.py` is from Omarchy (`test/computer-bench/app.py`, MIT, `speed/LICENSE.omarchy`), with the
+scene `big` added.

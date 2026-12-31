@@ -79,6 +79,9 @@ For the maintainer; this is the only list. Times are the maintainer's machine's 
    - `test/distros.sh --boxes`, boxes on Arch, Debian sid and openSUSE Tumbleweed in containers: about
      6 minutes.
    - `test/distros-vm.sh arch fedora`, the same in VMs: about 5 minutes for Arch and 9 for Fedora.
+   - `test/bench/speed.sh --against BIN`, BIN the last release's omabox (`test/bench/README.md`, "The speed
+     run"), with nothing else running: about 3 minutes. A command it calls `SLOWER` is a question: fix it,
+     or say in the CHANGELOG why it is meant.
 2. One commit, `omabox X.Y.Z`: `VERSION`, `plugin/manifest.json`'s `version` and
    `plugin/Panel.qml`'s `pluginVersion` all to X.Y.Z; in `CHANGELOG.md`, `## Unreleased` becomes
    `## X.Y.Z — DATE` with a short summary under it.
