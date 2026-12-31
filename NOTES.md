@@ -19028,13 +19028,22 @@ from them.
 980. **Two windows of one title had one tree, the first's** (2026-12-30, #700): `press --window` pressed in the other one.
     AT-SPI gives nothing that names a Wayland window: no address, and every frame says it is at 0,0. What there is: name,
     size, ACTIVE. Measured with twin windows in GTK 3, GTK 4, Qt widgets and Qt Quick, tiled: the frame's size is
-    Hyprland's, and exactly the frame of Hyprland's active window is ACTIVE.
+    Hyprland's, and exactly the frame of Hyprland's active window is ACTIVE (but see the popup).
     - Tiled twins are usually the same size, so size alone seldom tells: it is the active state that does. Of two, both on
       the bus, the inactive one is told as well (the other is active), as for layers.
     - **One frame of that title is no proof either**: the app may publish only one of its two (a bare GDK surface beside a
       GTK window). So Hyprland's windows of the title are counted too (`--peers`), not the frames alone.
     - Size and active disagreeing (a resize or a focus on its way to the app) is a refusal, and ACTIVE is read until two
-      reads 60 ms apart agree.
+      reads 60 ms apart agree; none ACTIVE, where one is due, only after a third of a second.
+    - **A popup breaks it in GTK 4** (2026-12-31): opened in the window that is not Hyprland's active one (by its action,
+      no click), it takes the keyboard by its grab, so its frame is ACTIVE, the other not, and `activewindow` does not
+      change. The two were swapped, exit 0, as long as it was open; a `focus` dispatch does nothing then. GTK 3 (the popup
+      is ACTIVE by itself) and Qt widgets (nothing changes) are safe. Hyprland says nothing of popups or of who has the
+      keyboard, so the tree is asked: a menu, or a thing beside its parent, not in it. Not seen: a plain popover drawn
+      wholly over a large parent, no menu.
+    - So a window told once is kept (`omabox-tree.told` in the box, address to bus name and path), or `press --text`
+      would lose the window it had just opened a list in. ACTIVE saying another with no popup open drops it and refuses.
+    - After Escape Hyprland gives the keyboard to no window until the next focus: none ACTIVE, the active window refused too.
     - Rejected: focusing the window for the caller. A read must not change what it reads.
 981. **One application read off the bus, none of the others asked** (2026-12-30, #708; at-spi2-core 2.62.2, its source read).
     Finding 968's `ATSPI_DISABLE_P2P` took from a GTK 3 read its own connection, and with it half its speed.

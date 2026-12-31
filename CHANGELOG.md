@@ -8,8 +8,9 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 ### Fixed
 - Two windows of one app with the same title (two new documents, two equal dialogs): `controls`, `tree`, `press`,
   `click --find` and `wait tree` used the first one's tree for both, so `press --window` could press a button in the wrong
-  window and say it had. Each window now gets its own, told by its size, then by which of them is active; when neither
-  tells, the command refuses, names the ambiguity and says how to focus the window first. In a box started before the
+  window and say it had. Each window now gets its own, told by its size, then by which of them is active, and is known from
+  then on; when neither tells, or a menu open in one of them (GTK 4) hides which is active, the command refuses, names the
+  ambiguity and says what to do first. In a box started before the
   update these commands refuse such windows until it is started again
   ([#700](https://github.com/diogochaves/omabox/issues/700)).
 - `tree`, `controls`, `press` and `wait tree` read a large GTK 3 window as fast as 1.20.0 did (1.21.0 took some 70 %

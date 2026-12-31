@@ -133,6 +133,7 @@ Sections:
   `click`.
 - Two windows of one app with the same title and size, neither active: `controls`, `tree`, `press` and
   `click --find` refuse (exit 1, `cannot be told: focus the window first: COMMAND`): run that command, then again.
+  Read each once before you open a menu in one: a window told once stays known.
 - `--layer NS` on the Omarchy shell's layers lists their text items (`text item`), which `press`
   clicks with the pointer (`clicked at X,Y`), as `click --layer NS --find TEXT` does. Nothing
   published (a terminal, XWayland, a canvas, Chromium without `--force-renderer-accessibility`):

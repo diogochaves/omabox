@@ -19,7 +19,8 @@
 // its windows (egui's root viewport, not its child ones), and that one's tree is not this window's.
 // --peers: the application's other windows titled TITLE, as Hyprland has them (their sizes, * after the
 // active one; --active: whether this one is it): a title is enough only when one window and one frame
-// have it, else size and then the active one tell (#700, frame_of_several).
+// have it, else size and then the active one tell (#700, frame_of_several). --address: the window's own in
+// Hyprland, under which the frame it was told to be is kept in $XDG_RUNTIME_DIR/omabox-tree.told.
 //
 // A line is `role "name" 'text' =value [states] @x,y wxh`, indented two spaces a level; the bounds are
 // in window coordinates, what `omabox click --window` takes. Anonymous containers, hidden nodes, a
@@ -149,6 +150,7 @@
 #include <string.h>
 #include <strings.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <time.h>
@@ -174,6 +176,7 @@
 
 static int opt_all, opt_json, opt_past, opt_controls, win_w = -1, win_h = -1, opt_layer, layer_ox, layer_oy, active_hint = -1, twins;
 static const char *peers; // --peers: the app's other windows of --title's title
+static const char *address; // --address: the window's, to know its frame again (told_frame)
 static const char *find, *click, *layer_ns;
 static int qt_app; // the window's application is a Qt one (main)
 static int nodes, lines, matched, truncated, click_index;
@@ -1644,7 +1647,8 @@ static int is_active(AtspiAccessible *f) {
 }
 
 // The one frame of C that is active, else -1 (none, or several). Read until two reads 60 ms apart agree:
-// an app told of a new focus a moment ago may not have taken it in yet.
+// an app told of a new focus a moment ago may not have taken it in yet. One is due (Hyprland has one of
+// these windows active), so none is believed only after a third of a second.
 static int sole_active(GPtrArray *c) {
     int was = -2;
     for (int k = 0; k < 8; k++) {
@@ -1652,19 +1656,89 @@ static int sole_active(GPtrArray *c) {
         for (guint i = 0; i < c->len; i++)
             if (is_active(c->pdata[i])) act++, at = (int)i;
         if (act != 1) at = -1;
-        if (at == was) return at;
+        if (at == was && (at >= 0 || k >= 6)) return at;
         was = at;
         g_usleep(60000);
     }
     return -1;
 }
 
+// Whether a menu or a list is open in GTK 4 window F: its popup takes the keyboard, which makes F ACTIVE
+// though Hyprland's active window is still another (#700, finding 980). GTK 4 puts a popup under the widget
+// it belongs to and says of it only its role and its place: a menu, or a thing beside its parent rather
+// than in it (what is scrolled out of view still crosses its parent). LEFT: the nodes to look at.
+// 1 open, 0 not, -1 not known (cut short).
+static int popup_in(AtspiAccessible *a, const int in[4], int *left) {
+    gint n = child_count(a);
+    for (int i = 0; i < n; i++) {
+        if ((*left)-- <= 0 || stalled || (deadline_at && now() > deadline_at)) return -1;
+        AtspiAccessible *c = child_at(a, i);
+        if (!c) continue;
+        int b[4], r = 0;
+        AtspiStateSet *ss = atspi_accessible_get_state_set(c);
+        if (ss && atspi_state_set_contains(ss, ATSPI_STATE_SHOWING)) {
+            int placed = extents_in(c, ATSPI_COORD_TYPE_WINDOW, b) && b[2] > 0 && b[3] > 0;
+            // (a popup's shadow reaches a few pixels over its parent)
+            if (atspi_accessible_get_role(c, NULL) == ATSPI_ROLE_MENU) r = 1;
+            else if (placed && in[2] > 0 && in[3] > 0)
+                r = MIN(b[0] + b[2], in[0] + in[2]) - MAX(b[0], in[0]) <= 8 && in[2] > 16 && b[2] > 16 ? 1
+                  : MIN(b[1] + b[3], in[1] + in[3]) - MAX(b[1], in[1]) <= 8 && in[3] > 16 && b[3] > 16 ? 1 : 0;
+            if (!r) r = popup_in(c, placed ? b : in, left);
+        }
+        if (ss) g_object_unref(ss);
+        g_object_unref(c);
+        if (r) return r;
+    }
+    return 0;
+}
+static int popup_open(AtspiAccessible *f) {
+    char *kit = atspi_accessible_get_toolkit_name(f, NULL), *v = atspi_accessible_get_toolkit_version(f, NULL);
+    int gtk4 = kit && !strcmp(kit, "GTK") && !(v && *v == '3'), b[4] = {0, 0, 0, 0}, left = 20000;
+    g_free(kit);
+    g_free(v);
+    if (!gtk4) return 0;
+    extents_in(f, ATSPI_COORD_TYPE_WINDOW, b);
+    return popup_in(f, b, &left);
+}
+
+// Which frame each window of several with one title was told to be, "ADDRESS BUS PATH" a line, the last of an
+// address the one that counts ("-": none any more): neither changes while the window lives, and once a menu
+// is open in one of them the active state no longer tells (popup_open).
+static char *told_file(void) {
+    const char *rt = getenv("XDG_RUNTIME_DIR");
+    return rt && address && *address ? g_build_filename(rt, "omabox-tree.told", NULL) : NULL;
+}
+static char *told_read(void) {
+    char *file = told_file(), *all = NULL, *id = NULL;
+    if (file) g_file_get_contents(file, &all, NULL, NULL);
+    char **ls = g_strsplit(all ? all : "", "\n", -1);
+    size_t n = file ? strlen(address) : 0;
+    for (char **l = ls; file && *l; l++)
+        if (!strncmp(*l, address, n) && (*l)[n] == ' ') g_free(id), id = g_strdup(*l + n + 1);
+    g_strfreev(ls);
+    g_free(all);
+    g_free(file);
+    return id;
+}
+static void told_write(const char *id) {
+    char *file = told_file(), *was = told_read();
+    int fd = file && id && g_strcmp0(id, was) ? open(file, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | O_NOFOLLOW, 0600) : -1;
+    if (fd >= 0) {
+        char *l = g_strdup_printf("%s %s\n", address, id);
+        if (write(fd, l, strlen(l)) < 0) {} // (not kept: told anew the next time)
+        g_free(l);
+        close(fd);
+    }
+    g_free(file);
+    g_free(was);
+}
+
 static int near_size(int w, int h) { return abs(w - win_w) <= 2 && abs(h - win_h) <= 2; }
 
 // Several windows or frames have TITLE (#700): which of the frames C is the window's, or -1, said. By
 // size, when one frame has it and Hyprland has no other window of TITLE that size (PEERS, its other
-// ones: "WxH" each, "*" after the active one); else by which is active. Never a guess: what is read
-// here is pressed.
+// ones: "WxH" each, "*" after the active one); else by which is active, unless a menu is open there. One
+// told before is the same still. Never a guess: what is read here is pressed.
 static int frame_of_several(GPtrArray *c, const char *title) {
     int all = 1, same = 1, peer_active = 0;
     char **ps = g_strsplit(peers ? peers : "", " ", -1);
@@ -1698,8 +1772,22 @@ static int frame_of_several(GPtrArray *c, const char *title) {
         if (win_w > 0 && frame_size(c->pdata[i], &w, &h) && !near_size(w, h)) continue;
         is[i] = TRUE, fits++, fit = (int)i;
     }
-    int act = active_hint == 1 || peer_active ? sole_active(c) : -1, at = -1;
-    if (fits == 1 && same == 1) {
+    int due = active_hint == 1 || peer_active, act = due ? sole_active(c) : -1, at = -1, menu = 0, before = -1;
+    char *told = told_read();
+    for (guint i = 0; told && i < c->len; i++) {
+        char *id = seen_key(c->pdata[i]);
+        if (id && !strcmp(id, told)) before = (int)i;
+        g_free(id);
+    }
+    if (act >= 0 && !(before >= 0 && (act == before) == (active_hint == 1))) {
+        menu = popup_open(c->pdata[act]);
+        if (menu) act = -1;
+    }
+    if (before >= 0) {
+        // (the active state says another: one of the two was told wrong, so neither counts now)
+        if (act < 0 || (active_hint == 1 ? act == before : act != before)) at = before;
+        else told_write("-");
+    } else if (fits == 1 && same == 1) {
         // (the two ways to tell must not disagree: a size on its way to the app)
         if (act < 0 || (act == fit) == (active_hint == 1)) at = fit;
     } else if (active_hint == 1) {
@@ -1710,11 +1798,20 @@ static int frame_of_several(GPtrArray *c, const char *title) {
             if (is[i] && (int)i != act) other = (int)i;
         at = other;
     }
+    g_free(told);
     g_free(is);
-    if (at < 0) {
+    if (at >= 0) {
+        char *id = seen_key(c->pdata[at]);
+        told_write(id);
+        g_free(id);
+    } else {
         fprintf(stderr, "its application has %d window%s titled \"%s\", %d of them %dx%d as this one, and publishes %u with that name: "
                         "which one it is cannot be told", all, all == 1 ? "" : "s", title, same, win_w, win_h, c->len);
-        fputs(active_hint == 1 ? ", though it is the active one: give it a size of its own (omabox window --size)\n" : ": focus the window first\n", stderr);
+        fputs(menu > 0 ? " while a menu or a list is open in one of them: close it first (omabox keys Escape), then focus the window\n"
+              : menu < 0 ? ": looking for an open menu in the active one took too long: give it a size of its own (omabox window --size)\n"
+              : active_hint == 1 ? ", though it is the active one, as its application does not say so (yet): try again, or focus another window "
+                                   "and then this one, or give it a size of its own (omabox window --size)\n"
+              : ": focus the window first\n", stderr);
     }
     return at;
 }
@@ -2768,6 +2865,7 @@ static int tree_main(int argc, char **argv) {
         else if (!strcmp(a, "--stdin")) act_stdin = 1;
         else if (!strcmp(a, "--twins") && v) twins = atoi(argv[++i]);
         else if (!strcmp(a, "--peers") && v) peers = argv[++i];
+        else if (!strcmp(a, "--address") && v) address = argv[++i];
         else if (!strcmp(a, "--deadline-ms") && v) deadline_ms = atoi(argv[++i]);
         else if (!strcmp(a, "--size") && v) {
             if (sscanf(argv[++i], "%dx%d", &win_w, &win_h) != 2) win_w = win_h = -1;
@@ -2779,7 +2877,7 @@ static int tree_main(int argc, char **argv) {
             v = argv[++i];
             active_hint = !strcmp(v, "yes") ? 1 : !strcmp(v, "no") ? 0 : -1;
         } else {
-            fprintf(stderr, "usage: omabox-tree --pid PID [--title TITLE | --layer] [--size WxH] [--twins N] [--peers \"WxH[*]...\"] [--offset X,Y] [--namespace NS] [--active yes|no] "
+            fprintf(stderr, "usage: omabox-tree --pid PID [--title TITLE | --layer] [--size WxH] [--twins N] [--peers \"WxH[*]...\"] [--address 0x...] [--offset X,Y] [--namespace NS] [--active yes|no] "
                             "[--find TEXT | --click TEXT [--index N] | --controls | --act VERB --bus BUS --path PATH --role ROLE (--name NAME [--option TEXT [--index N]] | --stdin)] "
                             "[--json | --past] [--all] [--deadline-ms N]\n");
             return 2;

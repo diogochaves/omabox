@@ -25008,6 +25008,83 @@ PY
   ob down "$B" >/dev/null
 }
 
+# ...and with a list or a menu open in one of them, whose popup has the keyboard: a GTK 4 frame is ACTIVE by it
+# while Hyprland's active window is still the other one, so the active state then tells the two swapped (#700).
+t_tree_same_title_open() {
+  local B=$P-two H rc out a1 a2
+  python3 -c 'import gi; gi.require_version("Gtk", "4.0")' >/dev/null 2>&1 || { skip "a list open in one of two windows of one title" "no GTK 4 for python here"; return; }
+  up_ok "$B" --no-shell --net isolated || { no "up" "$UP_OUT"; return; }
+  H=$(ob path -b "$B" --home)
+  cat > "$H/open4.py" <<'PY'
+import gi, sys
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk, GLib, Gio
+wins, combos = [], []
+for i in (1, 2):
+    w = Gtk.Window(title="W%d" % i); w.set_default_size(400, 300)
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    c = Gtk.DropDown.new_from_strings(["%s%d" % (t, i) for t in "ABC"])
+    menu = Gio.Menu(); menu.append("Item %d" % i, "win.item")
+    m = Gtk.MenuButton(label="Menu %d" % i, menu_model=menu)
+    said = Gtk.Label(label="said nothing")
+    a = Gio.SimpleAction.new("item", None); a.connect("activate", lambda _a, _p, s=said, i=i: s.set_text("item %d" % i))
+    g = Gio.SimpleActionGroup(); g.add_action(a); w.insert_action_group("win", g)
+    for x in (Gtk.Label(label="I am %d" % i), c, m, said): box.append(x)
+    w.set_child(box); w.present(); wins.append(w); combos.append(c)
+def go(*_):
+    for w in wins: w.set_title("Untitled")
+    if len(sys.argv) > 1: combos[1].activate()
+    return False
+def poll():
+    import os
+    return go() if os.path.exists("/home/sbx/go") else True
+GLib.timeout_add(100, poll)
+GLib.MainLoop().run()
+PY
+  addr() { ob windows -b "$B" --json | jq -r --arg t "$1" '.[] | select(.title == $t).address'; }
+  who() { ob tree -b "$B" --window "$1" 2>&1 | grep -oE 'I am [12]|close it first \(omabox keys Escape\)' | head -1; }
+  # shellcheck disable=SC2329 # called through check
+  is_active() { ob windows -b "$B" --json | jq -e --arg a "$1" '.[] | select(.address == $a).active' >/dev/null; }
+  start() {
+    rm -f "$H/go"
+    ob run -b "$B" -d -- env GSK_RENDERER=cairo python3 /home/sbx/open4.py "$@" >/dev/null 2>&1
+    for out in W1 W2; do ob wait -b "$B" --timeout 20s window "title:^$out\$" >/dev/null; done
+    a1=$(addr W1) a2=$(addr W2)
+    ob hyprctl -b "$B" dispatch "hl.dsp.focus({ window = \"address:$a1\" })" >/dev/null 2>&1
+    ob wait -b "$B" --timeout 5s window "$a1" --focused >/dev/null 2>&1
+    until_ok 10 bash -c "'$CLI' tree -b '$B' --window '$a2' --find 'I am 2' >/dev/null 2>&1" >/dev/null
+    touch "$H/go"
+    until_ok 10 bash -c "[ \"\$('$CLI' windows -b '$B' --json | jq '[.[] | select(.title == \"Untitled\")] | length')\" = 2 ]" >/dev/null
+  }
+  start
+  rc=0; out=$(ob press -b "$B" A2 --window "$a2" --text B2 2>&1) || rc=$?
+  check_eq "an option chosen in the window that is not active of two of one title: exit 0" 0 "$rc" "$out"
+  check_eq "...in that window" "combo box \"B2\"" "$(ob tree -b "$B" --window "$a2" 2>&1 | grep -oE 'combo box "[ABC][12]"')"
+  check_eq "...and not in the other" "combo box \"A1\"" "$(ob tree -b "$B" --window "$a1" 2>&1 | grep -oE 'combo box "[ABC][12]"')"
+  ob hyprctl -b "$B" dispatch "hl.dsp.focus({ window = \"address:$a1\" })" >/dev/null 2>&1
+  ob wait -b "$B" --timeout 5s window "$a1" --focused >/dev/null 2>&1
+  check_eq "...each told, the other one active" "I am 1 I am 2" "$(who "$a1") $(who "$a2")"
+  ob press -b "$B" "Menu 2" --role "toggle button" --window "$a2" --no-changes >/dev/null 2>&1
+  until_ok 5 bash -c "'$CLI' tree -b '$B' --window '$a2' --find 'Item 2' >/dev/null 2>&1" >/dev/null
+  check_eq "a menu opened in the window that is not active: both windows still told, as before it" "I am 1 I am 2" "$(who "$a1") $(who "$a2")"
+  ob press -b "$B" "Item 2" --window "$a2" --no-changes >/dev/null 2>&1
+  check "...and its item is pressed there" ob wait -b "$B" --timeout 5s tree "item 2" --window "$a2"
+  ob run -b "$B" -- pkill -f open4.py >/dev/null 2>&1 || true
+  ob wait -b "$B" --timeout 10s window 'title:^Untitled$' --gone >/dev/null 2>&1 || true
+  # Opened before either was ever told.
+  start list
+  sleep 0.5
+  check "a list its app opened in the window that is not active: Hyprland's active one is the other" is_active "$a1"
+  check_eq "...neither is told, and the refusal says to close it" \
+    "close it first (omabox keys Escape) close it first (omabox keys Escape)" "$(who "$a1") $(who "$a2")"
+  ob keys -b "$B" Escape >/dev/null 2>&1
+  # (Hyprland gives the keyboard back to neither: the active window is made so anew)
+  ob hyprctl -b "$B" dispatch "hl.dsp.focus({ window = \"address:$a2\" })" >/dev/null 2>&1
+  ob wait -b "$B" --timeout 5s window "$a2" --focused >/dev/null 2>&1
+  check_eq "...once it is closed and the window focused, each is" "I am 1 I am 2" "$(who "$a1") $(who "$a2")"
+  ob down "$B" >/dev/null
+}
+
 # #586 (finding 919): a password field's text is never read, whatever the toolkit masks: `tree`, its
 # --json, --find, --click and `look` say its length only, '(hidden: N characters)', never the typed
 # value, whatever the toolkit masks (GTK 4 and Qt draw a bullet a character). Typed with keys --pass.
@@ -32526,7 +32603,7 @@ t_gpu_shared_nvidia() {
 UNIT=(t_unit_json t_unit_frames t_unit_fd_exposed t_unit_flag_forms t_unit_exit_codes t_unit_cli_contract t_unit_tree_layer t_unit_tree_controls t_unit_ns_fds t_unit_rec_ff t_unit_gdb_crashes t_unit_home_secrets t_unit_down_jail_race t_unit_calibrate t_unit_sheet t_unit_git_dirs t_unit_on_box_kill t_unit_monitors t_unit_agent_session t_unit_orphan t_unit_clip t_unit_keys_to_box t_unit_shot_hidden t_unit_config t_unit_shot_fit t_unit_bar_seed_note t_unit_bar_filter t_unit_wait t_unit_wait_facts t_unit_pixel t_unit_gpu t_unit_cpu t_unit_pointer t_unit_window_select t_unit_guard_exec_host t_unit_guard_omarchy_shell t_unit_guard_theme_set t_unit_guard_dispatcher t_unit_layout t_unit_parse_mode t_unit_record t_unit_scene t_unit_duration t_unit_deprecated t_unit_mount_rules t_unit_refusals t_unit_run_named_dead t_unit_cli t_unit_uwsm_guard t_unit_install t_unit_host_session t_unit_guard_settings t_unit_guard_codex_merge t_unit_theme_dir t_unit_plugin_cmd t_unit_plugin_link t_unit_shell_warnings t_unit_xwayland t_unit_desk_shell t_unit_no_seed t_unit_desk_fonts t_unit_version t_unit_skill_tools t_unit_bash_changes t_unit_omarchy_contract t_unit_omarchy45 t_unit_inotifywait t_unit_monitor_add_window t_unit_signal_cleanup t_unit_capture_errors t_unit_jailed_caller t_unit_broker_side t_unit_cli_opts t_unit_skill_opts t_unit_rust_ignored t_unit_saves t_unit_host_dispatch t_unit_bench_checks t_unit_mutants
   t_unit_aquamarine t_unit_aq_runpath t_unit_theme_check t_unit_aq_worktree t_unit_setup t_unit_docs t_unit_release t_unit_package_retries t_unit_no_theme t_unit_hyprland t_unit_quickshell t_unit_registry t_unit_leak_scan t_unit_evidence t_unit_jail_policy t_unit_jail_covers t_unit_jail_paths t_unit_relay t_unit_broker_units t_unit_inspect t_unit_parallel t_unit_which t_unit_brief t_unit_run_job t_unit_replace_others t_unit_link_out t_unit_user_unit t_unit_run_cwd_note t_unit_check t_unit_standin_mounts t_unit_doctor t_unit_session_scan t_unit_desk_copy t_unit_autostart t_unit_desk_shell_lua t_unit_missing_hook t_unit_inbox_refusals)
 BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_home_linked t_desk_dms t_desk_waybar t_desk_source t_up_pkg t_pkg_stamp t_pkg_prune t_aur_build t_aur_recipe t_aur_home t_aur_out t_pkg_caches t_pkg_tools t_tools_ns t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_gdb_app_crash t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_tree_webkit t_run_splash t_run_wait_closed t_run_wait_closed_menu t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_ask t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_edges t_record_input t_record_hold t_record_frames_log t_frames t_frames_nvidia t_gpu_shared t_record_shared t_handover t_vulkan_nvidia t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_reaper_kept t_caller_fds t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_file_transfer t_stock_bar t_saves t_save_killed t_save_paused t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
-  t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_same_title t_tree_qt_log t_read_processes t_tree_cuts t_tree_long_text t_tree_absent t_tree_password t_controls t_controls_cmd t_act t_press t_press_opened t_shot_after t_press_text t_press_more t_press_answers t_press_reach t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_bar t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_seed_unloaded t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_hyprland_folder_libs t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
+  t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_same_title t_tree_same_title_open t_tree_qt_log t_read_processes t_tree_cuts t_tree_long_text t_tree_absent t_tree_password t_controls t_controls_cmd t_act t_press t_press_opened t_shot_after t_press_text t_press_more t_press_answers t_press_reach t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_bar t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_seed_unloaded t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_hyprland_folder_libs t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
 
 # The tests of what only Omarchy has (#247): its shell, bar and widget, plugins, themes, the desk's
 # look, its Hyprland modules. Where Omarchy is not (omarchy_here) every box is plain and refuses what

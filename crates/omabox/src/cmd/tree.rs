@@ -438,7 +438,12 @@ pub fn read_within(
         argv.extend([b"--active".to_vec(), it.to_vec()]);
         twinned = !peers.is_empty();
         if twinned {
-            argv.extend([b"--peers".to_vec(), peers]);
+            argv.extend([
+                b"--peers".to_vec(),
+                peers,
+                b"--address".to_vec(),
+                jq_r(".address", &w),
+            ]);
         }
         argv.extend(targs);
         (rc, out) = captured(capture, || box_sys_err(ctx, &argv, f.as_raw_fd()))?;
