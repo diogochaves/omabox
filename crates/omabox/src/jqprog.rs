@@ -400,13 +400,6 @@ pub const LAYER_DESC_JQ: &str =
 pub const LAYER_FIELDS_JQ: &str = r#""\(.pid) \(.w) \(.h) \(.x) \(.y)""#;
 /// layer_read: its pid and size (after LAYER_LIST_JQ).
 pub const LAYER_TIED_JQ: &str = r#" | map(select(.pid == $l.pid and .w == $l.w and .h == $l.h))"#;
-/// tree: its app's other windows of its size (#302).
-pub const TREE_TWINS_JQ: &str =
-    r#"[.[] | select(.pid == $w.pid and .address != $w.address and .size == $w.size)] | length"#;
-/// tree, press...: its app's other windows with window $w's title (#700), "WxH" each, "*" after the
-/// active one; nothing when there are none.
-pub const TREE_PEERS_JQ: &str = r#"[.[] | select(.pid == $w.pid and .address != $w.address and .title == $w.title)
-    | "\(.size[0])x\(.size[1])" + (if .active then "*" else "" end)] | join(" ")"#;
 /// extent (after JQ_MON).
 pub const EXTENT_JQ: &str = r#"[.[] | select(.disabled | not)] |
     "\(map(.x + lw) | max | floor)x\(map(.y + lh) | max | floor)""#;

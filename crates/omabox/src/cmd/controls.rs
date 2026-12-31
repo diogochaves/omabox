@@ -13,12 +13,11 @@ use crate::cat;
 use crate::cmd::tree::{self, Reading};
 use crate::controls::{self, Control, Kind, Numbers, Win};
 use crate::exit::{Ctx, Exit, Res, out, say};
-use crate::hypr::hypr_json;
-use crate::jq;
 use crate::select::select_box;
 use crate::shell;
 use crate::shellnote::shell_note;
 use crate::win::jq_r;
+use serde_json::Value;
 use std::time::Duration;
 
 /// What the command line asked.
@@ -447,21 +446,46 @@ pub fn win_of(r: &Reading) -> Win {
 
 /// The box's windows and layers now, by kind and address: the numbers of any other are retired.
 pub fn live(ctx: &Ctx) -> Res<Vec<(Kind, String)>> {
-    let addrs = |prog: &str, json: &[u8]| -> Vec<String> {
-        let t = jq::jq(&["-r", prog], Some(json), jq::Err::Null).text();
-        String::from_utf8_lossy(&t)
-            .lines()
-            .filter(|l| !l.is_empty())
-            .map(str::to_string)
-            .collect()
-    };
-    let clients = hypr_json(ctx, &["clients"])?;
-    let layers = hypr_json(ctx, &["layers"])?;
-    let mut v: Vec<(Kind, String)> = addrs(".[].address", &clients)
+    let [clients, layers] = crate::hypr::hypr_all(ctx, ["clients", "layers"])?;
+    Ok(places(&clients, &layers))
+}
+
+/// The address of every window of CLIENTS and every layer of LAYERS (hyprctl's lists).
+fn places(clients: &[u8], layers: &[u8]) -> Vec<(Kind, String)> {
+    let of = |j: &[u8]| serde_json::from_slice::<Value>(j).unwrap_or_default();
+    let at = |k: Kind, v: &Value| Some((k, v.get("address")?.as_str()?.to_string()));
+    let (clients, monitors) = (of(clients), of(layers));
+    let windows = clients.as_array().into_iter().flatten();
+    let layers = monitors
+        .as_object()
         .into_iter()
-        .map(|a| (Kind::Window, a))
-        .collect();
-    let lp = format!("{} | .[].address", crate::jqprog::LAYER_LIST_JQ);
-    v.extend(addrs(&lp, &layers).into_iter().map(|a| (Kind::Layer, a)));
-    Ok(v)
+        .flat_map(|m| m.values())
+        .filter_map(|m| m["levels"].as_object())
+        .flat_map(|levels| levels.values())
+        .filter_map(Value::as_array)
+        .flatten();
+    windows
+        .filter_map(|w| at(Kind::Window, w))
+        .chain(layers.filter_map(|l| at(Kind::Layer, l)))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn places_of_both_lists() {
+        let c = br#"[{"address":"0xa","mapped":true},{"address":"0xb"}]"#;
+        let l = br#"{"M1":{"levels":{"0":[{"address":"0x1"}],"3":[{"address":"0x2"},{"address":"0x3"}]}},"M2":{"levels":{}}}"#;
+        let got: Vec<String> = places(c, l)
+            .into_iter()
+            .map(|(k, a)| format!("{k:?} {a}"))
+            .collect();
+        assert_eq!(
+            got.join(", "),
+            "Window 0xa, Window 0xb, Layer 0x1, Layer 0x2, Layer 0x3"
+        );
+        assert!(places(b"[]", b"{}").is_empty());
+    }
 }

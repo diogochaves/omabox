@@ -33,8 +33,17 @@ impl Ran {
     }
 }
 
-/// `jq ARGS... <<<"$INPUT"` (INPUT None: no stdin, for -n).
+/// `jq ARGS... <<<"$INPUT"` (INPUT None: no stdin, for -n); a program that only reads a plain place of
+/// INPUT is answered here, with no jq started (#705, jqplain).
 pub fn jq<A: AsRef<[u8]>>(args: &[A], input: Option<&[u8]>, err: Err) -> Ran {
+    match input.and_then(|i| crate::jqplain::answer(args, i)) {
+        Some(out) => Ran { rc: 0, out },
+        None => asked(args, input, err),
+    }
+}
+
+/// jq's own answer.
+pub fn asked<A: AsRef<[u8]>>(args: &[A], input: Option<&[u8]>, err: Err) -> Ran {
     let input = input.map(|i| crate::cat!(i, "\n"));
     tool("jq", args, input.as_deref(), err)
 }

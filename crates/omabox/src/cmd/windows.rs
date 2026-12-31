@@ -8,7 +8,7 @@ use crate::exit::{Ctx, Res, out};
 use crate::jq;
 use crate::select::select_box;
 use crate::shellnote::shell_note;
-use crate::win::box_windows;
+use crate::win::box_windows_layers;
 
 pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     let (mut name, mut json) = (Vec::new(), false);
@@ -31,8 +31,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     need_box(ctx)?;
     shell_note(ctx)?;
     // (a dock hidden on its workspace taken out: it takes no input there, #309)
-    let lys = crate::omshell::input_layers(ctx)?;
-    let wins = box_windows(ctx, Some(&lys))?;
+    let (wins, _) = box_windows_layers(ctx)?;
     if json {
         let r = jq::jq(
             &["-c", crate::jqprog::WINDOWS_JSON_JQ],

@@ -281,11 +281,40 @@ fn hypr_json_with<S: BoxSys + ?Sized>(sys: &S, ctx: &Ctx, args: &[&str]) -> Res<
     if ok && !vals.is_empty() {
         return Ok(cat!(out, "\n"));
     }
+    Err(no_json(sys, ctx)?)
+}
+
+/// hypr_json for several questions in one call (`hyprctl --batch`), so all of one moment (#705): each
+/// one's answer, in order, without its newline. One that is missing or not JSON ends the command as
+/// hypr_json does.
+pub fn hypr_all<const N: usize>(ctx: &Ctx, asks: [&str; N]) -> Res<[Vec<u8>; N]> {
+    hypr_all_with(&RealBox, ctx, asks)
+}
+
+fn hypr_all_with<S: BoxSys + ?Sized, const N: usize>(
+    sys: &S,
+    ctx: &Ctx,
+    asks: [&str; N],
+) -> Res<[Vec<u8>; N]> {
+    let mut argv = words(&["timeout", "6", "hyprctl", "--batch"]);
+    argv.push(asks.map(|a| format!("j/{a}")).join("; ").into_bytes());
+    let r = sys.on_box_io(ctx, &argv, Out::Capture(Some(67_108_864)), ErrTo::Null);
+    if r.rc == 0
+        && let Some(answers) = json::texts(&r.out)
+        && let Ok(all) = <[Vec<u8>; N]>::try_from(answers)
+    {
+        return Ok(all);
+    }
+    Err(no_json(sys, ctx)?)
+}
+
+/// A Hyprland that did not answer in JSON, in words.
+fn no_json<S: BoxSys + ?Sized>(sys: &S, ctx: &Ctx) -> Res<crate::exit::Exit> {
     if !sys.box_alive(ctx)? {
-        return Err(ctx.die(hypr_down_text(ctx)));
+        return Ok(ctx.die(hypr_down_text(ctx)));
     }
     let t = hung_text_with(sys, ctx, "")?;
-    Err(ctx.die(t))
+    Ok(ctx.die(t))
 }
 
 /// The config's errors at its last load (#246), said after `hyprctl reload`, which answers ok
@@ -394,6 +423,15 @@ mod tests {
             };
             if args.iter().any(|a| a == b"version") {
                 return ran(if self.mode == "fails" { 0 } else { 6 }, b"");
+            }
+            if args.iter().any(|a| a == b"--batch") {
+                assert_eq!(args[4], b"j/clients; j/getoption a:b");
+                return match self.mode {
+                    "none" => ran(0, b"[ ]\n\n\n{\"str\": \"x\"}\n"),
+                    "one" => ran(0, b"[]\n\n\nno such option"),
+                    "fewer" => ran(0, b"[]\n"),
+                    _ => ran(6, b""),
+                };
             }
             match self.mode {
                 "errors" => ran(0, b"a\x1b[31mb\n\n  c\n"),
@@ -793,5 +831,26 @@ rc=1$",
             "...one gone: said as gone: {said}"
         );
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // Several questions in one call (#705): all answered, or the words hypr_json has for none.
+    #[test]
+    fn hypr_all_or_nothing() {
+        let (c, d) = hctx("all", b"");
+        let fake = |mode| Fake {
+            alive: false,
+            pids: Vec::new(),
+            state: "",
+            mode,
+        };
+        let ask = |mode| hypr_all_with(&fake(mode), &c, ["clients", "getoption a:b"]);
+        assert_eq!(
+            ask("none").ok(),
+            Some([b"[ ]".to_vec(), b"{\"str\": \"x\"}".to_vec()])
+        );
+        for mode in ["one", "fewer", "hung"] {
+            assert!(ask(mode).is_err(), "{mode}");
+        }
+        let _ = std::fs::remove_dir_all(d);
     }
 }

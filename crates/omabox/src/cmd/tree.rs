@@ -9,7 +9,6 @@ use crate::cat;
 use crate::exec::{ErrTo, Out, Redir, on_box};
 use crate::exit::{Ctx, Exit, Res, out, say};
 use crate::hypr::hypr_json;
-use crate::jq::{self, Args};
 use crate::layer::{
     BOX_TREE, box_sys_err, layer_desc, layer_lines, layer_qs_note, layer_read, layer_select,
     layer_tied,
@@ -20,6 +19,7 @@ use crate::shell::{self, strip_nl};
 use crate::shellnote::shell_note;
 use crate::treewait::{NO_ANSWER, Target, TreeWant, secs_left, target};
 use crate::win::{box_windows, jq_length, jq_r, win_desc, win_select};
+use serde_json::Value;
 use std::io::{Read, Seek};
 use std::os::fd::AsRawFd;
 
@@ -370,30 +370,6 @@ pub fn read_within(
     secs: &[u8],
 ) -> Res<Reading> {
     let finding = targs.iter().any(|a| a == b"--find");
-    let t = on_box(
-        ctx,
-        &[
-            b"test".to_vec(),
-            b"-x".to_vec(),
-            BOX_TREE.as_bytes().to_vec(),
-        ],
-        false,
-        Out::Inherit,
-        ErrTo::Null,
-    )
-    .or_exit()?;
-    if t.rc != 0 {
-        return Err(ctx.die(cat!(
-            cmd,
-            ": box '",
-            ctx.name,
-            "' has no ",
-            BOX_TREE,
-            " (started by an omabox without it): omabox down ",
-            ctx.name,
-            ", then up again"
-        )));
-    }
     let (what, rc, mut err, path, l, lys, win, out);
     let mut twinned = false;
     if !layer.is_empty() {
@@ -433,22 +409,10 @@ pub fn read_within(
                 ")"
             )));
         }
-        // Its app's other windows of its size: its only frame stands for it only when there are
-        // none (#302).
-        let twins = Args::new(&[])
-            .kv("--argjson", "w", &w)
-            .arg(crate::jqprog::TREE_TWINS_JQ)
-            .run(Some(&wins), jq::Err::Inherit)
-            .text();
-        // Its other windows of its title (#700), which one frame's name does not tell from it. Only
-        // when there are some: a box from before has a helper that does not know the option.
-        let peers = strip_nl(
-            &Args::new(&["-r"])
-                .kv("--argjson", "w", &w)
-                .arg(crate::jqprog::TREE_PEERS_JQ)
-                .run(Some(&wins), jq::Err::Inherit)
-                .text(),
-        );
+        // Its app's other windows of its size: its only frame stands for it only when there are none
+        // (#302). And those of its title (#700), which one frame's name does not tell from it: given
+        // only when there are some, a box from before having a helper that does not know the option.
+        let (twins, peers) = mates(&wins, &w);
         let (f, p) = shell::mktemp()?;
         let mut argv: Vec<Vec<u8>> = vec![
             b"/usr/bin/timeout".to_vec(),
@@ -479,6 +443,20 @@ pub fn read_within(
         argv.extend(targs);
         (rc, out) = captured(capture, || box_sys_err(ctx, &argv, f.as_raw_fd()))?;
         (err, path, win) = (f, p, w);
+    }
+    // (127: timeout found nothing to run)
+    if rc == 127 && !has_helper(ctx)? {
+        let _ = std::fs::remove_file(shell::path(&path));
+        return Err(ctx.die(cat!(
+            cmd,
+            ": box '",
+            ctx.name,
+            "' has no ",
+            BOX_TREE,
+            " (started by an omabox without it): omabox down ",
+            ctx.name,
+            ", then up again"
+        )));
     }
     // `why=$(sed 's/^omabox-tree: //' "$err"); rm -f "$err"`
     let mut text = Vec::new();
@@ -517,6 +495,36 @@ pub fn read_within(
         l,
         lys,
     })
+}
+
+/// Whether the box has omabox-tree.
+fn has_helper(ctx: &Ctx) -> Res<bool> {
+    let test = [b"test".to_vec(), b"-x".to_vec(), BOX_TREE.into()];
+    let t = on_box(ctx, &test, false, Out::Inherit, ErrTo::Null).or_exit()?;
+    Ok(t.rc == 0)
+}
+
+/// Of WINS (box_windows'), window W's app's other windows: how many have its size, and those with its
+/// title, "WxH" each, "*" after the active one.
+fn mates(wins: &[u8], w: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    let of = |j: &[u8]| serde_json::from_slice::<Value>(j).unwrap_or_default();
+    let (wins, w) = (of(wins), of(w));
+    let others: Vec<&Value> = wins
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|o| o["pid"] == w["pid"] && o["address"] != w["address"])
+        .collect();
+    let twins = others.iter().filter(|o| o["size"] == w["size"]).count();
+    let peers: Vec<String> = others
+        .iter()
+        .filter(|o| o["title"] == w["title"])
+        .map(|o| {
+            let star = if o["active"] == true { "*" } else { "" };
+            format!("{}x{}{star}", o["size"][0], o["size"][1])
+        })
+        .collect();
+    (twins.to_string().into_bytes(), peers.join(" ").into_bytes())
 }
 
 /// How omabox-tree ends its words when a focus would tell the window from its twins (#700).
@@ -723,6 +731,26 @@ fn tool_words(text: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mates_of_a_window() {
+        let wins = br#"[
+            {"pid":7,"address":"0x1","title":"a","size":[4,3],"active":false},
+            {"pid":7,"address":"0x2","title":"a","size":[4,3],"active":true},
+            {"pid":7,"address":"0x3","title":"a","size":[5,3],"active":false},
+            {"pid":7,"address":"0x4","title":"b","size":[4,3],"active":false},
+            {"pid":8,"address":"0x5","title":"a","size":[4,3],"active":false}]"#;
+        let of = |w: &[u8]| {
+            let (t, p) = mates(wins, w);
+            String::from_utf8(cat!(t, " / ", p)).unwrap()
+        };
+        let w = br#"{"pid":7,"address":"0x1","title":"a","size":[4,3]}"#;
+        assert_eq!(of(w), "2 / 4x3* 5x3");
+        assert_eq!(
+            of(br#"{"pid":9,"address":"0x6","title":"a","size":[4,3]}"#),
+            "0 / "
+        );
+    }
 
     #[test]
     fn long_texts_line() {

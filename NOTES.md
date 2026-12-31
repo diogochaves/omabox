@@ -19046,6 +19046,18 @@ from them.
     - omabox-tree alone, in ms, medians of 6 to 12, in turns: 1.20.0, 1.21.0, now. GTK 3, 1600 nodes: 331, 658, 354. Chromium,
       1080 lines: 239, 418, 259. GTK 4, 800: 398, 460, 400. WebKitGTK, 600: 310, 326, 312 (its page is another process,
       still read over the bus). The trees were the same. Over the bus, the GTK 3 read went from 12076 calls to 26.
+982. **What a call starts, and why `shot --window` still takes two** (2026-12-30, #705). One `controls` entered the box eight
+    times and started some 16 jq; now three times and two. `hypr_all` asks Hyprland in one `--batch`, so the lists are of
+    one moment too; `jq::jq` answers a plain path itself (`jqplain`), and only what every jq writes alike: `-r` prints an
+    array over several lines, a number with a point or an exponent goes to jq.
+    - Speed run, 6 rounds, load 8 to 10 (noise 0.1 to 8 %), 1.21.0 then this, ms: `windows` 19, 11; `controls` 47, 24; `tree` 36, 20;
+      `press --no-changes` 120, 54; `press` 564, 461; `keys` 116, 94; `shot --window` 184, 164.
+    - **The second take of finding 81 is not only for a hidden window**, so it stays for all. A window painting the time
+      as its colour, read off one `grim -T`: in view 5 to 15 ms old, idle for 8 s or not, and whole under a floating one the same.
+      But one just brought into view was still 3 s old for its first frame (under 20 ms after the workspace switch,
+      which a `shot` right after one can meet, and an app slow to draw longer), and one under a fullscreen window 2 s old,
+      though Hyprland lists its workspace as shown. The list does not say since when a window is in view.
+    - The wait also gives an app 100 ms to draw what a command just before the shot did.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

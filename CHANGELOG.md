@@ -16,6 +16,11 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
   longer), and a Chromium one too; a Qt app's own log stays free of what a read makes it warn of
   ([#708](https://github.com/diogochaves/omabox/issues/708)).
 
+### Changed
+- `windows`, `tree`, `controls` and `press --no-changes` take about half the time on a small window, and `press`, `press
+  --text`, `keys` and `shot --window` 10 to 20 % less: Hyprland is asked once for what a call needs, and a jq is no longer
+  started for each plain field ([#705](https://github.com/diogochaves/omabox/issues/705)).
+
 ## 1.21.0 — 2026-12-30
 
 omabox no longer says yes when it does not know. A wait took another window closing for the app drawing, a search said that
