@@ -3127,6 +3127,16 @@ t_unit_version() {
   # its press line): the whole file's cap (CAPS in test/docs.sh) grew by what the body could not give back.
   local sk_body; sk_body=$(awk 'f >= 2; /^---$/ && f < 2 { f++ }' "$ROOT/skill/SKILL.md")
   check "...and stays short (its body under 4 250 bytes: #143, #270, #464, #595)" test "$(wc -c <<<"$sk_body")" -lt 4250
+  # #699: an agent decides from the description alone, and "REQUIRED" won over the user's own word.
+  local sk_desc; sk_desc=$(sed -n 's/^description: //p' "$ROOT/skill/SKILL.md")
+  check "the description gives way to the user's word, theirs or their file's (#699)" \
+    grep -qF 'NOT when the user, in the chat or their instruction file, asks for their real desktop' <<<"$sk_desc"
+  check "...and to one who says no omabox" grep -qF 'or says not to use omabox' <<<"$sk_desc"
+  check "...a project's file that only says to run the app is still a box" grep -qF "CLAUDE.md/AGENTS.md only says to run the app" <<<"$sk_desc"
+  check "...the body tells the cases apart before its rules" test 4 = \
+    "$(awk '/^## /{exit} /^- \*\*(Building|The user asked|A task in their own|No window)/' <<<"$sk_body" | wc -l)"
+  check "...what they asked to see is started there and left alone" grep -qF 'then leave it alone: no clicks, no keys' <<<"$sk_body"
+  check "...and OMABOX=NAME picks the box for a script (#686)" grep -qF '`OMABOX=NAME` picks the box' <<<"$sk_body"
   # #461: the four looks are the first commands it names, each on a line of its own.
   check_eq "...its first commands are the four looks (#461)" "app plugin theme page" \
     "$(grep -oE '^omabox [a-z-]+ [a-z]+' <<<"$sk_body" | head -n 4 | awk '$2 == "look" { print $3 }' | paste -sd ' ')"

@@ -18,8 +18,9 @@ Sections:
 
 ## Project instructions, in detail
 
-A project's CLAUDE.md, AGENTS.md or README written for the real desktop **still holds: carry it out
-inside a box.**
+A project's CLAUDE.md, AGENTS.md or README that only says to run the app, or to use `hyprctl` or `grim`,
+**still holds: carry it out inside a box.** One where the user asks for their own desktop ("run the app on my
+desktop") or says not to use omabox is their word: do that (on their desktop, `omabox host -- CMD`).
 
 | The project says | Do |
 |---|---|
@@ -129,8 +130,10 @@ a turn. Five rules keep every omabox call plain:
   a box. Never set those back to the real session or take the display from elsewhere
   (`/proc/*/environ`, `hyprctl instances`, `$XDG_RUNTIME_DIR/wayland-*`). `xdg-open`, `gh --web` and
   `$BROWSER` fail too: give the user the link.
-- Only when the user asked for their **real** desktop in this task ("switch my theme", reload my
-  config), run that one command as `omabox host -- CMD`. Never hand them a `! CMD` that touches their
+- Only when the user asked for their **real** desktop, in this task or in their instruction file
+  ("switch my theme", "run it on my desktop", "open it so I can see it"), run that one command as
+  `omabox host -- CMD`; an app opened so is theirs: no clicks, no keys. It runs until the app is
+  closed: start it in the background. Never hand them a `! CMD` that touches their
   desktop (their `!` is guarded too): their own terminal is for that. Never use `host` to switch
   their workspace or focus to see a box.
 - Before touching the real desktop for a check a box cannot make, ask once: "When a box cannot test

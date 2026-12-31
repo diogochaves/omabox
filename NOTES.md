@@ -19026,6 +19026,21 @@ from them.
     - Rejected: waiting whenever nothing opened. A program that draws no window would take 5 s more each time. As it is,
       only one started within 1.5 s of a closing, and still running, does: it cannot be told from an app slow to open.
 
+991. **"REQUIRED" in the skill's description won over the user's own line** (2026-12-30, #699). An agent decides from the
+    description alone; the way out (`omabox host -- CMD`) was in the body. Measured with `claude -p` on a small GTK 4 app,
+    a hook recording every command and denying it, Opus 5.6 and Haiku; the old text, then the new:
+    - "run the app on my desktop" in the project's file: a box first in 5 of 5; now `omabox host --` in 6 of 7 and no box in
+      any (the seventh ran nothing but the unit tests).
+    - "run the app" only: a box in 4 of 4, before and after; also "open the app and check that a note can be added" (1, 2).
+    - "open it so I can see it": Opus already went to `omabox host --` (3 of 3), after a search in `ref/`; now at once. Haiku
+      went to a box before, and to the desktop after (1 each).
+    - Unit tests only: no skill loaded, no box, before and after. The case was never broken for this project.
+    - The guard's session note says "in this task" only. With the new skill it did no harm (3 of 3 to the desktop), so it
+      stays: another word in it makes every installed hook "outdated" until `guard on`.
+    - **A project in a session's scratchpad does not get its `CLAUDE.md` loaded** (Claude Code leaves it out, only `--debug`
+      says so): the first round measured nothing. The file was then named in the prompt with `@CLAUDE.md`, so how these
+      models weigh a file loaded by itself is assumed to be the same.
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.
