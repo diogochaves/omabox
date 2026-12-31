@@ -1,7 +1,7 @@
 // omabox-tree: one window's accessibility (AT-SPI) tree as compact text, for `omabox tree` (#178).
 //
 //   omabox-tree --pid PID [--title TITLE] [--size WxH] [--twins N] [--peers "WxH[*]..." [--active yes|no]] [--find TEXT]
-//               [--json] [--all]
+//               [--json | --past] [--all]
 //   omabox-tree --pid PID --layer --size WxH [--offset X,Y] [--active yes|no] [--find TEXT] [--json] [--all]
 //   omabox-tree --bus-on   (only turns the box's accessibility bus on: omabox run, before a command
 //                           with --force-renderer-accessibility, #551)
@@ -34,6 +34,9 @@
 // in `[STATE ...]` also matches a line whose states include each of those, in any order, the rest
 // of TEXT held by the line before its states (#319): `"Dark mode" [checked]` finds
 // `check box "Dark mode" [focused checked]`, not `[unchecked]`.
+// --past (`--wait --tree`, #678): --json, and for each name, text or value longer than it prints, a
+// `name_past`, `text_past` or `value_past`: {"length", "count", "whole", "sum", "end"}, its characters, how many
+// the app says it has, whether it was read to its end (TEXT_MOST), a sum of what was read and the end of it.
 //
 // Before reading, it sets org.a11y.Status.IsEnabled and ScreenReaderEnabled (what a screen reader
 // sets): Qt apps export their tree only then, and follow it live; AccessKit apps (egui, winit) before
@@ -159,8 +162,8 @@
                          // those after them count in both, or a page of hidden lists would take all day
 #define FULL 4000        // characters of a name, text or value printed at most (#314: --json; the text view
                          // cuts them at NAME_W and VALUE_W). --find and --click look past them (#671)
-#define TEXT_PART 262144 // --find: characters of a long text asked for at a time
-#define TEXT_MOST 8388608 // --find: characters of long texts looked through at most, in one read
+#define TEXT_PART 262144 // --find, --past: characters of a long text asked for at a time
+#define TEXT_MOST 8388608 // --find, --past: characters of long texts looked through at most, in one read
 #define NAME_W 80        // a name's or text's characters in the text view
 #define VALUE_W 40       // a value's
 #define MAX_CHILDREN 500 // children of one node read at most
@@ -169,7 +172,7 @@
                          // that is not showing is none of the 50 (#657)
 #define MAX_DEPTH 64
 
-static int opt_all, opt_json, opt_controls, win_w = -1, win_h = -1, opt_layer, layer_ox, layer_oy, active_hint = -1, twins;
+static int opt_all, opt_json, opt_past, opt_controls, win_w = -1, win_h = -1, opt_layer, layer_ox, layer_oy, active_hint = -1, twins;
 static const char *peers; // --peers: the app's other windows of --title's title
 static const char *find, *click, *layer_ns;
 static int qt_app; // the window's application is a Qt one (main)
@@ -177,8 +180,8 @@ static int nodes, lines, matched, truncated, click_index;
 static int cut_lists, cut_rows;  // lists the text view capped at LIST_CAP, and the rows left out (#567)
 static int cut_names, cut_texts, cut_vals; // strings the text view printed cut (#659)
 static int cut_full;             // one of those is longer than --json prints (FULL)
-static glong full = FULL;        // characters of a name or value kept: all of them for --find and --click (#671)
-static int text_left = TEXT_MOST, texts_left; // --find: what is left of TEXT_MOST; texts not looked through to their end
+static glong full = FULL;        // characters of a name or value kept: all of them for --find, --click and --past (#671)
+static int text_left = TEXT_MOST, texts_left; // what is left of TEXT_MOST; texts not looked through to their end
 static int hidden_left = HIDDEN_MOST;
 static int was_unshown; // walk's word to its caller: the node was left out as not showing (#657)
 // --deadline-ms (#542): the walk stops between nodes once it is past (late), and keeps what it read;
@@ -613,28 +616,17 @@ static int utf16_units(const char *s) {
     return n;
 }
 
-// --find in the line of A, whose text goes on past FULL (#671): the text asked for in parts, so what is
-// held of it is a part's size whatever its length. One that TEXT_MOST or the app keeps from its end is
-// counted (texts_left), and is no walk cut short: a --gone waits for a read that is not, and with such a
-// text there would never be one. The deadline is one, as everywhere.
-static int long_line_holds(AtspiAccessible *a, const char *role, const char *name, const char *val, GPtrArray *states) {
-    AtspiText *t = atspi_accessible_get_text_iface(a);
-    if (!t) return 0;
-    char *pre = before_states(states, find);
-    struct seek all = {g_utf8_casefold(find, -1), g_string_new(NULL), 0},
-                head = {pre ? g_utf8_casefold(pre, -1) : NULL, g_string_new(NULL), 0};
-    GPtrArray *none = g_ptr_array_new();
-    GString *end = g_string_new("'"), *head_end = g_string_new("'"), *start = line_of(role, name, "", NULL, none, 0);
-    g_string_append(start, " '");
-    line_end(end, val, states);
-    line_end(head_end, val, none);
-    seek_on(&all, start->str), seek_on(&head, start->str);
+// T asked for in parts (#671), so what is held of it is a part's size whatever its length: PART gets
+// each with its white space in order, and says when it needs no more. Whether that was all of T: TEXT_MOST,
+// the app or the deadline can keep the end from it. *COUNT: how long the app says it is.
+static int text_in_parts(AtspiText *t, int (*part)(void *, const char *), void *to_part, gint *count) {
     GError *ce = NULL;
     gint n = atspi_text_get_character_count(t, &ce), at = 0;
     if (no_answer(ce)) stalled = 1;
     g_clear_error(&ce);
-    int begun = 0, space = 0;
-    while (at < n && !all.found && !head.found && text_left > 0) {
+    *count = n;
+    int begun = 0, space = 0, enough = 0;
+    while (at < n && !enough && text_left > 0) {
         if (deadline_at && now() > deadline_at) { late = 1; break; }
         gint to = at + MIN(MIN(n - at, TEXT_PART), text_left);
         GError *e = NULL;
@@ -649,19 +641,74 @@ static int long_line_holds(AtspiAccessible *a, const char *role, const char *nam
         GString *g = g_string_new(NULL);
         clean_on(g, raw, &begun, &space);
         g_free(raw);
-        seek_on(&all, g->str), seek_on(&head, g->str);
+        enough = part(to_part, g->str);
         g_string_free(g, TRUE);
         at = to;
     }
-    if (n >= 0 && at >= n) seek_on(&all, end->str), seek_on(&head, head_end->str);
-    else if (!all.found && !head.found && !late && !stalled) texts_left++;
-    int r = all.found || head.found;
-    g_free(all.want), g_free(head.want), g_free(pre);
-    g_string_free(all.tail, TRUE), g_string_free(head.tail, TRUE);
+    return n >= 0 && at >= n;
+}
+
+struct seeks { struct seek all, head; };
+static int seek_part(void *p, const char *s) {
+    struct seeks *k = p;
+    seek_on(&k->all, s), seek_on(&k->head, s);
+    return k->all.found || k->head.found;
+}
+
+// --find in the line of A, whose text goes on past FULL (#671). One that TEXT_MOST or the app keeps from
+// its end is counted (texts_left), and is no walk cut short: a --gone waits for a read that is not, and
+// with such a text there would never be one. The deadline is one, as everywhere.
+static int long_line_holds(AtspiAccessible *a, const char *role, const char *name, const char *val, GPtrArray *states) {
+    AtspiText *t = atspi_accessible_get_text_iface(a);
+    if (!t) return 0;
+    char *pre = before_states(states, find);
+    struct seeks k = {{g_utf8_casefold(find, -1), g_string_new(NULL), 0},
+                      {pre ? g_utf8_casefold(pre, -1) : NULL, g_string_new(NULL), 0}};
+    GPtrArray *none = g_ptr_array_new();
+    GString *end = g_string_new("'"), *head_end = g_string_new("'"), *start = line_of(role, name, "", NULL, none, 0);
+    g_string_append(start, " '");
+    line_end(end, val, states);
+    line_end(head_end, val, none);
+    gint n;
+    if (!seek_part(&k, start->str)) {
+        if (text_in_parts(t, seek_part, &k, &n)) seek_on(&k.all, end->str), seek_on(&k.head, head_end->str);
+        else if (!k.all.found && !k.head.found && !late && !stalled) texts_left++;
+    }
+    int r = k.all.found || k.head.found;
+    g_free(k.all.want), g_free(k.head.want), g_free(pre);
+    g_string_free(k.all.tail, TRUE), g_string_free(k.head.tail, TRUE);
     g_string_free(start, TRUE), g_string_free(end, TRUE), g_string_free(head_end, TRUE);
     g_ptr_array_free(none, TRUE);
     g_object_unref(t);
     return r;
+}
+
+// --past: what a string longer than --json prints comes to: its length, a sum of all of it and its end.
+struct past { GChecksum *sum; GString *end; glong length; };
+static int past_part(void *p, const char *s) {
+    struct past *k = p;
+    k->length += g_utf8_strlen(s, -1);
+    g_checksum_update(k->sum, (const guchar *)s, -1);
+    g_string_append(k->end, s);
+    glong n = g_utf8_strlen(k->end->str, -1);
+    if (n > NAME_W) g_string_erase(k->end, 0, g_utf8_offset_to_pointer(k->end->str, n - NAME_W) - k->end->str);
+    return 0;
+}
+// `, "KEY_past": {...}` where S is longer than FULL, or goes on in A's own text (A NULL: S is all of it).
+static void json_past(const char *key, const char *s, AtspiAccessible *a) {
+    if (!a && !longer(s, FULL)) return;
+    struct past k = {g_checksum_new(G_CHECKSUM_SHA1), g_string_new(NULL), 0};
+    AtspiText *t = a ? atspi_accessible_get_text_iface(a) : NULL;
+    gint count = -1;
+    int whole = !a;
+    if (t) whole = text_in_parts(t, past_part, &k, &count), g_object_unref(t);
+    else if (!a) past_part(&k, s), count = k.length;
+    g_string_append_printf(out, ", \"%s_past\": {\"length\": %ld, \"count\": %d, \"whole\": %s, \"sum\": \"%s\", \"end\": ", key,
+                           k.length, count, whole ? "true" : "false", g_checksum_get_string(k.sum));
+    json_str(out, k.end->str);
+    g_string_append_c(out, '}');
+    g_checksum_free(k.sum);
+    g_string_free(k.end, TRUE);
 }
 
 // Prints a node's line, or not (--find); whether it printed the name cut (counted: its path entry is not
@@ -684,6 +731,11 @@ static int emit(int depth, const char *role, const char *name, const char *text,
             json_cut(out, name);
             if (*text) { g_string_append(out, ", \"text\": "); json_cut(out, text); }
             if (val) { g_string_append(out, ", \"value\": "); json_cut(out, val); }
+            if (opt_past) {
+                json_past("name", name, NULL);
+                json_past("text", text, longer_text);
+                if (val) json_past("value", val, NULL);
+            }
             g_string_append(out, ", \"states\": [");
             for (guint i = 0; i < states->len; i++) {
                 if (i) g_string_append(out, ", ");
@@ -1257,7 +1309,7 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
         int dup = !strcmp(name, parent_name) || strstr(parent_name, bare) != NULL;
         g_free(bare);
         // (a text that is not its name, or a long one, may hold what --find looks for: 0 from --absent)
-        if (dup && *parent_name && !(find && (more || *text))) goto done;
+        if (dup && *parent_name && !(find && *text) && !((find || opt_past) && more)) goto done;
     }
 
     int is_ctl = opt_controls && depth > 0 &&
@@ -2696,6 +2748,7 @@ static int tree_main(int argc, char **argv) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
         if (!strcmp(a, "--all")) opt_all = 1;
         else if (!strcmp(a, "--json")) opt_json = 1;
+        else if (!strcmp(a, "--past")) opt_json = opt_past = 1;
         else if (!strcmp(a, "--controls")) opt_controls = 1;
         else if (!strcmp(a, "--pid") && v) pid = strtol(argv[++i], NULL, 10);
         else if (!strcmp(a, "--title") && v) title = argv[++i];
@@ -2728,7 +2781,7 @@ static int tree_main(int argc, char **argv) {
         } else {
             fprintf(stderr, "usage: omabox-tree --pid PID [--title TITLE | --layer] [--size WxH] [--twins N] [--peers \"WxH[*]...\"] [--offset X,Y] [--namespace NS] [--active yes|no] "
                             "[--find TEXT | --click TEXT [--index N] | --controls | --act VERB --bus BUS --path PATH --role ROLE (--name NAME [--option TEXT [--index N]] | --stdin)] "
-                            "[--json] [--all] [--deadline-ms N]\n");
+                            "[--json | --past] [--all] [--deadline-ms N]\n");
             return 2;
         }
     }
@@ -2814,7 +2867,7 @@ static int tree_main(int argc, char **argv) {
     seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
     frame_why = g_string_new(NULL);
     if (click) hits = g_ptr_array_new();
-    if (find || click) full = G_MAXLONG;
+    if (find || click || opt_past) full = G_MAXLONG;
     // A layer's text (#467): read first, so a layer with nothing on AT-SPI is still read.
     int qt = QT_NONE;
     // (--controls: a text item is no control; a layer with nothing on AT-SPI lists none)

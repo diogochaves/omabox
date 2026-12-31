@@ -203,7 +203,7 @@ pub struct Snap {
     pub sel: Vec<u8>,
     pub layer: bool,
     pub what: Vec<u8>,
-    /// omabox-tree --json's array.
+    /// omabox-tree --past's array (--json's, from a box whose helper is from before #678).
     pub json: Vec<u8>,
     /// Why the read was cut short, when it was (#603): what it lacks is not known to be absent.
     pub cut: Option<Vec<u8>>,
@@ -213,11 +213,15 @@ pub struct Snap {
 /// Err(why there is none: no such window, no tree for it, the app did not answer, a failure). Never
 /// a refusal, nothing said: the input goes all the same, and the line says why nothing is compared.
 pub fn snap(ctx: &mut Ctx, w: &TreeWant, deadline: i64) -> Result<Snap, Vec<u8>> {
-    let targs = [b"--json".to_vec()];
-    let got = {
+    let mut read = |how: &[u8]| {
         let _quiet = crate::exec::Redir::null(2);
-        muted(|| read_target(ctx, w, &targs, deadline))
+        muted(|| read_target(ctx, w, &[how.to_vec()], deadline))
     };
+    let mut got = read(b"--past");
+    // (2: a helper that does not know the option)
+    if matches!(&got, Ok(Ok((_, r))) if r.rc == 2) {
+        got = read(b"--json");
+    }
     let (t, r) = match got {
         Ok(Ok(x)) => x,
         Ok(Err(why)) => return Err(why),

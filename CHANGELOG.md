@@ -18,6 +18,9 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 - `press --text OPTION` could say "no option named" of an option that a long list has (GTK 4, Qt Quick): it read the list
   while the wheel still moved it, and missed a row. An option counts as absent only once every row was seen in a list that
   holds still; where the app leaves some out, the answer is that the list was read in part ([#679](https://github.com/diogochaves/omabox/issues/679)).
+- `--wait --tree` said "no change" of a text that changed past its 4000th character, such as a line added to a long log. It
+  is compared to its end, its line saying how long it is and how it ends now; one too long to be read whole is said not to
+  be compared to the end ([#678](https://github.com/diogochaves/omabox/issues/678)).
 
 ### Changed
 - `windows`, `tree`, `controls` and `press --no-changes` take about half the time on a small window, and `press`, `press

@@ -713,7 +713,12 @@ impl Settle {
             Ok((win, b, n, cut_b, cut_a)) => {
                 let d = treediff::diff(&b, &n, self.tree_secret);
                 let d = treediff::known(d, cut_b.as_deref(), cut_a.as_deref());
-                let part = treediff::part_words(cut_b.as_deref(), cut_a.as_deref());
+                let part = [
+                    treediff::part_words(cut_b.as_deref(), cut_a.as_deref()),
+                    treediff::unread_words(treediff::unread(&b, &n)),
+                ];
+                let part: Vec<String> = part.into_iter().flatten().collect();
+                let part = (!part.is_empty()).then(|| part.join("; "));
                 let lines: Vec<String> = d.iter().map(|c| c.0.clone()).collect();
                 let js = serde_json::json!({
                     "window": String::from_utf8_lossy(&win),

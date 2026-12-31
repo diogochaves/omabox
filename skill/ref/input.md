@@ -176,7 +176,10 @@ Sections:
   changes`, then a line each, two spaces in, 20 at most (`and N more`): `entry "Name": '' → 'hello'`,
   `check box "Beta": +checked -unchecked`, `list item "Pear": +selected`, `label "Idle" → "Saving"`,
   `+ dialog "Confirm" (and 3 inside)`, `- menu "File"`. A password field's text (and any text after
-  `keys --pass`) is never shown: "its text changed (not shown)". No tree (a terminal): `; no tree to
+  `keys --pass`) is never shown: "its text changed (not shown)". A change past a text's 4000th
+  character (a line at the end of a long log): `text changed past its 4000th character (5000 → 5017
+  characters), its end '…' → '…'`; `N long texts not compared to the end` on the line is not "no change"
+  for those. No tree (a terminal): `; no tree to
   compare (why)`. It costs a read before the input (the box's first: ~3 s), so only when the answer
   replaces a look.
 - An app that redraws later, by itself (after a server sync, a timer): `omabox wait --timeout 30s

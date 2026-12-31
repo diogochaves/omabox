@@ -24566,6 +24566,7 @@ def look():
         return True
     tag, s = s.split("\n", 1)
     view.get_buffer().set_text(s); said.set_text("shows " + tag)
+    view.grab_focus(); view.get_buffer().place_cursor(view.get_buffer().get_end_iter())
     return True
 GLib.timeout_add(50, look)
 w.connect("destroy", Gtk.main_quit); w.show_all(); Gtk.main()
@@ -24606,6 +24607,11 @@ PY
   t671_text without "'line of a log\n' * 430 + 'the end'"
   rc=0; out=$(ob wait -b "$B" --timeout 10s tree TAILMARK --gone --window t671 2>&1) || rc=$?
   check_match "...gone from a text as long: satisfied, 0" '^0 satisfied: tree "TAILMARK" in window t671 gone after [0-9.]+s$' "$rc $out"
+  rc=0; out=$(ob keys -b "$B" --window t671 --wait --tree -t ZED 2>/dev/null) || rc=$?
+  check_match "keys --wait --tree, typed at the end of it: the change is seen (#678)" \
+    "; the app's tree: [0-9]+ changes?\|  text: text changed past its 4000th character \(([0-9]+) → [0-9]+ characters\), its end '…[^|]*the end' → '…[^|]*the endZED'\|(.*\|)?0$" "$(paste -sd'|' <<<"$out")|$rc"
+  rc=0; out=$(ob keys -b "$B" --window t671 --wait --timeout 1s --json --tree Shift_L 2>/dev/null) || rc=$?
+  check_eq "...nothing typed: no change, nothing left uncompared" '[]|null' "$(jq -r '.tree | "\(.changes)|\(.why)"' <<<"$out" 2>&1)"
   # The text is read in parts of 262144 characters: words over the edge of two, white space there too.
   t671_text edges "'x' * 262138 + ' OVER THE' + ' ' * 262139 + '\n EDGE' + 'y' * 300000 + ' é'"
   t671_find "over the edge"
@@ -24619,6 +24625,9 @@ PY
   rc=0; out=$(ob wait -b "$B" --timeout 20s tree TAILMARK --gone --window t671 2>&1) || rc=$?
   check_match "...wait tree --gone still ends, and says it" \
     '^0 satisfied: tree "TAILMARK" in window t671 gone after [0-9.]+s: 1 long text not looked through to the end \(\-\-find looks through 8388608 characters of them\)$' "$rc $out"
+  out=$(ob keys -b "$B" --window t671 --wait --timeout 1s --tree Shift_L 2>/dev/null) || true
+  check_match "...--wait --tree with it: no change, and one text not compared to its end" \
+    "no change in the app's tree, 1 long text not compared to the end$" "$out"
   if command -v qml6 >/dev/null 2>&1; then
     # (Qt counts UTF-16 units: the emoji's two are on either side of the first part's end)
     cat > "$H/t671q.qml" <<'QML'

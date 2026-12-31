@@ -18985,7 +18985,7 @@ from them.
     - A text is left out as its node's name said again only when the name is as long as what was read of it, and is
       still looked through: "Log" and 4000 newlines begins as the name "Log viewer" does, and hid what came after.
     - Names come whole in one message whatever is asked, so they are only kept longer. `--json` still prints 4000
-      characters of each: `--wait --tree` compares those, so a change past them is not seen.
+      characters of each (`--wait --tree` compared those alone until 983).
 971. **What shows that a text is not in a window** (2026-12-30, #658; `tree --absent`, `wait tree --gone --window-stays`).
     - Rejected: an exit code of its own for `tree --find`'s "not read". Codes are kept through 1.x, and `! tree --find`
       passes on any of them.
@@ -19058,6 +19058,16 @@ from them.
       which a `shot` right after one can meet, and an app slow to draw longer), and one under a fullscreen window 2 s old,
       though Hyprland lists its workspace as shown. The list does not say since when a window is in view.
     - The wait also gives an app 100 ms to draw what a command just before the shot did.
+983. **A text's change past what `--json` prints of it** (2026-12-31, #678; follows 970). `--wait --tree` compared
+    4000 characters of each string, so a line typed at the end of a log was "no change in the app's tree".
+    - `omabox-tree --past` adds a sum, the length and the last 80 characters of what is longer. Rejected: printing them
+      whole (two trees of up to 8 million characters each through a pipe and two JSON parsers), and the length alone
+      (a clock in the middle keeps it).
+    - Past TEXT_MOST the sums are of the part read. Two that stopped at different places (a deadline) say nothing of
+      each other; the app's own character count still tells a text that grew. Else the line says "not compared to
+      the end".
+    - A box's helper from before does not know the option (exit 2): read again with `--json`, its long texts said as
+      not compared.
 984. **A list read while it moves has rows in no look** (2026-12-31, #679; follows 947). `press` was wrong, not the
     test's count: with a list that glides after the wheel, an option it has was "no option named", exit 3, 3 times of 3.
     - The rows are read one by one, and Qt Quick gives a row that leaves to another option meanwhile. Seen in the
