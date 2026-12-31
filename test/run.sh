@@ -26679,6 +26679,16 @@ QML
     check_match "...one above where its list opens: chosen" '^0 chose "Option 2", opened and clicked at ' "$rc $out"
     check "...the app's choice" lab "$WQ" "chose Option 2"
     ob run -b "$B" -- pkill -f /home/sbx/reachq.qml >/dev/null 2>&1 || true
+    # A list a few rows longer than its view, opened again: Qt Quick leaves out its last rows, brought in by the wheel,
+    # until they went out of view and came back (#679).
+    sed -e 's/length: 120/length: 40/' -e 's/currentIndex: 70; //' -e 's/Reach Qt/Reach Short/' "$H/reachq.qml" >"$H/reachs.qml"
+    ob run -b "$B" -d -- qml6 /home/sbx/reachs.qml >/dev/null 2>&1
+    ob wait -b "$B" --timeout 20s window 'title:^Reach Short$' >/dev/null
+    for n in 39 0 39; do
+      rc=0; out=$(ob press -b "$B" Pick --window 'title:^Reach Short$' --text "Option $n" --no-changes 2>&1) || rc=$?
+      check_match "...a list opened again and again: its last row and its first chosen ($n)" "^0 chose \"Option $n\", opened and clicked at " "$rc $(one "$out" | cut -c1-400)"
+    done
+    ob run -b "$B" -- pkill -f /home/sbx/reachs.qml >/dev/null 2>&1 || true
     # A list that glides after the wheel, each tenth row said as another while it does (#679): Qt Quick uses its rows
     # again for other options, so one read then can be in no look at all.
     cat > "$H/reachm.qml" <<'QML'

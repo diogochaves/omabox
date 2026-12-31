@@ -19089,6 +19089,11 @@ from them.
       libatspi alone too, a second later. They were there once they had gone out of view and come back. So room for a row
       between two is a hole: the walk goes on past what it saw already to fill it, and one never filled makes the
       answer "read in part" (exit 1), not "no option" (3). A list with headings may get that answer too.
+    - The rows left out can be the last or the first, with none past them to make a hole: 34 to 39 of 40, from the second
+      opening on, 3 times of 3 (2026-12-31). What tells is room for a row at the edge of the view, which is as large as the
+      rows were seen to reach at any look: a list never seen full to that edge still passes for whole.
+    - A Qt Quick list past its end rests there for some 0.2 s before it springs back: two looks the same, and the click then
+      fell on another row. With room at an edge, 0.6 s of standing still is asked.
     - By reading, not seen: one unchanged look after the turn back to the start passed for the start, so a turn
       not drawn yet would have ended the walk with all above unseen. Two are needed, as at the end.
 
