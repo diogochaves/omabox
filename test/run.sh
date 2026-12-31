@@ -24915,7 +24915,7 @@ PY
     '^0 satisfied: tree "TAILMARK" in window t671 gone after [0-9.]+s: 1 long text not looked through to the end \(\-\-find looks through 8388608 characters of them\)$' "$rc $out"
   out=$(ob keys -b "$B" --window t671 --wait --timeout 1s --tree Shift_L 2>/dev/null) || true
   check_match "...--wait --tree with it: no change, and one text not compared to its end" \
-    "no change in the app's tree, 1 long text not compared to the end$" "$out"
+    "no change in the app's tree, 1 long text not compared to the end; the keys were sent: look before sending again$" "$out"
   if command -v qml6 >/dev/null 2>&1; then
     # (Qt counts UTF-16 units: the emoji's two are on either side of the first part's end)
     cat > "$H/t671q.qml" <<'QML'
@@ -28733,7 +28733,7 @@ t_anr() {
   ob run -b "$B" -- kill -CONT "$pid"
   until_ok 20 bash -c "'$CLI' windows -b '$B' --json | jq -e 'all(.[]; .class != \"hyprland-dialog\")'"
   out=$(ob wait -b "$B" still 2>&1); rc=$?
-  check_match "the app answers again: the dialog gone, wait still satisfied" "^0 satisfied: " "$rc $out"
+  check_match "the app answers again: the dialog gone, wait still satisfied" "^0 satisfied: " "$rc $(tail -n 1 <<<"$out")"
   out=$(ob shot -b "$B" -o "$TMP/anr.png" 2>&1 >/dev/null); rc=$?
   check "...shot warns no more" bash -c '! grep -q "not responding" <<<"$1"' _ "$out"
   out=$(ob keys -b "$B" --window 'title:^A$' --wait --timeout 2s --json shift 2>/dev/null); rc=$?
