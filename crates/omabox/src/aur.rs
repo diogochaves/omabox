@@ -59,6 +59,8 @@ pub struct SrcInfo {
     pub depends: Vec<Vec<u8>>,
     pub makedepends: Vec<Vec<u8>>,
     pub checkdepends: Vec<Vec<u8>>,
+    /// The base's and every package's.
+    pub provides: Vec<Vec<u8>>,
     /// `source` and `source_ARCH`, as written.
     pub sources: Vec<Vec<u8>>,
     pub validpgpkeys: Vec<Vec<u8>>,
@@ -118,7 +120,7 @@ pub fn parse_srcinfo(text: &[u8], arch: &[u8]) -> Result<SrcInfo, Vec<u8>> {
             Some(i)
                 if matches!(
                     &key[..i],
-                    b"depends" | b"makedepends" | b"checkdepends" | b"source"
+                    b"depends" | b"makedepends" | b"checkdepends" | b"provides" | b"source"
                 ) =>
             {
                 continue;
@@ -147,6 +149,7 @@ pub fn parse_srcinfo(text: &[u8], arch: &[u8]) -> Result<SrcInfo, Vec<u8>> {
             b"depends" => push(&mut s.depends, val),
             b"makedepends" => push(&mut s.makedepends, val),
             b"checkdepends" => push(&mut s.checkdepends, val),
+            b"provides" => push(&mut s.provides, val),
             b"source" if in_base => s.sources.push(val.to_vec()),
             b"validpgpkeys" => push(&mut s.validpgpkeys, val),
             _ => {}
@@ -1013,6 +1016,70 @@ pub fn all_built() -> Vec<Built> {
     v
 }
 
+/// What a build takes over its box's /usr.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Needs {
+    /// Names for pacman's repositories, each with the AUR build that needs it (empty: the recipe).
+    pub repos: Vec<(Vec<u8>, Vec<u8>)>,
+    /// omabox's AUR builds, by name.
+    pub from_aur: Vec<Vec<u8>>,
+}
+
+/// Of some dependencies, the ones the host lacks (host_lacks).
+type Lacked = Result<Vec<Vec<u8>>, Vec<u8>>;
+
+/// What S's build needs that the host lacks (LACKS says which of some dependencies it does): from
+/// omabox's builds (BUILT) where one provides it, with what that build needs, and so on to the end
+/// (finding 990); else a repository's. A split recipe's own packages, and what they provide, are not
+/// needs of its own: the build makes them. One that it is made with is (a compiler built by itself).
+/// What MADE provides, builds that are laid in anyway, is looked for nowhere.
+pub fn needs(
+    s: &SrcInfo,
+    made: &[Built],
+    built: &[Built],
+    lacks: &mut dyn FnMut(&[Vec<u8>]) -> Lacked,
+) -> Result<Needs, Vec<u8>> {
+    let mut n = Needs::default();
+    let mut deps = s.build_needs();
+    deps.retain(|d| {
+        let own = |v: &[Vec<u8>]| v.iter().any(|x| dep_name(x) == dep_name(d));
+        !(own(&s.pkgnames) || own(&s.provides)) || own(&s.makedepends)
+    });
+    deps.push(b"base-devel".to_vec());
+    // (a round per package laid in, each once: a cycle of them ends)
+    let mut by = Vec::new();
+    let mut next = 0;
+    loop {
+        for d in lacks(&deps)? {
+            if made.iter().any(|b| b.provides_dep(&d)) {
+                continue;
+            }
+            let name = dep_name(&d).to_vec();
+            let taken = |b: &Built| n.from_aur.contains(&b.name);
+            let has = |b: &&Built| b.provides_dep(&d);
+            // (one that is in already, then the one of that name, then one that says it provides it)
+            if built.iter().filter(has).any(taken) {
+                continue;
+            }
+            let named = built.iter().find(|b| b.name == name);
+            if let Some(b) = named.or_else(|| built.iter().find(has)) {
+                n.from_aur.push(b.name.clone());
+            } else if !n.repos.iter().any(|(r, _)| *r == name) {
+                n.repos.push((name, by.clone()));
+            }
+        }
+        let Some(b) = n
+            .from_aur
+            .get(next)
+            .and_then(|a| built.iter().find(|b| b.name == *a))
+        else {
+            return Ok(n);
+        };
+        (deps, by) = (b.depends.clone(), b.name.clone());
+        next += 1;
+    }
+}
+
 /// A .PKGINFO's values for KEY, in order.
 pub fn pkginfo_values(info: &[u8], key: &[u8]) -> Vec<Vec<u8>> {
     info.split(|&c| c == b'\n')
@@ -1727,6 +1794,153 @@ pkgname = libfoo\n\tdepends = libbar\n\npkgname = foo-tools\n\tdepends = glib2\n
         assert_eq!(Built::parse(other_file.as_bytes()), None);
         let climbing = String::from_utf8_lossy(&t).replace("file pfetch-1", "file ../pfetch-1");
         assert_eq!(Built::parse(climbing.as_bytes()), None);
+    }
+
+    /// A recipe NAME that depends on DEPS and is made with MAKE, a package of each of PARTS.
+    fn recipe(parts: &[&str], deps: &[&str], make: &[&str]) -> SrcInfo {
+        let v = |l: &[&str]| l.iter().map(|d| d.as_bytes().to_vec()).collect::<Vec<_>>();
+        SrcInfo {
+            pkgbase: parts[0].into(),
+            pkgnames: v(parts),
+            depends: v(deps),
+            makedepends: v(make),
+            ..SrcInfo::default()
+        }
+    }
+
+    fn made(name: &str, deps: &[&str], provides: &[&str]) -> Built {
+        let v = |l: &[&str]| l.iter().map(|d| d.as_bytes().to_vec()).collect::<Vec<_>>();
+        Built {
+            name: name.into(),
+            depends: v(deps),
+            provides: v(provides),
+            ..Built::default()
+        }
+    }
+
+    /// needs() on a host that has HOST: (repository names with who needs each, AUR builds).
+    fn needs_on(host: &[&str], s: &SrcInfo, built: &[Built]) -> (Vec<String>, Vec<String>) {
+        needs_with(host, s, &[], built)
+    }
+
+    fn needs_with(
+        host: &[&str],
+        s: &SrcInfo,
+        made: &[Built],
+        built: &[Built],
+    ) -> (Vec<String>, Vec<String>) {
+        let mut asked = 0;
+        let n = needs(s, made, built, &mut |deps| {
+            asked += 1;
+            assert!(asked < 50, "needs() does not end");
+            Ok(deps
+                .iter()
+                .filter(|d| !host.iter().any(|h| h.as_bytes() == dep_name(d)))
+                .cloned()
+                .collect())
+        })
+        .unwrap();
+        let t = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        let repos = n.repos.iter().map(|(r, by)| match by.is_empty() {
+            true => t(r),
+            false => format!("{} for {}", t(r), t(by)),
+        });
+        (repos.collect(), n.from_aur.iter().map(|a| t(a)).collect())
+    }
+
+    /// #677: what an AUR build needs is needed too, to the end; each once, and a cycle ends.
+    #[test]
+    fn needs_followed_to_the_end() {
+        let host = ["base-devel", "glibc"];
+        let shell = recipe(&["shell"], &["cli", "glibc"], &["ninja"]);
+        let built = [
+            made("cli", &["glibc", "lib>=2", "fuzzel"], &[]),
+            made("colour", &["cli", "lib", "pillow", "shell-extra"], &[]),
+            made("lib", &["colour", "fuzzel", "ninja"], &[]),
+        ];
+        let (repos, aur) = needs_on(&host, &shell, &built);
+        assert_eq!(aur, ["cli", "lib", "colour"]);
+        assert_eq!(
+            repos,
+            [
+                "ninja",
+                "fuzzel for cli",
+                "pillow for colour",
+                "shell-extra for colour"
+            ]
+        );
+        // what the host has is not followed
+        let (repos, aur) = needs_on(&["base-devel", "glibc", "cli", "ninja"], &shell, &built);
+        assert_eq!((repos, aur), (vec![], vec![]));
+    }
+
+    /// #677: a split recipe's packages need each other: made by the build, not needed by it. One it is
+    /// made with (a compiler built by itself) is.
+    #[test]
+    fn needs_not_its_own() {
+        let ftxui = recipe(&["ftxui", "ftxui-examples"], &["glibc", "ftxui=7"], &[]);
+        let host = ["base-devel", "glibc"];
+        assert_eq!(needs_on(&host, &ftxui, &[]), (vec![], vec![]));
+        // (nor the one of an earlier build)
+        let old = [made("ftxui", &[], &[])];
+        assert_eq!(needs_on(&host, &ftxui, &old), (vec![], vec![]));
+        let own = recipe(&["lang"], &["lang"], &["lang"]);
+        assert_eq!(needs_on(&host, &own, &[]).0, ["lang"]);
+    }
+
+    /// #677: nor is what one of its packages provides (a split -git recipe), with a build of the plain
+    /// one kept or not; made with it, it is.
+    #[test]
+    fn needs_not_what_it_provides() {
+        let info = |base: &str| {
+            let t = format!(
+                "pkgbase = r-git\n\tpkgver = 2\n\tpkgrel = 1\n\tarch = any\n{base}\n\
+pkgname = r-git\n\tprovides = r=2\n\tprovides_x86_64 = r-x86\n\tprovides_aarch64 = r-arm\n\n\
+pkgname = r-tools-git\n\tdepends = r>=2\n\tdepends = r-x86\n\tdepends = r-arm\n"
+            );
+            parse_srcinfo(t.as_bytes(), b"x86_64").unwrap()
+        };
+        let old = [made("r", &[], &[])];
+        for built in [&[][..], &old] {
+            let (repos, aur) = needs_on(&["base-devel"], &info(""), built);
+            assert_eq!((repos, aur), (vec!["r-arm".into()], vec![]));
+        }
+        let (_, aur) = needs_on(&["base-devel"], &info("\tmakedepends = r\n"), &old);
+        assert_eq!(aur, ["r"]);
+    }
+
+    /// #677: with builds just made laid in, what they provide is not taken from an older build, though
+    /// another one laid in needs it.
+    #[test]
+    fn needs_not_what_was_made() {
+        let new = [made("r-git", &["cli"], &["r"])];
+        let built = [
+            made("cli", &["r", "lib"], &[]),
+            made("lib", &[], &[]),
+            made("r", &[], &[]),
+            new[0].clone(),
+        ];
+        let s = recipe(&["r-git"], &["cli"], &[]);
+        let (repos, aur) = needs_with(&["base-devel"], &s, &new, &built);
+        assert_eq!((repos, aur), (vec![], vec!["cli".into(), "lib".into()]));
+        // (for the build itself nothing is made yet: cli needs the older one)
+        assert_eq!(needs_on(&["base-devel"], &s, &built).1, ["cli", "r", "lib"]);
+    }
+
+    /// A build of that very name before one that says it provides it; one laid in already before both.
+    #[test]
+    fn needs_one_provider() {
+        let built = [
+            made("a-lib-git", &[], &["lib=9"]),
+            made("cli", &["lib"], &[]),
+            made("lib", &[], &[]),
+        ];
+        let s = recipe(&["shell"], &["cli", "lib"], &[]);
+        let (repos, aur) = needs_on(&["base-devel"], &s, &built);
+        assert_eq!((repos, aur), (vec![], vec!["cli".into(), "lib".into()]));
+        let s = recipe(&["shell"], &["a-lib-git", "cli"], &[]);
+        let (_, aur) = needs_on(&["base-devel"], &s, &built);
+        assert_eq!(aur, ["a-lib-git", "cli"]);
     }
 
     /// No go, or a go for another commit: nothing is built, and the line says how to give it.

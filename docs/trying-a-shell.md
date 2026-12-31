@@ -40,10 +40,13 @@ omabox up try --desktop plain --net isolated --pkg aur/NAME --shell CMD
 ```
 
 A package it needs that is in the AUR too is built first, the same way, and named in `--pkg` as well:
-`--pkg aur/NAME,aur/OTHER`. omabox says which are missing.
+`--pkg aur/NAME,aur/OTHER`. omabox says which are missing, and a build ends with the whole `--pkg`.
 
-**Caelestia** is in the AUR, but `omabox aur build` cannot build it yet: it stops at packages that
-Caelestia's own AUR packages need. Where Caelestia is installed, this runs it:
+A recipe that downloads more while it builds fails there: the build box has no network, on purpose.
+
+**Caelestia** 2.7.0 (the AUR's on 2026-12-30) is one of those: the build of its `caelestia-lib` clones a
+repository. (2.6.0, which had no `caelestia-lib`, built and ran from the AUR's older commits.) Where
+Caelestia is installed, this runs it:
 
 ```sh
 omabox up try --desktop plain --net isolated --shell 'caelestia shell -d'

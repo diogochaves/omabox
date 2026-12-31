@@ -15297,6 +15297,76 @@ t_aur_out() {
   rm -rf "$base"
 }
 
+# Finding 990 (#677): what an AUR build needs is laid in too, to the end, and a split recipe's packages are
+# not needed by its own build. Stand-in builds (records by hand, no network): the recipe needs A, A needs B,
+# B needs A again; one of the recipe's two packages needs the other. Its package is made of a file of each.
+t_aur_needs() {
+  local base=$TMP/$P-aurn B=$P-aurn n=omabox-t677 out c g b d f
+  if ! command -v pacman >/dev/null || [ ! -f /etc/pacman.d/gnupg/pubring.gpg ]; then
+    skip "an AUR build's needs, to the end" "not Arch (aur is Arch only; t_aur_build checks the refusal)"; return
+  fi
+  w() { XDG_CACHE_HOME=$base/cache "$CLI" "$@"; }
+  rm -rf "$base"; g=$base/cache/omabox/.pkg/aur/git/$n; mkdir -p "$g"
+  for d in a:b b:a; do
+    c=$n${d#*:} d=$n${d%:*}; b=$base/cache/omabox/.pkg/aur/built/$d f=$d-1-1-any.pkg.tar.gz
+    mkdir -p "$b" "$base/$d/usr/share/$n"; echo "$d" > "$base/$d/usr/share/$n/$d"
+    printf 'pkgname = %s\npkgver = 1-1\n' "$d" > "$base/$d/.PKGINFO"
+    bsdtar -czf "$b/$f" -C "$base/$d" .PKGINFO usr
+    printf '%s\n' "omabox-aur 1" "name $d" "pkgbase $d" "version 1-1" "commit 1111111111111111111111111111111111111111" \
+      "file $f" "sha256 $(sha256sum "$b/$f" | cut -d' ' -f1)" "built now" "depend $c" > "$b/record"
+  done
+  cat > "$g/PKGBUILD" <<X
+pkgbase=$n
+pkgname=($n $n-examples)
+pkgver=1
+pkgrel=1
+arch=(any)
+package_$n() { depends=(${n}a); mkdir -p "\$pkgdir/usr/share"; cat /usr/share/$n/${n}a /usr/share/$n/${n}b > "\$pkgdir/usr/share/$n-made"; }
+package_$n-examples() { depends=($n); mkdir -p "\$pkgdir/usr"; }
+X
+  printf 'pkgbase = %s\n\tpkgver = 1\n\tpkgrel = 1\n\tarch = any\n\npkgname = %s\n\tdepends = %s\n\npkgname = %s\n\tdepends = %s\n' \
+    "$n" "$n" "${n}a" "$n-examples" "$n" > "$g/.SRCINFO"
+  c=$(aur_recipe "$base" "$n") || { no "a recipe of the suite's own" "$c"; return; }
+  out=$(w aur build "$n" --reviewed "$c" 2>&1) || { no "a split recipe, its need's own need in the AUR too: built" "$out"; rm -rf "$base"; return; }
+  ok "a split recipe, its need's own need in the AUR too: built"
+  check_eq "...with a file of each build it needs" "${n}a ${n}b" \
+    "$(bsdtar -xOf "$base/cache/omabox/.pkg/aur/built/$n/$n-1-1-any.pkg.tar.zst" "usr/share/$n-made" 2>&1 | paste -sd ' ')"
+  check_match "...both its packages kept, up's command with the builds they need" \
+    "lay it into a box: omabox up --pkg aur/$n,aur/$n-examples,aur/${n}a,aur/${n}b\$" "$out"
+  # (a -git of it, with the plain one kept: a package of its own and a build it runs with both need the
+  # plain name, which the new one provides; the plain one named too would hide the new one's file)
+  g=$base/cache/omabox/.pkg/aur/git/$n-git d=${n}c b=$base/cache/omabox/.pkg/aur/built/${n}c; f=$d-1-1-any.pkg.tar.gz
+  mkdir -p "$g" "$b" "$base/$d/usr/share/$n"; echo "$d" > "$base/$d/usr/share/$n/$d"
+  printf 'pkgname = %s\npkgver = 1-1\n' "$d" > "$base/$d/.PKGINFO"
+  bsdtar -czf "$b/$f" -C "$base/$d" .PKGINFO usr
+  printf '%s\n' "omabox-aur 1" "name $d" "pkgbase $d" "version 1-1" "commit 1111111111111111111111111111111111111111" \
+    "file $f" "sha256 $(sha256sum "$b/$f" | cut -d' ' -f1)" "built now" "depend $n" > "$b/record"
+  cat > "$g/PKGBUILD" <<X
+pkgbase=$n-git
+pkgname=($n-git $n-tools-git)
+pkgver=2
+pkgrel=1
+arch=(any)
+package_$n-git() { provides=($n); conflicts=($n); depends=($d); mkdir -p "\$pkgdir/usr/share"; echo new > "\$pkgdir/usr/share/$n-made"; }
+package_$n-tools-git() { depends=($n); mkdir -p "\$pkgdir/usr"; }
+X
+  printf 'pkgbase = %s\n\tpkgver = 2\n\tpkgrel = 1\n\tarch = any\n\npkgname = %s\n\tdepends = %s\n\tprovides = %s\n\tconflicts = %s\n\npkgname = %s\n\tdepends = %s\n' \
+    "$n-git" "$n-git" "$d" "$n" "$n" "$n-tools-git" "$n" > "$g/.SRCINFO"
+  c=$(aur_recipe "$base" "$n-git") || { no "a -git recipe of the suite's own" "$c"; return; }
+  out=$(w aur build "$n-git" --reviewed "$c" 2>&1) || { no "a -git of a build kept: built" "$out"; rm -rf "$base"; return; }
+  check_match "a -git of a build kept: up's command leaves the kept one out" \
+    "lay it into a box: omabox up --pkg aur/$n-git,aur/$n-tools-git,aur/$d\$" "$out"
+  out=$(w up "$B" --desktop plain --net isolated --no-shell --pkg "${out##*--pkg }" 2>&1) || { no "...up takes that command" "$out"; w down "$B" >/dev/null 2>&1; rm -rf "$base"; return; }
+  check_eq "...up takes that command, the new build's file in the box" "new" "$(w run -b "$B" -- cat "/usr/share/$n-made" 2>&1)"
+  w down "$B" >/dev/null 2>&1
+  c=$(git -C "$base/cache/omabox/.pkg/aur/git/$n" rev-parse HEAD)
+  # (the second one gone: refused, saying which build needs it)
+  rm -rf "$base/cache/omabox/.pkg/aur/built/${n}b"
+  out=$(w aur build "$n" --reviewed "$c" 2>&1) && { no "a need's need not built: refused" "$out"; rm -rf "$base"; return; }
+  check_match "a need's need not built: refused, and whose it is" "$n needs ${n}b \(for aur/${n}a\), in none of pacman's repositories" "$out"
+  rm -rf "$base"
+}
+
 # A repository package for --pkg's box tests (#557): 0 when it can be laid in, else skipped (said)
 # with 1. Off Arch, or the host has it, or neither pacman's cache nor the network has it.
 pkg_usable() {
@@ -32814,7 +32884,7 @@ t_gpu_shared_nvidia() {
 
 UNIT=(t_unit_json t_unit_frames t_unit_fd_exposed t_unit_flag_forms t_unit_exit_codes t_unit_cli_contract t_unit_tree_layer t_unit_tree_controls t_unit_ns_fds t_unit_rec_ff t_unit_gdb_crashes t_unit_home_secrets t_unit_down_jail_race t_unit_calibrate t_unit_sheet t_unit_git_dirs t_unit_on_box_kill t_unit_monitors t_unit_agent_session t_unit_orphan t_unit_clip t_unit_keys_to_box t_unit_shot_hidden t_unit_config t_unit_shot_fit t_unit_bar_seed_note t_unit_bar_filter t_unit_wait t_unit_wait_facts t_unit_pixel t_unit_gpu t_unit_cpu t_unit_pointer t_unit_window_select t_unit_guard_exec_host t_unit_guard_omarchy_shell t_unit_guard_theme_set t_unit_guard_dispatcher t_unit_layout t_unit_parse_mode t_unit_record t_unit_scene t_unit_duration t_unit_deprecated t_unit_mount_rules t_unit_refusals t_unit_run_named_dead t_unit_cli t_unit_uwsm_guard t_unit_install t_unit_host_session t_unit_guard_settings t_unit_guard_codex_merge t_unit_theme_dir t_unit_plugin_cmd t_unit_plugin_link t_unit_shell_warnings t_unit_xwayland t_unit_desk_shell t_unit_no_seed t_unit_desk_fonts t_unit_version t_unit_skill_tools t_unit_bash_changes t_unit_omarchy_contract t_unit_omarchy45 t_unit_inotifywait t_unit_monitor_add_window t_unit_signal_cleanup t_unit_capture_errors t_unit_jailed_caller t_unit_broker_side t_unit_cli_opts t_unit_skill_opts t_unit_rust_ignored t_unit_saves t_unit_host_dispatch t_unit_bench_checks t_unit_mutants
   t_unit_aquamarine t_unit_aq_runpath t_unit_theme_check t_unit_aq_worktree t_unit_setup t_unit_docs t_unit_release t_unit_package_retries t_unit_no_theme t_unit_hyprland t_unit_quickshell t_unit_registry t_unit_leak_scan t_unit_evidence t_unit_jail_policy t_unit_jail_covers t_unit_jail_paths t_unit_relay t_unit_broker_units t_unit_inspect t_unit_parallel t_unit_which t_unit_brief t_unit_run_job t_unit_replace_others t_unit_link_out t_unit_user_unit t_unit_run_cwd_note t_unit_check t_unit_standin_mounts t_unit_doctor t_unit_session_scan t_unit_desk_copy t_unit_autostart t_unit_desk_shell_lua t_unit_missing_hook t_unit_inbox_refusals)
-BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_home_linked t_desk_dms t_desk_waybar t_desk_source t_up_pkg t_pkg_stamp t_pkg_prune t_aur_build t_aur_recipe t_aur_home t_aur_out t_pkg_caches t_pkg_tools t_tools_ns t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_gdb_app_crash t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_tree_webkit t_run_splash t_run_wait_closed t_run_wait_closed_menu t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_ask t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_edges t_record_input t_record_hold t_record_frames_log t_frames t_frames_nvidia t_gpu_shared t_record_shared t_handover t_vulkan_nvidia t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_run_other_repo t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_reaper_kept t_caller_fds t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_file_transfer t_stock_bar t_saves t_save_killed t_save_paused t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
+BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_home_linked t_desk_dms t_desk_waybar t_desk_source t_up_pkg t_pkg_stamp t_pkg_prune t_aur_build t_aur_recipe t_aur_home t_aur_out t_aur_needs t_pkg_caches t_pkg_tools t_tools_ns t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_gdb_app_crash t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_tree_webkit t_run_splash t_run_wait_closed t_run_wait_closed_menu t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_ask t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_edges t_record_input t_record_hold t_record_frames_log t_frames t_frames_nvidia t_gpu_shared t_record_shared t_handover t_vulkan_nvidia t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_run_other_repo t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_reaper_kept t_caller_fds t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_file_transfer t_stock_bar t_saves t_save_killed t_save_paused t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
   t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_same_title t_tree_same_title_open t_tree_qt_log t_read_processes t_tree_cuts t_tree_long_text t_tree_absent t_tree_password t_controls t_controls_cmd t_act t_press t_press_opened t_shot_after t_press_text t_press_more t_press_answers t_press_reach t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_bar t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_seed_unloaded t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_hyprland_folder_libs t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_up_dies t_stock)
 
 # The tests of what only Omarchy has (#247): its shell, bar and widget, plugins, themes, the desk's
