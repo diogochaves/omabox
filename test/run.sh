@@ -1234,7 +1234,7 @@ t_unit_flag_forms() {
 }
 
 # #287: every deprecation warning goes through one helper, `omabox: deprecated: OLD: write NEW
-# (refused in X.Y)`; OMABOX_STRICT=1 refuses the form at once. 1.0 has no live deprecation: called here.
+# (refused in X.Y)`; OMABOX_STRICT=1 refuses the form at once.
 t_unit_deprecated() {
   # (deprecated itself: one line naming the new form and the release that refuses it, OMABOX_STRICT=1
   # refusing it at once: exit.rs deprecated_as_bash; #324 wave 6-suite.)
@@ -1441,6 +1441,8 @@ t_unit_cli_contract() {
       h=$(ob help "$c" ${f:+"$f"})
       for o in $(probe cmd_opts "$c" | sed 's/[=?]$//'); do
         [[ $h != *"UP OPTIONS"* ]] || ! grep -qx -- "$o" <<<"$up" || continue
+        # (a form on its way out, #565: said in the long help alone)
+        [ "$c$o$f" != check--expect ] || continue
         grep -qE -- "(^|[^a-zA-Z0-9-])$o([^a-zA-Z0-9-]|\$)" <<<"$h" || bad+=" $c${f:+ $f} $o;"
       done
     done
@@ -11760,7 +11762,7 @@ SH
   unset OMABOX_CHECK_NAME
 }
 
-# check point's proofs (#266, finding 614), end to end: --expect said with the checkpoint, a tree
+# check point's proofs (#266, finding 614), end to end: --describe said with the checkpoint, a tree
 # --find and a command in the box checked; a proof that fails is its own result though the pixels
 # are the baseline's, and --approve keeps no run of a checkpoint whose proof failed in every run.
 t_check_proof() {
@@ -11782,7 +11784,7 @@ omabox run -d -- qml6 /home/sbx/p.qml
 omabox wait --timeout 20s window 'title:^Proof demo$'
 [ -z "${MADE:-}" ] || omabox run -- touch /home/sbx/made
 find=${FIND:-'"Beta" [checked]'}
-omabox check point win --window 'title:^Proof demo$' --expect "the demo window, Beta checked" \
+omabox check point win --window 'title:^Proof demo$' "${WORDS:---describe}" "the demo window, Beta checked" \
   --expect-tree "$find" ${IMG:+--expect-image "$IMG"} --expect-cmd -- test -e /home/sbx/made
 SH
   chmod +x "$d/scenario.sh"
@@ -11796,7 +11798,12 @@ SH
   rc=0; out=$(MADE=1 ob check run --base "$d/base" -o "$d/b" -- "$d/scenario.sh" 2>&1) || rc=$?
   # (a speck the comparison leaves out is said on the line: `same     win (1 speck left out, the largest 2 px)`)
   check_match "a check, the proofs held: same, exit 0" $'(^|\n)same     win( \\([^\n]*\\))?\n.*check: 1 of 1 same; .*\\|0$' "$out|$rc"
-  rc=0; out=$(ob check run --base "$d/base" -o "$d/c" -- "$d/scenario.sh" 2>&1) || rc=$?
+  # (WORDS=--expect: --describe's name before 1.22, read the same and warned once, #565)
+  rc=0; out=$(WORDS=--expect ob check run --base "$d/base" -o "$d/c" -- "$d/scenario.sh" 2>&1) || rc=$?
+  check_eq "check point --expect: warned, naming --describe (#565)" 1 \
+    "$(grep -cE '^omabox: check: the scenario: deprecated: check point --expect: write check point --describe \(refused in [0-9]+\.[0-9]+\)$' <<<"$out")"
+  check_match "...refused under OMABOX_STRICT=1 (2)" "^2 .*write check point --describe \(refused now: OMABOX_STRICT=1\)" \
+    "$(strict=0; said=$(OMABOX_STRICT=1 ob check point x -o "$d/st" --expect y 2>&1) || strict=$?; echo "$strict $said")"
   check_match "the command's file not made: proof failed, though the pixels are the baseline's, exit 1" \
     $'(^|\n)proof    win: proof failed: command test -e /home/sbx/made \\(exit 1\\)\n  expect: the demo window, Beta checked\n  shot: [^\n]*/c/run1/win.png \\(the same as the baseline\'s: the baseline shows it too\\)\n[^|]*\\|1$' "$out|$rc"
   check_match "...counted apart from changed" 'check: 0 of 1 same, 1 failed a proof; ' "$out"

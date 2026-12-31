@@ -34,7 +34,7 @@
       context from the baseline and the new shot side by side, inside what a model sees in one look.
       PLAN: tab-separated lines, "title TEXT", then per changed checkpoint "point ID BASE.png NEW.png
       BASE.tree.json NEW.tree.json UNSTABLE" (empty fields: none) and its "region X Y W H", "size
-      TEXT" and "expect TEXT" (the checkpoint's --expect, on its cards) lines; "also FIRST ID": ID's change was FIRST's, named on FIRST's card. Prints magick's arguments NUL-separated, the first being what was left out ("" when
+      TEXT" and "expect TEXT" (the checkpoint's --describe, on its cards) lines; "also FIRST ID": ID's change was FIRST's, named on FIRST's card. Prints magick's arguments NUL-separated, the first being what was left out ("" when
       nothing). SCALE (2 to 4, #402): the same sheet, laid out as at 1, drawn SCALE times its size
       (text, marks and crops; a crop at its shot's own pixels where the box's scale is SCALE), for
       people (a README, a site, a video); the default 1 is what an agent reads.
@@ -303,7 +303,7 @@ PAD, GAP, SEP = 6, 10, 8
 PT, LH, CW = 14, 18, 8.5          # pointsize, line height, a monospace character's width at it
 TEXT_MAX = 560                    # a card wider than its pair for its text, up to this
 RED, BLUE, INK = "#ff2020", "#1a6fe0", "#111111"
-EXPECT = "#106030"                # a checkpoint's --expect text (#266)
+EXPECT = "#106030"                # a checkpoint's --describe text (#266)
 # The scale a sheet is drawn at (#402): laid out at 1, every length drawn F times (an integer, so
 # each one is exact); 1 is the agent's report.
 F = 1

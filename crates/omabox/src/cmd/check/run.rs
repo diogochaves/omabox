@@ -431,6 +431,13 @@ pub(super) fn check_run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         let _ = crate::sig::run_status(c);
+        if k == 1 {
+            // (#565: what the scenario's omabox warns of stays in the log, where nobody looks)
+            for l in Ctx::deprecated_said(&std::fs::read(shell::path(&runlog)).unwrap_or_default())
+            {
+                say(cat!("check: the scenario: ", l));
+            }
+        }
         if rc != 0 {
             say(cat!(
                 "check: the scenario failed in run ",

@@ -117,7 +117,7 @@ pub fn cmd_opts(cmd: &[u8]) -> Option<&'static str> {
             "--crf= --hold= --for= --sheet --frames= --frames-log= --every= --fit= --from= --to= -g= --every-frame --changed --json"
         )),
         b"check" => Some(concat!(
-            "-b= --box= --approve --runs= --base= -o= --output= --speck= --ignore= --report= --report-scale= --only= -w= --window= --active -g= --expect= --expect-tree= --expect-image= --expect-cmd ",
+            "-b= --box= --approve --runs= --base= -o= --output= --speck= --ignore= --report= --report-scale= --only= -w= --window= --active -g= --describe= --expect= --expect-tree= --expect-image= --expect-cmd ",
             "--timeout= --json --size= --plugin= --overlay= --ro-bind= --seed= --no-seed= --monitor= --theme-dir= --theme= --net= --allow= --addr= --env= --idle= --from= --home-ram= --hyprland= --quickshell= --omarchy= --keep= --stock-bar --stock --clean --desk-shell --systemd --audio --polkit --xwayland --autoreload --no-shell --no-pointer --dnd --no-dock --desktop= --shell= --pkg="
         )),
         _ => None,

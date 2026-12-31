@@ -1309,7 +1309,7 @@ fn only_checks_and_approves_the_named() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-// Proofs on a checkpoint (#266, finding 614): --expect said with its result and on its card; a
+// Proofs on a checkpoint (#266, finding 614): --describe said with its result and on its card; a
 // failed proof its own result in a run, and at --approve no run of it kept where it failed.
 #[test]
 #[ignore = "runs magick and python: run by test/run.sh (cargo test -- --ignored)"]
@@ -1489,8 +1489,13 @@ fn proof_options_refused_as_written() {
             "--expect-cmd -- CMD [ARG...], last",
         ),
         (
-            a(&["p", "-o", "", "--expect", " \n"]),
-            "--expect takes a text, got an empty one",
+            a(&["p", "-o", "", "--describe", " \n"]),
+            "--describe takes a text, got an empty one",
+        ),
+        // (#565: the name of before 1.22, read as --describe and warned, once a call)
+        (
+            a(&["p", "-o", "", "--expect", "a", "--expect", "b", "--bogus"]),
+            "check point --expect: write check point --describe (",
         ),
     ] {
         let args: Vec<Vec<u8>> = args

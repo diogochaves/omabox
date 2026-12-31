@@ -136,13 +136,13 @@ pixels each lie alone (a lock screen whose client died: `hyprctl` says locked, t
 
 ```bash
 omabox run -- omarchy-system-lock
-omabox check point lock --expect "the lock screen, its password field focused" \
+omabox check point lock --describe "the lock screen, its password field focused" \
   --expect-cmd -- omarchy-hyprland-session-locked
-omabox check point menu --window myapp --expect "the menu open, Beta selected" \
+omabox check point menu --window myapp --describe "the menu open, Beta selected" \
   --expect-tree 'list item "Beta" [selected]'
 ```
 
-`--expect TEXT` (repeatable) is for you, not checked: said under the checkpoint's line in `check run`
+`--describe TEXT` (repeatable; `--expect` before 1.22) is for you, not checked: said under the checkpoint's line in `check run`
 (`  expect: ...`, not under `same`) and at `--approve`, on its cards in `report.png` and
 `baseline.png`, and in `--json` (`expect`). Judge a change or a baseline against it. `--expect-tree
 TEXT` (repeatable, needs `--window`) fails the checkpoint when `tree --find TEXT` of its window finds

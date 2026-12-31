@@ -54,6 +54,7 @@ const KEEP: &[&str] = &[
     "--crf",
     "--cycles",
     "--delay",
+    "--describe",
     "--desktop",
     "--env-file",
     "--every",

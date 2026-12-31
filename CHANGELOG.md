@@ -5,6 +5,12 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 
 ## Unreleased
 
+### Deprecated
+- `check point --expect TEXT` is now `check point --describe TEXT`: it is a caption for whoever judges the shot and checks
+  nothing, unlike `--expect-tree`, `--expect-image` and `--expect-cmd` beside it. `--expect` works until 1.23, with a
+  warning, which `check run` passes on from its scenario; the `expect` field in `--json` keeps its name
+  ([#565](https://github.com/diogochaves/omabox/issues/565)).
+
 ### Changed
 - `up` of a box that dies while starting, when no log says why, goes on in the same line to `omabox doctor --smoke`, this
   omabox's version and the releases page. `omabox doctor` no longer says that boxes can start here: it says that nothing is
