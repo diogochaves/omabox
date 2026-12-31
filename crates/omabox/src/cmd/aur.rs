@@ -361,43 +361,35 @@ fn fetch_recipe(ctx: &Ctx, name: &[u8], dir: &[u8], quiet_ok: bool) -> Res<Vec<u
     )))
 }
 
-/// What the build needs that the host lacks (base-devel too, as makepkg assumes it): the names taken
-/// from the repositories with --pkg, and the AUR packages omabox built that provide the rest.
-/// Refused, naming them, when some are in no repository and omabox has built none of them.
 /// Repository names and omabox's AUR builds, for --pkg.
 type Deps = (Vec<Vec<u8>>, Vec<Vec<u8>>);
 
+/// What the build needs that the host lacks (base-devel too, as makepkg assumes it): the names taken
+/// from the repositories with --pkg, and the AUR packages omabox built that provide the rest
+/// (aur::needs). Refused, naming them, when some are in no repository and omabox has built none of them.
 fn build_deps(ctx: &Ctx, s: &SrcInfo) -> Res<Deps> {
-    let mut needs = s.build_needs();
-    needs.push(b"base-devel".to_vec());
-    let lacks = aur::host_lacks(&needs).map_err(|e| ctx.die(cat!("aur build: ", e)))?;
-    let built = aur::all_built();
-    let (mut repos, mut from_aur): (Vec<Vec<u8>>, Vec<Vec<u8>>) = (Vec::new(), Vec::new());
-    for d in &lacks {
-        if let Some(b) = built.iter().find(|b| b.provides_dep(d)) {
-            if !from_aur.contains(&b.name) {
-                from_aur.push(b.name.clone());
-            }
-            continue;
-        }
-        let n = aur::dep_name(d).to_vec();
-        if !repos.contains(&n) {
-            repos.push(n);
-        }
-    }
-    let none = aur::in_no_repo(&repos).map_err(|e| ctx.die(cat!("aur build: ", e)))?;
+    let fail = |e: Vec<u8>| ctx.die(cat!("aur build: ", e));
+    let n = aur::needs(s, &aur::all_built(), &mut |d| aur::host_lacks(d)).map_err(fail)?;
+    let repos: Vec<Vec<u8>> = n.repos.iter().map(|(r, _)| r.clone()).collect();
+    let none = aur::in_no_repo(&repos).map_err(fail)?;
     if !none.is_empty() {
-        return Err(ctx.die(cat!(
-            "aur build: ",
+        let said: Vec<Vec<u8>> = none
+            .into_iter()
+            .map(|m| match n.repos.iter().find(|(r, _)| *r == m) {
+                Some((_, by)) if !by.is_empty() => cat!(m, " (for aur/", by, ")"),
+                _ => m,
+            })
+            .collect();
+        return Err(fail(cat!(
             s.pkgbase,
             " needs ",
-            none.join(&b", "[..]),
+            said.join(&b", "[..]),
             ", in none of pacman's repositories and not built by omabox: build each first, its own recipe read (omabox aur build NAME), then ",
             s.pkgbase,
             " again"
         )));
     }
-    Ok((repos, from_aur))
+    Ok((repos, n.from_aur))
 }
 
 /// A package the box made: its file copied into the cache, and its .PKGINFO.
