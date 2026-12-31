@@ -5,7 +5,7 @@
 use crate::cat;
 use crate::exec::{ErrTo, Out, on_box};
 use crate::exit::{Ctx, Exit, Res, say};
-use crate::hypr::{HYPR_LIMIT, hypr_json};
+use crate::hypr::{HYPR_LIMIT, hypr_all, hypr_json};
 use crate::jq::{self, Args};
 use crate::jqprog::{WIN_JQ, WIN_SEL_JQ};
 use crate::settle::{after, past};
@@ -24,13 +24,22 @@ pub fn win_annotate(c: &[u8], m: &[u8], a: &[u8], l: Option<&[u8]>) -> jq::Ran {
         .run(None, jq::Err::Inherit)
 }
 
-/// box_windows [LAYERS]: one question at a time, the first left unanswered the end (hypr_json, its
-/// die); then win_annotate, whose status is the function's (`wins=$(box_windows) || exit $?`).
+/// box_windows [LAYERS]: Hyprland's lists in one call (hypr_all, its die); then win_annotate, whose
+/// status is the function's (`wins=$(box_windows) || exit $?`).
 pub fn box_windows(ctx: &Ctx, layers: Option<&[u8]>) -> Res<Vec<u8>> {
-    let c = strip_nl(&hypr_json(ctx, &["clients"])?);
-    let m = strip_nl(&hypr_json(ctx, &["monitors"])?);
-    let a = strip_nl(&hypr_json(ctx, &["activewindow"])?);
-    let r = win_annotate(&c, &m, &a, layers.filter(|l| !l.is_empty()));
+    let [c, m, a] = hypr_all(ctx, ["clients", "monitors", "activewindow"])?;
+    annotated(&c, &m, &a, layers)
+}
+
+/// box_windows with the layers that take input over them (omshell::input_layers), and those layers.
+pub fn box_windows_layers(ctx: &Ctx) -> Res<(Vec<u8>, Vec<u8>)> {
+    let [c, m, a, l] = hypr_all(ctx, ["clients", "monitors", "activewindow", "layers"])?;
+    let l = crate::omshell::input_layers(ctx, l, &m);
+    Ok((annotated(&c, &m, &a, Some(&l))?, l))
+}
+
+fn annotated(c: &[u8], m: &[u8], a: &[u8], layers: Option<&[u8]>) -> Res<Vec<u8>> {
+    let r = win_annotate(c, m, a, layers.filter(|l| !l.is_empty()));
     if !r.ok() {
         return Err(Exit(u8::try_from(r.rc).unwrap_or(1)));
     }
@@ -57,12 +66,36 @@ pub fn joined(sels: &[Vec<u8>]) -> Vec<u8> {
 /// WIN_SEL_JQ's matches of SELS among WINS, as `hits=$(jq ... 2>&1)`: Ok(hits), or Err(jq's words)
 /// for a selector jq cannot read (a bad regex).
 pub fn win_hits(wins: &[u8], sels: &[Vec<u8>]) -> Result<Vec<u8>, Vec<u8>> {
+    if let Some(hits) = plain_hits(wins, sels) {
+        return Ok(hits);
+    }
     let mut a = Args::new(&["-c"]).arg(WIN_SEL_JQ).arg("--args");
     for s in sels {
         a = a.arg(s);
     }
     let r = a.run(Some(wins), jq::Err::Out);
     if r.ok() { Ok(r.text()) } else { Err(r.text()) }
+}
+
+/// WIN_SEL_JQ's answer for the one selector most calls have, `active` or an address, without a jq.
+fn plain_hits(wins: &[u8], sels: &[Vec<u8>]) -> Option<Vec<u8>> {
+    let [sel] = sels else { return None };
+    let addr = sel.strip_prefix(b"address:").unwrap_or(sel);
+    let hex = addr.strip_prefix(b"0x").unwrap_or_default();
+    let is_addr = !hex.is_empty() && hex.iter().all(u8::is_ascii_hexdigit);
+    if !is_addr && sel != b"active" {
+        return None;
+    }
+    let addr = String::from_utf8(addr.to_ascii_lowercase()).ok()?;
+    let all: Vec<serde_json::Value> = serde_json::from_slice(wins).ok()?;
+    let hits = all.into_iter().filter(|w| {
+        if is_addr {
+            w["address"] == addr.as_str()
+        } else {
+            w["active"] == true
+        }
+    });
+    crate::jqplain::compact(&serde_json::Value::Array(hits.collect())).map(String::into_bytes)
 }
 
 /// `jq length <<<"$X"`.
@@ -139,12 +172,26 @@ pub fn win_lines(list: &[u8]) {
 
 /// win_desc WINDOW: `0x... class "title"`, for messages.
 pub fn win_desc(w: &[u8]) -> Vec<u8> {
+    if let Some(d) = plain_desc(w) {
+        return d;
+    }
     jq::jq(
         &["-r", crate::jqprog::WIN_DESC_ONE_JQ],
         Some(w),
         jq::Err::Inherit,
     )
     .text()
+}
+
+/// WIN_DESC_ONE_JQ's answer without a jq, for a window whose words hold no control character.
+fn plain_desc(w: &[u8]) -> Option<Vec<u8>> {
+    let v: serde_json::Value = serde_json::from_slice(w).ok()?;
+    let s = |k: &str| {
+        let s = v.get(k)?.as_str()?;
+        (!s.chars().any(char::is_control)).then_some(s)
+    };
+    let title = crate::json::quote(s("title")?);
+    Some(cat!(s("address")?, " ", s("class")?, " ", title))
 }
 
 /// `jq -r PROGRAM <<<"$X"` as `$(...)`.
@@ -339,8 +386,7 @@ fn point(
 ) -> Res<Vec<u8>> {
     // The layers read once: raising a window changes none of them.
     // (a dock hidden on its workspace taken out: it takes no input there, #309)
-    let lys = crate::omshell::input_layers(ctx)?;
-    let wins = box_windows(ctx, Some(&lys))?;
+    let (wins, lys) = box_windows_layers(ctx)?;
     let mut w = win_select(ctx, &wins, sels)?;
     let desc = win_desc(&w);
     let inside = Args::new(&["-e"])
@@ -746,5 +792,44 @@ mod stopped_tests {
         assert_eq!(stopped_state(b"42 (a) T b) S 1"), None);
         assert_eq!(stopped_state(b"42 (foot) S 1 42"), None);
         assert_eq!(stopped_state(b""), None);
+    }
+}
+
+#[cfg(test)]
+mod plain_tests {
+    use super::*;
+
+    const WINS: &[u8] = r#"[{"address":"0xab","class":"foot","title":"a \"b\" é\\","active":false,"size":[1,2]},{"address":"0xcd","class":"","title":"","active":true,"size":[3,4]}]"#.as_bytes();
+
+    // What win_hits and win_desc answer without a jq is what the jq programs answer.
+    #[test]
+    fn hits_and_words_as_jq() {
+        for sel in ["active", "0xab", "address:0xAB", "0xcd", "0x99"] {
+            let sels = [sel.as_bytes().to_vec()];
+            let r = Args::new(&["-c"])
+                .arg(WIN_SEL_JQ)
+                .arg("--args")
+                .arg(sel)
+                .run(Some(WINS), jq::Err::Null);
+            assert_eq!(plain_hits(WINS, &sels), Some(r.text()), "{sel}");
+        }
+        for sel in ["foot", "pid:1", "title:a", "0x", "address:active"] {
+            assert_eq!(plain_hits(WINS, &[sel.as_bytes().to_vec()]), None, "{sel}");
+        }
+        assert_eq!(plain_hits(WINS, &[]), None);
+        for i in [".[0]", ".[1]"] {
+            let w = jq::jq(&["-c", i], Some(WINS), jq::Err::Null).text();
+            let r = jq::jq(
+                &["-r", crate::jqprog::WIN_DESC_ONE_JQ],
+                Some(&w),
+                jq::Err::Null,
+            );
+            assert_eq!(plain_desc(&w), Some(r.text()));
+        }
+        assert_eq!(
+            plain_desc(br#"{"address":"0x1","class":"a","title":"\u001b"}"#),
+            None
+        );
+        assert_eq!(plain_desc(br#"{"address":"0x1","class":"a"}"#), None);
     }
 }

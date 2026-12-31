@@ -131,6 +131,9 @@ Sections:
 - A press by action lands on a covered window, one on a workspace not shown, and under a modal
   dialog: it does not prove a person could press it. When a test must prove that, `--pointer` or
   `click`.
+- Two windows of one app with the same title and size, neither active: `controls`, `tree`, `press` and
+  `click --find` refuse (exit 1, `cannot be told: focus the window first: COMMAND`): run that command, then again.
+  Read each once before you open a menu in one: a window told once stays known.
 - `--layer NS` on the Omarchy shell's layers lists their text items (`text item`), which `press`
   clicks with the pointer (`clicked at X,Y`), as `click --layer NS --find TEXT` does. Nothing
   published (a terminal, XWayland, a canvas, Chromium without `--force-renderer-accessibility`):
@@ -174,7 +177,10 @@ Sections:
   changes`, then a line each, two spaces in, 20 at most (`and N more`): `entry "Name": '' → 'hello'`,
   `check box "Beta": +checked -unchecked`, `list item "Pear": +selected`, `label "Idle" → "Saving"`,
   `+ dialog "Confirm" (and 3 inside)`, `- menu "File"`. A password field's text (and any text after
-  `keys --pass`) is never shown: "its text changed (not shown)". No tree (a terminal): `; no tree to
+  `keys --pass`) is never shown: "its text changed (not shown)". A change past a text's 4000th
+  character (a line at the end of a long log): `text changed past its 4000th character (5000 → 5017
+  characters), its end '…' → '…'`; `N long texts not compared to the end` on the line is not "no change"
+  for those. No tree (a terminal): `; no tree to
   compare (why)`. It costs a read before the input (the box's first: ~3 s), so only when the answer
   replaces a look.
 - An app that redraws later, by itself (after a server sync, a timer): `omabox wait --timeout 30s

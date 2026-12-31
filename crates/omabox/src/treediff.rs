@@ -8,6 +8,7 @@
 //! whose name is its text: "Idle" then "Saving" is that label renamed, not one gone and one come).
 //! The bounds are not compared: the screen's watch says where it changed. A password field's text
 //! and value are never printed, nor any text or value when the input held a secret (keys --pass).
+//! A string longer than the tool prints is compared past that by its length and a sum of it (#678).
 
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, VecDeque};
@@ -17,6 +18,8 @@ pub const CAP: usize = 20;
 /// A name's or text's characters in a line, a value's: as `tree`'s text view cuts them.
 const NAME_W: usize = 80;
 const VALUE_W: usize = 40;
+/// The characters of each string omabox-tree prints (its FULL).
+const FULL: usize = 4000;
 
 /// One node of `tree --json`.
 #[derive(Debug, Clone, PartialEq)]
@@ -27,12 +30,114 @@ pub struct Node {
     pub text: Option<String>,
     pub value: Option<String>,
     pub states: Vec<String>,
+    /// Of its name, text and value, what each comes to where it is longer than is printed.
+    past: [Past; 3],
     /// The printed ancestors below the window's frame, `role "name"` each (`tree --find --json`'s
     /// `path`), and the parent's index.
     pub path: Vec<String>,
     pub parent: Option<usize>,
     /// The ancestors' roles alone, its own last: the second pass's key.
     roles: String,
+}
+
+/// A string past what is printed of it (omabox-tree --past).
+#[derive(Debug, Clone, PartialEq)]
+enum Past {
+    /// Nothing: it is printed whole.
+    Not,
+    /// It goes on, and nothing says how (a box's helper from before #678).
+    Unknown,
+    Read {
+        length: u64,
+        /// How long the app says it is.
+        count: i64,
+        /// Read to its end.
+        whole: bool,
+        sum: String,
+        end: String,
+    },
+}
+
+/// What the ends of two strings alike in what is printed of them say.
+#[derive(Debug, PartialEq)]
+enum Ends {
+    Same,
+    Differ,
+    /// Not read to the end, and alike as far as they were.
+    Unread,
+}
+
+impl Past {
+    /// KEY's in the node N, whose string is S.
+    fn of(n: &Value, key: &str, s: Option<&str>) -> Past {
+        let Some(p) = n.get(format!("{key}_past")) else {
+            let cut = s.is_some_and(|s| s.ends_with('…') && s.chars().count() >= FULL);
+            return if cut { Past::Unknown } else { Past::Not };
+        };
+        let word = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
+        Past::Read {
+            length: p.get("length").and_then(Value::as_u64).unwrap_or(0),
+            count: p.get("count").and_then(Value::as_i64).unwrap_or(-1),
+            whole: p.get("whole") == Some(&Value::Bool(true)),
+            sum: word("sum"),
+            end: word("end"),
+        }
+    }
+
+    fn to(&self, new: &Past) -> Ends {
+        match (self, new) {
+            (Past::Not, Past::Not) => Ends::Same,
+            (
+                Past::Read {
+                    length: lb,
+                    count: cb,
+                    whole: wb,
+                    sum: sb,
+                    ..
+                },
+                Past::Read {
+                    length: ln,
+                    count: cn,
+                    whole: wn,
+                    sum: sn,
+                    ..
+                },
+            ) => match (sb == sn, *wb && *wn) {
+                (true, true) => Ends::Same,
+                (false, true) => Ends::Differ,
+                // (as far as both were read, or by what the app says of their lengths)
+                (same, false) if (!same && lb == ln) || (*cb >= 0 && *cn >= 0 && cb != cn) => {
+                    Ends::Differ
+                }
+                _ => Ends::Unread,
+            },
+            (Past::Unknown, _) | (_, Past::Unknown) => Ends::Unread,
+            // (one string is printed whole and the other is not: they differ)
+            _ => Ends::Differ,
+        }
+    }
+
+    fn length(&self) -> i64 {
+        match self {
+            Past::Read {
+                whole: false,
+                count,
+                ..
+            } if *count >= 0 => *count,
+            Past::Read { length, .. } => i64::try_from(*length).unwrap_or(-1),
+            _ => -1,
+        }
+    }
+
+    /// Its end, when it was read to there.
+    fn end(&self) -> &str {
+        match self {
+            Past::Read {
+                whole: true, end, ..
+            } => end,
+            _ => "",
+        }
+    }
 }
 
 /// `tree --json`'s array as nodes, their ancestry from their depths; None when it is not one.
@@ -62,12 +167,18 @@ pub fn nodes(js: &[u8]) -> Option<Vec<Node>> {
             Some(a) => format!("{}/{role}", a.2),
             None => role.clone(),
         };
+        let (text, value) = (s("text").filter(|t| !t.is_empty()), s("value"));
         out.push(Node {
             depth,
             role: role.clone(),
             name: name.clone(),
-            text: s("text").filter(|t| !t.is_empty()),
-            value: s("value"),
+            past: [
+                Past::of(n, "name", Some(&name)),
+                Past::of(n, "text", text.as_deref()),
+                Past::of(n, "value", value.as_deref()),
+            ],
+            text,
+            value,
             states,
             path,
             parent,
@@ -94,6 +205,12 @@ fn cut(s: &str, n: usize) -> String {
     let mut t: String = s.chars().take(n - 1).collect();
     t.push('…');
     t
+}
+
+/// The last N characters of S.
+fn tail(s: &str, n: usize) -> String {
+    let c = s.chars().count();
+    s.chars().skip(c.saturating_sub(n)).collect()
 }
 
 /// The key a node pairs by: its ancestry, role and name (the frame's own name, the window's title,
@@ -264,7 +381,12 @@ fn changed(b: &Node, n: &Node, hide: bool) -> Option<(String, Value)> {
     };
     let (tb, tn) = (b.text.as_deref(), n.text.as_deref());
     let (vb, vn) = (b.value.as_deref(), n.value.as_deref());
-    if hide && (tb != tn || vb != vn) {
+    // (what is printed of them the same: 0 the name, but the frame's, 1 the text, 2 the value)
+    let alike = [!renamed && n.depth > 0, tb == tn, vb == vn];
+    let past: Vec<usize> = (0..3)
+        .filter(|&i| alike[i] && b.past[i].to(&n.past[i]) == Ends::Differ)
+        .collect();
+    if hide && (tb != tn || vb != vn || !past.is_empty()) {
         parts.push("its text changed (not shown)".into());
         o.insert("hidden".into(), json!(true));
     } else {
@@ -283,6 +405,22 @@ fn changed(b: &Node, n: &Node, hide: bool) -> Option<(String, Value)> {
             };
             parts.push(format!("{} → {}", q(vb), q(vn)));
             o.insert("value".into(), json!({"from": vb, "to": vn}));
+        }
+        for i in past {
+            let (word, pb, pn) = (["name", "text", "value"][i], &b.past[i], &n.past[i]);
+            let (lb, ln) = (pb.length(), pn.length());
+            let mut part =
+                format!("{word} changed past its {FULL}th character ({lb} → {ln} characters)");
+            // (the last of it, where that is what changed)
+            if pb.end() != pn.end() {
+                let q = |e: &str| format!("'…{}'", tail(e, NAME_W - 1));
+                part += &format!(", its end {} → {}", q(pb.end()), q(pn.end()));
+            }
+            parts.push(part);
+            o.insert(
+                format!("{word}_past"),
+                json!({"length": {"from": lb, "to": ln}, "end": {"from": pb.end(), "to": pn.end()}}),
+            );
         }
     }
     let added: Vec<&String> = n.states.iter().filter(|s| !b.states.contains(s)).collect();
@@ -304,6 +442,33 @@ fn changed(b: &Node, n: &Node, hide: bool) -> Option<(String, Value)> {
     };
     o.insert("line".into(), json!(line));
     Some((line, Value::Object(o)))
+}
+
+/// How many strings of nodes in both trees were compared, and found alike, only as far as they were read.
+pub fn unread(base: &[Node], new: &[Node]) -> usize {
+    pair(base, new)
+        .iter()
+        .zip(new)
+        .filter_map(|(b, n)| Some((&base[(*b)?], n)))
+        .map(|(b, n)| {
+            let alike = [
+                b.name == n.name && n.depth > 0,
+                b.text == n.text,
+                b.value == n.value,
+            ];
+            (0..3)
+                .filter(|&i| alike[i] && b.past[i].to(&n.past[i]) == Ends::Unread)
+                .count()
+        })
+        .sum()
+}
+
+/// What is said of N such strings; None of none.
+pub fn unread_words(n: usize) -> Option<String> {
+    (n > 0).then(|| {
+        let s = if n == 1 { "" } else { "s" };
+        format!("{n} long text{s} not compared to the end")
+    })
 }
 
 /// The --wait line's part for N changes in WHAT's tree ("the app's", "the layer's").
@@ -391,6 +556,61 @@ mod tests {
         assert_eq!(
             part_words(None, cut).unwrap(),
             "read in part: the read after cut short, so nothing is said to have vanished (its deadline)"
+        );
+    }
+
+    // #678: strings alike in the 4000 characters printed of them.
+    #[test]
+    fn a_change_past_what_is_printed() {
+        let shown = format!("{}…", "x".repeat(FULL - 1));
+        let node = |past: &str| {
+            tree(&format!(
+                r#"[{{"depth":0,"role":"frame","name":"w","states":[]}},{{"depth":1,"role":"text","name":"Log","text":"{shown}"{past},"states":[]}}]"#
+            ))
+        };
+        let read = |length: u64, count: i64, whole: bool, sum: &str, end: &str| {
+            node(&format!(
+                r#","text_past":{{"length":{length},"count":{count},"whole":{whole},"sum":"{sum}","end":"{end}"}}"#
+            ))
+        };
+        let line = |b: &[Node], n: &[Node]| -> Vec<String> {
+            diff(b, n, false).into_iter().map(|c| c.0).collect()
+        };
+        let a = read(5000, 5000, true, "a", "one");
+        assert!(line(&a, &a).is_empty());
+        assert_eq!(unread(&a, &a), 0);
+        let b = read(5004, 5004, true, "b", "one two");
+        assert_eq!(
+            line(&a, &b),
+            [
+                "text \"Log\": text changed past its 4000th character (5000 → 5004 characters), its end '…one' → '…one two'"
+            ]
+        );
+        // In its middle: no end to show.
+        assert_eq!(
+            line(&a, &read(5000, 5000, true, "c", "one")),
+            ["text \"Log\": text changed past its 4000th character (5000 → 5000 characters)"]
+        );
+        // A secret typed: neither its end nor its length.
+        let d = diff(&a, &b, true);
+        assert_eq!(d[0].0, "text \"Log\": its text changed (not shown)");
+        assert!(!d[0].1.to_string().contains("one two") && d[0].1.get("text_past").is_none());
+        // Not read to the end: alike as far as they were is not said to be no change.
+        let (p, q) = (read(9, 20, false, "p", "e"), read(9, 21, false, "p", "e"));
+        assert!(line(&p, &p).is_empty());
+        assert_eq!(unread(&p, &p), 1);
+        assert_eq!(line(&p, &q).len(), 1, "the app says another length");
+        assert_eq!(line(&p, &read(9, 20, false, "z", "e")).len(), 1);
+        // (one stopped sooner than the other: the sums say nothing)
+        assert_eq!(unread(&p, &read(8, 20, false, "z", "e")), 1);
+        // A helper from before: said as not compared.
+        let old = node("");
+        assert!(line(&old, &old).is_empty());
+        assert_eq!(unread(&old, &old), 1);
+        assert_eq!(unread_words(0), None);
+        assert_eq!(
+            unread_words(2).unwrap(),
+            "2 long texts not compared to the end"
         );
     }
 

@@ -18956,7 +18956,7 @@ from them.
       is the one of the window's own application: a Quickshell process has an empty GTK application too.
     - libatspi asks every application it meets on the bus for `GetApplicationBusAddress`, for a peer-to-peer connection.
       Qt warns once a read, the box's own shell included, whichever window is read. `ATSPI_DISABLE_P2P=1`, set before
-      `atspi_init`, stops it. It is for the whole process: there is no asking GTK alone.
+      `atspi_init`, stops it. It is for the whole process; the one app read is asked by omabox-tree itself since #708 (finding 981).
     - The cost, a read that stops at 4000 nodes (medians of 6, in turns with the old build): GTK 3 has such
       connections and goes from 0.45 to 0.96 s, about 0.13 ms more a node; GTK 4 is within its noise (2.6 and 2.7 s). The
       trees read were the same.
@@ -18985,7 +18985,7 @@ from them.
     - A text is left out as its node's name said again only when the name is as long as what was read of it, and is
       still looked through: "Log" and 4000 newlines begins as the name "Log viewer" does, and hid what came after.
     - Names come whole in one message whatever is asked, so they are only kept longer. `--json` still prints 4000
-      characters of each: `--wait --tree` compares those, so a change past them is not seen.
+      characters of each (`--wait --tree` compared those alone until 983).
 971. **What shows that a text is not in a window** (2026-12-30, #658; `tree --absent`, `wait tree --gone --window-stays`).
     - Rejected: an exit code of its own for `tree --find`'s "not read". Codes are kept through 1.x, and `! tree --find`
       passes on any of them.
@@ -19025,6 +19025,77 @@ from them.
       program that had none, or by a name not drawn before. Not a toast or an OSD (by name): those come by themselves.
     - Rejected: waiting whenever nothing opened. A program that draws no window would take 5 s more each time. As it is,
       only one started within 1.5 s of a closing, and still running, does: it cannot be told from an app slow to open.
+980. **Two windows of one title had one tree, the first's** (2026-12-30, #700): `press --window` pressed in the other one.
+    AT-SPI gives nothing that names a Wayland window: no address, and every frame says it is at 0,0. What there is: name,
+    size, ACTIVE. Measured with twin windows in GTK 3, GTK 4, Qt widgets and Qt Quick, tiled: the frame's size is
+    Hyprland's, and exactly the frame of Hyprland's active window is ACTIVE (but see the popup).
+    - Tiled twins are usually the same size, so size alone seldom tells: it is the active state that does. Of two, both on
+      the bus, the inactive one is told as well (the other is active), as for layers.
+    - **One frame of that title is no proof either**: the app may publish only one of its two (a bare GDK surface beside a
+      GTK window). So Hyprland's windows of the title are counted too (`--peers`), not the frames alone.
+    - Size and active disagreeing (a resize or a focus on its way to the app) is a refusal, and ACTIVE is read until two
+      reads 60 ms apart agree; none ACTIVE, where one is due, only after a third of a second.
+    - **A popup breaks it in GTK 4** (2026-12-31): opened in the window that is not Hyprland's active one (by its action,
+      no click), it takes the keyboard by its grab, so its frame is ACTIVE, the other not, and `activewindow` does not
+      change. The two were swapped, exit 0, as long as it was open; a `focus` dispatch does nothing then. GTK 3 (the popup
+      is ACTIVE by itself) and Qt widgets (nothing changes) are safe. Hyprland says nothing of popups or of who has the
+      keyboard, so the tree is asked: a menu, or a thing beside its parent, not in it. Not seen: a plain popover drawn
+      wholly over a large parent, no menu.
+    - So a window told once is kept (`omabox-tree.told` in the box, address to bus name and path), or `press --text`
+      would lose the window it had just opened a list in. ACTIVE saying another with no popup open drops it and refuses.
+    - After Escape Hyprland gives the keyboard to no window until the next focus: none ACTIVE, the active window refused too.
+    - Rejected: focusing the window for the caller. A read must not change what it reads.
+981. **One application read off the bus, none of the others asked** (2026-12-30, #708; at-spi2-core 2.62.2, its source read).
+    Finding 968's `ATSPI_DISABLE_P2P` took from a GTK 3 read its own connection, and with it half its speed.
+    - The variable is read again for each application, but turning it for one does nothing: `atspi_get_desktop(0)` lists
+      the bus and meets every application in that one call, so libatspi asks all or none.
+    - So it stays off, and omabox-tree asks the window's own application (`GetApplicationBusAddress`), unless its toolkit
+      is Qt, and puts that connection in libatspi's `app->bus` (a public struct), as libatspi does itself. Its cache of the
+      app (`GetItems`) is not asked for: that is all that is left between this and 1.20.0.
+    - omabox-tree alone, in ms, medians of 6 to 12, in turns: 1.20.0, 1.21.0, now. GTK 3, 1600 nodes: 331, 658, 354. Chromium,
+      1080 lines: 239, 418, 259. GTK 4, 800: 398, 460, 400. WebKitGTK, 600: 310, 326, 312 (its page is another process,
+      still read over the bus). The trees were the same. Over the bus, the GTK 3 read went from 12076 calls to 26.
+982. **What a call starts, and why `shot --window` still takes two** (2026-12-30, #705). One `controls` entered the box eight
+    times and started some 16 jq; now three times and two. `hypr_all` asks Hyprland in one `--batch`, so the lists are of
+    one moment too; `jq::jq` answers a plain path itself (`jqplain`), and only what every jq writes alike: `-r` prints an
+    array over several lines, a number with a point or an exponent goes to jq.
+    - Speed run, 6 rounds, load 8 to 10 (noise 0.1 to 8 %), 1.21.0 then this, ms: `windows` 19, 11; `controls` 47, 24; `tree` 36, 20;
+      `press --no-changes` 120, 54; `press` 564, 461; `keys` 116, 94; `shot --window` 184, 164.
+    - **The second take of finding 81 is not only for a hidden window**, so it stays for all. A window painting the time
+      as its colour, read off one `grim -T`: in view 5 to 15 ms old, idle for 8 s or not, and whole under a floating one the same.
+      But one just brought into view was still 3 s old for its first frame (under 20 ms after the workspace switch,
+      which a `shot` right after one can meet, and an app slow to draw longer), and one under a fullscreen window 2 s old,
+      though Hyprland lists its workspace as shown. The list does not say since when a window is in view.
+    - The wait also gives an app 100 ms to draw what a command just before the shot did.
+983. **A text's change past what `--json` prints of it** (2026-12-31, #678; follows 970). `--wait --tree` compared
+    4000 characters of each string, so a line typed at the end of a log was "no change in the app's tree".
+    - `omabox-tree --past` adds a sum, the length and the last 80 characters of what is longer. Rejected: printing them
+      whole (two trees of up to 8 million characters each through a pipe and two JSON parsers), and the length alone
+      (a clock in the middle keeps it).
+    - Past TEXT_MOST the sums are of the part read. Two that stopped at different places (a deadline) say nothing of
+      each other; the app's own character count still tells a text that grew. Else the line says "not compared to
+      the end".
+    - A box's helper from before does not know the option (exit 2): read again with `--json`, its long texts said as
+      not compared.
+984. **A list read while it moves has rows in no look** (2026-12-31, #679; follows 947). `press` was wrong, not the
+    test's count: with a list that glides after the wheel, an option it has was "no option named", exit 3, 3 times of 3.
+    - The rows are read one by one, and Qt Quick gives a row that leaves to another option meanwhile. Seen in the
+      test's own list with nothing else running: 62 at 174, 63 at 205, 65 at 239, no 64. It is missed only when no other
+      look has it: 3 walks in 14 with eight busy loops, and 0 in 20 once fixed.
+    - So a look without the option counts when the next one is the same, places too. The walk of 120 options went from 4.5 to 6.5 s (one run each); GTK 4's 300
+      stayed at some 14.8 s.
+    - **Qt Quick 6.12.1 also leaves rows of a still list out of its tree.** From the second opening on, the ten rows a
+      first turn brought in (104 to 113) were on the screen, and not among their parent's children: asked with
+      libatspi alone too, a second later. They were there once they had gone out of view and come back. So room for a row
+      between two is a hole: the walk goes on past what it saw already to fill it, and one never filled makes the
+      answer "read in part" (exit 1), not "no option" (3). A list with headings may get that answer too.
+    - The rows left out can be the last or the first, with none past them to make a hole: 34 to 39 of 40, from the second
+      opening on, 3 times of 3 (2026-12-31). What tells is room for a row at the edge of the view, which is as large as the
+      rows were seen to reach at any look: a list never seen full to that edge still passes for whole.
+    - A Qt Quick list past its end rests there for some 0.2 s before it springs back: two looks the same, and the click then
+      fell on another row. With room at an edge, 0.6 s of standing still is asked.
+    - By reading, not seen: one unchanged look after the turn back to the start passed for the start, so a turn
+      not drawn yet would have ended the walk with all above unseen. Two are needed, as at the end.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

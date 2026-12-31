@@ -48,6 +48,7 @@ mod jail;
 mod jailpath;
 mod jobs;
 mod jq;
+mod jqplain;
 mod jqprog;
 mod json;
 mod latemount;

@@ -5,8 +5,6 @@
 use crate::cat;
 use crate::exec::{ErrTo, In, Out, on_box, pipe};
 use crate::exit::{Ctx, Res, say};
-use crate::hypr::hypr_json;
-use crate::jq;
 use crate::num::{awk_num, ms_duration};
 use crate::screen::extent;
 use crate::settle::{Got, Lines, cursor_now};
@@ -338,35 +336,38 @@ pub fn pointer_at(ctx: &Ctx) -> Res<(i64, i64)> {
     ))
 }
 
-/// `$(jq -r PROGRAM <<<"$J" | cut -d, -f1)`.
-fn first_field(j: &[u8], prog: &str) -> Vec<u8> {
-    let r = jq::jq(&["-r", prog], Some(j), jq::Err::Inherit);
-    let lines: Vec<&[u8]> = r
-        .out
-        .split(|&c| c == b'\n')
-        .map(|l| l.split(|&c| c == b',').next().unwrap_or_default())
-        .collect();
-    strip_nl(&lines.join(&b'\n'))
+/// The first of a list with commas between.
+fn first(v: &[u8]) -> Vec<u8> {
+    v.split(|&c| c == b',').next().unwrap_or_default().to_vec()
 }
 
 /// An input:kb_* option's value: empty when unset, which Hyprland says as `[[EMPTY]]` (a config that
 /// leaves kb_variant, kb_model or kb_options alone, as `--desktop plain`'s does: #247). Passed on as
 /// written, xkb could build no keymap from it and every `keys` failed. (An empty layout is `us`, below.)
-const KB_STR: &str = r#".str // "" | if . == "[[EMPTY]]" then "" else . end"#;
+fn kb_str(option: &[u8]) -> Vec<u8> {
+    let v: serde_json::Value = serde_json::from_slice(option).unwrap_or_default();
+    match v["str"].as_str() {
+        Some("[[EMPTY]]") | None => Vec::new(),
+        Some(s) => strip_nl(s.as_bytes()),
+    }
+}
 
 /// kb_tool: the keyboard tool with the box's own keyboard settings, so keycodes mean to the keymap
 /// what they mean to its binds (kb_options like altwin:swap_lalt_lwin move Super). A Hyprland that
 /// does not answer is said in words (hypr_json).
 pub fn kb_tool(ctx: &Ctx) -> Res<Vec<Vec<u8>>> {
     crate::lend::refuse_input(ctx)?;
-    let j = strip_nl(&hypr_json(ctx, &["getoption", "input:kb_layout"])?);
-    let layout = first_field(&j, KB_STR);
-    let j = strip_nl(&hypr_json(ctx, &["getoption", "input:kb_variant"])?);
-    let variant = first_field(&j, KB_STR);
-    let j = strip_nl(&hypr_json(ctx, &["getoption", "input:kb_model"])?);
-    let model = jq::jq(&["-r", KB_STR], Some(&j), jq::Err::Inherit).text();
-    let j = strip_nl(&hypr_json(ctx, &["getoption", "input:kb_options"])?);
-    let options = jq::jq(&["-r", KB_STR], Some(&j), jq::Err::Inherit).text();
+    let [layout, variant, model, options] = crate::hypr::hypr_all(
+        ctx,
+        [
+            "getoption input:kb_layout",
+            "getoption input:kb_variant",
+            "getoption input:kb_model",
+            "getoption input:kb_options",
+        ],
+    )?
+    .map(|j| kb_str(&j));
+    let (layout, variant) = (first(&layout), first(&variant));
     Ok(vec![
         BOX_KEYBOARD.as_bytes().to_vec(),
         b"--layout".to_vec(),
@@ -466,6 +467,20 @@ mod tests {
 
     fn w(v: &[&str]) -> Vec<Vec<u8>> {
         v.iter().map(|a| a.as_bytes().to_vec()).collect()
+    }
+
+    #[test]
+    fn kb_settings_read() {
+        let s = |v: &[u8]| String::from_utf8(kb_str(v)).unwrap();
+        assert_eq!(
+            s(br#"{"option":"input:kb_layout","str":"br,us","set":true}"#),
+            "br,us"
+        );
+        assert_eq!(s(br#"{"str":"[[EMPTY]]"}"#), "");
+        assert_eq!(s(br#"{"str":""}"#), "");
+        assert_eq!(s(br#"{"int":3}"#), "");
+        assert_eq!(first(b"br,us"), b"br");
+        assert_eq!(first(b""), b"");
     }
 
     #[test]

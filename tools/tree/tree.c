@@ -1,6 +1,7 @@
 // omabox-tree: one window's accessibility (AT-SPI) tree as compact text, for `omabox tree` (#178).
 //
-//   omabox-tree --pid PID [--title TITLE] [--size WxH] [--twins N] [--find TEXT] [--json] [--all]
+//   omabox-tree --pid PID [--title TITLE] [--size WxH] [--twins N] [--peers "WxH[*]..." [--active yes|no]] [--find TEXT]
+//               [--json | --past] [--all]
 //   omabox-tree --pid PID --layer --size WxH [--offset X,Y] [--active yes|no] [--find TEXT] [--json] [--all]
 //   omabox-tree --bus-on   (only turns the box's accessibility bus on: omabox run, before a command
 //                           with --force-renderer-accessibility, #551)
@@ -16,6 +17,10 @@
 // stands for a window whose title it does not name only when it is the window's size and N (the
 // application's other windows of that size, from `omabox tree`) is 0 (#302): an app can publish one of
 // its windows (egui's root viewport, not its child ones), and that one's tree is not this window's.
+// --peers: the application's other windows titled TITLE, as Hyprland has them (their sizes, * after the
+// active one; --active: whether this one is it): a title is enough only when one window and one frame
+// have it, else size and then the active one tell (#700, frame_of_several). --address: the window's own in
+// Hyprland, under which the frame it was told to be is kept in $XDG_RUNTIME_DIR/omabox-tree.told.
 //
 // A line is `role "name" 'text' =value [states] @x,y wxh`, indented two spaces a level; the bounds are
 // in window coordinates, what `omabox click --window` takes. Anonymous containers, hidden nodes, a
@@ -30,6 +35,9 @@
 // in `[STATE ...]` also matches a line whose states include each of those, in any order, the rest
 // of TEXT held by the line before its states (#319): `"Dark mode" [checked]` finds
 // `check box "Dark mode" [focused checked]`, not `[unchecked]`.
+// --past (`--wait --tree`, #678): --json, and for each name, text or value longer than it prints, a
+// `name_past`, `text_past` or `value_past`: {"length", "count", "whole", "sum", "end"}, its characters, how many
+// the app says it has, whether it was read to its end (TEXT_MOST), a sum of what was read and the end of it.
 //
 // Before reading, it sets org.a11y.Status.IsEnabled and ScreenReaderEnabled (what a screen reader
 // sets): Qt apps export their tree only then, and follow it live; AccessKit apps (egui, winit) before
@@ -127,7 +135,8 @@
 // is read once however many parents it has (some Qt WebEngine nodes sit under two).
 //
 // Exit: 0 printed; 1 --find or --click matched nothing; 3 no tree for that window (said why); 4 the box has no
-// accessibility bus; 5 the layer's frame has nothing under it and no text is read from it; 6 several frames are the layer's size,
+// accessibility bus; 5 the layer's frame has nothing under it and no text is read from it; 6 several frames are the layer's size, or the window's title,
+// and cannot be told apart,
 // or the app's only frame is the size of several of its windows; 7 the app's only frame is not the
 // window's size (that window is not on the bus); 8 --click: several in view; 9 --click: the one
 // matching cannot be clicked (said why); 2 usage, or outside a box. --act: 0 done (or a need said), 1
@@ -141,6 +150,7 @@
 #include <string.h>
 #include <strings.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <time.h>
@@ -154,8 +164,8 @@
                          // those after them count in both, or a page of hidden lists would take all day
 #define FULL 4000        // characters of a name, text or value printed at most (#314: --json; the text view
                          // cuts them at NAME_W and VALUE_W). --find and --click look past them (#671)
-#define TEXT_PART 262144 // --find: characters of a long text asked for at a time
-#define TEXT_MOST 8388608 // --find: characters of long texts looked through at most, in one read
+#define TEXT_PART 262144 // --find, --past: characters of a long text asked for at a time
+#define TEXT_MOST 8388608 // --find, --past: characters of long texts looked through at most, in one read
 #define NAME_W 80        // a name's or text's characters in the text view
 #define VALUE_W 40       // a value's
 #define MAX_CHILDREN 500 // children of one node read at most
@@ -164,15 +174,17 @@
                          // that is not showing is none of the 50 (#657)
 #define MAX_DEPTH 64
 
-static int opt_all, opt_json, opt_controls, win_w = -1, win_h = -1, opt_layer, layer_ox, layer_oy, active_hint = -1, twins;
+static int opt_all, opt_json, opt_past, opt_controls, win_w = -1, win_h = -1, opt_layer, layer_ox, layer_oy, active_hint = -1, twins;
+static const char *peers; // --peers: the app's other windows of --title's title
+static const char *address; // --address: the window's, to know its frame again (told_frame)
 static const char *find, *click, *layer_ns;
 static int qt_app; // the window's application is a Qt one (main)
 static int nodes, lines, matched, truncated, click_index;
 static int cut_lists, cut_rows;  // lists the text view capped at LIST_CAP, and the rows left out (#567)
 static int cut_names, cut_texts, cut_vals; // strings the text view printed cut (#659)
 static int cut_full;             // one of those is longer than --json prints (FULL)
-static glong full = FULL;        // characters of a name or value kept: all of them for --find and --click (#671)
-static int text_left = TEXT_MOST, texts_left; // --find: what is left of TEXT_MOST; texts not looked through to their end
+static glong full = FULL;        // characters of a name or value kept: all of them for --find, --click and --past (#671)
+static int text_left = TEXT_MOST, texts_left; // what is left of TEXT_MOST; texts not looked through to their end
 static int hidden_left = HIDDEN_MOST;
 static int was_unshown; // walk's word to its caller: the node was left out as not showing (#657)
 // --deadline-ms (#542): the walk stops between nodes once it is past (late), and keeps what it read;
@@ -607,28 +619,17 @@ static int utf16_units(const char *s) {
     return n;
 }
 
-// --find in the line of A, whose text goes on past FULL (#671): the text asked for in parts, so what is
-// held of it is a part's size whatever its length. One that TEXT_MOST or the app keeps from its end is
-// counted (texts_left), and is no walk cut short: a --gone waits for a read that is not, and with such a
-// text there would never be one. The deadline is one, as everywhere.
-static int long_line_holds(AtspiAccessible *a, const char *role, const char *name, const char *val, GPtrArray *states) {
-    AtspiText *t = atspi_accessible_get_text_iface(a);
-    if (!t) return 0;
-    char *pre = before_states(states, find);
-    struct seek all = {g_utf8_casefold(find, -1), g_string_new(NULL), 0},
-                head = {pre ? g_utf8_casefold(pre, -1) : NULL, g_string_new(NULL), 0};
-    GPtrArray *none = g_ptr_array_new();
-    GString *end = g_string_new("'"), *head_end = g_string_new("'"), *start = line_of(role, name, "", NULL, none, 0);
-    g_string_append(start, " '");
-    line_end(end, val, states);
-    line_end(head_end, val, none);
-    seek_on(&all, start->str), seek_on(&head, start->str);
+// T asked for in parts (#671), so what is held of it is a part's size whatever its length: PART gets
+// each with its white space in order, and says when it needs no more. Whether that was all of T: TEXT_MOST,
+// the app or the deadline can keep the end from it. *COUNT: how long the app says it is.
+static int text_in_parts(AtspiText *t, int (*part)(void *, const char *), void *to_part, gint *count) {
     GError *ce = NULL;
     gint n = atspi_text_get_character_count(t, &ce), at = 0;
     if (no_answer(ce)) stalled = 1;
     g_clear_error(&ce);
-    int begun = 0, space = 0;
-    while (at < n && !all.found && !head.found && text_left > 0) {
+    *count = n;
+    int begun = 0, space = 0, enough = 0;
+    while (at < n && !enough && text_left > 0) {
         if (deadline_at && now() > deadline_at) { late = 1; break; }
         gint to = at + MIN(MIN(n - at, TEXT_PART), text_left);
         GError *e = NULL;
@@ -643,19 +644,74 @@ static int long_line_holds(AtspiAccessible *a, const char *role, const char *nam
         GString *g = g_string_new(NULL);
         clean_on(g, raw, &begun, &space);
         g_free(raw);
-        seek_on(&all, g->str), seek_on(&head, g->str);
+        enough = part(to_part, g->str);
         g_string_free(g, TRUE);
         at = to;
     }
-    if (n >= 0 && at >= n) seek_on(&all, end->str), seek_on(&head, head_end->str);
-    else if (!all.found && !head.found && !late && !stalled) texts_left++;
-    int r = all.found || head.found;
-    g_free(all.want), g_free(head.want), g_free(pre);
-    g_string_free(all.tail, TRUE), g_string_free(head.tail, TRUE);
+    return n >= 0 && at >= n;
+}
+
+struct seeks { struct seek all, head; };
+static int seek_part(void *p, const char *s) {
+    struct seeks *k = p;
+    seek_on(&k->all, s), seek_on(&k->head, s);
+    return k->all.found || k->head.found;
+}
+
+// --find in the line of A, whose text goes on past FULL (#671). One that TEXT_MOST or the app keeps from
+// its end is counted (texts_left), and is no walk cut short: a --gone waits for a read that is not, and
+// with such a text there would never be one. The deadline is one, as everywhere.
+static int long_line_holds(AtspiAccessible *a, const char *role, const char *name, const char *val, GPtrArray *states) {
+    AtspiText *t = atspi_accessible_get_text_iface(a);
+    if (!t) return 0;
+    char *pre = before_states(states, find);
+    struct seeks k = {{g_utf8_casefold(find, -1), g_string_new(NULL), 0},
+                      {pre ? g_utf8_casefold(pre, -1) : NULL, g_string_new(NULL), 0}};
+    GPtrArray *none = g_ptr_array_new();
+    GString *end = g_string_new("'"), *head_end = g_string_new("'"), *start = line_of(role, name, "", NULL, none, 0);
+    g_string_append(start, " '");
+    line_end(end, val, states);
+    line_end(head_end, val, none);
+    gint n;
+    if (!seek_part(&k, start->str)) {
+        if (text_in_parts(t, seek_part, &k, &n)) seek_on(&k.all, end->str), seek_on(&k.head, head_end->str);
+        else if (!k.all.found && !k.head.found && !late && !stalled) texts_left++;
+    }
+    int r = k.all.found || k.head.found;
+    g_free(k.all.want), g_free(k.head.want), g_free(pre);
+    g_string_free(k.all.tail, TRUE), g_string_free(k.head.tail, TRUE);
     g_string_free(start, TRUE), g_string_free(end, TRUE), g_string_free(head_end, TRUE);
     g_ptr_array_free(none, TRUE);
     g_object_unref(t);
     return r;
+}
+
+// --past: what a string longer than --json prints comes to: its length, a sum of all of it and its end.
+struct past { GChecksum *sum; GString *end; glong length; };
+static int past_part(void *p, const char *s) {
+    struct past *k = p;
+    k->length += g_utf8_strlen(s, -1);
+    g_checksum_update(k->sum, (const guchar *)s, -1);
+    g_string_append(k->end, s);
+    glong n = g_utf8_strlen(k->end->str, -1);
+    if (n > NAME_W) g_string_erase(k->end, 0, g_utf8_offset_to_pointer(k->end->str, n - NAME_W) - k->end->str);
+    return 0;
+}
+// `, "KEY_past": {...}` where S is longer than FULL, or goes on in A's own text (A NULL: S is all of it).
+static void json_past(const char *key, const char *s, AtspiAccessible *a) {
+    if (!a && !longer(s, FULL)) return;
+    struct past k = {g_checksum_new(G_CHECKSUM_SHA1), g_string_new(NULL), 0};
+    AtspiText *t = a ? atspi_accessible_get_text_iface(a) : NULL;
+    gint count = -1;
+    int whole = !a;
+    if (t) whole = text_in_parts(t, past_part, &k, &count), g_object_unref(t);
+    else if (!a) past_part(&k, s), count = k.length;
+    g_string_append_printf(out, ", \"%s_past\": {\"length\": %ld, \"count\": %d, \"whole\": %s, \"sum\": \"%s\", \"end\": ", key,
+                           k.length, count, whole ? "true" : "false", g_checksum_get_string(k.sum));
+    json_str(out, k.end->str);
+    g_string_append_c(out, '}');
+    g_checksum_free(k.sum);
+    g_string_free(k.end, TRUE);
 }
 
 // Prints a node's line, or not (--find); whether it printed the name cut (counted: its path entry is not
@@ -678,6 +734,11 @@ static int emit(int depth, const char *role, const char *name, const char *text,
             json_cut(out, name);
             if (*text) { g_string_append(out, ", \"text\": "); json_cut(out, text); }
             if (val) { g_string_append(out, ", \"value\": "); json_cut(out, val); }
+            if (opt_past) {
+                json_past("name", name, NULL);
+                json_past("text", text, longer_text);
+                if (val) json_past("value", val, NULL);
+            }
             g_string_append(out, ", \"states\": [");
             for (guint i = 0; i < states->len; i++) {
                 if (i) g_string_append(out, ", ");
@@ -1251,7 +1312,7 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
         int dup = !strcmp(name, parent_name) || strstr(parent_name, bare) != NULL;
         g_free(bare);
         // (a text that is not its name, or a long one, may hold what --find looks for: 0 from --absent)
-        if (dup && *parent_name && !(find && (more || *text))) goto done;
+        if (dup && *parent_name && !(find && *text) && !((find || opt_past) && more)) goto done;
     }
 
     int is_ctl = opt_controls && depth > 0 &&
@@ -1504,6 +1565,26 @@ static GPtrArray *apps_of(guint pid, int *any, char **toolkit) {
     return found;
 }
 
+// The window's app read over a connection of its own, off the bus: a GTK 3 window's tree takes half the time
+// (#708, finding 981). libatspi would do it by itself, but asks every application on the bus for its address,
+// and Qt ones warn of that in their own logs (#667): it is turned off (main), and only the app read is asked.
+static void own_line(AtspiApplication *app) {
+    DBusConnection *bus = atspi_get_a11y_bus(), *c;
+    if (!bus || !app || app->bus != bus) return;
+    DBusMessage *m = dbus_message_new_method_call(app->bus_name, "/org/a11y/atspi/accessible/root", "org.a11y.atspi.Application",
+                                                  "GetApplicationBusAddress");
+    DBusMessage *r = dbus_connection_send_with_reply_and_block(bus, m, call_ms, NULL);
+    dbus_message_unref(m);
+    if (!r) return;
+    const char *at;
+    if (dbus_message_get_args(r, NULL, DBUS_TYPE_STRING, &at, DBUS_TYPE_INVALID) && *at && (c = dbus_connection_open_private(at, NULL))) {
+        atspi_dbus_connection_setup_with_g_main(c, g_main_context_default());
+        dbus_connection_unref(app->bus);
+        app->bus = c; // (closed with the app, by libatspi)
+    }
+    dbus_message_unref(r);
+}
+
 // libatspi's "AT-SPI: Error in GetItems ... Unknown object '/org/a11y/atspi/cache'" on every read of an
 // app without the cache object (AccessKit before 0.22), whose tree reads fine without it: dropped. Any
 // other dbind message passes on. Its log domain is "atspi" from at-spi2-core 2.61, "dbind" before.
@@ -1556,23 +1637,204 @@ static int frame_size(AtspiAccessible *f, int *w, int *h) {
     return 1;
 }
 
-// The window: the frame named TITLE; else one whose name and TITLE hold each other; else the only one,
+// Whether a frame is active (has the keyboard), for --layer and windows of one title.
+static int is_active(AtspiAccessible *f) {
+    atspi_accessible_clear_cache_single(f);
+    AtspiStateSet *ss = atspi_accessible_get_state_set(f);
+    int r = ss && atspi_state_set_contains(ss, ATSPI_STATE_ACTIVE);
+    if (ss) g_object_unref(ss);
+    return r;
+}
+
+// The one frame of C that is active, else -1 (none, or several). Read until two reads 60 ms apart agree:
+// an app told of a new focus a moment ago may not have taken it in yet. One is due (Hyprland has one of
+// these windows active), so none is believed only after a third of a second.
+static int sole_active(GPtrArray *c) {
+    int was = -2;
+    for (int k = 0; k < 8; k++) {
+        int act = 0, at = -1;
+        for (guint i = 0; i < c->len; i++)
+            if (is_active(c->pdata[i])) act++, at = (int)i;
+        if (act != 1) at = -1;
+        if (at == was && (at >= 0 || k >= 6)) return at;
+        was = at;
+        g_usleep(60000);
+    }
+    return -1;
+}
+
+// Whether a menu or a list is open in GTK 4 window F: its popup takes the keyboard, which makes F ACTIVE
+// though Hyprland's active window is still another (#700, finding 980). GTK 4 puts a popup under the widget
+// it belongs to and says of it only its role and its place: a menu, or a thing beside its parent rather
+// than in it (what is scrolled out of view still crosses its parent). LEFT: the nodes to look at.
+// 1 open, 0 not, -1 not known (cut short).
+static int popup_in(AtspiAccessible *a, const int in[4], int *left) {
+    gint n = child_count(a);
+    for (int i = 0; i < n; i++) {
+        if ((*left)-- <= 0 || stalled || (deadline_at && now() > deadline_at)) return -1;
+        AtspiAccessible *c = child_at(a, i);
+        if (!c) continue;
+        int b[4], r = 0;
+        AtspiStateSet *ss = atspi_accessible_get_state_set(c);
+        if (ss && atspi_state_set_contains(ss, ATSPI_STATE_SHOWING)) {
+            int placed = extents_in(c, ATSPI_COORD_TYPE_WINDOW, b) && b[2] > 0 && b[3] > 0;
+            // (a popup's shadow reaches a few pixels over its parent)
+            if (atspi_accessible_get_role(c, NULL) == ATSPI_ROLE_MENU) r = 1;
+            else if (placed && in[2] > 0 && in[3] > 0)
+                r = MIN(b[0] + b[2], in[0] + in[2]) - MAX(b[0], in[0]) <= 8 && in[2] > 16 && b[2] > 16 ? 1
+                  : MIN(b[1] + b[3], in[1] + in[3]) - MAX(b[1], in[1]) <= 8 && in[3] > 16 && b[3] > 16 ? 1 : 0;
+            if (!r) r = popup_in(c, placed ? b : in, left);
+        }
+        if (ss) g_object_unref(ss);
+        g_object_unref(c);
+        if (r) return r;
+    }
+    return 0;
+}
+static int popup_open(AtspiAccessible *f) {
+    char *kit = atspi_accessible_get_toolkit_name(f, NULL), *v = atspi_accessible_get_toolkit_version(f, NULL);
+    int gtk4 = kit && !strcmp(kit, "GTK") && !(v && *v == '3'), b[4] = {0, 0, 0, 0}, left = 20000;
+    g_free(kit);
+    g_free(v);
+    if (!gtk4) return 0;
+    extents_in(f, ATSPI_COORD_TYPE_WINDOW, b);
+    return popup_in(f, b, &left);
+}
+
+// Which frame each window of several with one title was told to be, "ADDRESS BUS PATH" a line, the last of an
+// address the one that counts ("-": none any more): neither changes while the window lives, and once a menu
+// is open in one of them the active state no longer tells (popup_open).
+static char *told_file(void) {
+    const char *rt = getenv("XDG_RUNTIME_DIR");
+    return rt && address && *address ? g_build_filename(rt, "omabox-tree.told", NULL) : NULL;
+}
+static char *told_read(void) {
+    char *file = told_file(), *all = NULL, *id = NULL;
+    if (file) g_file_get_contents(file, &all, NULL, NULL);
+    char **ls = g_strsplit(all ? all : "", "\n", -1);
+    size_t n = file ? strlen(address) : 0;
+    for (char **l = ls; file && *l; l++)
+        if (!strncmp(*l, address, n) && (*l)[n] == ' ') g_free(id), id = g_strdup(*l + n + 1);
+    g_strfreev(ls);
+    g_free(all);
+    g_free(file);
+    return id;
+}
+static void told_write(const char *id) {
+    char *file = told_file(), *was = told_read();
+    int fd = file && id && g_strcmp0(id, was) ? open(file, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | O_NOFOLLOW, 0600) : -1;
+    if (fd >= 0) {
+        char *l = g_strdup_printf("%s %s\n", address, id);
+        if (write(fd, l, strlen(l)) < 0) {} // (not kept: told anew the next time)
+        g_free(l);
+        close(fd);
+    }
+    g_free(file);
+    g_free(was);
+}
+
+static int near_size(int w, int h) { return abs(w - win_w) <= 2 && abs(h - win_h) <= 2; }
+
+// Several windows or frames have TITLE (#700): which of the frames C is the window's, or -1, said. By
+// size, when one frame has it and Hyprland has no other window of TITLE that size (PEERS, its other
+// ones: "WxH" each, "*" after the active one); else by which is active, unless a menu is open there. One
+// told before is the same still. Never a guess: what is read here is pressed.
+static int frame_of_several(GPtrArray *c, const char *title) {
+    int all = 1, same = 1, peer_active = 0;
+    char **ps = g_strsplit(peers ? peers : "", " ", -1);
+    for (char **p = ps; *p; p++) {
+        int w, h;
+        if (sscanf(*p, "%dx%d", &w, &h) != 2) continue;
+        all++, same += near_size(w, h);
+        if (strchr(*p, '*')) peer_active = 1 + near_size(w, h);
+    }
+    g_strfreev(ps);
+    // Frames the app does not show are no window of Hyprland's: left out when that leaves one a window.
+    int shown = 0;
+    gboolean *on = g_new0(gboolean, c->len);
+    for (guint i = 0; i < c->len; i++) {
+        AtspiStateSet *ss = atspi_accessible_get_state_set(c->pdata[i]);
+        on[i] = ss && atspi_state_set_contains(ss, ATSPI_STATE_SHOWING);
+        if (ss) g_object_unref(ss);
+        shown += on[i];
+    }
+    if (shown == all)
+        for (int i = (int)c->len - 1; i >= 0; i--)
+            if (!on[i]) g_ptr_array_remove_index(c, i);
+    g_free(on);
+    if (all == 1 && c->len == 1) return 0;
+
+    // (a frame that does not say its size may be the one)
+    int fits = 0, fit = -1, other = -1;
+    gboolean *is = g_new0(gboolean, c->len);
+    for (guint i = 0; i < c->len; i++) {
+        int w, h;
+        if (win_w > 0 && frame_size(c->pdata[i], &w, &h) && !near_size(w, h)) continue;
+        is[i] = TRUE, fits++, fit = (int)i;
+    }
+    int due = active_hint == 1 || peer_active, act = due ? sole_active(c) : -1, at = -1, menu = 0, before = -1;
+    char *told = told_read();
+    for (guint i = 0; told && i < c->len; i++) {
+        char *id = seen_key(c->pdata[i]);
+        if (id && !strcmp(id, told)) before = (int)i;
+        g_free(id);
+    }
+    if (act >= 0 && !(before >= 0 && (act == before) == (active_hint == 1))) {
+        menu = popup_open(c->pdata[act]);
+        if (menu) act = -1;
+    }
+    if (before >= 0) {
+        // (the active state says another: one of the two was told wrong, so neither counts now)
+        if (act < 0 || (active_hint == 1 ? act == before : act != before)) at = before;
+        else told_write("-");
+    } else if (fits == 1 && same == 1) {
+        // (the two ways to tell must not disagree: a size on its way to the app)
+        if (act < 0 || (act == fit) == (active_hint == 1)) at = fit;
+    } else if (active_hint == 1) {
+        if (act >= 0 && (is[act] || !fits)) at = act;
+    } else if (peer_active == 2 && fits == 2 && same == 2 && act >= 0 && is[act]) {
+        // Two of them, and the other one is active.
+        for (guint i = 0; i < c->len; i++)
+            if (is[i] && (int)i != act) other = (int)i;
+        at = other;
+    }
+    g_free(told);
+    g_free(is);
+    if (at >= 0) {
+        char *id = seen_key(c->pdata[at]);
+        told_write(id);
+        g_free(id);
+    } else {
+        fprintf(stderr, "its application has %d window%s titled \"%s\", %d of them %dx%d as this one, and publishes %u with that name: "
+                        "which one it is cannot be told", all, all == 1 ? "" : "s", title, same, win_w, win_h, c->len);
+        fputs(menu > 0 ? " while a menu or a list is open in one of them: close it first (omabox keys Escape), then focus the window\n"
+              : menu < 0 ? ": looking for an open menu in the active one took too long: give it a size of its own (omabox window --size)\n"
+              : active_hint == 1 ? ", though it is the active one, as its application does not say so (yet): try again, or focus another window "
+                                   "and then this one, or give it a size of its own (omabox window --size)\n"
+              : ": focus the window first\n", stderr);
+    }
+    return at;
+}
+
+// The window: the frame named TITLE, when one is and no other window of the app has that title
+// (else frame_of_several); else one whose name and TITLE hold each other; else the only one,
 // when it is the window's size (2 px either way, for rounding) and no other window of the app is.
 // Into *win, else says why and returns the exit code.
 static int window_frame(GPtrArray *apps, const char *title, AtspiAccessible **win_out) {
     AtspiAccessible *win = NULL, *loose = NULL;
     int frames = 0, loose_n = 0;
+    GPtrArray *named = g_ptr_array_new_with_free_func(g_object_unref);
     GString *names = g_string_new(NULL);
-    for (guint i = 0; i < apps->len && !win; i++) {
+    for (guint i = 0; i < apps->len; i++) {
         AtspiAccessible *app = apps->pdata[i];
         gint n = child_count(app);
-        for (int j = 0; j < MIN(n, 200) && !win; j++) {
+        for (int j = 0; j < MIN(n, 200); j++) {
             AtspiAccessible *f = child_at(app, j);
             if (!f) continue;
             char *raw = atspi_accessible_get_name(f, NULL), *nm = raw ? raw : g_strdup("");
             frames++;
             g_string_append_printf(names, "%s\"%s\"", names->len ? ", " : "", nm);
-            if (title && !strcmp(nm, title)) win = g_object_ref(f);
+            if (title && !strcmp(nm, title)) g_ptr_array_add(named, g_object_ref(f));
             else if (title && *nm && (strstr(title, nm) || strstr(nm, title))) {
                 if (!loose) loose = g_object_ref(f);
                 loose_n++;
@@ -1582,7 +1844,18 @@ static int window_frame(GPtrArray *apps, const char *title, AtspiAccessible **wi
             g_object_unref(f);
         }
     }
-    if (!win && loose_n == 1) win = g_object_ref(loose);
+    if (!named->len && loose_n == 1) g_ptr_array_add(named, g_object_ref(loose));
+    if (named->len) {
+        int at = named->len > 1 || (peers && *peers) ? frame_of_several(named, title ? title : "") : 0;
+        if (at >= 0) win = g_object_ref(named->pdata[at]);
+    }
+    int untold = named->len && !win;
+    g_ptr_array_unref(named);
+    if (untold) {
+        if (loose) g_object_unref(loose);
+        g_string_free(names, TRUE);
+        return 6;
+    }
     if (!win && frames == 1 && apps->len == 1) {
         AtspiAccessible *f = child_at(apps->pdata[0], 0);
         int w, h, rc = 0;
@@ -1613,14 +1886,6 @@ static int window_frame(GPtrArray *apps, const char *title, AtspiAccessible **wi
     g_string_free(names, TRUE);
     *win_out = win;
     return 0;
-}
-
-// Whether a frame is active (has the keyboard), for --layer.
-static int is_active(AtspiAccessible *f) {
-    AtspiStateSet *ss = atspi_accessible_get_state_set(f);
-    int r = ss && atspi_state_set_contains(ss, ATSPI_STATE_ACTIVE);
-    if (ss) g_object_unref(ss);
-    return r;
 }
 
 // Why layer_frame found no frame to read (its words, said only when no text is read instead).
@@ -2580,6 +2845,7 @@ static int tree_main(int argc, char **argv) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
         if (!strcmp(a, "--all")) opt_all = 1;
         else if (!strcmp(a, "--json")) opt_json = 1;
+        else if (!strcmp(a, "--past")) opt_json = opt_past = 1;
         else if (!strcmp(a, "--controls")) opt_controls = 1;
         else if (!strcmp(a, "--pid") && v) pid = strtol(argv[++i], NULL, 10);
         else if (!strcmp(a, "--title") && v) title = argv[++i];
@@ -2598,6 +2864,8 @@ static int tree_main(int argc, char **argv) {
         else if (!strcmp(a, "--option") && v) act_option = argv[++i];
         else if (!strcmp(a, "--stdin")) act_stdin = 1;
         else if (!strcmp(a, "--twins") && v) twins = atoi(argv[++i]);
+        else if (!strcmp(a, "--peers") && v) peers = argv[++i];
+        else if (!strcmp(a, "--address") && v) address = argv[++i];
         else if (!strcmp(a, "--deadline-ms") && v) deadline_ms = atoi(argv[++i]);
         else if (!strcmp(a, "--size") && v) {
             if (sscanf(argv[++i], "%dx%d", &win_w, &win_h) != 2) win_w = win_h = -1;
@@ -2609,9 +2877,9 @@ static int tree_main(int argc, char **argv) {
             v = argv[++i];
             active_hint = !strcmp(v, "yes") ? 1 : !strcmp(v, "no") ? 0 : -1;
         } else {
-            fprintf(stderr, "usage: omabox-tree --pid PID [--title TITLE | --layer] [--size WxH] [--twins N] [--offset X,Y] [--namespace NS] [--active yes|no] "
+            fprintf(stderr, "usage: omabox-tree --pid PID [--title TITLE | --layer] [--size WxH] [--twins N] [--peers \"WxH[*]...\"] [--address 0x...] [--offset X,Y] [--namespace NS] [--active yes|no] "
                             "[--find TEXT | --click TEXT [--index N] | --controls | --act VERB --bus BUS --path PATH --role ROLE (--name NAME [--option TEXT [--index N]] | --stdin)] "
-                            "[--json] [--all] [--deadline-ms N]\n");
+                            "[--json | --past] [--all] [--deadline-ms N]\n");
             return 2;
         }
     }
@@ -2697,7 +2965,7 @@ static int tree_main(int argc, char **argv) {
     seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
     frame_why = g_string_new(NULL);
     if (click) hits = g_ptr_array_new();
-    if (find || click) full = G_MAXLONG;
+    if (find || click || opt_past) full = G_MAXLONG;
     // A layer's text (#467): read first, so a layer with nothing on AT-SPI is still read.
     int qt = QT_NONE;
     // (--controls: a text item is no control; a layer with nothing on AT-SPI lists none)
@@ -2706,8 +2974,8 @@ static int tree_main(int argc, char **argv) {
         if (!opt_controls) qt = qtext_load(pid);
     }
 
-    // No peer-to-peer connection to the app: libatspi asks each one for its address, and a Qt app, which
-    // has none, warns of that in its own log (#667, finding 968). Read by libatspi, so set before its init.
+    // libatspi asks no application for a connection of its own: a Qt one warns of that in its own log (#667,
+    // finding 968). It asks them all as it first lists them, so before its init. own_line() asks the one read.
     g_setenv("ATSPI_DISABLE_P2P", "1", TRUE);
     int was_off = a11y_bus();
     if (was_off < 0 && qt == QT_OK) return text_only();
@@ -2805,6 +3073,7 @@ static int tree_main(int argc, char **argv) {
     AtspiAccessible *own = atspi_accessible_get_application(win, NULL);
     char *own_kit = own ? atspi_accessible_get_toolkit_name(own, NULL) : NULL;
     qt_app = own_kit && !strcasecmp(own_kit, "Qt");
+    if (own && own_kit && !qt_app) own_line(own->parent.app);
     g_free(own_kit);
     if (own) g_object_unref(own);
     if (chromium) {

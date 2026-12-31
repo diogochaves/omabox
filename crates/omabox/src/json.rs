@@ -17,6 +17,21 @@ pub fn values(text: &[u8]) -> (Vec<Value>, bool) {
     (out, true)
 }
 
+/// Every JSON value in TEXT as it is written there, what is between them left out; None when it is not
+/// JSON values to its end.
+pub fn texts(text: &[u8]) -> Option<Vec<Vec<u8>>> {
+    let mut out = Vec::new();
+    let mut vals = serde_json::Deserializer::from_slice(text).into_iter::<Value>();
+    let mut from = 0;
+    while let Some(v) = vals.next() {
+        v.ok()?;
+        let to = vals.byte_offset();
+        out.push(text[from..to].trim_ascii().to_vec());
+        from = to;
+    }
+    Some(out)
+}
+
 /// `jq -r '.[$k] // empty' FILE 2>/dev/null`, as `$(...)`: each value's KEY in its raw form, a line
 /// each, and whether jq would exit 0 (a missing file, a syntax error, a value that is no object:
 /// not, the output before or around it kept).
@@ -286,6 +301,14 @@ mod tests {
             vec![("agent", 5.into()), ("agent_start", "9".into())]
         ));
         assert_eq!(compact(&v[0]), r#"{"agent":5,"b":2,"agent_start":"9"}"#);
+    }
+
+    #[test]
+    fn texts_as_written() {
+        let t = texts(b"[ {\"a\": 1.50} ]\n\n\n{}\n\n\n\"x\" 7\n").unwrap();
+        assert_eq!(t, [&b"[ {\"a\": 1.50} ]"[..], b"{}", b"\"x\"", b"7"]);
+        assert_eq!(texts(b"\n"), Some(vec![]));
+        assert_eq!(texts(b"[]\nunknown request\n"), None);
     }
 
     #[test]

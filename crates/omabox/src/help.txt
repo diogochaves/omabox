@@ -946,6 +946,10 @@ their document in view (an iframe's scrolled-off rows) are left out, as those ou
 An app that publishes only some of its windows (egui's root viewport, not its child ones): a window it
 does not publish has no tree, and its only one stands for a window of another title only at that
 window's size, and when no other window of the app is that size (else "cannot be told"), exit 1.
+Several windows of the app with one title are told apart by size, then by which is active; when
+neither tells: "cannot be told: focus the window first" and how, exit 1 (controls, press and click
+--find too, nothing pressed). A window told once is known from then on; one not told yet, while a menu
+or a list is open in the active one (GTK 4): refused until that is closed.
 --layer SEL (or -l SEL) reads a layer surface instead (the shell's bar, panels, menus, a plugin's
 panel): its namespace (omabox hyprctl layers), address:0x... or pid:PID. Its bounds are the screen's
 coordinates: a plain `click X Y` at their middle lands on that node. Quickshell publishes them from
@@ -1185,7 +1189,9 @@ one) before the input and again once the screen settled, and the line adds what 
 change in the app's tree", else "the app's tree: N changes" and a line each under it, 20 at most:
 `entry "Name": '' → 'hello'`, `check box "Beta": +checked -unchecked`, `label "Idle" → "Saving"`,
 `+ dialog "Confirm" (and 3 inside)`); a password field's text, and any text after keys --pass, never
-shown; --json adds tree {window, changes, why}. Opt-in: a read before the input (the box's first
+shown. A text over 4000 characters is compared to its end, and its line gives its lengths and
+what its end was and is; one too long for that (some 8 million) is said not to be. --json adds
+tree {window, changes, why}. Opt-in: a read before the input (the box's first
 turns accessibility on, ~3 s). No tree (a terminal): "no tree to compare (why)", the input sent.
 Exit 0 satisfied, 124 not by --timeout (after --wait: the input WAS sent), 1 unknown (the box went
 down, an interactive box's hidden window renders nothing): never 0 for what could not be seen.

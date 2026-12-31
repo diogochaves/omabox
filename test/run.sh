@@ -4611,7 +4611,9 @@ case "\$1 \$2" in
   "-j activewindow") cat "\$f/active.json" ;; "-j layers") cat "\$f/layers.json" ;;
   "-j cursorpos") if [ -f "\$f/cursor.sleep" ] && grep -q '^-l 1' "\$f/grim.args"; then t=\$(cat "\$f/cursor.sleep"); rm -f "\$f/cursor.sleep"; touch "\$f/cursoring"; sleep "\$t"; fi
     cat "\$f/cursor.json" ;; "version ") [ ! -f "\$f/noversion" ] || exit 1; echo "Hyprland 0.56.2" ;;
-  "--batch "*) for k in clients layers active workspace monitors; do cat "\$f/\$k.json"; done ;;
+  "--batch "*) printf '%s\n' "\$2" | tr ';' '\n' | while read -r q o; do case \$q in
+      j/activewindow) cat "\$f/active.json" ;; j/activeworkspace) cat "\$f/workspace.json" ;;
+      j/getoption) "\$0" -j getoption "\$o" ;; *) cat "\$f/\${q#j/}.json" ;; esac; done ;;
   "-j getoption") cat "\$f/opt-\$3.json" 2>/dev/null || echo '{"option":"\$3","str":"","set":false}' ;;
   "dispatch "*) echo "dispatch \$2" >> "\$f/hyprctl.args"; a=\$(printf '%s' "\$2" | sed -n "s/^hl.dsp.focus({ window = 'address:\\(0x[0-9a-f]*\\)' })\$/\\1/p")
     [ -z "\$a" ] || [ -f "\$f/nofocus" ] || printf '{"address":"%s"}\n' "\$a" > "\$f/active.json"
@@ -9569,7 +9571,7 @@ t_log_rolling() {
 # beside the box dirs: in order, each with its exit code, reads marked; `log commands` reads it while
 # the box is up and after its `down`, whose own line is there too.
 t_cmdlog() {
-  local B=$P-cl out rc L
+  local B=$P-clog out rc L
   up_ok "$B" --no-shell --net isolated || { no "up" "$UP_OUT"; return; }
   L=${XDG_RUNTIME_DIR:-/run/user/$UID}/omabox/.commands/$B.log
   ob windows -b "$B" >/dev/null
@@ -24399,6 +24401,65 @@ QML
   check_eq "press of its button: exit 0" 0 "$rc"
   check "...which it felt" ob wait -b "$B" --timeout 10s tree "it was said" --window t667
   check_match "...and its log holds the app's own words alone" '^[^'$'\n'']*pressed once$' "$(t667_said)"
+  # #708 (finding 981): a GTK 3 app, which has a connection of its own to give, is read over it: next to
+  # nothing of the read goes over the bus, where each node took some eight calls; and the Qt app beside it,
+  # which warns when it is asked for one, is not asked.
+  if ! command -v dbus-monitor >/dev/null 2>&1 || ! python3 -c 'import gi; gi.require_version("Gtk", "3.0")' >/dev/null 2>&1; then
+    skip "a GTK 3 window is read off the bus" "no dbus-monitor or no GTK 3"
+  else
+    cat > "$H/t708.py" <<'PY'
+import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk
+w = Gtk.Window(title="t708"); g = Gtk.Grid(); w.add(g)
+for i in range(100): g.attach(Gtk.Button(label="B%d" % i), i % 10, i // 10, 1, 1)
+w.show_all(); Gtk.main()
+PY
+    cat > "$H/t708.sh" <<'SH'
+a=$(gdbus call --session -d org.a11y.Bus -o /org/a11y/bus -m org.a11y.Bus.GetAddress | sed "s/^('//; s/',)$//")
+exec dbus-monitor --address "$a"
+SH
+    ob run -b "$B" -d -- python3 /home/sbx/t708.py >/dev/null 2>&1
+    check "the GTK 3 window's tree is there" ob wait -b "$B" --timeout 20s tree "B99" --window t708
+    ob run -b "$B" -d -- sh -c 'exec sh /home/sbx/t708.sh > /home/sbx/t708.bus 2>&1' >/dev/null 2>&1
+    until_ok 10 test -s "$H/t708.bus" >/dev/null
+    out=$(ob tree -b "$B" --all --window t708 2>&1); rc=$?
+    check_eq "tree of a GTK 3 window: exit 0, all its buttons" "0 100" "$rc $(grep -c 'button "B' <<<"$out")"
+    until_ok 5 grep -q 'path=/org/a11y/atspi/accessible/root' "$H/t708.bus" >/dev/null
+    rc=$(grep -c '^method call' "$H/t708.bus") || rc=0
+    check "...read over the app's own connection: few calls on the bus (#708)" test "$rc" -gt 0 -a "$rc" -lt 100
+    check_match "...and the Qt app's log beside it holds nothing new" '^[^'$'\n'']*pressed once$' "$(t667_said)"
+  fi
+  ob down "$B" >/dev/null
+}
+
+# #705 (finding 982): what a read of a window starts on the host. A jq for each plain field made sixteen
+# of them for one `controls`; the two left are the windows' annotation and a title's selector.
+t_read_processes() {
+  local B=$P-rp D n c
+  if ! python3 -c 'import gi; gi.require_version("Gtk", "3.0")' >/dev/null 2>&1; then skip "a read starts few processes" "no GTK 3"; return; fi
+  up_ok "$B" --no-shell --net isolated || { no "up" "$UP_OUT"; return; }
+  cat > "$(ob path -b "$B" --home)/t705.py" <<'PY'
+import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk
+w = Gtk.Window(title="t705"); b = Gtk.Box(); w.add(b)
+b.add(Gtk.Button(label="Go")); b.add(Gtk.Entry()); w.show_all(); Gtk.main()
+PY
+  ob run -b "$B" -d -- python3 /home/sbx/t705.py >/dev/null 2>&1
+  check "the window is up" ob wait -b "$B" --timeout 20s tree Go --window title:t705
+  D=$(mktemp -d "$TMP/rp.XXXX")
+  printf '#!/bin/sh\necho >> "%s/n"\nexec "%s" "$@"\n' "$D" "$(command -v jq)" > "$D/jq"
+  chmod +x "$D/jq"
+  # jqs CMD...: how many jq it started, and whether it did what it was asked.
+  jqs() { : > "$D/n"; local said; said=$(PATH=$D:$PATH ob "$@" 2>&1) || { echo "failed: $said"; return; }; grep -c '' "$D/n" || true; }
+  for c in "tree:1" "controls:1" "tree --window title:t705:2" "controls --window title:t705:2" "press Go --no-changes --window title:t705:4" \
+    "keys --window title:t705 x:2"; do
+    # shellcheck disable=SC2086 # the command's words
+    n=$(jqs ${c%:*} -b "$B")
+    check "${c%:*}: $n jq started, ${c##*:} at most (#705)" test "$n" -le "${c##*:}"
+  done
+  rm -rf "$D"
   ob down "$B" >/dev/null
 }
 
@@ -24505,6 +24566,7 @@ def look():
         return True
     tag, s = s.split("\n", 1)
     view.get_buffer().set_text(s); said.set_text("shows " + tag)
+    view.grab_focus(); view.get_buffer().place_cursor(view.get_buffer().get_end_iter())
     return True
 GLib.timeout_add(50, look)
 w.connect("destroy", Gtk.main_quit); w.show_all(); Gtk.main()
@@ -24545,6 +24607,11 @@ PY
   t671_text without "'line of a log\n' * 430 + 'the end'"
   rc=0; out=$(ob wait -b "$B" --timeout 10s tree TAILMARK --gone --window t671 2>&1) || rc=$?
   check_match "...gone from a text as long: satisfied, 0" '^0 satisfied: tree "TAILMARK" in window t671 gone after [0-9.]+s$' "$rc $out"
+  rc=0; out=$(ob keys -b "$B" --window t671 --wait --tree -t ZED 2>/dev/null) || rc=$?
+  check_match "keys --wait --tree, typed at the end of it: the change is seen (#678)" \
+    "; the app's tree: [0-9]+ changes?\|  text: text changed past its 4000th character \(([0-9]+) → [0-9]+ characters\), its end '…[^|]*the end' → '…[^|]*the endZED'\|(.*\|)?0$" "$(paste -sd'|' <<<"$out")|$rc"
+  rc=0; out=$(ob keys -b "$B" --window t671 --wait --timeout 1s --json --tree Shift_L 2>/dev/null) || rc=$?
+  check_eq "...nothing typed: no change, nothing left uncompared" '[]|null' "$(jq -r '.tree | "\(.changes)|\(.why)"' <<<"$out" 2>&1)"
   # The text is read in parts of 262144 characters: words over the edge of two, white space there too.
   t671_text edges "'x' * 262138 + ' OVER THE' + ' ' * 262139 + '\n EDGE' + 'y' * 300000 + ' é'"
   t671_find "over the edge"
@@ -24558,6 +24625,9 @@ PY
   rc=0; out=$(ob wait -b "$B" --timeout 20s tree TAILMARK --gone --window t671 2>&1) || rc=$?
   check_match "...wait tree --gone still ends, and says it" \
     '^0 satisfied: tree "TAILMARK" in window t671 gone after [0-9.]+s: 1 long text not looked through to the end \(\-\-find looks through 8388608 characters of them\)$' "$rc $out"
+  out=$(ob keys -b "$B" --window t671 --wait --timeout 1s --tree Shift_L 2>/dev/null) || true
+  check_match "...--wait --tree with it: no change, and one text not compared to its end" \
+    "no change in the app's tree, 1 long text not compared to the end$" "$out"
   if command -v qml6 >/dev/null 2>&1; then
     # (Qt counts UTF-16 units: the emoji's two are on either side of the first part's end)
     cat > "$H/t671q.qml" <<'QML'
@@ -24791,6 +24861,227 @@ PY
   else
     skip "a control behind a libadwaita alert" "no libadwaita for python here"
   fi
+  ob down "$B" >/dev/null
+}
+
+# #700: windows of one app with one title. Which frame is whose is told by size, then by which is active,
+# never guessed: `press` presses what is read here. The addresses are taken while the titles still
+# differ, so the test knows which is which without the tree.
+t_tree_same_title() {
+  local B=$P-twt H k cmd rc out said a1 a2 other
+  up_ok "$B" --no-shell --net isolated || { no "up" "$UP_OUT"; return; }
+  H=$(ob path -b "$B" --home)
+  cat > "$H/same3.py" <<'PY'
+import gi, sys
+v = sys.argv[1]
+gi.require_version("Gtk", v)
+from gi.repository import Gtk, GLib
+wins, n = [], [0, 0]
+said = Gtk.Label(label="pressed 0 0")
+def press(_, i):
+    n[i] += 1
+    said.set_text("pressed %d %d" % tuple(n))
+def show(w, c):
+    if v == "4.0": w.set_child(c); w.present()
+    else: w.add(c); w.show_all()
+for i in (0, 1):
+    w = Gtk.Window(title="W%d" % (i + 1)); w.set_default_size(400, 300)
+    b = Gtk.Button(label="Button %d" % (i + 1)); b.connect("clicked", press, i)
+    show(w, b); wins.append(w)
+o = Gtk.Window(title="Other"); o.set_default_size(400, 300)
+box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+r = Gtk.Button(label="Rename"); r.connect("clicked", lambda _: [w.set_title("Untitled") for w in wins])
+for c in (said, r): box.append(c) if v == "4.0" else box.add(c)
+show(o, box)
+GLib.MainLoop().run()
+PY
+  cat > "$H/same.qml" <<'QML'
+import QtQuick
+import QtQuick.Controls
+QtObject {
+  id: root
+  property int n1: 0
+  property int n2: 0
+  property string t: ""
+  property var a: ApplicationWindow { visible: true; width: 400; height: 300; title: root.t || "W1"
+    Button { text: "Button 1"; onClicked: root.n1++ } }
+  property var b: ApplicationWindow { visible: true; width: 400; height: 300; title: root.t || "W2"
+    Button { text: "Button 2"; onClicked: root.n2++ } }
+  property var o: ApplicationWindow { visible: true; width: 400; height: 300; title: "Other"
+    Column { Label { text: "pressed " + root.n1 + " " + root.n2 } Button { text: "Rename"; onClicked: root.t = "Untitled" } } }
+}
+QML
+  # shellcheck disable=SC2329 # called through check
+  pressed() { ob wait -b "$B" --timeout 5s tree "pressed $1 $2" --window 'title:^Other$' >/dev/null 2>&1; }
+  addr() { ob windows -b "$B" --json | jq -r --arg t "$1" '.[] | select(.title == $t).address'; }
+  focus() { ob hyprctl -b "$B" dispatch "hl.dsp.focus({ window = \"address:$1\" })" >/dev/null 2>&1
+            ob wait -b "$B" --timeout 5s window "$1" --focused >/dev/null 2>&1; }
+  names() { ob controls -b "$B" --window "$1" --json 2>&1 | jq -r '[.[].name | select(startswith("Button"))] | join(",")' 2>&1; }
+  for k in "GTK 3" "GTK 4" "Qt Quick"; do
+    case $k in
+      "GTK 3") python3 -c 'import gi; gi.require_version("Gtk", "3.0")' >/dev/null 2>&1 || { skip "windows of one title: $k" "not here"; continue; }
+               cmd=(python3 /home/sbx/same3.py 3.0) ;;
+      "GTK 4") python3 -c 'import gi; gi.require_version("Gtk", "4.0")' >/dev/null 2>&1 || { skip "windows of one title: $k" "not here"; continue; }
+               cmd=(env GSK_RENDERER=cairo python3 /home/sbx/same3.py 4.0) ;;
+      *) [ -x /usr/bin/qml6 ] || { skip "windows of one title: $k" "no qml6"; continue; }
+         cmd=(qml6 /home/sbx/same.qml) ;;
+    esac
+    ob run -b "$B" -d -- "${cmd[@]}" >/dev/null 2>&1
+    for out in W1 W2 Other; do ob wait -b "$B" --timeout 20s window "title:^$out\$" >/dev/null; done
+    a1=$(addr W1) a2=$(addr W2) other=$(addr Other)
+    for out in "$a1" "$a2" "$other"; do ob window -b "$B" --window "$out" --size 400x300 >/dev/null 2>&1; done
+    until_ok 10 bash -c "'$CLI' tree -b '$B' --window '$other' --find Rename >/dev/null 2>&1" >/dev/null
+    ob press -b "$B" Rename --window "$other" >/dev/null 2>&1
+    until_ok 10 bash -c "[ \"\$('$CLI' windows -b '$B' --json | jq '[.[] | select(.title == \"Untitled\")] | length')\" = 2 ]" >/dev/null
+
+    focus "$other"
+    for out in "$a1" "$a2"; do
+      rc=0; said=$(ob controls -b "$B" --window "$out" 2>&1) || rc=$?
+      check_eq "$k: two windows of one title and size, neither active: controls refuses, exit 1" "1 yes" \
+        "$rc $(grep -qF "cannot be told: focus the window first: omabox hyprctl -b $B dispatch 'hl.dsp.focus({ window = \"address:$out\" })'" <<<"$said" && echo yes)"
+    done
+    rc=0; ob tree -b "$B" --window "$a2" >/dev/null 2>&1 || rc=$?
+    check_eq "$k: ...tree too" 1 "$rc"
+    for out in "Button 1" "Button 2"; do
+      rc=0; ob press -b "$B" "$out" --no-changes --window "$a2" >/dev/null 2>&1 || rc=$?
+      check_eq "$k: ...press \"$out\" too" 1 "$rc"
+      rc=0; ob click -b "$B" --find "$out" --window "$a2" >/dev/null 2>&1 || rc=$?
+      check_eq "$k: ...click --find \"$out\" too" 1 "$rc"
+    done
+    check "$k: ...and nothing was pressed" pressed 0 0
+    rc=0; out=$(ob wait -b "$B" --timeout 1s tree "Button 2" --window "$a2" 2>&1) || rc=$?
+    check_eq "$k: ...wait tree says why it did not see it, exit 124" "124 yes" "$rc $(grep -q 'focus the window first' <<<"$out" && echo yes)"
+
+    focus "$a2"
+    check_eq "$k: the active one of two is told, and so is the other" "Button 1 Button 2" "$(names "$a1") $(names "$a2")"
+    ob press -b "$B" "Button 1" --no-changes --window "$a1" >/dev/null 2>&1
+    check "$k: ...press in the other one lands there" pressed 1 0
+    focus "$a1"
+    check_eq "$k: ...with the focus moved, the same" "Button 1 Button 2" "$(names "$a1") $(names "$a2")"
+    ob press -b "$B" "Button 2" --no-changes --window "$a2" >/dev/null 2>&1
+    check "$k: ...press lands in the second" pressed 1 1
+    rc=0; ob press -b "$B" "Button 1" --no-changes --window "$a2" >/dev/null 2>&1 || rc=$?
+    check_eq "$k: ...the other window's button is not in it" "3 yes" "$rc $(pressed 1 1 && echo yes)"
+    ob click -b "$B" --find "Button 2" --window "$a2" >/dev/null 2>&1
+    check "$k: ...click --find lands in it" pressed 1 2
+    check "$k: ...wait tree sees its own" ob wait -b "$B" --timeout 5s tree "Button 2" --window "$a2"
+
+    ob window -b "$B" --window "$a2" --size 520x340 >/dev/null 2>&1
+    focus "$other"
+    until_ok 5 bash -c "'$CLI' tree -b '$B' --window '$a2' >/dev/null 2>&1" >/dev/null
+    check_eq "$k: of two sizes: told with neither active" "Button 1 Button 2" "$(names "$a1") $(names "$a2")"
+    ob run -b "$B" -- pkill -f 'same3.py|same.qml' >/dev/null 2>&1 || true
+    ob wait -b "$B" --timeout 10s window 'title:^Other$' --gone >/dev/null 2>&1 || true
+  done
+  # One of the two is not on the bus (a bare GDK surface): the one frame of that title is not its tree.
+  if python3 -c 'import gi; gi.require_version("Gtk", "4.0")' >/dev/null 2>&1; then
+    cat > "$H/half.py" <<'PY'
+import gi
+gi.require_version("Gtk", "4.0"); gi.require_version("Gsk", "4.0"); gi.require_version("Graphene", "1.0")
+from gi.repository import Gtk, Gdk, Gsk, Graphene, GLib
+w = Gtk.Window(title="Half"); w.set_child(Gtk.Button(label="Button 1")); w.present()
+s = Gdk.Surface.new_toplevel(w.get_display()); s.set_title("Bare")
+r = Gsk.CairoRenderer(); r.realize(s)
+def draw(s, x, y):
+    c = Gdk.RGBA(); c.parse("#336699")
+    r.render(Gsk.ColorNode.new(c, Graphene.Rect().init(0, 0, x, y)), None)
+s.connect("compute-size", lambda s, z: z.set_size(300, 300)); s.connect("layout", draw)
+s.present(Gdk.ToplevelLayout.new())
+def rename():
+    s.set_title("Half"); return False
+GLib.timeout_add(4000, rename)
+GLib.MainLoop().run()
+PY
+    ob run -b "$B" -d -- env GSK_RENDERER=cairo python3 /home/sbx/half.py >/dev/null 2>&1
+    ob wait -b "$B" --timeout 20s window 'title:^Bare$' >/dev/null
+    a1=$(addr Half) a2=$(addr Bare)
+    ob wait -b "$B" --timeout 10s window 'title:^Bare$' --gone >/dev/null
+    focus "$a2"
+    rc=0; out=$(ob tree -b "$B" --window "$a2" 2>&1) || rc=$?
+    check_eq "a window that is not on the bus, active, beside one of its title and size: not that one's tree, exit 1" "1 yes" \
+      "$rc $(grep -q 'has 2 windows titled "Half".*publishes 1 .*cannot be told, though it is the active one' <<<"$out" && echo yes)"
+    focus "$a1"
+    check_match "...the one that is there, active: read" '^frame "Half" \[active' "$(ob tree -b "$B" --window "$a1" 2>&1)"
+    rc=0; ob tree -b "$B" --window "$a2" >/dev/null 2>&1 || rc=$?
+    check_eq "...the other still refused" 1 "$rc"
+  fi
+  ob down "$B" >/dev/null
+}
+
+# ...and with a list or a menu open in one of them, whose popup has the keyboard: a GTK 4 frame is ACTIVE by it
+# while Hyprland's active window is still the other one, so the active state then tells the two swapped (#700).
+t_tree_same_title_open() {
+  local B=$P-two H rc out a1 a2
+  python3 -c 'import gi; gi.require_version("Gtk", "4.0")' >/dev/null 2>&1 || { skip "a list open in one of two windows of one title" "no GTK 4 for python here"; return; }
+  up_ok "$B" --no-shell --net isolated || { no "up" "$UP_OUT"; return; }
+  H=$(ob path -b "$B" --home)
+  cat > "$H/open4.py" <<'PY'
+import gi, sys
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk, GLib, Gio
+wins, combos = [], []
+for i in (1, 2):
+    w = Gtk.Window(title="W%d" % i); w.set_default_size(400, 300)
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    c = Gtk.DropDown.new_from_strings(["%s%d" % (t, i) for t in "ABC"])
+    menu = Gio.Menu(); menu.append("Item %d" % i, "win.item")
+    m = Gtk.MenuButton(label="Menu %d" % i, menu_model=menu)
+    said = Gtk.Label(label="said nothing")
+    a = Gio.SimpleAction.new("item", None); a.connect("activate", lambda _a, _p, s=said, i=i: s.set_text("item %d" % i))
+    g = Gio.SimpleActionGroup(); g.add_action(a); w.insert_action_group("win", g)
+    for x in (Gtk.Label(label="I am %d" % i), c, m, said): box.append(x)
+    w.set_child(box); w.present(); wins.append(w); combos.append(c)
+def go(*_):
+    for w in wins: w.set_title("Untitled")
+    if len(sys.argv) > 1: combos[1].activate()
+    return False
+def poll():
+    import os
+    return go() if os.path.exists("/home/sbx/go") else True
+GLib.timeout_add(100, poll)
+GLib.MainLoop().run()
+PY
+  addr() { ob windows -b "$B" --json | jq -r --arg t "$1" '.[] | select(.title == $t).address'; }
+  who() { ob tree -b "$B" --window "$1" 2>&1 | grep -oE 'I am [12]|close it first \(omabox keys Escape\)' | head -1; }
+  # shellcheck disable=SC2329 # called through check
+  is_active() { ob windows -b "$B" --json | jq -e --arg a "$1" '.[] | select(.address == $a).active' >/dev/null; }
+  start() {
+    rm -f "$H/go"
+    ob run -b "$B" -d -- env GSK_RENDERER=cairo python3 /home/sbx/open4.py "$@" >/dev/null 2>&1
+    for out in W1 W2; do ob wait -b "$B" --timeout 20s window "title:^$out\$" >/dev/null; done
+    a1=$(addr W1) a2=$(addr W2)
+    ob hyprctl -b "$B" dispatch "hl.dsp.focus({ window = \"address:$a1\" })" >/dev/null 2>&1
+    ob wait -b "$B" --timeout 5s window "$a1" --focused >/dev/null 2>&1
+    until_ok 10 bash -c "'$CLI' tree -b '$B' --window '$a2' --find 'I am 2' >/dev/null 2>&1" >/dev/null
+    touch "$H/go"
+    until_ok 10 bash -c "[ \"\$('$CLI' windows -b '$B' --json | jq '[.[] | select(.title == \"Untitled\")] | length')\" = 2 ]" >/dev/null
+  }
+  start
+  rc=0; out=$(ob press -b "$B" A2 --window "$a2" --text B2 2>&1) || rc=$?
+  check_eq "an option chosen in the window that is not active of two of one title: exit 0" 0 "$rc" "$out"
+  check_eq "...in that window" "combo box \"B2\"" "$(ob tree -b "$B" --window "$a2" 2>&1 | grep -oE 'combo box "[ABC][12]"')"
+  check_eq "...and not in the other" "combo box \"A1\"" "$(ob tree -b "$B" --window "$a1" 2>&1 | grep -oE 'combo box "[ABC][12]"')"
+  ob hyprctl -b "$B" dispatch "hl.dsp.focus({ window = \"address:$a1\" })" >/dev/null 2>&1
+  ob wait -b "$B" --timeout 5s window "$a1" --focused >/dev/null 2>&1
+  check_eq "...each told, the other one active" "I am 1 I am 2" "$(who "$a1") $(who "$a2")"
+  ob press -b "$B" "Menu 2" --role "toggle button" --window "$a2" --no-changes >/dev/null 2>&1
+  until_ok 5 bash -c "'$CLI' tree -b '$B' --window '$a2' --find 'Item 2' >/dev/null 2>&1" >/dev/null
+  check_eq "a menu opened in the window that is not active: both windows still told, as before it" "I am 1 I am 2" "$(who "$a1") $(who "$a2")"
+  ob press -b "$B" "Item 2" --window "$a2" --no-changes >/dev/null 2>&1
+  check "...and its item is pressed there" ob wait -b "$B" --timeout 5s tree "item 2" --window "$a2"
+  ob run -b "$B" -- pkill -f open4.py >/dev/null 2>&1 || true
+  ob wait -b "$B" --timeout 10s window 'title:^Untitled$' --gone >/dev/null 2>&1 || true
+  # Opened before either was ever told.
+  start list
+  sleep 0.5
+  check "a list its app opened in the window that is not active: Hyprland's active one is the other" is_active "$a1"
+  check_eq "...neither is told, and the refusal says to close it" \
+    "close it first (omabox keys Escape) close it first (omabox keys Escape)" "$(who "$a1") $(who "$a2")"
+  ob keys -b "$B" Escape >/dev/null 2>&1
+  # (Hyprland gives the keyboard back to neither: the active window is made so anew)
+  ob hyprctl -b "$B" dispatch "hl.dsp.focus({ window = \"address:$a2\" })" >/dev/null 2>&1
+  ob wait -b "$B" --timeout 5s window "$a2" --focused >/dev/null 2>&1
+  check_eq "...once it is closed and the window focused, each is" "I am 1 I am 2" "$(who "$a1") $(who "$a2")"
   ob down "$B" >/dev/null
 }
 
@@ -26299,7 +26590,7 @@ PY
 # shows, or none of them; a choice the app changes back said with what it holds; a field made read-only
 # once full, filled and entered; a newline and a tab refused where they would be keys.
 t_press_reach() {
-  local B=$P-prr H out rc n W4='title:^Reach GTK4$' WQ='title:^Reach Qt$' WC='title:^Reach Web$'
+  local B=$P-prr H out rc n W4='title:^Reach GTK4$' WQ='title:^Reach Qt$' WM='title:^Reach Moving$' WC='title:^Reach Web$'
   up_ok "$B" --no-shell --net isolated || { no "up" "$UP_OUT"; return; }
   H=$(ob path -b "$B" --home)
   one() { tr '\n' ' ' <<<"$1" | sed 's/ $//'; }
@@ -26388,6 +26679,39 @@ QML
     check_match "...one above where its list opens: chosen" '^0 chose "Option 2", opened and clicked at ' "$rc $out"
     check "...the app's choice" lab "$WQ" "chose Option 2"
     ob run -b "$B" -- pkill -f /home/sbx/reachq.qml >/dev/null 2>&1 || true
+    # A list a few rows longer than its view, opened again: Qt Quick leaves out its last rows, brought in by the wheel,
+    # until they went out of view and came back (#679).
+    sed -e 's/length: 120/length: 40/' -e 's/currentIndex: 70; //' -e 's/Reach Qt/Reach Short/' "$H/reachq.qml" >"$H/reachs.qml"
+    ob run -b "$B" -d -- qml6 /home/sbx/reachs.qml >/dev/null 2>&1
+    ob wait -b "$B" --timeout 20s window 'title:^Reach Short$' >/dev/null
+    for n in 39 0 39; do
+      rc=0; out=$(ob press -b "$B" Pick --window 'title:^Reach Short$' --text "Option $n" --no-changes 2>&1) || rc=$?
+      check_match "...a list opened again and again: its last row and its first chosen ($n)" "^0 chose \"Option $n\", opened and clicked at " "$rc $(one "$out" | cut -c1-400)"
+    done
+    ob run -b "$B" -- pkill -f /home/sbx/reachs.qml >/dev/null 2>&1 || true
+    # A list that glides after the wheel, each tenth row said as another while it does (#679): Qt Quick uses its rows
+    # again for other options, so one read then can be in no look at all.
+    cat > "$H/reachm.qml" <<'QML'
+import QtQuick
+import QtQuick.Controls.Basic
+ApplicationWindow { width: 420; height: 420; visible: true; title: "Reach Moving"
+  Column {
+    ComboBox { id: cb; model: Array.from({length: 120}, (_, i) => "Option " + i); Accessible.name: "Pick"
+      delegate: ItemDelegate { required property int index; required property string modelData; width: 200
+        text: glide.running && index % 10 == 4 ? "Moving" : modelData }
+      popup.contentItem: ListView { id: lv; clip: true; implicitHeight: 400; interactive: false; currentIndex: cb.highlightedIndex
+        model: cb.popup.visible ? cb.delegateModel : null
+        NumberAnimation { id: glide; target: lv; property: "contentY"; duration: 300 }
+        MouseArea { parent: lv; anchors.fill: parent; z: 9; acceptedButtons: Qt.NoButton; onWheel: e => { let from = glide.running ? glide.to : lv.contentY
+          glide.stop(); glide.to = Math.max(0, Math.min(lv.contentHeight - lv.height, from - e.angleDelta.y)); glide.start() } } } }
+    Label { text: "chose " + cb.currentText } } }
+QML
+    ob run -b "$B" -d -- qml6 /home/sbx/reachm.qml >/dev/null 2>&1
+    ob wait -b "$B" --timeout 20s window "$WM" >/dev/null
+    rc=0; out=$(ob press -b "$B" Pick --window "$WM" --text "Option 64" --no-changes 2>&1) || rc=$?
+    check_match "...a list read while it moves: the option not missed (#679)" '^0 chose "Option 64", opened and clicked at ' "$rc $(one "$out" | cut -c1-400)"
+    check "...the app's choice" lab "$WM" "chose Option 64"
+    ob run -b "$B" -- pkill -f /home/sbx/reachm.qml >/dev/null 2>&1 || true
   else
     skip "press, where it lands: a Qt Quick window" "no qml6 (qt6-declarative)"
   fi
@@ -32289,7 +32613,7 @@ t_gpu_shared_nvidia() {
 UNIT=(t_unit_json t_unit_frames t_unit_fd_exposed t_unit_flag_forms t_unit_exit_codes t_unit_cli_contract t_unit_tree_layer t_unit_tree_controls t_unit_ns_fds t_unit_rec_ff t_unit_gdb_crashes t_unit_home_secrets t_unit_down_jail_race t_unit_calibrate t_unit_sheet t_unit_git_dirs t_unit_on_box_kill t_unit_monitors t_unit_agent_session t_unit_orphan t_unit_clip t_unit_keys_to_box t_unit_shot_hidden t_unit_config t_unit_shot_fit t_unit_bar_seed_note t_unit_bar_filter t_unit_wait t_unit_wait_facts t_unit_pixel t_unit_gpu t_unit_cpu t_unit_pointer t_unit_window_select t_unit_guard_exec_host t_unit_guard_omarchy_shell t_unit_guard_theme_set t_unit_guard_dispatcher t_unit_layout t_unit_parse_mode t_unit_record t_unit_scene t_unit_duration t_unit_deprecated t_unit_mount_rules t_unit_refusals t_unit_run_named_dead t_unit_cli t_unit_uwsm_guard t_unit_install t_unit_host_session t_unit_guard_settings t_unit_guard_codex_merge t_unit_theme_dir t_unit_plugin_cmd t_unit_plugin_link t_unit_shell_warnings t_unit_xwayland t_unit_desk_shell t_unit_no_seed t_unit_desk_fonts t_unit_version t_unit_skill_tools t_unit_bash_changes t_unit_omarchy_contract t_unit_omarchy45 t_unit_inotifywait t_unit_monitor_add_window t_unit_signal_cleanup t_unit_capture_errors t_unit_jailed_caller t_unit_broker_side t_unit_cli_opts t_unit_skill_opts t_unit_rust_ignored t_unit_saves t_unit_host_dispatch t_unit_bench_checks t_unit_mutants
   t_unit_aquamarine t_unit_aq_runpath t_unit_theme_check t_unit_aq_worktree t_unit_setup t_unit_docs t_unit_release t_unit_package_retries t_unit_no_theme t_unit_hyprland t_unit_quickshell t_unit_registry t_unit_leak_scan t_unit_evidence t_unit_jail_policy t_unit_jail_covers t_unit_jail_paths t_unit_relay t_unit_broker_units t_unit_inspect t_unit_parallel t_unit_which t_unit_brief t_unit_run_job t_unit_replace_others t_unit_link_out t_unit_user_unit t_unit_run_cwd_note t_unit_check t_unit_standin_mounts t_unit_doctor t_unit_session_scan t_unit_desk_copy t_unit_autostart t_unit_desk_shell_lua t_unit_missing_hook t_unit_inbox_refusals)
 BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_home_linked t_desk_dms t_desk_waybar t_desk_source t_up_pkg t_pkg_stamp t_pkg_prune t_aur_build t_aur_recipe t_aur_home t_aur_out t_pkg_caches t_pkg_tools t_tools_ns t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_gdb_app_crash t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_tree_webkit t_run_splash t_run_wait_closed t_run_wait_closed_menu t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_ask t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_edges t_record_input t_record_hold t_record_frames_log t_frames t_frames_nvidia t_gpu_shared t_record_shared t_handover t_vulkan_nvidia t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_reaper_kept t_caller_fds t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_file_transfer t_stock_bar t_saves t_save_killed t_save_paused t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
-  t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_qt_log t_tree_cuts t_tree_long_text t_tree_absent t_tree_password t_controls t_controls_cmd t_act t_press t_press_opened t_shot_after t_press_text t_press_more t_press_answers t_press_reach t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_bar t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_seed_unloaded t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_hyprland_folder_libs t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
+  t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_same_title t_tree_same_title_open t_tree_qt_log t_read_processes t_tree_cuts t_tree_long_text t_tree_absent t_tree_password t_controls t_controls_cmd t_act t_press t_press_opened t_shot_after t_press_text t_press_more t_press_answers t_press_reach t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_bar t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_seed_unloaded t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_hyprland_folder_libs t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
 
 # The tests of what only Omarchy has (#247): its shell, bar and widget, plugins, themes, the desk's
 # look, its Hyprland modules. Where Omarchy is not (omarchy_here) every box is plain and refuses what

@@ -425,20 +425,18 @@ pub fn toasts_idle(ctx: &Ctx, json: &[u8]) -> bool {
     has(json, NOTIFICATIONS_NS) && no_toasts(ctx)
 }
 
-/// `hyprctl -j layers` for what a window's input meets (windows, click/scroll/drag/pointer
+/// LYS (`hyprctl -j layers`) for what a window's input meets (windows, click/scroll/drag/pointer
 /// --window): a hidden dock taken out (#309), and the notifications while they show no toast
-/// (#431). The monitors and the box's files are read only when a dock is there, the shell asked
+/// (#431). MONITORS is `hyprctl -j monitors`. The box's files are read only when a dock is there, the shell asked
 /// only when the notifications are.
-pub fn input_layers(ctx: &Ctx) -> Res<Vec<u8>> {
-    let mut lys = strip_nl(&crate::hypr::hypr_json(ctx, &["layers"])?);
+pub fn input_layers(ctx: &Ctx, mut lys: Vec<u8>, monitors: &[u8]) -> Vec<u8> {
     if toasts_idle(ctx, &lys) {
         lys = drop_layers(&lys, NOTIFICATIONS_NS, None);
     }
     if !has(&lys, DOCK_NS) {
-        return Ok(lys);
+        return lys;
     }
-    let m = strip_nl(&crate::hypr::hypr_json(ctx, &["monitors"])?);
-    Ok(drop_docks(&lys, &dock_hidden_on(ctx, &m)))
+    drop_docks(&lys, &dock_hidden_on(ctx, monitors))
 }
 
 #[cfg(test)]

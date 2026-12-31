@@ -3,6 +3,31 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update: [docs/install.md](docs/install.md).
 
+## Unreleased
+
+### Fixed
+- Two windows of one app with the same title (two new documents, two equal dialogs): `controls`, `tree`, `press`,
+  `click --find` and `wait tree` used the first one's tree for both, so `press --window` could press a button in the wrong
+  window and say it had. Each window now gets its own, told by its size, then by which of them is active, and is known from
+  then on; when neither tells, or a menu open in one of them (GTK 4) hides which is active, the command refuses, names the
+  ambiguity and says what to do first. In a box started before the
+  update these commands refuse such windows until it is started again
+  ([#700](https://github.com/diogochaves/omabox/issues/700)).
+- `tree`, `controls`, `press` and `wait tree` read a large GTK 3 window as fast as 1.20.0 did (1.21.0 took some 70 %
+  longer), and a Chromium one too; a Qt app's own log stays free of what a read makes it warn of
+  ([#708](https://github.com/diogochaves/omabox/issues/708)).
+- `press --text OPTION` could say "no option named" of an option that a long list has (GTK 4, Qt Quick): it read the list
+  while the wheel still moved it, and missed a row. An option counts as absent only once every row was seen in a list that
+  holds still; where the app leaves some out, the answer is that the list was read in part ([#679](https://github.com/diogochaves/omabox/issues/679)).
+- `--wait --tree` said "no change" of a text that changed past its 4000th character, such as a line added to a long log. It
+  is compared to its end, its line saying how long it is and how it ends now; one too long to be read whole is said not to
+  be compared to the end ([#678](https://github.com/diogochaves/omabox/issues/678)).
+
+### Changed
+- `windows`, `tree`, `controls` and `press --no-changes` take about half the time on a small window, and `press`, `press
+  --text`, `keys` and `shot --window` 10 to 20 % less: Hyprland is asked once for what a call needs, and a jq is no longer
+  started for each plain field ([#705](https://github.com/diogochaves/omabox/issues/705)).
+
 ## 1.21.0 — 2026-12-30
 
 omabox no longer says yes when it does not know. A wait took another window closing for the app drawing, a search said that
