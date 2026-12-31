@@ -5,6 +5,36 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 
 ## Unreleased
 
+### Changed
+- `windows`, `tree`, `controls` and `press --no-changes` take about half the time on a small window, and `press`, `press
+  --text`, `keys` and `shot --window` 10 to 20 % less: Hyprland is asked once for what a call needs, and a jq is no longer
+  started for each plain field ([#705](https://github.com/diogochaves/omabox/issues/705)).
+- A command with no `-b` uses the one box its agent has up, whatever its name and from any directory, and says so once: a
+  box started as `omabox up demo` no longer needs `-b demo` on every line. It must be that agent's for certain. With several,
+  or one that may be another agent's (a sibling subagent's, one started in a script), nothing is guessed: the error names
+  each with its `-b`, and `run` refuses where it started a throwaway. A `run` or `look` with `up`'s options (`--net isolated`)
+  still gets a throwaway with them, and a `run` from a repo that box does not have says that its command runs in the box
+  HOME. `down` with no name still takes only the session's
+  default box; for any other it names the box and its `down` line, and exits 1
+  ([#686](https://github.com/diogochaves/omabox/issues/686)).
+- Outside a repo, a command or a `down` with no `-b` no longer takes the session's one box when no agent is named on both
+  sides (an agent without `omabox guard on` or `OMABOX_AGENT`): that box may be a subagent's. The error gives the `-b` to
+  use ([#686](https://github.com/diogochaves/omabox/issues/686)).
+- `up` of a box that dies while starting, when no log says why, goes on in the same line to `omabox doctor --smoke`, this
+  omabox's version and the releases page. `omabox doctor` no longer says that boxes can start here: it says that nothing is
+  missing, and that `--smoke` starts one to be sure ([#698](https://github.com/diogochaves/omabox/issues/698)).
+- An action's `--wait` that is not satisfied says so in its last line, what was sent included: `unsatisfied: nothing changed
+  in 2.0s; the keys went to ...; the keys were sent: look before sending again`. Two notes came after it on stderr, so a
+  caller that kept the last line never read the answer. The notes now come before it, `run -d --wait`'s on Vulkan included,
+  and the tip on `--start 5s` once per box. The `--json` document is as it was; with it too
+  the notes on stderr come first ([#685](https://github.com/diogochaves/omabox/issues/685)).
+
+### Deprecated
+- `check point --expect TEXT` is now `check point --describe TEXT`: it is a caption for whoever judges the shot and checks
+  nothing, unlike `--expect-tree`, `--expect-image` and `--expect-cmd` beside it. `--expect` works until 1.23, with a
+  warning, which `check run` passes on from its scenario; the `expect` field in `--json` keeps its name
+  ([#565](https://github.com/diogochaves/omabox/issues/565)).
+
 ### Fixed
 - Two windows of one app with the same title (two new documents, two equal dialogs): `controls`, `tree`, `press`,
   `click --find` and `wait tree` used the first one's tree for both, so `press --window` could press a button in the wrong
@@ -22,25 +52,6 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 - `--wait --tree` said "no change" of a text that changed past its 4000th character, such as a line added to a long log. It
   is compared to its end, its line saying how long it is and how it ends now; one too long to be read whole is said not to
   be compared to the end ([#678](https://github.com/diogochaves/omabox/issues/678)).
-
-### Changed
-- `windows`, `tree`, `controls` and `press --no-changes` take about half the time on a small window, and `press`, `press
-  --text`, `keys` and `shot --window` 10 to 20 % less: Hyprland is asked once for what a call needs, and a jq is no longer
-  started for each plain field ([#705](https://github.com/diogochaves/omabox/issues/705)).
-### Changed
-- A command with no `-b` uses the one box its agent has up, whatever its name and from any directory, and says so once: a
-  box started as `omabox up demo` no longer needs `-b demo` on every line. It must be that agent's for certain. With several,
-  or one that may be another agent's (a sibling subagent's, one started in a script), nothing is guessed: the error names
-  each with its `-b`, and `run` refuses where it started a throwaway. A `run` or `look` with `up`'s options (`--net isolated`)
-  still gets a throwaway with them, and a `run` from a repo that box does not have says that its command runs in the box
-  HOME. `down` with no name still takes only the session's
-  default box; for any other it names the box and its `down` line, and exits 1
-  ([#686](https://github.com/diogochaves/omabox/issues/686)).
-- Outside a repo, a command or a `down` with no `-b` no longer takes the session's one box when no agent is named on both
-  sides (an agent without `omabox guard on` or `OMABOX_AGENT`): that box may be a subagent's. The error gives the `-b` to
-  use ([#686](https://github.com/diogochaves/omabox/issues/686)).
-
-### Fixed
 - A box started with `flock LOCK omabox up` records its agent, in Claude Code under the guard
   ([#694](https://github.com/diogochaves/omabox/issues/694)).
 - `down` no longer warns an agent about its own box because a script or a `$B` used it last
@@ -51,20 +62,6 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 - A `run -d` app that crashed or was killed (`pkill -9`) no longer leaves a line of omabox's own script in its log, but a
   plain one: `omabox: the command was killed by SIGKILL (137)`
   ([#695](https://github.com/diogochaves/omabox/issues/695)).
-### Deprecated
-- `check point --expect TEXT` is now `check point --describe TEXT`: it is a caption for whoever judges the shot and checks
-  nothing, unlike `--expect-tree`, `--expect-image` and `--expect-cmd` beside it. `--expect` works until 1.23, with a
-  warning, which `check run` passes on from its scenario; the `expect` field in `--json` keeps its name
-  ([#565](https://github.com/diogochaves/omabox/issues/565)).
-
-### Changed
-- `up` of a box that dies while starting, when no log says why, goes on in the same line to `omabox doctor --smoke`, this
-  omabox's version and the releases page. `omabox doctor` no longer says that boxes can start here: it says that nothing is
-  missing, and that `--smoke` starts one to be sure ([#698](https://github.com/diogochaves/omabox/issues/698)).
-- An action's `--wait` that is not satisfied says so in its last line, what was sent included: `unsatisfied: nothing changed
-  in 2.0s; the keys went to ...; the keys were sent: look before sending again`. Two notes came after it on stderr, so a
-  caller that kept the last line never read the answer. The notes now come before it, `run -d --wait`'s on Vulkan included,
-  and the tip on `--start 5s` once per box. `--json` is as it was ([#685](https://github.com/diogochaves/omabox/issues/685)).
 
 ## 1.21.0 — 2026-12-30
 
