@@ -59,6 +59,11 @@ class Build:
       os.remove(png)
     args = [{"@TEXT@": filled.text, "@PNG@": png}.get(a, a) for a in args]
     before = self.state(*want[:2]) if isinstance(want, tuple) else None
+    if want[2:] == (typed,) and len(before) > 30:
+      # Emptied, untimed: in a full field one more x only scrolls it, the same picture, and --wait rightly
+      # says that nothing changed.
+      subprocess.run([self.binary, args[0], "-b", self.box, *window("fill"), "--wait", "ctrl+a", "BackSpace"], capture_output=True)
+      before = self.state(*want[:2])
     began = time.perf_counter()
     ran = subprocess.run([self.binary, args[0], "-b", self.box, *args[1:]], capture_output=True, text=True)
     took = (time.perf_counter() - began) * 1000
