@@ -6,6 +6,11 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 ## Unreleased
 
 ### Changed
+- **The guard keeps up with updates, and tells you when it cannot. If you use it, run `omabox guard on` once more.** What it
+  tells your agents now comes from the installed omabox at each session start, not from a copy in their settings, so new
+  words need no `guard on`. When an update changes the hook itself, Claude Code and Codex show you that on the screen; only
+  the agent was told, and it could keep it to itself. omabox still never changes your settings by itself. In Codex, trust the
+  new hook once (`/hooks`) ([#709](https://github.com/diogochaves/omabox/issues/709)).
 - `windows`, `tree`, `controls` and `press --no-changes` take about half the time on a small window, and `press`, `press
   --text`, `keys` and `shot --window` 10 to 20 % less: Hyprland is asked once for what a call needs, and a jq is no longer
   started for each plain field ([#705](https://github.com/diogochaves/omabox/issues/705)).
@@ -71,7 +76,7 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
   desktop", "open it so I can see it"), an agent starts it there and leaves it alone; told not to use omabox, it does not;
   and builds, linters and unit tests need no box, unless they open a window or reach the session (D-Bus, the tray, the
   keyring). A project's file that only says to run the app still means a box. The guard's note and its refusal of `omarchy
-  agent computer` say the same, so its hooks read as outdated until you run `omabox guard on` once ([#699](https://github.com/diogochaves/omabox/issues/699)).
+  agent computer` say the same ([#699](https://github.com/diogochaves/omabox/issues/699)).
 - The skill says that `OMABOX=NAME` picks the box for a whole script
   ([#686](https://github.com/diogochaves/omabox/issues/686)).
 

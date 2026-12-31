@@ -961,6 +961,8 @@ mod tests {
             "_rust-opts",
             "_ptr-release",
             "_save-watch",
+            "_agent-hook",
+            "_guard-note",
             "clip",
             "host",
             "peek",

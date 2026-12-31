@@ -94,7 +94,10 @@ click` (#590).
   run in the session's shell, so they get the guard too: run desktop commands (`omarchy restart
   shell`, `hyprctl reload`, a theme switch) in your own terminal, or ask the agent to use `omabox
   host`. If omabox is gone (deleted without `guard off`), the hook applies nothing
-  and says so in one line. Beside it, a `PreToolUse` hook on Bash (`omabox _agent-hook`, ~1 ms)
+  and says so in one line. The words the agent gets come from the installed omabox at each session
+  start, so they change with an update. When an update changes the hook itself, the old one goes on
+  working, and each session says it is outdated, to you on the screen and to the agent, until you run
+  `omabox guard on`: omabox never changes your settings by itself. Beside it, a `PreToolUse` hook on Bash (`omabox _agent-hook`, ~1 ms)
   tells omabox which agent runs a command: a command that runs omabox (`omabox ...`, `bin/omabox
   ...`, after `;`, `|`, `&`, `(`, `do` and the like, `timeout 5` or `flock LOCK`, or in the string of a `bash -c`; not
   one that only has the word in an argument, a quoted string, a heredoc or a path, `grep 'omabox log'
@@ -121,8 +124,8 @@ click` (#590).
   (which keeps Omarchy 4.5's `omarchy-shell` off your shell) is made by `guard on codex` and, after
   that, by the hook at each session start, or by any omabox command run from a guarded shell: until
   you trust the hook, a reboot leaves Codex's sessions without it until such a command runs. The
-  variables were checked through `codex sandbox`, the hook only by what Codex's hooks.json takes, not in a
-  logged-in session.
+  variables were checked through `codex sandbox`, the hook and its message to you in a session with no
+  account signed in.
 - **Anything else**: `omabox guard exec -- AGENT` starts the agent itself under the guard. Its own
   process loses the display too (clipboard, opening a browser to log in; `xdg-open` refuses). It also
   gets a session of its own (`OMABOX_SESSION`), so its default box is its own, as in Claude Code and

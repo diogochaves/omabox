@@ -165,6 +165,18 @@ fn main() -> ExitCode {
     {
         return whose::hook_main();
     }
+    // The guard's SessionStart hooks' note (#709). As `_agent-hook`, never for a broker's caller.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == "_guard-note")
+        && std::env::var_os("OMABOX_BROKER_PEER").is_none_or(|p| p.is_empty())
+    {
+        let rest: Vec<Vec<u8>> = std::env::args_os()
+            .skip(2)
+            .map(OsString::into_vec)
+            .collect();
+        return guard::note_main(shell::bytes(&find_root()), &rest);
+    }
     // A save's watch (#369): resumes the box a save paused if that save dies before it lets go. As
     // `_enter`, never for a broker's caller (the front refuses it there).
     if std::env::args_os()

@@ -60,6 +60,22 @@ pub const COMMANDS_JQ: &str = ".hooks.SessionStart[]?.hooks[]? | select(ours) | 
 /// guard_codex's TOML editing, run by the system's python (#152): verbatim from bin/omabox.
 pub const CODEX_PY: &str = include_str!("guard_codex.py");
 
+/// The note when the installed omabox gives none: only what does not change, as it is in the hook.
+const SHORT: &str = "omabox guard: shell commands here have no display (WAYLAND_DISPLAY=omabox-guard). GUI work goes through omabox (load the omabox skill). Never point WAYLAND_DISPLAY, DISPLAY or HYPRLAND_INSTANCE_SIGNATURE back at the real session.";
+/// Claude Code's hook without a CLAUDE_ENV_FILE.
+const OFF: &str = "omabox guard: NOT applied (no CLAUDE_ENV_FILE): shell commands here reach the real desktop; do GUI work in omabox anyway";
+/// An outdated hook, to the agent and to the user.
+const STALE: &str = "omabox guard: this hook is outdated (omabox changed it): tell the user to run omabox guard on to renew it";
+const STALE_USER: &str = "omabox: your agent guard still works, but an update changed it. To renew it, run in a terminal:";
+
+/// `omabox _guard-note AGENT STAMP on|off`, run by the hooks at each session start (hook_text).
+pub fn note_main(root: &[u8], args: &[Vec<u8>]) -> std::process::ExitCode {
+    let done = Guard::new(root)
+        .hook_text(args)
+        .is_some_and(|t| std::io::Write::write_all(&mut std::io::stdout(), &t).is_ok());
+    std::process::ExitCode::from(u8::from(!done))
+}
+
 /// The guard's paths and texts for the omabox at ROOT.
 pub struct Guard {
     pub root: Vec<u8>,
@@ -124,6 +140,39 @@ impl Guard {
         )
     }
 
+    /// `omabox _guard-note AGENT STAMP on|off`'s answer (#709): the note, or OFF. A hook whose STAMP is
+    /// not this omabox's is outdated: the agent is told, and the user on their screen (`systemMessage`,
+    /// which Claude Code and Codex both show), as an agent in the middle of a task may not pass it on.
+    fn hook_text(&self, args: &[Vec<u8>]) -> Option<Vec<u8>> {
+        let [agent, stamp, applied] = args else {
+            return None;
+        };
+        let n = match agent.as_slice() {
+            b"claude" => 1,
+            b"codex" => 2,
+            _ => return None,
+        };
+        let note = if applied == b"off" {
+            OFF.to_string()
+        } else {
+            Self::note()
+        };
+        let now = self.stamp(n);
+        // (no stamp there, as in ai-jail, where share/ is not mapped (#203): nothing to say)
+        if now.is_empty() || now == *stamp {
+            return Some(cat!(note, "\n"));
+        }
+        let on = if n == 1 { "claude" } else { "codex" };
+        let v = serde_json::json!({
+            "systemMessage": format!("{STALE_USER} omabox guard on {on}"),
+            "hookSpecificOutput": {
+                "hookEventName": "SessionStart",
+                "additionalContext": format!("{note}\n{STALE}"),
+            },
+        });
+        Some(cat!(crate::json::compact(&v), "\n"))
+    }
+
     fn gone(&self) -> Vec<u8> {
         cat!("omabox guard: omabox is gone (", self.root, "/bin/omabox)")
     }
@@ -135,17 +184,23 @@ impl Guard {
         shell::words(line).get(n - 1).cloned().unwrap_or_default()
     }
 
-    /// guard_stale N: the hook's check of its stamp.
-    fn stale(&self, n: usize) -> Vec<u8> {
-        let vars = if n == 1 { "s t" } else { "t s" };
+    /// The end of both SessionStart hooks (#709): the note comes from the omabox that is installed
+    /// (`_guard-note`), so its words are never in the agent's settings and change with an update.
+    /// $a (`on`, or `off` when the guard could not be applied) is set before; an omabox that gives
+    /// nothing (an older one, one that does not start) leaves SHORT, or OFF. N: 1 Claude Code, 2 Codex.
+    fn tell(&self, n: usize) -> Vec<u8> {
         cat!(
-            "s=; read -r ",
-            vars,
-            " 2>/dev/null < '",
-            self.path,
-            "/hook-version'; [ -z \"$s\" ] || [ \"$s\" = '",
+            "c='",
+            self.root,
+            "/bin/omabox'; [ -x \"$c\" ] || c=omabox; o=$(\"$c\" _guard-note ",
+            if n == 1 { "claude" } else { "codex" },
+            " '",
             self.stamp(n),
-            "' ] || echo 'omabox guard: this hook is outdated (omabox changed it): tell the user to run omabox guard on to renew it'"
+            "' $a 2>/dev/null </dev/null) && [ -n \"$o\" ] || { o='",
+            SHORT,
+            "'; [ $a = on ] || o='",
+            OFF,
+            "'; }; printf '%s\\n' \"$o\""
         )
     }
 
@@ -169,10 +224,8 @@ impl Guard {
             self.env_words(),
             " PATH; prlimit --pid $$ --core=1: 2>/dev/null || true' && { grep -qxF \"$l\" \"$CLAUDE_ENV_FILE\" 2>/dev/null || { o=$(grep -vF 'WAYLAND_DISPLAY=",
             GUARD,
-            " ' \"$CLAUDE_ENV_FILE\" 2>/dev/null); { [ -z \"$o\" ] || printf '%s\\n' \"$o\"; printf '%s\\n' \"$l\"; } > \"$CLAUDE_ENV_FILE\"; }; }; then echo '",
-            Self::note(),
-            "'; else echo 'omabox guard: NOT applied (no CLAUDE_ENV_FILE): shell commands here reach the real desktop; do GUI work in omabox anyway'; fi; ",
-            self.stale(1),
+            " ' \"$CLAUDE_ENV_FILE\" 2>/dev/null); { [ -z \"$o\" ] || printf '%s\\n' \"$o\"; printf '%s\\n' \"$l\"; } > \"$CLAUDE_ENV_FILE\"; }; }; then a=on; else a=off; fi; ",
+            self.tell(1),
             "; fi"
         )
     }
@@ -198,10 +251,8 @@ impl Guard {
             self.here(),
             "; then ",
             Self::mark(),
-            "; echo '",
-            Self::note(),
-            "'; ",
-            self.stale(2),
+            "; a=on; ",
+            self.tell(2),
             "; else echo '",
             self.gone(),
             ", but Codex still applies its guard: shell commands here have no display (WAYLAND_DISPLAY=",
@@ -252,7 +303,12 @@ mod tests {
         let hook = String::from_utf8(g.hook()).unwrap_or_default();
         assert!(hook.starts_with("if ! { [ -x '/co/bin/omabox' ] || command -v omabox"));
         assert!(hook.contains("export WAYLAND_DISPLAY=omabox-guard HYPRLAND_INSTANCE_SIGNATURE=omabox-guard DISPLAY= QT_QPA_PLATFORMTHEME= QT_FORCE_STDERR_LOGGING=1 BROWSER=/co/share/guard/xdg-open GH_BROWSER=/co/share/guard/xdg-open PATH;"));
-        assert!(hook.ends_with("tell the user to run omabox guard on to renew it'; fi"));
+        assert!(hook.ends_with("printf '%s\\n' \"$o\"; fi"));
+        // #709: the note's words are not in the settings, so they can change without outdating a hook.
+        let codex = String::from_utf8(g.codex_hook()).unwrap_or_default();
+        for h in [&hook, &codex] {
+            assert!(h.contains("_guard-note") && !h.contains(&Guard::note()));
+        }
         assert!(!hook.contains('\n'));
     }
 }

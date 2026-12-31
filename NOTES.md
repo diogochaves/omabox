@@ -19177,6 +19177,16 @@ from them.
     - **A project in a session's scratchpad does not get its `CLAUDE.md` loaded** (Claude Code leaves it out, only `--debug`
       says so): the first round measured nothing. The file was then named in the prompt with `@CLAUDE.md`, so how these
       models weigh a file loaded by itself is assumed to be the same.
+992. **The guard's words left the agents' settings** (2026-12-31, #709; follows 346). Both hooks held the note, so #699's few
+    words outdated every installed guard, and Codex asks for trust again whenever a hook's text changes. Now they run
+    `omabox _guard-note AGENT STAMP on|off`, answered before anything else as `_agent-hook` is; in ai-jail it is the omabox
+    on PATH. An omabox that gives nothing leaves a short note that must stay as it is (it is in the hash).
+    - An outdated hook answers with JSON, not text: `systemMessage` is for the user, `additionalContext` for the agent.
+      The JSON must be all of stdout, or both agents take it as text: print nothing beside it.
+    - Seen in live sessions with an old stamp: Claude Code 2.1.354 and Codex 0.174.0 (no account signed in, a dead endpoint;
+      the message comes with the first prompt) show it on the screen, and Claude Code's agent had its line and the guard.
+    - *Rejected*: running `guard on` from the hook (346's reason holds: the settings are the user's, often in a dotfiles
+      repo, and Codex would drop the changed hook until it is trusted).
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

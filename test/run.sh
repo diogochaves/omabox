@@ -5089,7 +5089,7 @@ t_unit_broker_side() {
   cx_want=(rc=1 out= 'err=omabox: omabox saves is not for an agent inside ai-jail'); cx_case "broker: saves rm refused" saves rm s
   # (every internal word refused through the broker, the suite's probe too: read-only, but internal
   # all the same, never a jailed agent's)
-  for c in _reap _rust _rust-jq _rust-opts _rust-jail _ptr-release _enter _save-watch; do
+  for c in _reap _rust _rust-jq _rust-opts _rust-jail _ptr-release _enter _save-watch _agent-hook _guard-note; do
     cx_want=(rc=1 out= "err=omabox: omabox $c is not for an agent inside ai-jail"); cx_case "broker: $c refused" "$c" x
   done
   cx_want=(rc=1 out= 'err=omabox: omabox _rust is not for an agent inside ai-jail'); cx_case "broker: _rust probe refused" _rust probe host_session
@@ -23246,17 +23246,40 @@ t_unit_guard_settings() {
   install -m 644 "$ROOT/share/guard/hook-version" "$co/share/guard/"
   mapfile -d '' -t gh < <(gh_hooks)
   hook=${gh[0]%$'\n'} chook=${gh[1]%$'\n'}
-  check_eq "the hooks carry the stamps" 2 "$(grep -cF -e "= '${stamps% *}' ]" -e "= '${stamps#* }' ]" <<<"$hook
+  check_eq "the hooks carry the stamps" 2 "$(grep -cF -e "_guard-note claude '${stamps% *}' " -e "_guard-note codex '${stamps#* }' " <<<"$hook
 $chook")"
+  # #709: the note's words come from the installed omabox, so the settings have none of them and a
+  # change of words outdates no hook. An omabox that gives none (older, broken) leaves the short one.
+  check_fails "the hooks hold none of the note's own words (#709)" grep -qF "in their instruction file" <<<"$hook
+$chook"
+  rm "$co/bin/omabox"; printf '#!/bin/sh\necho "new words $*"\n' > "$co/bin/omabox"; chmod +x "$co/bin/omabox"
+  check_eq "...they ask the installed omabox at each start: new words, no guard on" \
+    "new words _guard-note claude ${stamps% *} on|new words _guard-note claude ${stamps% *} off|new words _guard-note codex ${stamps#* } on" \
+    "$(CLAUDE_ENV_FILE=$f sh -c "$hook")|$(env -u CLAUDE_ENV_FILE sh -c "$hook")|$(sh -c "$chook")"
+  printf '#!/bin/sh\necho "half a note"; echo no >&2; exit 1\n' > "$co/bin/omabox"
+  check_match "...an omabox that fails: the short note, nothing of its own" "^omabox guard: shell commands here have no display.*real session\.$" \
+    "$(CLAUDE_ENV_FILE=$f sh -c "$hook" 2>&1)"
+  check_match "...or that the guard is not applied" "^omabox guard: NOT applied [^|]*$" "$(env -u CLAUDE_ENV_FILE sh -c "$hook" 2>&1 | paste -sd'|')"
+  check_match "...and Codex's" "^omabox guard: shell commands here have no display.*real session\.$" "$(sh -c "$chook" 2>&1)"
+  rm "$co/bin/omabox"; ln -s ../build/omabox "$co/bin/omabox"
+  check_fails "...an agent it does not know: a failure" "$co/bin/omabox" _guard-note vim x on
+  # An outdated hook: one JSON object, the note and a line for the agent, a message for the user.
   local stale='omabox guard: this hook is outdated \(omabox changed it\): tell the user to run omabox guard on to renew it$'
-  check_eq "a current stamp: the hook's note alone" "1 1" "$(CLAUDE_ENV_FILE=$f sh -c "$hook" | wc -l) $(sh -c "$chook" | wc -l)"
+  ctx() { jq -r 'select(.hookSpecificOutput.hookEventName == "SessionStart") | .hookSpecificOutput.additionalContext'; }
+  check_eq "a current stamp: the hook's note alone, plain" "1 1 0" \
+    "$(CLAUDE_ENV_FILE=$f sh -c "$hook" | wc -l) $(sh -c "$chook" | wc -l) $( (CLAUDE_ENV_FILE=$f sh -c "$hook"; sh -c "$chook") | grep -c systemMessage)"
   echo "0123456789ab ba9876543210" > "$co/share/guard/hook-version"
-  check_match "an upgrade that changed the hook: it says it is outdated, after the note" "omabox host -- CMD"$'\n'"$stale" \
-    "$(CLAUDE_ENV_FILE=$f sh -c "$hook")"
-  check_match "...when it cannot apply the guard too" "NOT applied.*"$'\n'"$stale" "$(env -u CLAUDE_ENV_FILE sh -c "$hook")"
-  check_match "...and Codex's" "omabox host -- CMD"$'\n'"$stale" "$(sh -c "$chook")"
+  check_match "an upgrade that changed the hook: the agent is told, after the note" "^omabox guard: shell commands.*omabox host -- CMD"$'\n'"$stale" \
+    "$(CLAUDE_ENV_FILE=$f sh -c "$hook" | ctx)"
+  check_match "...and the user, on their screen (#709)" "^omabox: your agent guard still works.*run in a terminal: omabox guard on claude$" \
+    "$(CLAUDE_ENV_FILE=$f sh -c "$hook" | jq -r .systemMessage)"
+  check_match "...when it cannot apply the guard too" "NOT applied.*"$'\n'"$stale" "$(env -u CLAUDE_ENV_FILE sh -c "$hook" | ctx)"
+  check_eq "...with the guard applied all the same" 1 "$(rm -f "$f"; CLAUDE_ENV_FILE=$f sh -c "$hook" >/dev/null; grep -c 'WAYLAND_DISPLAY=omabox-guard' "$f")"
+  check_match "...and Codex's" "omabox host -- CMD"$'\n'"$stale" "$(sh -c "$chook" | ctx)"
+  check_match "...its user too" "run in a terminal: omabox guard on codex$" "$(sh -c "$chook" | jq -r .systemMessage)"
   echo "${stamps% *} ba9876543210" > "$co/share/guard/hook-version"
-  check_eq "...each by its own stamp" "1 2" "$(CLAUDE_ENV_FILE=$f sh -c "$hook" | wc -l) $(sh -c "$chook" | wc -l)"
+  check_eq "...each by its own stamp" "0 1" \
+    "$(CLAUDE_ENV_FILE=$f sh -c "$hook" | grep -c systemMessage) $(sh -c "$chook" | grep -c systemMessage)"
   mv "$co/share/guard/hook-version" "$co/hook-version"
   check_eq "...no stamp there (ai-jail: no checkout, #203): nothing extra" "1 1" "$(CLAUDE_ENV_FILE=$f sh -c "$hook" | wc -l) $(sh -c "$chook" | wc -l)"
   mv "$co/hook-version" "$co/share/guard/hook-version"; cp "$ROOT/share/guard/hook-version" "$co/share/guard/"; rm -f "$f"
