@@ -96,8 +96,9 @@ click` (#590).
   host`. If omabox is gone (deleted without `guard off`), the hook applies nothing
   and says so in one line. The words the agent gets come from the installed omabox at each session
   start, so they change with an update. When an update changes the hook itself, the old one goes on
-  working, and each session says it is outdated, to you on the screen and to the agent, until you run
-  `omabox guard on`: omabox never changes your settings by itself. Beside it, a `PreToolUse` hook on Bash (`omabox _agent-hook`, ~1 ms)
+  working, and each session (outside ai-jail) says it is outdated, to you on the screen and to the
+  agent, until you run `omabox guard on`: omabox never changes your settings by itself. A hook from
+  1.21 or older tells only the agent; its Claude Code user sees it at the session's first omabox command. Beside it, a `PreToolUse` hook on Bash (`omabox _agent-hook`, ~1 ms)
   tells omabox which agent runs a command: a command that runs omabox (`omabox ...`, `bin/omabox
   ...`, after `;`, `|`, `&`, `(`, `do` and the like, `timeout 5` or `flock LOCK`, or in the string of a `bash -c`; not
   one that only has the word in an argument, a quoted string, a heredoc or a path, `grep 'omabox log'

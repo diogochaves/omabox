@@ -124,9 +124,17 @@ pub fn hook_output(input: &[u8]) -> Option<Vec<u8>> {
     };
     let cmd = format!("{cmd}\n{MARK}{}", String::from_utf8_lossy(&id));
     ti.insert("command".into(), cmd.into());
-    let o = serde_json::json!({
+    let mut o = serde_json::json!({
         "hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": ti}
     });
+    // (a guard an update left behind: its user is told, #709)
+    if let Some(m) = j
+        .get("session_id")
+        .and_then(|s| s.as_str())
+        .and_then(crate::guard::old_hook_message)
+    {
+        o["systemMessage"] = m.into();
+    }
     serde_json::to_vec(&o).ok()
 }
 

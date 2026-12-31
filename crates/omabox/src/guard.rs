@@ -66,7 +66,57 @@ const SHORT: &str = "omabox guard: shell commands here have no display (WAYLAND_
 const OFF: &str = "omabox guard: NOT applied (no CLAUDE_ENV_FILE): shell commands here reach the real desktop; do GUI work in omabox anyway";
 /// An outdated hook, to the agent and to the user.
 const STALE: &str = "omabox guard: this hook is outdated (omabox changed it): tell the user to run omabox guard on to renew it";
-const STALE_USER: &str = "omabox: your agent guard still works, but an update changed it. To renew it, run in a terminal:";
+const STALE_USER: &str = "omabox: your agent guard still works, but an update changed it.";
+const RENEW: &str = "To renew it, run in a terminal: omabox guard on";
+
+/// For Claude Code's user, once a session (ID): the installed SessionStart hook is one from before
+/// #709, which tells only the agent that it is outdated. Said by the PreToolUse hook, already there
+/// since #502, at the session's first omabox command.
+pub fn old_hook_message(id: &str) -> Option<String> {
+    let dir = shell::env("CLAUDE_CONFIG_DIR")
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| cat!(shell::env_or_empty("HOME"), "/.claude"));
+    let text = std::fs::read(shell::path(&cat!(dir, "/settings.json"))).ok()?;
+    if !old_hook(&text) || !first_time(id) {
+        return None;
+    }
+    Some(format!("{STALE_USER} {RENEW} claude"))
+}
+
+/// Whether settings TEXT holds our SessionStart hook as 0.7.0 to 1.21 wrote it: it reads the stamp's file.
+fn old_hook(text: &[u8]) -> bool {
+    crate::exit::contains(text, b"/share/guard/hook-version'")
+}
+
+/// Whether session ID was not told yet, noting that it is now: a line in the runtime dir's
+/// omabox-guard-told. Not told again when that file cannot be read or written (no nagging).
+fn first_time(id: &str) -> bool {
+    use std::io::{Read, Write};
+    use std::os::unix::fs::OpenOptionsExt;
+    let rt = shell::env_or_empty("XDG_RUNTIME_DIR");
+    if rt.is_empty() || id.is_empty() || id.len() > 128 || id.contains('\n') {
+        return false;
+    }
+    let Ok(mut f) = std::fs::File::options()
+        .read(true)
+        .append(true)
+        .create(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(shell::path(&cat!(rt, "/", GUARD, "-told")))
+    else {
+        return false;
+    };
+    let mut told = String::new();
+    if Read::by_ref(&mut f)
+        .take(1 << 20)
+        .read_to_string(&mut told)
+        .is_err()
+    {
+        return false;
+    }
+    !told.lines().any(|l| l == id) && f.write_all(format!("{id}\n").as_bytes()).is_ok()
+}
 
 /// `omabox _guard-note AGENT STAMP on|off`, run by the hooks at each session start (hook_text).
 pub fn note_main(root: &[u8], args: &[Vec<u8>]) -> std::process::ExitCode {
@@ -133,10 +183,12 @@ impl Guard {
         )
     }
 
-    /// GUARD_MARK (#290): the empty file named after the guard's display in $XDG_RUNTIME_DIR.
+    /// GUARD_MARK (#290): the empty file named after the guard's display in $XDG_RUNTIME_DIR. In a
+    /// subshell: `:` is a special builtin, so where the folder is missing its redirection ended a POSIX
+    /// sh there, the whole hook with it, no guard and no note (#709).
     pub fn mark() -> String {
         format!(
-            r#"{{ [ -z "${{XDG_RUNTIME_DIR:-}}" ] || : >> "$XDG_RUNTIME_DIR/{GUARD}"; }} 2>/dev/null"#
+            r#"{{ [ -z "${{XDG_RUNTIME_DIR:-}}" ] || (: >> "$XDG_RUNTIME_DIR/{GUARD}"); }} 2>/dev/null"#
         )
     }
 
@@ -164,7 +216,11 @@ impl Guard {
         }
         let on = if n == 1 { "claude" } else { "codex" };
         let v = serde_json::json!({
-            "systemMessage": format!("{STALE_USER} omabox guard on {on}"),
+            "systemMessage": if applied == b"off" {
+                format!("omabox: your agent guard is NOT applied in this session, and an update changed it. {RENEW} {on}")
+            } else {
+                format!("{STALE_USER} {RENEW} {on}")
+            },
             "hookSpecificOutput": {
                 "hookEventName": "SessionStart",
                 "additionalContext": format!("{note}\n{STALE}"),
@@ -294,7 +350,7 @@ mod tests {
         let g = Guard::new(b"/co");
         assert_eq!(
             Guard::mark(),
-            r#"{ [ -z "${XDG_RUNTIME_DIR:-}" ] || : >> "$XDG_RUNTIME_DIR/omabox-guard"; } 2>/dev/null"#
+            r#"{ [ -z "${XDG_RUNTIME_DIR:-}" ] || (: >> "$XDG_RUNTIME_DIR/omabox-guard"); } 2>/dev/null"#
         );
         let block = String::from_utf8(g.codex_block()).unwrap_or_default();
         assert!(block.starts_with("# >>> omabox guard (`omabox guard off` removes this block)\n"));

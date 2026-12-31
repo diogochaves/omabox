@@ -922,7 +922,7 @@ session_scan() {
     # (A unit of another box's, systemd/transient/omabox-NAME-PID.scope, comes and goes with it. The
     # guard's mark, omabox-guard, is the session's: the first guarded omabox makes it, and keeps it,
     # #290; a run that made it in a fresh session leaves nothing of its own, #413.)
-    if [ "$t" = f ] && [ "$p" = omabox-guard ]; then continue
+    if [ "$t" = f ] && [[ "$p" =~ ^omabox-guard(-told)?$ ]]; then continue
     elif [[ $p == *"$pre"* ]] || { [[ $p != systemd/* ]] && [[ ${p,,} == *omabox* ]]; }; then
       echo "leak: new in your runtime dir, named for omabox or this run: $p"
     elif [ "$t" = d ] && [[ $p == hypr/* ]] && ! session_live "$rt/$p"; then
@@ -5531,7 +5531,7 @@ t_unit_session_scan() {
     "$(grep -E '^(d hypr/|s |. omabox)' "$s/a.rt" | paste -sd' ' -)"
   # The leaks, on purpose.
   printf 'HOME=/home/u\nWAYLAND_DISPLAY=wayland-9\nDISPLAY=:0\nOMABOX_BOX=t1-x\nFOO=bar\nPATH=%s/bin:/usr/bin\n' "$TMP/ss-tmp" > "$env"
-  touch "$rt/t1-left" "$rt/omabox-guard"; mkdir "$rt/omabox-stray"; rm "$rt/gone-file"
+  touch "$rt/t1-left" "$rt/omabox-guard" "$rt/omabox-guard-told"; mkdir "$rt/omabox-stray"; rm "$rt/gone-file"
   touch "$rt/systemd/transient/omabox-t1-x-9.scope" "$rt/systemd/transient/omabox-other-1.scope"
   python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$rt/wayland-7"   # (bound, then its process gone)
   sleep 0 & dead=$!; wait "$dead"
@@ -23171,7 +23171,24 @@ t_unit_guard_settings() {
   check_eq "...an id that is not one: nothing" "" "$(hk 'omabox ls' "a b'")"
   check_eq "...with omabox gone: nothing, and no failure" "0:" \
     "$(echo '{"tool_name":"Bash","tool_input":{"command":"omabox ls"}}' | sh -c "${pre//\/bin\/omabox/\/gone\/omabox}"; echo "$?:")"
+  # #709: a SessionStart hook from before it tells only the agent that it is outdated; the agent hook
+  # beside it, there since 1.9.0, tells the user at the session's first omabox command.
   local cur; cur=$(cat "$s")
+  hs() { jq -nc --arg c "$1" --arg s "$2" '{session_id: $s, tool_name: "Bash", tool_input: {command: $c}}' \
+    | HOME=$h XDG_RUNTIME_DIR=$h/rt sh -c "$pre" | jq -r '.systemMessage // "none"'; }
+  check_eq "a current guard: the agent hook says nothing to the user" none "$(hs 'omabox ls' s1)"
+  jq --arg c "echo omabox-guard; s=; read -r s t 2>/dev/null < '/x/share/guard/hook-version'" \
+    '(.hooks.SessionStart[].hooks[] | select(.command | contains("omabox-guard"))).command = $c' <<<"$cur" > "$s"
+  check_eq "one from 1.21: another command says nothing" "" "$(hs 'ls -la' s1)"
+  check_match "...its first omabox command tells the user (#709)" "^omabox: your agent guard still works.*omabox guard on claude$" "$(hs 'omabox ls' s1)"
+  check_eq "...once a session" none "$(hs 'omabox ls' s1)"
+  check_match "...another session is told too" "omabox guard on claude$" "$(hs 'omabox ls' s2)"
+  check_eq "...and the command is marked all the same" $'omabox ls\n# omabox-agent=main' "$(jq -nc '{session_id: "s3", tool_name: "Bash", tool_input: {command: "omabox ls"}}' \
+    | HOME=$h XDG_RUNTIME_DIR=$h/rt sh -c "$pre" | jq -r '.hookSpecificOutput.updatedInput.command')"
+  rm -f "$h/rt/omabox-guard-told"; ln -s "$h/rt/told-elsewhere" "$h/rt/omabox-guard-told"
+  check_eq "...a link in its record's place: nothing said" none "$(hs 'omabox ls' s4)"
+  check_fails "...and nothing made where it points" test -e "$h/rt/told-elsewhere"
+  rm -f "$h/rt/omabox-guard-told"
   jq 'del(.hooks.PreToolUse)' <<<"$cur" > "$s"
   check_match "a guard from before the agent hook reads outdated (#502)" ": outdated$" "$(g | head -1)"
   g on >/dev/null
@@ -23263,6 +23280,9 @@ $chook"
   check_match "...and Codex's" "^omabox guard: shell commands here have no display.*real session\.$" "$(sh -c "$chook" 2>&1)"
   rm "$co/bin/omabox"; ln -s ../build/omabox "$co/bin/omabox"
   check_fails "...an agent it does not know: a failure" "$co/bin/omabox" _guard-note vim x on
+  # (a redirection that fails on a special builtin ends a POSIX sh: no guard, no note)
+  check_eq "a runtime dir that is not there: the note and the guard all the same (#709)" "1 1 1" \
+    "$(rm -f "$f"; CLAUDE_ENV_FILE=$f XDG_RUNTIME_DIR=$TMP/no-rt sh -c "$hook" | wc -l) $(grep -c 'WAYLAND_DISPLAY=omabox-guard' "$f") $(XDG_RUNTIME_DIR=$TMP/no-rt sh -c "$chook" | wc -l)"
   # An outdated hook: one JSON object, the note and a line for the agent, a message for the user.
   local stale='omabox guard: this hook is outdated \(omabox changed it\): tell the user to run omabox guard on to renew it$'
   ctx() { jq -r 'select(.hookSpecificOutput.hookEventName == "SessionStart") | .hookSpecificOutput.additionalContext'; }
@@ -23273,6 +23293,8 @@ $chook"
     "$(CLAUDE_ENV_FILE=$f sh -c "$hook" | ctx)"
   check_match "...and the user, on their screen (#709)" "^omabox: your agent guard still works.*run in a terminal: omabox guard on claude$" \
     "$(CLAUDE_ENV_FILE=$f sh -c "$hook" | jq -r .systemMessage)"
+  check_match "...not that it works where it is not applied" "guard is NOT applied in this session.*omabox guard on claude$" \
+    "$(env -u CLAUDE_ENV_FILE sh -c "$hook" | jq -r .systemMessage)"
   check_match "...when it cannot apply the guard too" "NOT applied.*"$'\n'"$stale" "$(env -u CLAUDE_ENV_FILE sh -c "$hook" | ctx)"
   check_eq "...with the guard applied all the same" 1 "$(rm -f "$f"; CLAUDE_ENV_FILE=$f sh -c "$hook" >/dev/null; grep -c 'WAYLAND_DISPLAY=omabox-guard' "$f")"
   check_match "...and Codex's" "omabox host -- CMD"$'\n'"$stale" "$(sh -c "$chook" | ctx)"

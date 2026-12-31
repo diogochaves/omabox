@@ -9,8 +9,11 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 - **The guard keeps up with updates, and tells you when it cannot. If you use it, run `omabox guard on` once more.** What it
   tells your agents now comes from the installed omabox at each session start, not from a copy in their settings, so new
   words need no `guard on`. When an update changes the hook itself, Claude Code and Codex show you that on the screen; only
-  the agent was told, and it could keep it to itself. omabox still never changes your settings by itself. In Codex, trust the
+  the agent was told, and it could keep it to itself. This time, the guard being an older one, Claude Code shows it at a
+  session's first omabox command, and Codex still tells only its agent. omabox still never changes your settings by itself. In Codex, trust the
   new hook once (`/hooks`) ([#709](https://github.com/diogochaves/omabox/issues/709)).
+- The guard is applied where `XDG_RUNTIME_DIR` names a folder that does not exist: its hook ended there, with no guard and
+  no word of it ([#709](https://github.com/diogochaves/omabox/issues/709)).
 - `windows`, `tree`, `controls` and `press --no-changes` take about half the time on a small window, and `press`, `press
   --text`, `keys` and `shot --window` 10 to 20 % less: Hyprland is asked once for what a call needs, and a jq is no longer
   started for each plain field ([#705](https://github.com/diogochaves/omabox/issues/705)).

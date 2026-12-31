@@ -19185,6 +19185,10 @@ from them.
       The JSON must be all of stdout, or both agents take it as text: print nothing beside it.
     - Seen in live sessions with an old stamp: Claude Code 2.1.354 and Codex 0.174.0 (no account signed in, a dead endpoint;
       the message comes with the first prompt) show it on the screen, and Claude Code's agent had its line and the guard.
+    - An installed hook cannot be changed from outside, so one from before this still tells only the agent. The `_agent-hook`
+      beside it (#502) runs the installed omabox: it tells the user, once a session, at the first omabox command.
+    - `: >> FILE` ends a POSIX `sh` when FILE cannot be opened (a special builtin's redirection), the rest of the hook with
+      it; Arch's `sh` is bash in that mode. In a subshell it does not.
     - *Rejected*: running `guard on` from the hook (346's reason holds: the settings are the user's, often in a dotfiles
       repo, and Codex would drop the changed hook until it is trusted).
 
