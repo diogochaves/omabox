@@ -395,6 +395,7 @@ pub fn read_within(
         )));
     }
     let (what, rc, mut err, path, l, lys, win, out);
+    let mut twinned = false;
     if !layer.is_empty() {
         lys = strip_nl(&hypr_json(ctx, &["layers"])?);
         l = layer_select(ctx, &lys, layer)?;
@@ -439,6 +440,15 @@ pub fn read_within(
             .arg(crate::jqprog::TREE_TWINS_JQ)
             .run(Some(&wins), jq::Err::Inherit)
             .text();
+        // Its other windows of its title (#700), which one frame's name does not tell from it. Only
+        // when there are some: a box from before has a helper that does not know the option.
+        let peers = strip_nl(
+            &Args::new(&["-r"])
+                .kv("--argjson", "w", &w)
+                .arg(crate::jqprog::TREE_PEERS_JQ)
+                .run(Some(&wins), jq::Err::Inherit)
+                .text(),
+        );
         let (f, p) = shell::mktemp()?;
         let mut argv: Vec<Vec<u8>> = vec![
             b"/usr/bin/timeout".to_vec(),
@@ -456,6 +466,16 @@ pub fn read_within(
             b"--deadline-ms".to_vec(),
             deadline_ms(secs).to_string().into_bytes(),
         ];
+        let it: &[u8] = if jq_r(".active", &w) == b"true" {
+            b"yes"
+        } else {
+            b"no"
+        };
+        argv.extend([b"--active".to_vec(), it.to_vec()]);
+        twinned = !peers.is_empty();
+        if twinned {
+            argv.extend([b"--peers".to_vec(), peers]);
+        }
         argv.extend(targs);
         (rc, out) = captured(capture, || box_sys_err(ctx, &argv, f.as_raw_fd()))?;
         (err, path, win) = (f, p, w);
@@ -466,7 +486,24 @@ pub fn read_within(
     let _ = err.read_to_end(&mut text);
     let words = tool_words(&text);
     let whole = crate::controls::walk_whole(&words);
-    let (why, long) = said(&words, rc == 1 && finding, &ctx.name);
+    let (mut why, long) = said(&words, rc == 1 && finding, &ctx.name);
+    if rc == 6 && why.ends_with(FOCUS_FIRST) {
+        let addr = jq_r(".address", &win);
+        why = cat!(
+            why,
+            ": omabox hyprctl -b ",
+            ctx.name,
+            " dispatch 'hl.dsp.focus({ window = \"address:",
+            addr,
+            "\" })'"
+        );
+    } else if rc == 2 && twinned && why.starts_with(b"usage:") {
+        why = cat!(
+            "the box was started by an older omabox, whose tree does not tell windows of one title apart: omabox down ",
+            ctx.name,
+            ", then up again"
+        );
+    }
     let _ = std::fs::remove_file(shell::path(&path));
     Ok(Reading {
         rc,
@@ -481,6 +518,9 @@ pub fn read_within(
         lys,
     })
 }
+
+/// How omabox-tree ends its words when a focus would tell the window from its twins (#700).
+const FOCUS_FIRST: &[u8] = b": focus the window first";
 
 /// The flag that has a Chromium or Electron app export its page to the accessibility bus.
 pub const A11Y_FLAG: &[u8] = b"--force-renderer-accessibility";

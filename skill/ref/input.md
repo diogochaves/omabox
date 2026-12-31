@@ -131,6 +131,8 @@ Sections:
 - A press by action lands on a covered window, one on a workspace not shown, and under a modal
   dialog: it does not prove a person could press it. When a test must prove that, `--pointer` or
   `click`.
+- Two windows of one app with the same title and size, neither active: `controls`, `tree`, `press` and
+  `click --find` refuse (exit 1, `cannot be told: focus the window first: COMMAND`): run that command, then again.
 - `--layer NS` on the Omarchy shell's layers lists their text items (`text item`), which `press`
   clicks with the pointer (`clicked at X,Y`), as `click --layer NS --find TEXT` does. Nothing
   published (a terminal, XWayland, a canvas, Chromium without `--force-renderer-accessibility`):

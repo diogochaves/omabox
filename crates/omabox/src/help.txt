@@ -946,6 +946,9 @@ their document in view (an iframe's scrolled-off rows) are left out, as those ou
 An app that publishes only some of its windows (egui's root viewport, not its child ones): a window it
 does not publish has no tree, and its only one stands for a window of another title only at that
 window's size, and when no other window of the app is that size (else "cannot be told"), exit 1.
+Several windows of the app with one title are told apart by size, then by which is active; when
+neither tells: "cannot be told: focus the window first" and how, exit 1 (controls, press and click
+--find too, nothing pressed).
 --layer SEL (or -l SEL) reads a layer surface instead (the shell's bar, panels, menus, a plugin's
 panel): its namespace (omabox hyprctl layers), address:0x... or pid:PID. Its bounds are the screen's
 coordinates: a plain `click X Y` at their middle lands on that node. Quickshell publishes them from

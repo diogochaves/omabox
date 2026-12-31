@@ -24794,6 +24794,150 @@ PY
   ob down "$B" >/dev/null
 }
 
+# #700: windows of one app with one title. Which frame is whose is told by size, then by which is active,
+# never guessed: `press` presses what is read here. The addresses are taken while the titles still
+# differ, so the test knows which is which without the tree.
+t_tree_same_title() {
+  local B=$P-twt H k cmd rc out said a1 a2 other
+  up_ok "$B" --no-shell --net isolated || { no "up" "$UP_OUT"; return; }
+  H=$(ob path -b "$B" --home)
+  cat > "$H/same3.py" <<'PY'
+import gi, sys
+v = sys.argv[1]
+gi.require_version("Gtk", v)
+from gi.repository import Gtk, GLib
+wins, n = [], [0, 0]
+said = Gtk.Label(label="pressed 0 0")
+def press(_, i):
+    n[i] += 1
+    said.set_text("pressed %d %d" % tuple(n))
+def show(w, c):
+    if v == "4.0": w.set_child(c); w.present()
+    else: w.add(c); w.show_all()
+for i in (0, 1):
+    w = Gtk.Window(title="W%d" % (i + 1)); w.set_default_size(400, 300)
+    b = Gtk.Button(label="Button %d" % (i + 1)); b.connect("clicked", press, i)
+    show(w, b); wins.append(w)
+o = Gtk.Window(title="Other"); o.set_default_size(400, 300)
+box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+r = Gtk.Button(label="Rename"); r.connect("clicked", lambda _: [w.set_title("Untitled") for w in wins])
+for c in (said, r): box.append(c) if v == "4.0" else box.add(c)
+show(o, box)
+GLib.MainLoop().run()
+PY
+  cat > "$H/same.qml" <<'QML'
+import QtQuick
+import QtQuick.Controls
+QtObject {
+  id: root
+  property int n1: 0
+  property int n2: 0
+  property string t: ""
+  property var a: ApplicationWindow { visible: true; width: 400; height: 300; title: root.t || "W1"
+    Button { text: "Button 1"; onClicked: root.n1++ } }
+  property var b: ApplicationWindow { visible: true; width: 400; height: 300; title: root.t || "W2"
+    Button { text: "Button 2"; onClicked: root.n2++ } }
+  property var o: ApplicationWindow { visible: true; width: 400; height: 300; title: "Other"
+    Column { Label { text: "pressed " + root.n1 + " " + root.n2 } Button { text: "Rename"; onClicked: root.t = "Untitled" } } }
+}
+QML
+  # shellcheck disable=SC2329 # called through check
+  pressed() { ob wait -b "$B" --timeout 5s tree "pressed $1 $2" --window 'title:^Other$' >/dev/null 2>&1; }
+  addr() { ob windows -b "$B" --json | jq -r --arg t "$1" '.[] | select(.title == $t).address'; }
+  focus() { ob hyprctl -b "$B" dispatch "hl.dsp.focus({ window = \"address:$1\" })" >/dev/null 2>&1
+            ob wait -b "$B" --timeout 5s window "$1" --focused >/dev/null 2>&1; }
+  names() { ob controls -b "$B" --window "$1" --json 2>&1 | jq -r '[.[].name | select(startswith("Button"))] | join(",")' 2>&1; }
+  for k in "GTK 3" "GTK 4" "Qt Quick"; do
+    case $k in
+      "GTK 3") python3 -c 'import gi; gi.require_version("Gtk", "3.0")' >/dev/null 2>&1 || { skip "windows of one title: $k" "not here"; continue; }
+               cmd=(python3 /home/sbx/same3.py 3.0) ;;
+      "GTK 4") python3 -c 'import gi; gi.require_version("Gtk", "4.0")' >/dev/null 2>&1 || { skip "windows of one title: $k" "not here"; continue; }
+               cmd=(env GSK_RENDERER=cairo python3 /home/sbx/same3.py 4.0) ;;
+      *) [ -x /usr/bin/qml6 ] || { skip "windows of one title: $k" "no qml6"; continue; }
+         cmd=(qml6 /home/sbx/same.qml) ;;
+    esac
+    ob run -b "$B" -d -- "${cmd[@]}" >/dev/null 2>&1
+    for out in W1 W2 Other; do ob wait -b "$B" --timeout 20s window "title:^$out\$" >/dev/null; done
+    a1=$(addr W1) a2=$(addr W2) other=$(addr Other)
+    for out in "$a1" "$a2" "$other"; do ob window -b "$B" --window "$out" --size 400x300 >/dev/null 2>&1; done
+    until_ok 10 bash -c "'$CLI' tree -b '$B' --window '$other' --find Rename >/dev/null 2>&1" >/dev/null
+    ob press -b "$B" Rename --window "$other" >/dev/null 2>&1
+    until_ok 10 bash -c "[ \"\$('$CLI' windows -b '$B' --json | jq '[.[] | select(.title == \"Untitled\")] | length')\" = 2 ]" >/dev/null
+
+    focus "$other"
+    for out in "$a1" "$a2"; do
+      rc=0; said=$(ob controls -b "$B" --window "$out" 2>&1) || rc=$?
+      check_eq "$k: two windows of one title and size, neither active: controls refuses, exit 1" "1 yes" \
+        "$rc $(grep -qF "cannot be told: focus the window first: omabox hyprctl -b $B dispatch 'hl.dsp.focus({ window = \"address:$out\" })'" <<<"$said" && echo yes)"
+    done
+    rc=0; ob tree -b "$B" --window "$a2" >/dev/null 2>&1 || rc=$?
+    check_eq "$k: ...tree too" 1 "$rc"
+    for out in "Button 1" "Button 2"; do
+      rc=0; ob press -b "$B" "$out" --no-changes --window "$a2" >/dev/null 2>&1 || rc=$?
+      check_eq "$k: ...press \"$out\" too" 1 "$rc"
+      rc=0; ob click -b "$B" --find "$out" --window "$a2" >/dev/null 2>&1 || rc=$?
+      check_eq "$k: ...click --find \"$out\" too" 1 "$rc"
+    done
+    check "$k: ...and nothing was pressed" pressed 0 0
+    rc=0; out=$(ob wait -b "$B" --timeout 1s tree "Button 2" --window "$a2" 2>&1) || rc=$?
+    check_eq "$k: ...wait tree says why it did not see it, exit 124" "124 yes" "$rc $(grep -q 'focus the window first' <<<"$out" && echo yes)"
+
+    focus "$a2"
+    check_eq "$k: the active one of two is told, and so is the other" "Button 1 Button 2" "$(names "$a1") $(names "$a2")"
+    ob press -b "$B" "Button 1" --no-changes --window "$a1" >/dev/null 2>&1
+    check "$k: ...press in the other one lands there" pressed 1 0
+    focus "$a1"
+    check_eq "$k: ...with the focus moved, the same" "Button 1 Button 2" "$(names "$a1") $(names "$a2")"
+    ob press -b "$B" "Button 2" --no-changes --window "$a2" >/dev/null 2>&1
+    check "$k: ...press lands in the second" pressed 1 1
+    rc=0; ob press -b "$B" "Button 1" --no-changes --window "$a2" >/dev/null 2>&1 || rc=$?
+    check_eq "$k: ...the other window's button is not in it" "3 yes" "$rc $(pressed 1 1 && echo yes)"
+    ob click -b "$B" --find "Button 2" --window "$a2" >/dev/null 2>&1
+    check "$k: ...click --find lands in it" pressed 1 2
+    check "$k: ...wait tree sees its own" ob wait -b "$B" --timeout 5s tree "Button 2" --window "$a2"
+
+    ob window -b "$B" --window "$a2" --size 520x340 >/dev/null 2>&1
+    focus "$other"
+    until_ok 5 bash -c "'$CLI' tree -b '$B' --window '$a2' >/dev/null 2>&1" >/dev/null
+    check_eq "$k: of two sizes: told with neither active" "Button 1 Button 2" "$(names "$a1") $(names "$a2")"
+    ob run -b "$B" -- pkill -f 'same3.py|same.qml' >/dev/null 2>&1 || true
+    ob wait -b "$B" --timeout 10s window 'title:^Other$' --gone >/dev/null 2>&1 || true
+  done
+  # One of the two is not on the bus (a bare GDK surface): the one frame of that title is not its tree.
+  if python3 -c 'import gi; gi.require_version("Gtk", "4.0")' >/dev/null 2>&1; then
+    cat > "$H/half.py" <<'PY'
+import gi
+gi.require_version("Gtk", "4.0"); gi.require_version("Gsk", "4.0"); gi.require_version("Graphene", "1.0")
+from gi.repository import Gtk, Gdk, Gsk, Graphene, GLib
+w = Gtk.Window(title="Half"); w.set_child(Gtk.Button(label="Button 1")); w.present()
+s = Gdk.Surface.new_toplevel(w.get_display()); s.set_title("Bare")
+r = Gsk.CairoRenderer(); r.realize(s)
+def draw(s, x, y):
+    c = Gdk.RGBA(); c.parse("#336699")
+    r.render(Gsk.ColorNode.new(c, Graphene.Rect().init(0, 0, x, y)), None)
+s.connect("compute-size", lambda s, z: z.set_size(300, 300)); s.connect("layout", draw)
+s.present(Gdk.ToplevelLayout.new())
+def rename():
+    s.set_title("Half"); return False
+GLib.timeout_add(4000, rename)
+GLib.MainLoop().run()
+PY
+    ob run -b "$B" -d -- env GSK_RENDERER=cairo python3 /home/sbx/half.py >/dev/null 2>&1
+    ob wait -b "$B" --timeout 20s window 'title:^Bare$' >/dev/null
+    a1=$(addr Half) a2=$(addr Bare)
+    ob wait -b "$B" --timeout 10s window 'title:^Bare$' --gone >/dev/null
+    focus "$a2"
+    rc=0; out=$(ob tree -b "$B" --window "$a2" 2>&1) || rc=$?
+    check_eq "a window that is not on the bus, active, beside one of its title and size: not that one's tree, exit 1" "1 yes" \
+      "$rc $(grep -q 'has 2 windows titled "Half".*publishes 1 .*cannot be told, though it is the active one' <<<"$out" && echo yes)"
+    focus "$a1"
+    check_match "...the one that is there, active: read" '^frame "Half" \[active' "$(ob tree -b "$B" --window "$a1" 2>&1)"
+    rc=0; ob tree -b "$B" --window "$a2" >/dev/null 2>&1 || rc=$?
+    check_eq "...the other still refused" 1 "$rc"
+  fi
+  ob down "$B" >/dev/null
+}
+
 # #586 (finding 919): a password field's text is never read, whatever the toolkit masks: `tree`, its
 # --json, --find, --click and `look` say its length only, '(hidden: N characters)', never the typed
 # value, whatever the toolkit masks (GTK 4 and Qt draw a bullet a character). Typed with keys --pass.
@@ -32289,7 +32433,7 @@ t_gpu_shared_nvidia() {
 UNIT=(t_unit_json t_unit_frames t_unit_fd_exposed t_unit_flag_forms t_unit_exit_codes t_unit_cli_contract t_unit_tree_layer t_unit_tree_controls t_unit_ns_fds t_unit_rec_ff t_unit_gdb_crashes t_unit_home_secrets t_unit_down_jail_race t_unit_calibrate t_unit_sheet t_unit_git_dirs t_unit_on_box_kill t_unit_monitors t_unit_agent_session t_unit_orphan t_unit_clip t_unit_keys_to_box t_unit_shot_hidden t_unit_config t_unit_shot_fit t_unit_bar_seed_note t_unit_bar_filter t_unit_wait t_unit_wait_facts t_unit_pixel t_unit_gpu t_unit_cpu t_unit_pointer t_unit_window_select t_unit_guard_exec_host t_unit_guard_omarchy_shell t_unit_guard_theme_set t_unit_guard_dispatcher t_unit_layout t_unit_parse_mode t_unit_record t_unit_scene t_unit_duration t_unit_deprecated t_unit_mount_rules t_unit_refusals t_unit_run_named_dead t_unit_cli t_unit_uwsm_guard t_unit_install t_unit_host_session t_unit_guard_settings t_unit_guard_codex_merge t_unit_theme_dir t_unit_plugin_cmd t_unit_plugin_link t_unit_shell_warnings t_unit_xwayland t_unit_desk_shell t_unit_no_seed t_unit_desk_fonts t_unit_version t_unit_skill_tools t_unit_bash_changes t_unit_omarchy_contract t_unit_omarchy45 t_unit_inotifywait t_unit_monitor_add_window t_unit_signal_cleanup t_unit_capture_errors t_unit_jailed_caller t_unit_broker_side t_unit_cli_opts t_unit_skill_opts t_unit_rust_ignored t_unit_saves t_unit_host_dispatch t_unit_bench_checks t_unit_mutants
   t_unit_aquamarine t_unit_aq_runpath t_unit_theme_check t_unit_aq_worktree t_unit_setup t_unit_docs t_unit_release t_unit_package_retries t_unit_no_theme t_unit_hyprland t_unit_quickshell t_unit_registry t_unit_leak_scan t_unit_evidence t_unit_jail_policy t_unit_jail_covers t_unit_jail_paths t_unit_relay t_unit_broker_units t_unit_inspect t_unit_parallel t_unit_which t_unit_brief t_unit_run_job t_unit_replace_others t_unit_link_out t_unit_user_unit t_unit_run_cwd_note t_unit_check t_unit_standin_mounts t_unit_doctor t_unit_session_scan t_unit_desk_copy t_unit_autostart t_unit_desk_shell_lua t_unit_missing_hook t_unit_inbox_refusals)
 BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_home_linked t_desk_dms t_desk_waybar t_desk_source t_up_pkg t_pkg_stamp t_pkg_prune t_aur_build t_aur_recipe t_aur_home t_aur_out t_pkg_caches t_pkg_tools t_tools_ns t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_gdb_app_crash t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_tree_webkit t_run_splash t_run_wait_closed t_run_wait_closed_menu t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_ask t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_edges t_record_input t_record_hold t_record_frames_log t_frames t_frames_nvidia t_gpu_shared t_record_shared t_handover t_vulkan_nvidia t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_reaper_kept t_caller_fds t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_file_transfer t_stock_bar t_saves t_save_killed t_save_paused t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
-  t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_qt_log t_tree_cuts t_tree_long_text t_tree_absent t_tree_password t_controls t_controls_cmd t_act t_press t_press_opened t_shot_after t_press_text t_press_more t_press_answers t_press_reach t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_bar t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_seed_unloaded t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_hyprland_folder_libs t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
+  t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_same_title t_tree_qt_log t_tree_cuts t_tree_long_text t_tree_absent t_tree_password t_controls t_controls_cmd t_act t_press t_press_opened t_shot_after t_press_text t_press_more t_press_answers t_press_reach t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_bar t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_seed_unloaded t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_hyprland_folder_libs t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
 
 # The tests of what only Omarchy has (#247): its shell, bar and widget, plugins, themes, the desk's
 # look, its Hyprland modules. Where Omarchy is not (omarchy_here) every box is plain and refuses what

@@ -19025,6 +19025,17 @@ from them.
       program that had none, or by a name not drawn before. Not a toast or an OSD (by name): those come by themselves.
     - Rejected: waiting whenever nothing opened. A program that draws no window would take 5 s more each time. As it is,
       only one started within 1.5 s of a closing, and still running, does: it cannot be told from an app slow to open.
+980. **Two windows of one title had one tree, the first's** (2026-12-30, #700): `press --window` pressed in the other one.
+    AT-SPI gives nothing that names a Wayland window: no address, and every frame says it is at 0,0. What there is: name,
+    size, ACTIVE. Measured with twin windows in GTK 3, GTK 4, Qt widgets and Qt Quick, tiled: the frame's size is
+    Hyprland's, and exactly the frame of Hyprland's active window is ACTIVE.
+    - Tiled twins are usually the same size, so size alone seldom tells: it is the active state that does. Of two, both on
+      the bus, the inactive one is told as well (the other is active), as for layers.
+    - **One frame of that title is no proof either**: the app may publish only one of its two (a bare GDK surface beside a
+      GTK window). So Hyprland's windows of the title are counted too (`--peers`), not the frames alone.
+    - Size and active disagreeing (a resize or a focus on its way to the app) is a refusal, and ACTIVE is read until two
+      reads 60 ms apart agree.
+    - Rejected: focusing the window for the caller. A read must not change what it reads.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

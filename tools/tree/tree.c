@@ -1,6 +1,7 @@
 // omabox-tree: one window's accessibility (AT-SPI) tree as compact text, for `omabox tree` (#178).
 //
-//   omabox-tree --pid PID [--title TITLE] [--size WxH] [--twins N] [--find TEXT] [--json] [--all]
+//   omabox-tree --pid PID [--title TITLE] [--size WxH] [--twins N] [--peers "WxH[*]..." [--active yes|no]] [--find TEXT]
+//               [--json] [--all]
 //   omabox-tree --pid PID --layer --size WxH [--offset X,Y] [--active yes|no] [--find TEXT] [--json] [--all]
 //   omabox-tree --bus-on   (only turns the box's accessibility bus on: omabox run, before a command
 //                           with --force-renderer-accessibility, #551)
@@ -16,6 +17,9 @@
 // stands for a window whose title it does not name only when it is the window's size and N (the
 // application's other windows of that size, from `omabox tree`) is 0 (#302): an app can publish one of
 // its windows (egui's root viewport, not its child ones), and that one's tree is not this window's.
+// --peers: the application's other windows titled TITLE, as Hyprland has them (their sizes, * after the
+// active one; --active: whether this one is it): a title is enough only when one window and one frame
+// have it, else size and then the active one tell (#700, frame_of_several).
 //
 // A line is `role "name" 'text' =value [states] @x,y wxh`, indented two spaces a level; the bounds are
 // in window coordinates, what `omabox click --window` takes. Anonymous containers, hidden nodes, a
@@ -127,7 +131,8 @@
 // is read once however many parents it has (some Qt WebEngine nodes sit under two).
 //
 // Exit: 0 printed; 1 --find or --click matched nothing; 3 no tree for that window (said why); 4 the box has no
-// accessibility bus; 5 the layer's frame has nothing under it and no text is read from it; 6 several frames are the layer's size,
+// accessibility bus; 5 the layer's frame has nothing under it and no text is read from it; 6 several frames are the layer's size, or the window's title,
+// and cannot be told apart,
 // or the app's only frame is the size of several of its windows; 7 the app's only frame is not the
 // window's size (that window is not on the bus); 8 --click: several in view; 9 --click: the one
 // matching cannot be clicked (said why); 2 usage, or outside a box. --act: 0 done (or a need said), 1
@@ -165,6 +170,7 @@
 #define MAX_DEPTH 64
 
 static int opt_all, opt_json, opt_controls, win_w = -1, win_h = -1, opt_layer, layer_ox, layer_oy, active_hint = -1, twins;
+static const char *peers; // --peers: the app's other windows of --title's title
 static const char *find, *click, *layer_ns;
 static int qt_app; // the window's application is a Qt one (main)
 static int nodes, lines, matched, truncated, click_index;
@@ -1556,23 +1562,110 @@ static int frame_size(AtspiAccessible *f, int *w, int *h) {
     return 1;
 }
 
-// The window: the frame named TITLE; else one whose name and TITLE hold each other; else the only one,
+// Whether a frame is active (has the keyboard), for --layer and windows of one title.
+static int is_active(AtspiAccessible *f) {
+    atspi_accessible_clear_cache_single(f);
+    AtspiStateSet *ss = atspi_accessible_get_state_set(f);
+    int r = ss && atspi_state_set_contains(ss, ATSPI_STATE_ACTIVE);
+    if (ss) g_object_unref(ss);
+    return r;
+}
+
+// The one frame of C that is active, else -1 (none, or several). Read until two reads 60 ms apart agree:
+// an app told of a new focus a moment ago may not have taken it in yet.
+static int sole_active(GPtrArray *c) {
+    int was = -2;
+    for (int k = 0; k < 8; k++) {
+        int act = 0, at = -1;
+        for (guint i = 0; i < c->len; i++)
+            if (is_active(c->pdata[i])) act++, at = (int)i;
+        if (act != 1) at = -1;
+        if (at == was) return at;
+        was = at;
+        g_usleep(60000);
+    }
+    return -1;
+}
+
+static int near_size(int w, int h) { return abs(w - win_w) <= 2 && abs(h - win_h) <= 2; }
+
+// Several windows or frames have TITLE (#700): which of the frames C is the window's, or -1, said. By
+// size, when one frame has it and Hyprland has no other window of TITLE that size (PEERS, its other
+// ones: "WxH" each, "*" after the active one); else by which is active. Never a guess: what is read
+// here is pressed.
+static int frame_of_several(GPtrArray *c, const char *title) {
+    int all = 1, same = 1, peer_active = 0;
+    char **ps = g_strsplit(peers ? peers : "", " ", -1);
+    for (char **p = ps; *p; p++) {
+        int w, h;
+        if (sscanf(*p, "%dx%d", &w, &h) != 2) continue;
+        all++, same += near_size(w, h);
+        if (strchr(*p, '*')) peer_active = 1 + near_size(w, h);
+    }
+    g_strfreev(ps);
+    // Frames the app does not show are no window of Hyprland's: left out when that leaves one a window.
+    int shown = 0;
+    gboolean *on = g_new0(gboolean, c->len);
+    for (guint i = 0; i < c->len; i++) {
+        AtspiStateSet *ss = atspi_accessible_get_state_set(c->pdata[i]);
+        on[i] = ss && atspi_state_set_contains(ss, ATSPI_STATE_SHOWING);
+        if (ss) g_object_unref(ss);
+        shown += on[i];
+    }
+    if (shown == all)
+        for (int i = (int)c->len - 1; i >= 0; i--)
+            if (!on[i]) g_ptr_array_remove_index(c, i);
+    g_free(on);
+    if (all == 1 && c->len == 1) return 0;
+
+    // (a frame that does not say its size may be the one)
+    int fits = 0, fit = -1, other = -1;
+    gboolean *is = g_new0(gboolean, c->len);
+    for (guint i = 0; i < c->len; i++) {
+        int w, h;
+        if (win_w > 0 && frame_size(c->pdata[i], &w, &h) && !near_size(w, h)) continue;
+        is[i] = TRUE, fits++, fit = (int)i;
+    }
+    int act = active_hint == 1 || peer_active ? sole_active(c) : -1, at = -1;
+    if (fits == 1 && same == 1) {
+        // (the two ways to tell must not disagree: a size on its way to the app)
+        if (act < 0 || (act == fit) == (active_hint == 1)) at = fit;
+    } else if (active_hint == 1) {
+        if (act >= 0 && (is[act] || !fits)) at = act;
+    } else if (peer_active == 2 && fits == 2 && same == 2 && act >= 0 && is[act]) {
+        // Two of them, and the other one is active.
+        for (guint i = 0; i < c->len; i++)
+            if (is[i] && (int)i != act) other = (int)i;
+        at = other;
+    }
+    g_free(is);
+    if (at < 0) {
+        fprintf(stderr, "its application has %d window%s titled \"%s\", %d of them %dx%d as this one, and publishes %u with that name: "
+                        "which one it is cannot be told", all, all == 1 ? "" : "s", title, same, win_w, win_h, c->len);
+        fputs(active_hint == 1 ? ", though it is the active one: give it a size of its own (omabox window --size)\n" : ": focus the window first\n", stderr);
+    }
+    return at;
+}
+
+// The window: the frame named TITLE, when one is and no other window of the app has that title
+// (else frame_of_several); else one whose name and TITLE hold each other; else the only one,
 // when it is the window's size (2 px either way, for rounding) and no other window of the app is.
 // Into *win, else says why and returns the exit code.
 static int window_frame(GPtrArray *apps, const char *title, AtspiAccessible **win_out) {
     AtspiAccessible *win = NULL, *loose = NULL;
     int frames = 0, loose_n = 0;
+    GPtrArray *named = g_ptr_array_new_with_free_func(g_object_unref);
     GString *names = g_string_new(NULL);
-    for (guint i = 0; i < apps->len && !win; i++) {
+    for (guint i = 0; i < apps->len; i++) {
         AtspiAccessible *app = apps->pdata[i];
         gint n = child_count(app);
-        for (int j = 0; j < MIN(n, 200) && !win; j++) {
+        for (int j = 0; j < MIN(n, 200); j++) {
             AtspiAccessible *f = child_at(app, j);
             if (!f) continue;
             char *raw = atspi_accessible_get_name(f, NULL), *nm = raw ? raw : g_strdup("");
             frames++;
             g_string_append_printf(names, "%s\"%s\"", names->len ? ", " : "", nm);
-            if (title && !strcmp(nm, title)) win = g_object_ref(f);
+            if (title && !strcmp(nm, title)) g_ptr_array_add(named, g_object_ref(f));
             else if (title && *nm && (strstr(title, nm) || strstr(nm, title))) {
                 if (!loose) loose = g_object_ref(f);
                 loose_n++;
@@ -1582,7 +1675,18 @@ static int window_frame(GPtrArray *apps, const char *title, AtspiAccessible **wi
             g_object_unref(f);
         }
     }
-    if (!win && loose_n == 1) win = g_object_ref(loose);
+    if (!named->len && loose_n == 1) g_ptr_array_add(named, g_object_ref(loose));
+    if (named->len) {
+        int at = named->len > 1 || (peers && *peers) ? frame_of_several(named, title ? title : "") : 0;
+        if (at >= 0) win = g_object_ref(named->pdata[at]);
+    }
+    int untold = named->len && !win;
+    g_ptr_array_unref(named);
+    if (untold) {
+        if (loose) g_object_unref(loose);
+        g_string_free(names, TRUE);
+        return 6;
+    }
     if (!win && frames == 1 && apps->len == 1) {
         AtspiAccessible *f = child_at(apps->pdata[0], 0);
         int w, h, rc = 0;
@@ -1613,14 +1717,6 @@ static int window_frame(GPtrArray *apps, const char *title, AtspiAccessible **wi
     g_string_free(names, TRUE);
     *win_out = win;
     return 0;
-}
-
-// Whether a frame is active (has the keyboard), for --layer.
-static int is_active(AtspiAccessible *f) {
-    AtspiStateSet *ss = atspi_accessible_get_state_set(f);
-    int r = ss && atspi_state_set_contains(ss, ATSPI_STATE_ACTIVE);
-    if (ss) g_object_unref(ss);
-    return r;
 }
 
 // Why layer_frame found no frame to read (its words, said only when no text is read instead).
@@ -2598,6 +2694,7 @@ static int tree_main(int argc, char **argv) {
         else if (!strcmp(a, "--option") && v) act_option = argv[++i];
         else if (!strcmp(a, "--stdin")) act_stdin = 1;
         else if (!strcmp(a, "--twins") && v) twins = atoi(argv[++i]);
+        else if (!strcmp(a, "--peers") && v) peers = argv[++i];
         else if (!strcmp(a, "--deadline-ms") && v) deadline_ms = atoi(argv[++i]);
         else if (!strcmp(a, "--size") && v) {
             if (sscanf(argv[++i], "%dx%d", &win_w, &win_h) != 2) win_w = win_h = -1;
@@ -2609,7 +2706,7 @@ static int tree_main(int argc, char **argv) {
             v = argv[++i];
             active_hint = !strcmp(v, "yes") ? 1 : !strcmp(v, "no") ? 0 : -1;
         } else {
-            fprintf(stderr, "usage: omabox-tree --pid PID [--title TITLE | --layer] [--size WxH] [--twins N] [--offset X,Y] [--namespace NS] [--active yes|no] "
+            fprintf(stderr, "usage: omabox-tree --pid PID [--title TITLE | --layer] [--size WxH] [--twins N] [--peers \"WxH[*]...\"] [--offset X,Y] [--namespace NS] [--active yes|no] "
                             "[--find TEXT | --click TEXT [--index N] | --controls | --act VERB --bus BUS --path PATH --role ROLE (--name NAME [--option TEXT [--index N]] | --stdin)] "
                             "[--json] [--all] [--deadline-ms N]\n");
             return 2;

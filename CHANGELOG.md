@@ -3,6 +3,16 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update: [docs/install.md](docs/install.md).
 
+## Unreleased
+
+### Fixed
+- Two windows of one app with the same title (two new documents, two equal dialogs): `controls`, `tree`, `press`,
+  `click --find` and `wait tree` used the first one's tree for both, so `press --window` could press a button in the wrong
+  window and say it had. Each window now gets its own, told by its size, then by which of them is active; when neither
+  tells, the command refuses, names the ambiguity and says how to focus the window first. In a box started before the
+  update these commands refuse such windows until it is started again
+  ([#700](https://github.com/diogochaves/omabox/issues/700)).
+
 ## 1.21.0 — 2026-12-30
 
 omabox no longer says yes when it does not know. A wait took another window closing for the app drawing, a search said that
