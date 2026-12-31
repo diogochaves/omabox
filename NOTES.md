@@ -19058,6 +19058,20 @@ from them.
       which a `shot` right after one can meet, and an app slow to draw longer), and one under a fullscreen window 2 s old,
       though Hyprland lists its workspace as shown. The list does not say since when a window is in view.
     - The wait also gives an app 100 ms to draw what a command just before the shot did.
+984. **A list read while it moves has rows in no look** (2026-12-31, #679; follows 947). `press` was wrong, not the
+    test's count: with a list that glides after the wheel, an option it has was "no option named", exit 3, 3 times of 3.
+    - The rows are read one by one, and Qt Quick gives a row that leaves to another option meanwhile. Seen in the
+      test's own list with nothing else running: 62 at 174, 63 at 205, 65 at 239, no 64. It is missed only when no other
+      look has it: 3 walks in 14 with eight busy loops, and 0 in 20 once fixed.
+    - So a look without the option counts when the next one is the same, places too. The walk of 120 options went from 4.5 to 6.5 s (one run each); GTK 4's 300
+      stayed at some 14.8 s.
+    - **Qt Quick 6.12.1 also leaves rows of a still list out of its tree.** From the second opening on, the ten rows a
+      first turn brought in (104 to 113) were on the screen, and not among their parent's children: asked with
+      libatspi alone too, a second later. They were there once they had gone out of view and come back. So room for a row
+      between two is a hole: the walk goes on past what it saw already to fill it, and one never filled makes the
+      answer "read in part" (exit 1), not "no option" (3). A list with headings may get that answer too.
+    - By reading, not seen: one unchanged look after the turn back to the start passed for the start, so a turn
+      not drawn yet would have ended the walk with all above unseen. Two are needed, as at the end.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 

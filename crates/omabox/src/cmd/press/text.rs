@@ -24,6 +24,7 @@ use crate::exec::{Redir, feed, pipe};
 use crate::exit::{Ctx, Exit, Res, say};
 use crate::hide::Hide;
 use serde_json::Value;
+use std::collections::HashMap;
 use std::os::fd::AsRawFd;
 use std::time::{Duration, Instant};
 
@@ -297,6 +298,15 @@ impl Shown {
     fn names(&self) -> Vec<String> {
         self.list.iter().map(|o| o.0.clone()).collect()
     }
+
+    /// The rows with room for another one above them, after the row before.
+    fn gaps(&self) -> Vec<usize> {
+        let mut h: Vec<i64> = self.list.iter().map(|(_, b)| b.3).collect();
+        h.sort_unstable();
+        let row = h.get(h.len() / 2).copied().unwrap_or(0).max(1);
+        let gap = |i: &usize| self.list[*i].1.1 - self.list[i - 1].1.1 - self.list[i - 1].1.3;
+        (1..self.list.len()).filter(|i| gap(i) >= row).collect()
+    }
 }
 
 /// Where the open list's options are read.
@@ -334,14 +344,44 @@ struct Search {
     below: usize,
     /// A turn went past rows it never showed: what was not seen is not known to be no option.
     skipped: bool,
+    /// Which row is right below which, and the rows with room for more between them: Qt Quick leaves
+    /// rows of a still list out of its tree (#679), and says them once they went out of view and back.
+    next: HashMap<String, String>,
+    holes: Vec<(String, String)>,
 }
 
 impl Search {
-    /// The list shows NAMES (from the top down) and not the option: the notches to turn (down where
+    /// The rows between the two of a hole were seen since: from one to the other with no room left.
+    fn filled(&self, hole: &(String, String)) -> bool {
+        let mut at = &hole.0;
+        for _ in 0..self.next.len() {
+            match self.next.get(at) {
+                Some(n) if *n == hole.1 => return true,
+                Some(n) => at = n,
+                None => return false,
+            }
+        }
+        false
+    }
+
+    /// Whether all of the list was seen, once it was gone through.
+    fn whole(&self) -> bool {
+        !self.skipped && self.holes.iter().all(|h| self.filled(h))
+    }
+
+    /// The list shows NAMES (from the top down; GAPS: `Shown::gaps`) and not the option: the notches to turn (down where
     /// positive), or None once all of it was seen. A list counts as at its end when two turns in a row
     /// moved nothing: one turn's answer may come from before the app drew it.
-    fn turn(&mut self, names: Vec<String>) -> Option<i64> {
+    fn turn(&mut self, names: Vec<String>, gaps: &[usize]) -> Option<i64> {
         const TO_START: i64 = -600;
+        for i in 1..names.len() {
+            let (a, b) = (names[i - 1].clone(), names[i].clone());
+            if !gaps.contains(&i) {
+                self.next.insert(a, b);
+            } else if !self.holes.contains(&(a.clone(), b.clone())) {
+                self.holes.push((a, b));
+            }
+        }
         for n in &names {
             if !self.seen.contains(n) {
                 self.seen.push(n.clone());
@@ -360,7 +400,7 @@ impl Search {
                 self.stuck = 0;
                 return Some(TO_START);
             }
-            Part::ToStart if self.stuck == 0 => return Some(TO_START),
+            Part::ToStart if self.stuck < 2 => return Some(TO_START),
             Part::ToStart => {
                 self.part = Part::Above;
                 self.stuck = 0;
@@ -369,7 +409,9 @@ impl Search {
             _ => {}
         }
         if self.part == Part::Above
-            && (self.stuck >= 2 || names.iter().all(|n| self.seen[..self.below].contains(n)))
+            && (self.stuck >= 2
+                || (names.iter().all(|n| self.seen[..self.below].contains(n))
+                    && self.holes.iter().all(|h| self.filled(h))))
         {
             return None;
         }
@@ -396,12 +438,13 @@ impl Search {
     }
 }
 
-/// The window's controls now (quietly: none when it cannot be read), as `controls` reads them.
-fn window_controls(ctx: &mut Ctx, place: &Place) -> Vec<Control> {
+/// The window's controls now (quietly: none when it cannot be read), as `controls` reads them, and
+/// whether they are all of them.
+fn window_controls(ctx: &mut Ctx, place: &Place) -> (bool, Vec<Control>) {
     let (sels, layer) = place.args();
     let mut c = ctx.clone();
     crate::exit::muted(|| crate::cmd::controls::listing(&mut c, "press", &sels, &layer))
-        .map(|(_, l)| l)
+        .map(|(r, l)| (r.whole, l))
         .unwrap_or_default()
 }
 
@@ -536,14 +579,14 @@ impl Choice<'_> {
         match list {
             List::Combo => Ok(Shown::of(&self.call(ctx, id, "place", "")?.ans)),
             List::Window(before) => {
-                let after = window_controls(ctx, self.place);
+                let (whole, after) = window_controls(ctx, self.place);
                 let list: Vec<(String, Bounds)> = popup_options(before, &after)
                     .iter()
                     .filter_map(|c| Some((c.name.clone(), reach(&c.raw)?)))
                     .collect();
                 Ok(Shown {
                     open: !list.is_empty(),
-                    cut: false,
+                    cut: !whole,
                     list,
                 }
                 .sorted())
@@ -563,7 +606,7 @@ impl Choice<'_> {
         let mut before = Vec::new();
         let mut shown = Shown::default();
         if clicked {
-            before = window_controls(ctx, self.place);
+            before = window_controls(ctx, self.place).1;
             pointer_click(ctx, self.place, self.t, placed(&a.ans, self.t))?;
             self.did.push("pointer click on the combo box".into());
         } else {
@@ -596,13 +639,16 @@ impl Choice<'_> {
     }
 
     /// The place of the option in LIST, which showed FIRST: the same twice with the compositor heard in
-    /// between (#617), the wheel turned while it is not in view (#610).
+    /// between (#617), the wheel turned while it is not in view (#610). A look without it counts once
+    /// the next one is the same (#679): the rows are read one by one, and one that changes place, or is
+    /// used again for another option, while they are is in neither.
     fn find(&mut self, ctx: &mut Ctx, id: &mut Ident, list: &List, first: Shown) -> Res<Bounds> {
         let end = Instant::now() + Duration::from_secs(30);
         let mut search = Search::default();
         let (mut shown, mut last, mut cut, mut blank) = (first, None, false, 0);
+        // (what the list showed at the look before, while it is not known to hold still)
+        let mut moving: Option<Vec<(String, Bounds)>> = None;
         loop {
-            cut |= shown.cut;
             let names = shown.names();
             let found = option_pick(&names, self.want).map(|i| shown.list[i].1);
             let late = Instant::now() > end;
@@ -625,10 +671,19 @@ impl Choice<'_> {
                 None if names.is_empty() => {
                     return Err(self.failed(ctx, id, false, "its list closed by itself"));
                 }
+                None if !late && moving.as_ref() != Some(&shown.list) => {
+                    moving = Some(shown.list);
+                    last = None;
+                    shown = self.look(ctx, id, list)?;
+                    continue;
+                }
+                None if moving.as_ref() != Some(&shown.list) => None,
                 None => {
-                    let turn = search.turn(names);
+                    cut |= shown.cut;
+                    moving = None;
+                    let turn = search.turn(names, &shown.gaps());
                     self.seen.clone_from(&search.seen);
-                    if turn.is_none() && !cut && !search.skipped {
+                    if turn.is_none() && !cut && search.whole() {
                         return Err(self.no_such(ctx, true));
                     }
                     if turn.is_none() || late {
@@ -1072,7 +1127,7 @@ mod tests {
         let all: Vec<String> = (0..90).map(|i| format!("o{i}")).collect();
         for (from, rows_a_notch) in [(0, 1), (40, 1), (82, 3), (30, 3)] {
             let (mut top, mut s, mut turns) = (from, Search::default(), 0);
-            while let Some(n) = s.turn(all[top as usize..top as usize + 8].to_vec()) {
+            while let Some(n) = s.turn(all[top as usize..top as usize + 8].to_vec(), &[]) {
                 top = (top + rows_a_notch * n).clamp(0, 82);
                 turns += 1;
                 assert!(
@@ -1087,12 +1142,41 @@ mod tests {
         }
         // One that shows whole: a few turns that move nothing.
         let mut s = Search::default();
-        let turns = std::iter::from_fn(|| s.turn(vec!["Red".into(), "Blue".into()])).count();
-        assert_eq!(turns, 3);
+        let turns = std::iter::from_fn(|| s.turn(vec!["Red".into(), "Blue".into()], &[])).count();
+        assert_eq!(turns, 4);
+        // The turn back to the start not drawn yet at the look after it: not taken for the start (#679).
+        let (mut top, mut s, mut late) = (40i64, Search::default(), true);
+        while let Some(n) = s.turn(all[top as usize..top as usize + 8].to_vec(), &[]) {
+            if n < -20 && std::mem::take(&mut late) {
+                continue;
+            }
+            top = (top + n).clamp(0, 82);
+        }
+        assert_eq!(s.seen.len(), all.len());
+        // Rows the app leaves out of a still list (o50 to o55, on the way down): gone on for, past what
+        // was seen already, and the list not whole while they are missing.
+        for ever in [false, true] {
+            let (mut top, mut s) = (40i64, Search::default());
+            loop {
+                let mut list = Shown::default();
+                for i in top..top + 8 {
+                    if !((50..56).contains(&i) && (ever || s.part == Part::Below)) {
+                        list.list
+                            .push((all[i as usize].clone(), (0, i * 30, 90, 30)));
+                    }
+                }
+                let Some(n) = s.turn(list.names(), &list.gaps()) else {
+                    break;
+                };
+                top = (top + n).clamp(0, 82);
+            }
+            assert_eq!(s.whole(), !ever);
+            assert_eq!(s.seen.len(), if ever { 84 } else { 90 });
+        }
         // A notch that jumps past a page: said to be skipped, not to be all.
         let mut s = Search::default();
-        s.turn(all[0..4].to_vec());
-        s.turn(all[9..13].to_vec());
+        s.turn(all[0..4].to_vec(), &[]);
+        s.turn(all[9..13].to_vec(), &[]);
         assert!(s.skipped);
     }
 

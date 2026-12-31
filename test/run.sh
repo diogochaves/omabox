@@ -26504,7 +26504,7 @@ PY
 # shows, or none of them; a choice the app changes back said with what it holds; a field made read-only
 # once full, filled and entered; a newline and a tab refused where they would be keys.
 t_press_reach() {
-  local B=$P-prr H out rc n W4='title:^Reach GTK4$' WQ='title:^Reach Qt$' WC='title:^Reach Web$'
+  local B=$P-prr H out rc n W4='title:^Reach GTK4$' WQ='title:^Reach Qt$' WM='title:^Reach Moving$' WC='title:^Reach Web$'
   up_ok "$B" --no-shell --net isolated || { no "up" "$UP_OUT"; return; }
   H=$(ob path -b "$B" --home)
   one() { tr '\n' ' ' <<<"$1" | sed 's/ $//'; }
@@ -26593,6 +26593,29 @@ QML
     check_match "...one above where its list opens: chosen" '^0 chose "Option 2", opened and clicked at ' "$rc $out"
     check "...the app's choice" lab "$WQ" "chose Option 2"
     ob run -b "$B" -- pkill -f /home/sbx/reachq.qml >/dev/null 2>&1 || true
+    # A list that glides after the wheel, each tenth row said as another while it does (#679): Qt Quick uses its rows
+    # again for other options, so one read then can be in no look at all.
+    cat > "$H/reachm.qml" <<'QML'
+import QtQuick
+import QtQuick.Controls.Basic
+ApplicationWindow { width: 420; height: 420; visible: true; title: "Reach Moving"
+  Column {
+    ComboBox { id: cb; model: Array.from({length: 120}, (_, i) => "Option " + i); Accessible.name: "Pick"
+      delegate: ItemDelegate { required property int index; required property string modelData; width: 200
+        text: glide.running && index % 10 == 4 ? "Moving" : modelData }
+      popup.contentItem: ListView { id: lv; clip: true; implicitHeight: 400; interactive: false; currentIndex: cb.highlightedIndex
+        model: cb.popup.visible ? cb.delegateModel : null
+        NumberAnimation { id: glide; target: lv; property: "contentY"; duration: 300 }
+        MouseArea { parent: lv; anchors.fill: parent; z: 9; acceptedButtons: Qt.NoButton; onWheel: e => { let from = glide.running ? glide.to : lv.contentY
+          glide.stop(); glide.to = Math.max(0, Math.min(lv.contentHeight - lv.height, from - e.angleDelta.y)); glide.start() } } } }
+    Label { text: "chose " + cb.currentText } } }
+QML
+    ob run -b "$B" -d -- qml6 /home/sbx/reachm.qml >/dev/null 2>&1
+    ob wait -b "$B" --timeout 20s window "$WM" >/dev/null
+    rc=0; out=$(ob press -b "$B" Pick --window "$WM" --text "Option 64" --no-changes 2>&1) || rc=$?
+    check_match "...a list read while it moves: the option not missed (#679)" '^0 chose "Option 64", opened and clicked at ' "$rc $(one "$out" | cut -c1-400)"
+    check "...the app's choice" lab "$WM" "chose Option 64"
+    ob run -b "$B" -- pkill -f /home/sbx/reachm.qml >/dev/null 2>&1 || true
   else
     skip "press, where it lands: a Qt Quick window" "no qml6 (qt6-declarative)"
   fi

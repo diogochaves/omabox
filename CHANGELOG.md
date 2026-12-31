@@ -15,6 +15,9 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 - `tree`, `controls`, `press` and `wait tree` read a large GTK 3 window as fast as 1.20.0 did (1.21.0 took some 70 %
   longer), and a Chromium one too; a Qt app's own log stays free of what a read makes it warn of
   ([#708](https://github.com/diogochaves/omabox/issues/708)).
+- `press --text OPTION` could say "no option named" of an option that a long list has (GTK 4, Qt Quick): it read the list
+  while the wheel still moved it, and missed a row. An option counts as absent only once every row was seen in a list that
+  holds still; where the app leaves some out, the answer is that the list was read in part ([#679](https://github.com/diogochaves/omabox/issues/679)).
 
 ### Changed
 - `windows`, `tree`, `controls` and `press --no-changes` take about half the time on a small window, and `press`, `press
