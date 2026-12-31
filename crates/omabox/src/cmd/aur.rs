@@ -285,7 +285,21 @@ fn build(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             b.file
         ));
     }
-    let words: Vec<Vec<u8>> = done.iter().map(|b| cat!("aur/", b.name)).collect();
+    // (with the AUR builds they need to run, which up wants named)
+    let runs = SrcInfo {
+        pkgnames: s.pkgnames.clone(),
+        depends: done.iter().flat_map(|b| b.depends.clone()).collect(),
+        ..SrcInfo::default()
+    };
+    let more = aur::needs(&runs, &aur::all_built(), &mut |d| aur::host_lacks(d))
+        .map(|n| n.from_aur)
+        .unwrap_or_default();
+    let words: Vec<Vec<u8>> = done
+        .iter()
+        .map(|b| &b.name)
+        .chain(more.iter().filter(|m| done.iter().all(|b| b.name != **m)))
+        .map(|n| cat!("aur/", n))
+        .collect();
     say(cat!(
         "lay it into a box: omabox up --pkg ",
         words.join(&b","[..])

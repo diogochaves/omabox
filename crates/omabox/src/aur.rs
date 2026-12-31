@@ -1022,6 +1022,9 @@ pub struct Needs {
     pub from_aur: Vec<Vec<u8>>,
 }
 
+/// Of some dependencies, the ones the host lacks (host_lacks).
+type Lacked = Result<Vec<Vec<u8>>, Vec<u8>>;
+
 /// What S's build needs that the host lacks (LACKS says which of some dependencies it does): from
 /// omabox's builds (BUILT) where one provides it, with what that build needs, and so on to the end
 /// (finding 990); else a repository's. A split recipe's own packages are not needs of its own: the
@@ -1029,7 +1032,7 @@ pub struct Needs {
 pub fn needs(
     s: &SrcInfo,
     built: &[Built],
-    lacks: &mut dyn FnMut(&[Vec<u8>]) -> Result<Vec<Vec<u8>>, Vec<u8>>,
+    lacks: &mut dyn FnMut(&[Vec<u8>]) -> Lacked,
 ) -> Result<Needs, Vec<u8>> {
     let mut n = Needs::default();
     let mut deps = s.build_needs();

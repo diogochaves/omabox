@@ -15136,17 +15136,18 @@ pkgname=($n $n-examples)
 pkgver=1
 pkgrel=1
 arch=(any)
-package_$n() { mkdir -p "\$pkgdir/usr/share"; cat /usr/share/$n/${n}a /usr/share/$n/${n}b > "\$pkgdir/usr/share/$n-made"; }
+package_$n() { depends=(${n}a); mkdir -p "\$pkgdir/usr/share"; cat /usr/share/$n/${n}a /usr/share/$n/${n}b > "\$pkgdir/usr/share/$n-made"; }
 package_$n-examples() { depends=($n); mkdir -p "\$pkgdir/usr"; }
 X
-  printf 'pkgbase = %s\n\tpkgver = 1\n\tpkgrel = 1\n\tarch = any\n\tmakedepends = %s\n\npkgname = %s\n\npkgname = %s\n\tdepends = %s\n' \
-    "$n" "${n}a" "$n" "$n-examples" "$n" > "$g/.SRCINFO"
+  printf 'pkgbase = %s\n\tpkgver = 1\n\tpkgrel = 1\n\tarch = any\n\npkgname = %s\n\tdepends = %s\n\npkgname = %s\n\tdepends = %s\n' \
+    "$n" "$n" "${n}a" "$n-examples" "$n" > "$g/.SRCINFO"
   c=$(aur_recipe "$base" "$n") || { no "a recipe of the suite's own" "$c"; return; }
   out=$(w aur build "$n" --reviewed "$c" 2>&1) || { no "a split recipe, its need's own need in the AUR too: built" "$out"; rm -rf "$base"; return; }
   ok "a split recipe, its need's own need in the AUR too: built"
   check_eq "...with a file of each build it needs" "${n}a ${n}b" \
     "$(bsdtar -xOf "$base/cache/omabox/.pkg/aur/built/$n/$n-1-1-any.pkg.tar.zst" "usr/share/$n-made" 2>&1 | paste -sd ' ')"
-  check_match "...both its packages kept" "lay it into a box: omabox up --pkg aur/$n,aur/$n-examples" "$out"
+  check_match "...both its packages kept, up's command with the builds they need" \
+    "lay it into a box: omabox up --pkg aur/$n,aur/$n-examples,aur/${n}a,aur/${n}b\$" "$out"
   # (the second one gone: refused, saying which build needs it)
   rm -rf "$base/cache/omabox/.pkg/aur/built/${n}b"
   out=$(w aur build "$n" --reviewed "$c" 2>&1) && { no "a need's need not built: refused" "$out"; rm -rf "$base"; return; }
