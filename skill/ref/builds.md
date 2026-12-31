@@ -140,9 +140,11 @@ user about a bar, a theme or Omarchy's menus in a plain box: it has none.
   (makepkg as the box's user, checksums checked) and keeps the package, marked unsigned, from that
   commit (`omabox aur ls`). `omabox up try --desktop plain --net isolated --pkg aur/NAME,REPO_PKG ...`
   lays it in; plain `--pkg NAME` never takes it. An AUR dependency of an AUR package: build it first the
-  same way (each recipe read on its own), and name it in `--pkg` too (`--pkg aur/NAME,aur/OTHER`; `up` says
-  which is missing). Refused: signed sources (validpgpkeys), sources that are not
-  https/http files or git+https repositories.
+  same way (each recipe read on its own), and name it in `--pkg` too (`--pkg aur/NAME,aur/OTHER`: the build's
+  last line has them all; `up` says which is missing). One that its AUR dependencies need is built first
+  too (`aur build` names it, and the build that needs it). A recipe that downloads while it builds fails
+  ("Could not resolve host"): the box has no network, and no option gives it one; tell the user. Refused: signed
+  sources (validpgpkeys), sources that are not https/http files or git+https repositories.
 - A plain box has no bar, launcher, tray host, notification server or wallpaper but what its
   `--shell` runs: a tray or notification test needs a shell that has them (`omabox tray` says when
   the box has none; `restart-shell` and `log shell` need `--shell`). Omarchy's binds and menus are
@@ -225,8 +227,8 @@ Start from its package, nothing installed (Arch; "A shell tried without installi
 - Noctalia: `omabox up try --desktop plain --net isolated --pkg noctalia --shell noctalia`
 - Waybar: `omabox up try --desktop plain --net isolated --pkg waybar --shell waybar`
 - Caelestia, where it is installed: `omabox up try --desktop plain --net isolated --shell 'caelestia
-  shell -d'`. `omabox aur build` cannot build it yet (it stops at an AUR package that its AUR packages
-  need): tell the user, don't build it on the host.
+  shell -d'`. `omabox aur build` cannot build 2.7.0 (its `caelestia-lib` clones a repository while it
+  builds, and the build box has no network): tell the user, don't build it on the host.
 - Another one in the AUR: `omabox aur build` (above), then `--pkg aur/NAME`.
 - A Quickshell config in a folder: `omabox up try --desktop plain --net isolated --ro-bind DIR --shell
   'qs -p DIR'`, its builds brought in by `--ro-bind`, its fonts or starting files by `--seed`.

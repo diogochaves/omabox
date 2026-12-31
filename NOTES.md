@@ -19026,6 +19026,22 @@ from them.
     - Rejected: waiting whenever nothing opened. A program that draws no window would take 5 s more each time. As it is,
       only one started within 1.5 s of a closing, and still running, does: it cannot be told from an app slow to open.
 
+990. **An AUR build's needs, to the end; and what of Caelestia builds** (2026-12-30, #677; follows 900, 901). `needs` (aur.rs)
+    goes through the `depends` of each AUR build it lays in, one round each, so a cycle ends. The gate stays per recipe:
+    it follows what is built already and builds nothing itself.
+    - A recipe's own packages are left out of its `depends` only. In `makedepends` its own name is a real need (a compiler
+      built by itself), as it is in another build's `depends`: `up` checks those again and would refuse the box.
+    - A build of the very name wanted goes before one that `provides` it: by the first in the alphabet, a `-git` build kept
+      from before was laid in beside the plain one.
+    - Caelestia of that day (shell 2.7.0, cli 2.0.0) does **not** build: `caelestia-lib` 0.1.0's CMake clones `m3colours`
+      (FetchContent) in `build()`, a source its recipe does not list. Rejected: a network for it (S12), and fetching what a
+      build script names, which no data file says. `ftxui` 7.0.3, the split one, builds (215 s at nice 19).
+    - The set before it does, each at its AUR commit of 2026-12-13 or older: shell 2.6.0, cli 1.1.4, python-materialyoucolor
+      3.0.4, libcava, ttf-rubik-vf, qt6-m3shapes-git. 1.21.0 refused that shell ("needs python-materialyoucolor"); now it
+      builds (200 s) and draws in a plain box, `--net isolated`.
+    - cli 1.1.4's build box lays 44 packages. With the cache at a long path (100 bytes before each tree's name) that was over
+      `OVERLAY_MAX`; at one 5 bytes longer than `~/.cache` it was not.
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.
