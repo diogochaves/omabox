@@ -9,7 +9,9 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 - A command with no `-b` uses the one box its agent has up, whatever its name and from any directory, and says so once: a
   box started as `omabox up demo` no longer needs `-b demo` on every line. It must be that agent's for certain. With several,
   or one that may be another agent's (a sibling subagent's, one started in a script), nothing is guessed: the error names
-  each with its `-b`, and `run` refuses where it started a throwaway. `down` with no name still takes only the session's
+  each with its `-b`, and `run` refuses where it started a throwaway. A `run` or `look` with `up`'s options (`--net isolated`)
+  still gets a throwaway with them, and a `run` from a repo that box does not have says that its command runs in the box
+  HOME. `down` with no name still takes only the session's
   default box; for any other it names the box and its `down` line, and exits 1
   ([#686](https://github.com/diogochaves/omabox/issues/686)).
 - Outside a repo, a command or a `down` with no `-b` no longer takes the session's one box when no agent is named on both

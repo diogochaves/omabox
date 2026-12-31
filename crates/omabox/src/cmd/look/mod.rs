@@ -22,7 +22,7 @@ use crate::cat;
 use crate::exit::say;
 use crate::exit::{Ctx, Exit, Res, out};
 use crate::num::ms_duration;
-use crate::select::{env_names_box, select_box, session_boxes};
+use crate::select::{env_names_box, own_box_note, select_box, select_box_or_new, session_boxes};
 use crate::shell::{self, Re};
 use crate::sig::Teardown;
 use serde_json::Value;
@@ -267,7 +267,7 @@ fn pick(ctx: &mut Ctx, a: &mut App, me: u32) -> Res<(Vec<u8>, Option<Teardown>)>
         }
     } else {
         let given = a.boxname.clone().unwrap_or_default();
-        select_box(ctx, &given)?;
+        select_box_or_new(ctx, &given, !a.up.is_empty())?;
         if box_alive(ctx)? {
             need_box(ctx)?;
             if !a.up.is_empty() {
@@ -283,14 +283,21 @@ fn pick(ctx: &mut Ctx, a: &mut App, me: u32) -> Res<(Vec<u8>, Option<Teardown>)>
             a.keep = false;
             return Ok((ctx.name.clone(), None));
         }
+        // (with up's options a box of its own is what was asked for, as run's: #686)
+        let mine = (ctx.name_derived)
+            .then(|| session_boxes(ctx))
+            .filter(crate::select::SessionBoxes::any_mine);
         if !given.is_empty()
-            || (ctx.name_derived && session_boxes(ctx).any_mine())
+            || (mine.is_some() && a.up.is_empty())
             || env_names_box()
             || shell::path(&ctx.d).is_dir()
             || ctx.in_boxes(cat!(".expired-", ctx.name)).is_file()
             || ctx.in_boxes(cat!(".taken-", ctx.name)).is_file()
         {
             need_box(ctx)?;
+        }
+        if let Some(b) = mine {
+            say(own_box_note(&b, &a.up));
         }
     }
     let name = format!("look-{me}").into_bytes();

@@ -19042,6 +19042,8 @@ from them.
       another box with that not said. A box started since is what the agent works in now.
     - A throwaway (box.json `owner`) is never one of them: with `omabox run` going in the background, the next
       command would land in it.
+    - Up's options on `run` or `look` (`--net isolated`) stop it: dropped with "ignored", as for a box of the derived
+      name, the command ran on the box's own network, in a box its caller never named. They get a throwaway.
     - Left: a box with the derived name itself is used whoever started it (88), a sibling's too.
 986. **An agent's own box used through a script is still its own** (2026-12-30, #694; amends 599, 790). `down` warned
     of the caller's own box after one `$B windows`, which carries no mark: when box.json names the caller and the

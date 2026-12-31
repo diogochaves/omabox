@@ -121,11 +121,19 @@ fn pick_name(ctx: &Ctx, given: &[u8]) -> Res<Vec<u8>> {
 
 /// Sets NAME and D (the box dir).
 pub fn select_box(ctx: &mut Ctx, given: &[u8]) -> Res<()> {
+    select_box_or_new(ctx, given, false)
+}
+
+/// select_box for a command that starts a throwaway box where it finds none (run, look). NEW: it
+/// carries options for that box (`--net isolated`), which a box already up cannot take: the agent's
+/// box under another name is then not taken for the one meant (#686), as it never named that one.
+pub fn select_box_or_new(ctx: &mut Ctx, given: &[u8], new: bool) -> Res<()> {
     ctx.name = pick_name(ctx, given)?;
     ctx.parsed(); // (the command's words are read by the time it picks its box)
     ctx.d = cat!(ctx.boxes, "/", ctx.name);
     ctx.name_derived = given.is_empty();
-    if ctx.name_derived && env_or_empty("SELECT_PLAIN").is_empty() {
+    ctx.fell_back = false;
+    if ctx.name_derived && !new && env_or_empty("SELECT_PLAIN").is_empty() {
         session_fallback(ctx);
     }
     // (its command log gets this command's line: #447; a jailed caller's only when the box is its
@@ -324,6 +332,17 @@ pub fn no_box_text(ctx: &Ctx, b: &SessionBoxes) -> Option<Vec<u8>> {
     ))
 }
 
+/// What run and look say when UP_ARGS ask for a box of the command's own while the session has boxes
+/// up that may be the caller's (#686): the throwaway it runs in, and what -b names instead.
+pub fn own_box_note(b: &SessionBoxes, up_args: &[Vec<u8>]) -> Vec<u8> {
+    cat!(
+        "note: ",
+        up_args.join(&b' '),
+        ": this runs in a box of its own, started with that; this session has: ",
+        b.choices()
+    )
+}
+
 /// Other agents' boxes as the hints name them: `NAME (subagent ID), NAME (the main agent)`.
 pub fn others_text(others: &[OtherAgentBox]) -> Vec<u8> {
     let t: Vec<_> = others
@@ -374,6 +393,7 @@ fn session_fallback(ctx: &mut Ctx) {
         return;
     }
     let from = std::mem::replace(&mut ctx.name, one.clone());
+    ctx.fell_back = true;
     ctx.d = cat!(ctx.boxes, "/", ctx.name);
     let noted = ctx.at("noted-default");
     let mut said = std::fs::read(&noted).unwrap_or_default();

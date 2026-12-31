@@ -845,24 +845,55 @@ pub fn cwd_path_word(dir: &[u8], home: &[u8], words: &[Vec<u8>]) -> Option<Vec<u
 }
 
 /// run_cwd_note HOW WORD... (#251): when a word of the command is a path in the caller's dir and
-/// the box runs it in its HOME, not there, says so (with the mount that brings the dir in).
-pub fn run_cwd_note(ctx: &Ctx, how: &str, words: &[Vec<u8>]) {
+/// the box runs it in its HOME, not there, says so (with the mount that brings the dir in). Whether
+/// it did.
+pub fn run_cwd_note(ctx: &Ctx, how: &str, words: &[Vec<u8>]) -> bool {
     if in_jail() {
-        return;
+        return false;
     }
     let pwd = shell::pwd();
     let Some(w) = cwd_path_word(&pwd, &cat!(ctx.d, "/home"), words) else {
-        return;
+        return false;
     };
     let BoxPid::Pid(pid) = box_pid(&ctx.d) else {
-        return;
+        return false;
     };
     let home = box_home(&ctx.d);
     if crate::exec::box_cwd(&ctx.d, &pid, &pwd) != home {
-        return;
+        return false;
     }
     let norepo = how == "run" && repo_top().is_none();
     say(cwd_note_in(&ctx.name, how, &w, &pwd, norepo, &home));
+    true
+}
+
+/// other_repo_note (#686): `run` took the agent's one box without its name given, from a repo that box
+/// has not: the command (`make`) runs in the box HOME, where it finds none of this repo. Said once a
+/// box and repo.
+pub fn other_repo_note(ctx: &Ctx) {
+    let (Some(top), BoxPid::Pid(pid)) = (repo_top(), box_pid(&ctx.d)) else {
+        return;
+    };
+    let home = box_home(&ctx.d);
+    if crate::exec::box_cwd(&ctx.d, &pid, &shell::pwd()) != home {
+        return;
+    }
+    let noted_f = ctx.at("noted-repos");
+    let mut noted = std::fs::read(&noted_f).unwrap_or_default();
+    if noted.split(|&c| c == b'\n').any(|l| l == top) {
+        return;
+    }
+    say(cat!(
+        "note: this repo, ",
+        no_cntrl(&top),
+        ", is not in box '",
+        ctx.name,
+        "': the command runs in the box HOME (",
+        no_cntrl(&home),
+        "), with none of its files; omabox up here starts a box that has it, which commands here then use"
+    ));
+    noted.extend(cat!(top, "\n"));
+    let _ = crate::boxes::state_write(&noted_f, &noted);
 }
 
 /// mount_gone_notes (#391): a folder bound into the box at up (box.json's mounts) that is no longer

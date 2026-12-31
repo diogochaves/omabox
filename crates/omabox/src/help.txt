@@ -193,7 +193,8 @@ by its own folder, so each worktree has its own box. Outside any repo (a scratch
 is default-SESSION. With no box of the derived name, every command but `up` and `down` uses the one
 box this agent has up, whatever its name, said once: only one it started for certain (both name the
 agent, below) and that no other agent used last. With several, or one that may be another agent's, it
-names each with its -b and fails; `run` too, with no throwaway. `down` takes such a box only outside
+names each with its -b and fails; `run` too, with no throwaway. A `run` or `look` given up's options
+(--net isolated) never takes a box that way: it gets a throwaway with them, said. `down` takes such a box only outside
 any repo and when it has the session's id in its name; else it names each with the `down -b` that
 takes it, and exits 1. OMABOX=NAME picks the box for a whole script.
 A session's subagents share that name. To tell them apart omabox takes an agent id: OMABOX_AGENT=ID
