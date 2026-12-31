@@ -79,9 +79,13 @@ omabox brief -b box-3                  # ~15 lines for a subagent's prompt: the 
   an agent started with `omabox guard exec`) the name also gets the session's id, `myrepo-5cc72cdc`,
   so two agents in one repo each get their own box, and it goes down when its agent exits (not while
   you peek at it or an `omabox run` is going). An agent does not pick up a box you started yourself
-  unless told `-b myrepo`. A command the agent runs outside any repo uses its session's box when it
-  has one, `omabox down` included. `-b NAME` or `OMABOX=NAME` picks a box; `OMABOX_SESSION=` (empty) turns
-  the per-session names off. Two repos with the same directory name need `-b`.
+  unless told `-b myrepo`. With no box of that name, a command without `-b` uses the one box its agent
+  has up, whatever its name (`omabox up demo`), and says so once; with several, or one that may be
+  another agent's, it names them and stops. `omabox run` or `look` with `up`'s options (`--net isolated`)
+  does not take it: it starts a throwaway box with them. From a repo that box does not have, `run` says
+  that the command runs in the box HOME. `omabox down` takes only the session's own box that way,
+  from outside any repo; another it names. `-b NAME` or `OMABOX=NAME` picks a box (`export OMABOX=NAME`
+  for a whole script); `OMABOX_SESSION=` (empty) turns the per-session names off. Two repos with the same directory name need `-b`.
 - **Screen**: `--size 3440x1440`, `3440x1440@144`, or `host` for your focused monitor (on
   NVIDIA the nearest rate of whole milliseconds a frame: 58.82 Hz for 60, 142.85 for 144);
   `omabox mode` changes it live; `omabox window --size 760x600` floats one window at that size.

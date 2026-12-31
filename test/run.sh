@@ -7164,6 +7164,27 @@ t_unit_run_job() {
   check_eq "...its words passed whole" "a  b" "$(cat "$TMP/rj.out" 2>&1)"
   out=$(bash -c '"$1" "$2" 4< <(printf "%s\0" sh -c "kill -TERM \$\$") 3>&1 >/dev/null' _ "$ROOT/share/run-job.sh" "$TMP/rj2.exit")
   check "...a signal's: 128+N" until_ok 5 grep -qx 143 "$TMP/rj2.exit"
+  # #695: a log (its stdout and stderr, as run -d opens it) with nothing of the script's own in it but
+  # how a signal ended the job, on a line of its own; what the job wrote after its start is all there.
+  rj() { bash -c 'exec >"$2.log" 2>&1; "$1" "$2" 4< <(printf "%s\0" sh -c "$3") 3>/dev/null' _ "$ROOT/share/run-job.sh" "$TMP/$1" "$2"; }
+  rj rj3 'printf "no newline"; echo err >&2; printf half; kill -KILL $$'
+  check_eq "...killed: one plain line in its log (#695)" "no newlineerr|half|omabox: the command was killed by SIGKILL (137)" "$(paste -sd'|' "$TMP/rj3.log")"
+  check_eq "...its status kept" 137 "$(cat "$TMP/rj3")"
+  rj rj4 'echo out; kill -SEGV $$'
+  check_eq "...a crash's too" "out|omabox: the command was killed by SIGSEGV (139)" "$(paste -sd'|' "$TMP/rj4.log")"
+  rj rj5 'echo out; kill -TERM $$'
+  check_eq "...nothing for TERM, omabox stop's" "out 143" "$(cat "$TMP/rj5.log" "$TMP/rj5" | paste -sd' ')"
+  rj rj5 'echo out; exit 255'
+  check_eq "...an exit, whatever its status: nothing of omabox's" "out 255" "$(cat "$TMP/rj5.log" "$TMP/rj5" | paste -sd' ')"
+  # (a signal's number, but no signal: git exits 129 of a bad option)
+  rj rj5 'echo out; exit 129'
+  check_eq "...129 or 137 by its own exit too" "out 129" "$(cat "$TMP/rj5.log" "$TMP/rj5" | paste -sd' ')"
+  rj rj5 'sh -c "kill -KILL \$\$"; exit $?'
+  check_eq "......a child's signal, passed on as a status" "137" "$(grep -v '^Killed$' "$TMP/rj5.log" "$TMP/rj5" -h | paste -sd' ')"
+  check_fails "...its own file gone" compgen -G "$TMP/rj*.err"
+  bash -c 'exec >"$2.log" 2>&1; "$1" "$2" 4< <(printf "%s\0" /nonexistent-695) 3>/dev/null' _ "$ROOT/share/run-job.sh" "$TMP/rj6"
+  check_eq "...a command that is not there: said in its log, 127" "yes 127" \
+    "$(grep -q nonexistent-695 "$TMP/rj6.log" && echo yes) $(cat "$TMP/rj6")"
 }
 
 # (job_note: a `run -d` job that ended within its first 30 s, said once by the box's next command,
@@ -7210,8 +7231,8 @@ t_unit_cli() {
   check_match "...a fraction of the full help" "^yes$" "$( (( $(ob help shot | wc -c) * 5 < ${#full} )) && echo yes)"
   check_match "...run's has up's options" "omabox up .*--net isolated" "$(ob help run | tr '\n' ' ')"
   check_match "...ports' names its states (#94)" "this-resets .*shared " "$(ob help ports --long | tr '\n' ' ')"
-  check_match "...down's says the session's box is taken from outside any repo too (#136, finding 237)" \
-    "\`down\` too, so \`omabox down\` there takes that box down" "$(ob help down --long | tr '\n' ' ')"
+  check_match "...down's says the session's box is taken from outside any repo too (#136, #686)" \
+    "\`down\` takes such a box only outside any repo and when it has the session's id in its name" "$(ob help down --long | tr '\n' ' ')"
   check_match "...drag's: --hold is a duration, a bare number seconds, as ms_duration reads it (#103)" \
     "--hold DURATION.*like 300ms or 2s: a bare number is seconds" "$(ob help drag --long | tr '\n' ' ')"
   check "confirm-close calls the box's own hyprctl and jq (#113: a stub must not end the box)" \
@@ -7520,6 +7541,9 @@ t_unit_agent_session() {
   # process in a pid namespace of its own), dead without. In $TMP: no repo. `path` says the box chosen.
   local sr=$TMP/rt-sess sid=5cc72cdc b sb="" i
   for b in "$P-r-$sid" "$P-q-$sid" "$P-r-0000beef"; do mkdir -p "$sr/omabox/$b"; echo '{}' > "$sr/omabox/$b/box.json"; done
+  # (#686: used without -b only when this agent started it for certain: one agent named on both sides)
+  jq -n --arg s "$sid" '{session: $s, agent_id: "main"}' > "$sr/omabox/$P-r-$sid/box.json"
+  local whole="; OMABOX=NAME picks one for a whole script" unk="which agent started it is not known"
   unshare -Urpf --mount-proc --propagation slave sleep 300 >/dev/null 2>&1 & local su=$!
   for i in $(seq 100); do
     sb=$(pgrep -P "$su") && [ "$(readlink "/proc/$sb/ns/pid")" != "$(readlink /proc/self/ns/pid)" ] && break
@@ -7535,42 +7559,46 @@ t_unit_agent_session() {
     (cd "$wd" && env -u OMABOX -u OMABOX_SESSION -u CODEX_THREAD_ID XDG_RUNTIME_DIR="$sr" XDG_CACHE_HOME="$sr.cache" XDG_STATE_HOME="$sr.state" CLAUDE_CODE_SESSION_ID=70178a3a-6f6c-4da8-bf69-f4935cc72cdc "$@" 2>&1)
   }
   check_eq "no repo: this session's one box is used, said once (#136)" \
-    "omabox: note: no box 'default-$sid' (this directory is in no repo); using this session's box '$P-r-$sid', started from its repo (-b $P-r-$sid names it)"$'\n'"$sr/omabox/$P-r-$sid" \
-    "$(se "$P-r-$sid $P-r-0000beef" "$TMP" "$CLI" path)"
-  check_eq "...once" "$sr/omabox/$P-r-$sid" "$(se "$P-r-$sid" "$TMP" "$CLI" path)"
+    "omabox: note: no box 'default-$sid'; using the one this agent has up, '$P-r-$sid' (-b $P-r-$sid names it)"$'\n'"$sr/omabox/$P-r-$sid" \
+    "$(se "$P-r-$sid $P-r-0000beef" "$TMP" env OMABOX_AGENT=main "$CLI" path)"
+  check_eq "...once" "$sr/omabox/$P-r-$sid" "$(se "$P-r-$sid" "$TMP" env OMABOX_AGENT=main "$CLI" path)"
+  check_eq "...not for a command that names no agent: it may be a sibling's (#686)" \
+    "omabox: no box 'default-$sid' is up; this session has: -b $P-r-$sid (started by the main agent); this command does not say which agent it is (OMABOX_AGENT=ID does)$whole" \
+    "$(se "$P-r-$sid" "$TMP" "$CLI" path)"
   rm -f "$sr/omabox/$P-r-$sid/noted-default"
   # (up's own: it names the session's box and goes on with the derived name, here to a refusal before
   # anything is made; the fallback would have taken the box that is up, with no note)
   check_eq "...not for up: the session's box named, up's own name kept" \
-    "omabox: note: this session already has box $P-r-$sid (started from another directory); -b NAME to use it"$'\n'"omabox: up: --idle takes a duration like 30m, 2h or 90s, or 0 (never), got x" \
-    "$(se "$P-r-$sid" "$TMP" "$CLI" up --idle x)"
+    "omabox: note: this session already has: -b $P-r-$sid (this agent's)"$'\n'"omabox: up: --idle takes a duration like 30m, 2h or 90s, or 0 (never), got x" \
+    "$(se "$P-r-$sid" "$TMP" env OMABOX_AGENT=main "$CLI" up --idle x)"
   check_fails "...nothing made" test -e "$sr/omabox/default-$sid"
-  check_eq "...while path, the same session and box, falls back" "$sr/omabox/$P-r-$sid" "$(se "$P-r-$sid" "$TMP" "$CLI" path | tail -1)"
+  check_eq "...while path, the same session and box, falls back" "$sr/omabox/$P-r-$sid" "$(se "$P-r-$sid" "$TMP" env OMABOX_AGENT=main "$CLI" path | tail -1)"
   rm -f "$sr/omabox/$P-r-$sid/noted-default"
   check_eq "...not with OMABOX naming the box" "$sr/omabox/x" "$(se "$P-r-$sid" "$TMP" env OMABOX=x "$CLI" path)"
   check_eq "...not with -b" "$sr/omabox/default-$sid" "$(se "$P-r-$sid" "$TMP" "$CLI" path -b "default-$sid")"
   check_eq "...nor another session's box" "$sr/omabox/default-$sid" "$(se "$P-r-0000beef" "$TMP" "$CLI" path)"
-  check_match "...two of the session's boxes: neither, both named" \
-    "no box 'default-$sid' is up; this session's boxes are $P-(r|q)-$sid $P-(r|q)-$sid \(started from other directories\)" \
-    "$(se "$P-r-$sid $P-q-$sid" "$TMP" "$CLI" windows)"
+  check_eq "...two of the session's boxes, one of them of no known agent: neither, both named, -b first" \
+    "omabox: no box 'default-$sid' is up; this session has: -b $P-r-$sid (this agent's), -b $P-q-$sid ($unk)$whole" \
+    "$(se "$P-r-$sid $P-q-$sid" "$TMP" env OMABOX_AGENT=main "$CLI" windows)"
   # #519: two agents of one session (#502's agent_id), each with its own box: each is pointed at
   # its own, the other's named as another agent's; the fallback takes only the caller's own.
   local ag
   for ag in r q; do
     jq -n --arg s "$sid" --arg a "a-$ag" '{session: $s, agent_id: $a}' > "$sr/omabox/$P-$ag-$sid/box.json"
+    rm -f "$sr/omabox/$P-$ag-$sid/used"  # (the path calls above were another agent's)
   done
   check_eq "two agents, no repo: each agent's own box is used (#519)" \
-    "omabox: note: no box 'default-$sid' (this directory is in no repo); using this session's box '$P-q-$sid', started from its repo (-b $P-q-$sid names it)"$'\n'"$sr/omabox/$P-q-$sid" \
+    "omabox: note: no box 'default-$sid'; using the one this agent has up, '$P-q-$sid' (-b $P-q-$sid names it)"$'\n'"$sr/omabox/$P-q-$sid" \
     "$(se "$P-r-$sid $P-q-$sid" "$TMP" env OMABOX_AGENT=a-q "$CLI" path)"
   check_eq "...the other's its own" "$sr/omabox/$P-r-$sid" \
     "$(se "$P-r-$sid $P-q-$sid" "$TMP" env OMABOX_AGENT=a-r "$CLI" path | tail -1)"
   rm -f "$sr/omabox/$P-r-$sid/noted-default" "$sr/omabox/$P-q-$sid/noted-default"
-  check_eq "...in another repo: its own box named, the sibling's as another agent's" \
-    "omabox: no box '$P-as-$sid' is up; this session's box is '$P-r-$sid' (started from another directory): -b $P-r-$sid; another agent's in this session: $P-q-$sid (subagent a-q)" \
-    "$(se "$P-r-$sid $P-q-$sid" "$repo" env OMABOX_AGENT=a-r "$CLI" windows)"
-  check_eq "...the other agent the same, the other way" \
-    "omabox: no box '$P-as-$sid' is up; this session's box is '$P-q-$sid' (started from another directory): -b $P-q-$sid; another agent's in this session: $P-r-$sid (subagent a-r)" \
-    "$(se "$P-r-$sid $P-q-$sid" "$repo" env OMABOX_AGENT=a-q "$CLI" windows)"
+  check_eq "...in another repo too, not the sibling's (#686)" \
+    "omabox: note: no box '$P-as-$sid'; using the one this agent has up, '$P-r-$sid' (-b $P-r-$sid names it)"$'\n'"$sr/omabox/$P-r-$sid" \
+    "$(se "$P-r-$sid $P-q-$sid" "$repo" env OMABOX_AGENT=a-r "$CLI" path)"
+  check_eq "...the other agent the same, the other way" "$sr/omabox/$P-q-$sid" \
+    "$(se "$P-r-$sid $P-q-$sid" "$repo" env OMABOX_AGENT=a-q "$CLI" path | tail -1)"
+  rm -f "$sr/omabox/$P-r-$sid/noted-default" "$sr/omabox/$P-q-$sid/noted-default"
   check_eq "...an agent with none: no box of a sibling's taken, theirs named as theirs" \
     "omabox: no box 'default-$sid' is up; this agent has none in this session (another agent's: $P-q-$sid (subagent a-q), $P-r-$sid (subagent a-r)): omabox up starts its own, -b NAME uses another's" \
     "$(se "$P-r-$sid $P-q-$sid" "$TMP" env OMABOX_AGENT=main "$CLI" windows)"
@@ -7584,12 +7612,14 @@ t_unit_agent_session() {
   check_eq "...down there: only its own named with its down -b" \
     "omabox: no box '$P-as-$sid'; this session has '$P-r-$sid': omabox down -b $P-r-$sid; another agent's in this session: $P-q-$sid (subagent a-q)"$'\n'"rc=1" \
     "$(se "$P-r-$sid $P-q-$sid" "$repo" env OMABOX_AGENT=a-r sh -c '"$0" down; echo "rc=$?"' "$CLI")"
-  check_eq "...an agent without an id: every box of the session, as before" \
-    "omabox: no box '$P-as-$sid' is up; this session's boxes are $P-q-$sid $P-r-$sid (started from other directories): -b NAME" \
+  check_eq "...an agent without an id: every box of the session, whose each is" \
+    "omabox: no box '$P-as-$sid' is up; this session has: -b $P-q-$sid (started by subagent a-q), -b $P-r-$sid (started by subagent a-r); this command does not say which agent it is (OMABOX_AGENT=ID does)$whole" \
     "$(se "$P-r-$sid $P-q-$sid" "$repo" env OMABOX_AGENT= "$CLI" windows)"
   # #521: run, run -d, path and look decide "no box" per agent too: with only a sibling's box up, a
   # foreground run starts its throwaway (here up's refusal of --net bogus shows it was asked for),
   # saying once that the sibling's box exists; run -d and path do what they do with no session box.
+  local qhint="omabox: no box '$P-as-$sid' is up; this session has: -b $P-q-$sid (started by subagent a-q); this command does not say which agent it is (OMABOX_AGENT=ID does)$whole"
+  local rhint="omabox: no box '$P-as-$sid' is up; this session has: -b $P-r-$sid ($unk)$whole"
   local nosib="omabox: note: this agent has no box in this session (another agent's: $P-q-$sid (subagent a-q)): this runs in a box of its own; -b NAME uses another's"
   out=$(se "$P-q-$sid" "$repo" env OMABOX_AGENT=a-x "$CLI" run --net bogus -- true)
   check_match "only a sibling's box up: a foreground run starts its throwaway (#521)" "--net is connected" "$out"
@@ -7599,37 +7629,28 @@ t_unit_agent_session() {
     "$(se "$P-q-$sid" "$repo" env OMABOX_AGENT=a-x "$CLI" run -d -- true)"
   check_eq "...path: the path of the box it would start" "$sr/omabox/$P-as-$sid" \
     "$(se "$P-q-$sid" "$repo" env OMABOX_AGENT=a-x "$CLI" path)"
-  check_eq "...its own box up: the hint, as before" \
-    "omabox: no box '$P-as-$sid' is up; this session's box is '$P-q-$sid' (started from another directory): -b $P-q-$sid" \
-    "$(se "$P-q-$sid" "$repo" env OMABOX_AGENT=a-q "$CLI" run -- true)"
   check_eq "...an agent without an id: the hint, as before" \
-    "omabox: no box '$P-as-$sid' is up; this session's box is '$P-q-$sid' (started from another directory): -b $P-q-$sid" \
-    "$(se "$P-q-$sid" "$repo" env OMABOX_AGENT= "$CLI" run -- true)"
+    "$qhint" "$(se "$P-q-$sid" "$repo" env OMABOX_AGENT= "$CLI" run -- true)"
   # (look app the same: a throwaway with only a sibling's box up, the hint with its own; #526)
   check_match "...look app, only a sibling's box up: its throwaway asked for" "--net is connected" \
     "$(se "$P-q-$sid" "$repo" env OMABOX_AGENT=a-x "$CLI" look app --net bogus -- true)"
-  check_eq "...look app, its own box up: the hint" \
-    "omabox: no box '$P-as-$sid' is up; this session's box is '$P-q-$sid' (started from another directory): -b $P-q-$sid" \
-    "$(se "$P-q-$sid" "$repo" env OMABOX_AGENT=a-q "$CLI" look app -- true)"
+  check_eq "...look app, a box up that may be its own: the hint" "$qhint" \
+    "$(se "$P-q-$sid" "$repo" env OMABOX_AGENT= "$CLI" look app -- true)"
   for ag in r q; do echo '{}' > "$sr/omabox/$P-$ag-$sid/box.json"; done
-  check_match "in another repo: the session's box named first" \
-    "no box '$P-as-$sid' is up; this session's box is '$P-r-$sid' \(started from another directory\): -b $P-r-$sid" \
+  check_eq "in another repo: the session's box named first" "$rhint" \
     "$(se "$P-r-$sid" "$repo" "$CLI" windows)"
   # #296: run -d there named the session's box after an `omabox up` of the derived name.
-  check_eq "...run -d there: only the session's box, no up of another" \
-    "omabox: no box '$P-as-$sid' is up; this session's box is '$P-r-$sid' (started from another directory): -b $P-r-$sid" \
+  check_eq "...run -d there: only the session's box, no up of another" "$rhint" \
     "$(se "$P-r-$sid" "$repo" "$CLI" run -d -- true)"
   # #327: a foreground run and a plain path there the same, not a throwaway nor the path of no box.
-  check_eq "...a foreground run there: the same, no throwaway (#327)" \
-    "omabox: no box '$P-as-$sid' is up; this session's box is '$P-r-$sid' (started from another directory): -b $P-r-$sid" \
+  check_eq "...a foreground run there: the same, no throwaway (#327)" "$rhint" \
     "$(se "$P-r-$sid" "$repo" "$CLI" run -- true)"
-  check_eq "...a plain path there: the same, no path of a box that is not there (#327)" \
-    "omabox: no box '$P-as-$sid' is up; this session's box is '$P-r-$sid' (started from another directory): -b $P-r-$sid" \
+  check_eq "...a plain path there: the same, no path of a box that is not there (#327)" "$rhint" \
     "$(se "$P-r-$sid" "$repo" "$CLI" path)"
   check_eq "...none: the up it needs" "omabox: run -d needs a box that is up (omabox up $P-as-$sid)" \
     "$(se "" "$repo" "$CLI" run -d -- true)"
   check_eq "up there: the session's box named, the new one still starts" \
-    "omabox: note: this session already has box $P-r-$sid (started from another directory); -b NAME to use it" \
+    "omabox: note: this session already has: -b $P-r-$sid ($unk)" \
     "$(se "$P-r-$sid" "$TMP" "$PROBE" _rust probe up_session_note "default-$sid")"
   check_eq "...nothing when it has none" "" "$(se "$P-r-0000beef" "$TMP" "$PROBE" _rust probe up_session_note "default-$sid")"
   check_match "...a name given: as before" "no box 'nope' is up \(up: " "$(se "$P-r-$sid" "$TMP" "$CLI" windows -b nope)"
@@ -7639,12 +7660,12 @@ t_unit_agent_session() {
   dn() { local up=$1; shift; se "$up" "$repo" sh -c '"$0" down "$@"; echo "rc=$?"' "$CLI" "$@"; }
   jq -n --arg d "$HOME/code/proj" '{dir: $d}' > "$sr/omabox/$P-r-$sid/box.json"
   check_eq "down where no box has the derived name: the session's box named, with its down -b (#262)" \
-    "omabox: no box '$P-as-$sid'; this session has '$P-r-$sid' (started in ~/code/proj): omabox down -b $P-r-$sid"$'\n'"rc=1" \
+    "omabox: no box '$P-as-$sid'; this session has '$P-r-$sid' (started in ~/code/proj; $unk): omabox down -b $P-r-$sid if it is yours"$'\n'"rc=1" \
     "$(dn "$P-r-$sid $P-r-0000beef")"
   check_match "...two: both, each with its down (one from before dir was kept: no 'started in')" \
-    "^omabox: no box '$P-as-$sid'; this session has '$P-(r|q)-$sid'[^;]*: omabox down -b $P-(r|q)-$sid; '$P-(r|q)-$sid'.*: omabox down -b $P-(r|q)-$sid"$'\n'"rc=1\$" \
+    "^omabox: no box '$P-as-$sid'; this session has '$P-(r|q)-$sid' [^:]*: omabox down -b $P-(r|q)-$sid if it is yours; '$P-(r|q)-$sid'.*: omabox down -b $P-(r|q)-$sid if it is yours"$'\n'"rc=1\$" \
     "$(dn "$P-r-$sid $P-q-$sid")"
-  check_match "......the old one without a dir" "'$P-q-$sid': omabox down -b $P-q-$sid" "$(dn "$P-r-$sid $P-q-$sid")"
+  check_match "......the old one without a dir" "'$P-q-$sid' \\($unk\\): omabox down -b $P-q-$sid" "$(dn "$P-r-$sid $P-q-$sid")"
   check_eq "...none of the session's up: no box, as before (exit 0)" "omabox: no box '$P-as-$sid'"$'\n'"rc=0" "$(dn "$P-r-0000beef")"
   check_eq "...a name given: as before" "omabox: no box 'nope'"$'\n'"rc=0" "$(dn "$P-r-$sid" -b nope)"
   # #295 (finding 599): who started a box (box.json's session and dir) and who used it last (its used
@@ -7657,11 +7678,13 @@ t_unit_agent_session() {
     $'\n'"  started in ~/code/proj \\(this agent session; which agent is a guess, by directory\\)"$'\n' \
     "$(se "$P-r-$sid" "$TMP" "$CLI" ls)"$'\n'
   # finding 259: `down` with no name lets select_box derive it, so the fallback above applies to it too
-  # (it passed the derived name as if given, and `omabox down` outside a repo found no box). Last: it
-  # takes the stand-in down.
-  out=$(se "$P-r-$sid" "$TMP" "$CLI" down)
-  check_match "down with no name outside a repo: the session's one box, taken down" "box '$P-r-$sid' down" "$out"
-  check_fails "...its dir gone" test -e "$sr/omabox/$P-r-$sid"
+  # (it passed the derived name as if given, and `omabox down` outside a repo found no box); since #686
+  # only for a box this agent started for certain. Last: they take the stand-in down.
+  check_eq "down with no name outside a repo, by no named agent: refused, the box named (#686)" \
+    "omabox: no box 'default-$sid'; this session has '$P-r-$sid' (started in ~/code/proj; $unk): omabox down -b $P-r-$sid if it is yours"$'\n'"rc=1" \
+    "$(se "$P-r-$sid" "$TMP" sh -c '"$0" down; echo "rc=$?"' "$CLI")"
+  out=$(se "$P-r-$sid" "$TMP" "$CLI" down -b "$P-r-$sid")
+  check_match "...by its name: down" "box '$P-r-$sid' down" "$out"
   check_match "...warned first: started elsewhere and used just now, it may be another agent's (#295)" \
     "omabox: warning: box '$P-r-$sid' may be another agent's: started in ~/code/proj \\(this agent session\\), used [0-9]+s ago; taking it down" \
     "$out"
@@ -7732,6 +7755,85 @@ t_unit_agent_session() {
     "warning: box '$own' was started in ~/code/proj \\(this agent session, the main agent\\), used [0-9]+s ago; this command does not say which agent it is, so the box may be its own; taking it down" \
     "$(se "$own" "$TMP" "$CLI" down -b "$own")"
   rm -f "$sr/omabox/.taken-"*
+  # #694: this agent's box, used last through a script or a variable (no mark): its own, no warning.
+  standin
+  jq -n --arg d "$HOME/code/proj" --arg s "$sid" '{dir: $d, session: $s, agent_id: "main"}' > "$sr/omabox/$own/box.json"
+  printf '%s\t%s\n' "$sid" "$HOME/elsewhere" > "$sr/omabox/$own/used"
+  # (and with no name, outside a repo: the session's own box by its name's end, as #259)
+  check_eq "an agent's own box last used by an unmarked command: down, no warning (#694)" \
+    "omabox: note: no box 'default-$sid'; using the one this agent has up, '$own' (-b $own names it)"$'\n'"omabox: box '$own' down" \
+    "$(se "$own" "$TMP" env OMABOX_AGENT=main "$CLI" down)"
+  check_fails "...and no note left" test -e "$sr/omabox/.taken-$own"
+  # #686: boxes named by hand, the session's by box.json. mk NAME SESSION [AGENT [USER [OWNER]]]
+  mk() {
+    mkdir -p "$sr/omabox/$1"; echo "{\"child-pid\": $sb}" > "$sr/omabox/$1/info.json"
+    jq -n --arg d "$HOME/code/proj" --arg s "$2" --arg a "${3:-}" --arg o "${5:-}" \
+      '{dir: $d, session: (if $s == "" then null else $s end)} + (if $a == "" then {} else {agent_id: $a} end) +
+       (if $o == "" then {} else {owner: ($o | tonumber)} end)' > "$sr/omabox/$1/box.json"
+    [ -z "${4:-}" ] || printf '%s\t/x\tagent=%s\n' "$sid" "$4" > "$sr/omabox/$1/used"
+  }
+  # m WD CMD...: as the main agent, the boxes as mk left them, then the status
+  m() { local wd=$1; shift; se "" "$wd" env OMABOX_AGENT=main sh -c '"$@"; echo "rc=$?"' _ "$@"; }
+  local hand=$P-demo
+  standin; rm -rf "$sr/omabox/$P-"*; mk "$hand" "$sid" main
+  check_eq "a box named by hand is this agent's own: used, said (#686)" \
+    "omabox: note: no box 'default-$sid'; using the one this agent has up, '$hand' (-b $hand names it)"$'\n'"$sr/omabox/$hand"$'\n'"rc=0" \
+    "$(m "$TMP" "$CLI" path)"
+  check_eq "...once" "$sr/omabox/$hand"$'\n'"rc=0" "$(m "$TMP" "$CLI" path)"
+  check_match "...said again for another name it stands for" "^omabox: note: no box '$P-as-$sid'; using the one" "$(m "$repo" "$CLI" path)"
+  check_eq "...down does not take it: named with its down, exit 1" \
+    "omabox: no box 'default-$sid'; this session has '$hand' (started in ~/code/proj): omabox down -b $hand"$'\n'"rc=1" \
+    "$(m "$TMP" "$CLI" down)"
+  check "...it is still there" test -e "$sr/omabox/$hand/box.json"
+  mk "$P-demo2" "$sid" main
+  local two="omabox: no box 'default-$sid' is up; this session has: -b $hand (this agent's), -b $P-demo2 (this agent's)$whole"
+  check_eq "...two: neither, -b first" "$two"$'\n'"rc=1" "$(m "$TMP" "$CLI" windows)"
+  check_match "...run refuses, no throwaway" "^omabox: no box 'default-$sid' is up; this session has: -b " "$(m "$TMP" "$CLI" run -- true)"
+  check_match "...run -d the same" "^omabox: no box 'default-$sid' is up; this session has: -b " "$(m "$TMP" "$CLI" run -d -- true)"
+  # A throwaway's options ask for a box of its own: never dropped for a box the caller did not name
+  # (up's refusal of --net bogus shows the throwaway asked for).
+  check_match "...run with a throwaway's options: its own box, theirs named" \
+    "^omabox: note: --net bogus: this runs in a box of its own, started with that; this session has: -b $hand \\(this agent's\\), -b $P-demo2 .*--net is connected" \
+    "$(m "$TMP" "$CLI" run --net bogus -- true | paste -sd' ')"
+  rm -rf "$sr/omabox/$P-demo2"
+  local v
+  for v in "run" "look app"; do
+    # shellcheck disable=SC2086  # (two words)
+    out=$(m "$TMP" "$CLI" $v --net bogus -- true | paste -sd' ')
+    check_match "...one box: $v with a throwaway's options does not take it" \
+      "^omabox: note: --net bogus: this runs in a box of its own, started with that; this session has: -b $hand \\(this agent's\\) .*--net is connected" "$out"
+    check_fails "......none ignored" grep -q ignored <<<"$out"
+  done
+  check_match "...run -d, which starts no box: refused, the box named" \
+    "^omabox: no box 'default-$sid' is up; this session has: -b $hand \\(this agent's\\)" "$(m "$TMP" "$CLI" run -d --net isolated -- true)"
+  mk "$P-demo2" "$sid" main "" 1
+  check_eq "...a throwaway is none of them" "$sr/omabox/$hand"$'\n'"rc=0" "$(m "$TMP" "$CLI" path)"
+  mk "$P-demo2" "$sid"
+  check_match "...one started in a script (no agent named): not guessed" \
+    "this session has: -b $hand \\(this agent's\\), -b $P-demo2 \\($unk\\)" "$(m "$TMP" "$CLI" windows)"
+  mk "$P-demo2" "$sid" a-q
+  check_eq "...a sibling subagent's: its own used" "$sr/omabox/$hand"$'\n'"rc=0" "$(m "$TMP" "$CLI" path)"
+  mk "$P-demo2" 0000beef main
+  check_eq "...another session's: its own used" "$sr/omabox/$hand"$'\n'"rc=0" "$(m "$TMP" "$CLI" path)"
+  rm -rf "$sr/omabox/$P-demo2"
+  mk "$hand" 0000beef main
+  check_eq "another session's box alone: never used" "$sr/omabox/default-$sid"$'\n'"rc=0" "$(m "$TMP" "$CLI" path)"
+  mk "$hand" ""
+  check_eq "...nor one started outside any session" "$sr/omabox/default-$sid"$'\n'"rc=0" "$(m "$TMP" "$CLI" path)"
+  mk "$hand" "$sid" main a-q
+  check_eq "this agent's box a subagent used last: not taken, named" \
+    "omabox: no box 'default-$sid' is up; this session has: -b $hand (this agent's, last used by subagent a-q)$whole"$'\n'"rc=1" \
+    "$(m "$TMP" "$CLI" windows)"
+  check_eq "...nor taken down" \
+    "omabox: no box 'default-$sid'; this session has '$hand' (started in ~/code/proj; this agent's, last used by subagent a-q): omabox down -b $hand if it is yours"$'\n'"rc=1" \
+    "$(m "$TMP" "$CLI" down)"
+  mk "$hand" "$sid" main main; echo 2h > "$sr/omabox/.expired-default-$sid"; touch -d '-1 min' "$sr/omabox/$hand/info.json"
+  check_match "the default box went idle since: said, with this one, not moved to it" \
+    "^omabox: box 'default-$sid' went down after 2h idle .*; this session has: -b $hand \\(this agent's\\)" "$(m "$TMP" "$CLI" windows)"
+  touch -d '-2 min' "$sr/omabox/.expired-default-$sid"
+  check_eq "...one started after that: used" "$sr/omabox/$hand"$'\n'"rc=0" "$(m "$TMP" "$CLI" path)"
+  rm -f "$sr/omabox/.expired-"*
+  kill -KILL "$sb" 2>/dev/null  # (up still, and unshare -f takes no TERM)
   kill "$su" 2>/dev/null; wait "$su" 2>/dev/null
   rm -f "$sr/omabox/.down-"*
 }
@@ -7816,7 +7918,7 @@ t_agent_session() {
   # (bash's reaper slept in a child; the Rust half's says how often it looks in reap.log, finding 471)
   polls_every() { pgrep -fx "sleep $2" -P "$(pgrep -f "omabox _reap $1 " | head -1)" >/dev/null ||
     grep -qE "watching it every $2 s($|,)" "$XDG_RUNTIME_DIR/omabox/$1/reap.log" 2>/dev/null; }
-  agent "$s1" & local a1=$!
+  OMABOX_AGENT=main agent "$s1" & local a1=$!
   agent "$s2" --idle 45m & local a2=$!
   agent "$s7" --idle 0 & local a7=$!
   check "the sessions' boxes start" until_ok 40 test -e "$TMP/ag-$a1" -a -e "$TMP/ag-$a2" -a -e "$TMP/ag-$a7"
@@ -7828,7 +7930,7 @@ t_agent_session() {
   check "--idle 0: a reaper still watches the agent, once a minute (not every 5 s)" until_ok 5 polls_every "$b7" 60
   check_eq "session 1's commands reach its box" "$b1" "$(as "$s1" run -- sh -c 'echo $OMABOX_NAME')"
   check_eq "...from a directory in no repo too (#136)" "$b1" \
-    "$(cd "$TMP" && env -u OMABOX -u OMABOX_IDLE CLAUDE_CODE_SESSION_ID="$s1" "$CLI" run -- sh -c 'echo $OMABOX_NAME' 2>/dev/null)"
+    "$(cd "$TMP" && env -u OMABOX -u OMABOX_IDLE CLAUDE_CODE_SESSION_ID="$s1" OMABOX_AGENT=main "$CLI" run -- sh -c 'echo $OMABOX_NAME' 2>/dev/null)"
   as "$s2" down >/dev/null 2>&1
   check_eq "session 2's down leaves session 1's box up" up "$(state_of "$b1")"
   as "$s1" up "$named" --no-shell --idle 30s >/dev/null 2>&1
@@ -8621,12 +8723,13 @@ t_seat_check() {
   rm -rf "$r"
 }
 
-# #301: a host path in run's command that the box has elsewhere or not at all is said before it runs:
+# #301: a host path in run's command that the box has elsewhere or not at all is said, before it runs
+# (with -d after, as the last line, #687):
 # a scratch file, the box HOME's host path, a --plugin folder mounted at its id, a build dir in
 # LD_LIBRARY_PATH; run -d names its log as the box has it too, for a command run there. up says
 # where a --plugin folder is.
 t_host_paths() {
-  local B=$P-hp s=$TMP/hp-src h out lg
+  local B=$P-hp s=$TMP/hp-src h out lg j rc
   rm -rf "$s"; mkdir -p "$s/plug" "$s/lib" "$TMP/$P-hpt"; echo one > "$s/a"
   echo '{"id": "hp.plug", "schemaVersion": 1}' > "$s/plug/manifest.json"; echo 'echo helper' > "$s/plug/h.sh"
   # (a plugin only where Omarchy is, #247: a plain box's checks leave its out)
@@ -8663,6 +8766,31 @@ t_host_paths() {
   check_match "run -d: a host path the box has not, said though its app stays (#647)" "note: $s/a is not in box '$B' " \
     "$(ob run -b "$B" -d -- sh -c 'exec sleep 30' "$s/a" 2>&1 >/dev/null)"
   check "...a command in the box reads it there" ob wait until -b "$B" --timeout 10 -- grep -q said-301 "${lg:-/none}"
+  # #687: with -d the note is the last line, after "started", what --wait says and a job's end: the
+  # lines agents keep.
+  check_match "run -d: the note is after started (#687)" "^omabox: note: $s/a is not in box" \
+    "$(ob run -b "$B" -d -- sh -c 'exec sleep 30' "$s/a" 2>&1 >/dev/null | tail -1)"
+  out=$(ob run -b "$B" -d --wait -- env "LOG=$h/app.log" foot 2>&1)
+  check_match "run -d --wait: the last line, after satisfied (#687)" "satisfied: settled.*note: $h/app.log is box '$B''s HOME [^|]*in the box it is /home/sbx/app.log\$" "$(paste -sd'|' <<<"$out")"
+  check_eq "...said once" 1 "$(grep -c "note: $h/app.log" <<<"$out")"
+  rc=0; out=$(ob run -b "$B" -d -- cat "$s/a" 2>&1 >/dev/null) || rc=$?
+  check_match "run -d, over at once: the last line, its status kept (#687)" "^1 omabox: note: $s/a is not in box" "$rc $(tail -1 <<<"$out")"
+  # (a wait cut short, by the caller's own timeout: an app that cannot write there may never settle)
+  rc=0; out=$(timeout 4 "$CLI" run -b "$B" -d --wait --start 30s -- sh -c "sleep 20; : > $h/app.log" 2>&1 >/dev/null) || rc=$?
+  check_match "run -d --wait ended by a TERM: said on the way out, once (#687)" \
+    "^124 omabox: started in [^|]*[|]omabox: note: $h/app.log is box '$B''s HOME [^|]*\$" "$rc $(paste -sd'|' <<<"$out")"
+  # #687: a file the command is to create, in a folder the host has and the box does not.
+  out=$(ob run -b "$B" -- sh -c "true $s/new.log" 2>&1)
+  check_match "run: a path that is not there yet, its folder the host's only (#687)" \
+    "note: $s/new.log is not in box '$B', nor is its folder $s, which is the host's: a file the command is to write goes in the box HOME \(omabox path --home; /home/sbx in the box\)" "$out"
+  check_eq "...nothing for a folder both have, or neither" "" "$(ob run -b "$B" -- true /tmp/new-687.log "$s/none/new.log" /home/sbx/new.log 2>&1)"
+  # #695: a job a signal ended leaves nothing of the script's own in its log but one plain line.
+  j=$(ob run -b "$B" -d -q -- sh -c 'echo said-695; exec sleep 31')
+  ob run -b "$B" -- pkill -9 -f 'sleep 31' >/dev/null 2>&1
+  ob wait job "$j" -b "$B" --timeout 10 >/dev/null 2>&1
+  check_eq "a job killed: one plain line in its log (#695)" "said-695|omabox: the command was killed by SIGKILL (137)" \
+    "$(ob log -b "$B" run "$j" 2>/dev/null | paste -sd'|')"
+  check_fails "...and jobs no longer lists it" grep -q '"pid": *'"$j"'\b' <<<"$(ob jobs -b "$B" --json 2>/dev/null)"
   ob run -b "$B" -- pkill -x sleep >/dev/null 2>&1
   ob down "$B" >/dev/null 2>&1
   # A throwaway's (outside any repo): the mount on run's own command line.
@@ -8681,6 +8809,28 @@ t_host_paths() {
   check_match "...a path through a link, not mounted: the note names the link" \
     "run --ro-bind $lk/far mounts it \($lk/far is a link to $tg on the host: it goes in at both paths\)" "$out"
   rm -rf "$s" "$TMP/$P-hpt" "$lk" "$tg"
+}
+
+# #686: a box named by hand, used with no -b from a repo it does not have: said that the command runs
+# in the box HOME, once a repo; and a throwaway's options get a throwaway, not that box.
+t_run_other_repo() {
+  local B=$P-or r=$TMP/$P-orepo repo=$TMP/$P-orepo1 out sid
+  sid=11111111-2222-4333-8444-5557$(printf '%08d' $(( $$ % 100000000 )))
+  rm -rf "$r" "$repo"; mkdir -p "$r/sub"; git init -q "$r"; git init -q "$repo"; echo x > "$r/Makefile"
+  or() { local d=$1; shift; (cd "$d" && env -u OMABOX -u OMABOX_SESSION CLAUDE_CODE_SESSION_ID="$sid" OMABOX_AGENT=main "$CLI" "$@" 2>&1); }
+  out=$(or "$repo" up "$B" --no-shell --net isolated) || { no "up" "$out"; return; }
+  out=$(or "$r" run -- pwd | paste -sd'|')
+  check_match "run in a repo the agent's one box has not: said, with where it runs (#686)" \
+    "using the one this agent has up, '$B' [^|]*[|]omabox: note: this repo, $r, is not in box '$B': the command runs in the box HOME \(/home/sbx\), with none of its files; omabox up here [^|]*[|]/home/sbx\$" "$out"
+  check_eq "...once" /home/sbx "$(or "$r/sub" run -- pwd)"
+  check_eq "...not in the box's own repo" "$repo" "$(or "$repo" run -- pwd | tail -1)"
+  check_fails "......nor a word of it" grep -q "this repo" <<<"$(or "$repo" run -- pwd)"
+  check_eq "...nor with -b" /home/sbx "$(rm -f "$XDG_RUNTIME_DIR/omabox/$B/noted-repos"; or "$r" run -b "$B" -- pwd)"
+  out=$(or "$r" run --no-shell --net isolated -- sh -c 'echo "in $OMABOX_NAME"; ls' | paste -sd'|')
+  check_match "run --net isolated there: a throwaway, with the repo (#686)" \
+    "note: --no-shell --net isolated: this runs in a box of its own, [^|]*-b $B .*[|]in [^|]*-run[0-9]+[|]Makefile[|]sub\$" "$out"
+  or "$repo" down -b "$B" >/dev/null
+  rm -rf "$r" "$repo"
 }
 
 # #335, finding 589: a run -d job whose Wayland connection Hyprland closed for a protocol error says
@@ -32612,7 +32762,7 @@ t_gpu_shared_nvidia() {
 
 UNIT=(t_unit_json t_unit_frames t_unit_fd_exposed t_unit_flag_forms t_unit_exit_codes t_unit_cli_contract t_unit_tree_layer t_unit_tree_controls t_unit_ns_fds t_unit_rec_ff t_unit_gdb_crashes t_unit_home_secrets t_unit_down_jail_race t_unit_calibrate t_unit_sheet t_unit_git_dirs t_unit_on_box_kill t_unit_monitors t_unit_agent_session t_unit_orphan t_unit_clip t_unit_keys_to_box t_unit_shot_hidden t_unit_config t_unit_shot_fit t_unit_bar_seed_note t_unit_bar_filter t_unit_wait t_unit_wait_facts t_unit_pixel t_unit_gpu t_unit_cpu t_unit_pointer t_unit_window_select t_unit_guard_exec_host t_unit_guard_omarchy_shell t_unit_guard_theme_set t_unit_guard_dispatcher t_unit_layout t_unit_parse_mode t_unit_record t_unit_scene t_unit_duration t_unit_deprecated t_unit_mount_rules t_unit_refusals t_unit_run_named_dead t_unit_cli t_unit_uwsm_guard t_unit_install t_unit_host_session t_unit_guard_settings t_unit_guard_codex_merge t_unit_theme_dir t_unit_plugin_cmd t_unit_plugin_link t_unit_shell_warnings t_unit_xwayland t_unit_desk_shell t_unit_no_seed t_unit_desk_fonts t_unit_version t_unit_skill_tools t_unit_bash_changes t_unit_omarchy_contract t_unit_omarchy45 t_unit_inotifywait t_unit_monitor_add_window t_unit_signal_cleanup t_unit_capture_errors t_unit_jailed_caller t_unit_broker_side t_unit_cli_opts t_unit_skill_opts t_unit_rust_ignored t_unit_saves t_unit_host_dispatch t_unit_bench_checks t_unit_mutants
   t_unit_aquamarine t_unit_aq_runpath t_unit_theme_check t_unit_aq_worktree t_unit_setup t_unit_docs t_unit_release t_unit_package_retries t_unit_no_theme t_unit_hyprland t_unit_quickshell t_unit_registry t_unit_leak_scan t_unit_evidence t_unit_jail_policy t_unit_jail_covers t_unit_jail_paths t_unit_relay t_unit_broker_units t_unit_inspect t_unit_parallel t_unit_which t_unit_brief t_unit_run_job t_unit_replace_others t_unit_link_out t_unit_user_unit t_unit_run_cwd_note t_unit_check t_unit_standin_mounts t_unit_doctor t_unit_session_scan t_unit_desk_copy t_unit_autostart t_unit_desk_shell_lua t_unit_missing_hook t_unit_inbox_refusals)
-BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_home_linked t_desk_dms t_desk_waybar t_desk_source t_up_pkg t_pkg_stamp t_pkg_prune t_aur_build t_aur_recipe t_aur_home t_aur_out t_pkg_caches t_pkg_tools t_tools_ns t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_gdb_app_crash t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_tree_webkit t_run_splash t_run_wait_closed t_run_wait_closed_menu t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_ask t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_edges t_record_input t_record_hold t_record_frames_log t_frames t_frames_nvidia t_gpu_shared t_record_shared t_handover t_vulkan_nvidia t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_reaper_kept t_caller_fds t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_file_transfer t_stock_bar t_saves t_save_killed t_save_paused t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
+BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_home_linked t_desk_dms t_desk_waybar t_desk_source t_up_pkg t_pkg_stamp t_pkg_prune t_aur_build t_aur_recipe t_aur_home t_aur_out t_pkg_caches t_pkg_tools t_tools_ns t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_gdb_app_crash t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_tree_webkit t_run_splash t_run_wait_closed t_run_wait_closed_menu t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_ask t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_edges t_record_input t_record_hold t_record_frames_log t_frames t_frames_nvidia t_gpu_shared t_record_shared t_handover t_vulkan_nvidia t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_run_other_repo t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_reaper_kept t_caller_fds t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_file_transfer t_stock_bar t_saves t_save_killed t_save_paused t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
   t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_same_title t_tree_same_title_open t_tree_qt_log t_read_processes t_tree_cuts t_tree_long_text t_tree_absent t_tree_password t_controls t_controls_cmd t_act t_press t_press_opened t_shot_after t_press_text t_press_more t_press_answers t_press_reach t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_bar t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_seed_unloaded t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_hyprland_folder_libs t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_stock)
 
 # The tests of what only Omarchy has (#247): its shell, bar and widget, plugins, themes, the desk's

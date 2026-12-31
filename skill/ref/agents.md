@@ -98,8 +98,12 @@ sibling's: `ls` says where each was started and by which agent, and `down` warns
 agent used just now). The agent is known in Claude Code under the guard (a hook adds a `#
 omabox-agent=ID` comment line to your omabox commands: leave it) or from `OMABOX_AGENT`; without
 either, `ls` says "which agent is a guess, by directory", and `down` that one side "does not say which
-agent". A script you leave running (`bash x.sh &`) loses it: start it with `OMABOX_AGENT=ID`. With
-it, "no box 'X' is up" names your own boxes first and another agent's as theirs (`another agent's in
+agent". Any script that runs omabox loses the mark (`bash x.sh`, left running or not), and so does omabox
+run through a variable (`$B windows`): `OMABOX_AGENT=ID` before the script, or exported in it, keeps it.
+A command without `-b` uses the one box you have up, if you started it for certain (from a repo that box
+has not, `run` says its command runs in the box HOME; `run` or `look` with `up`'s options, `--net
+isolated`, gets a throwaway with them instead); else
+"no box 'X' is up" names your own boxes first, each with its `-b`, and another agent's as theirs (`another agent's in
 this session: NAME (subagent ID)`): leave those to their agent, `omabox up --new` your own. With only another agent's box up, `run`
 starts a throwaway box as with none (a note names theirs), and `run -d`, `path` and `look` act as
 with no box: a sibling's box is used only when you name it with `-b`.

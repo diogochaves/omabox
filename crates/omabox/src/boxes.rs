@@ -777,11 +777,21 @@ pub fn need_box(ctx: &Ctx) -> Res<()> {
             return Ok(());
         }
     }
+    let others_up = if ctx.name_derived {
+        select::session_boxes(ctx)
+    } else {
+        select::SessionBoxes::default()
+    };
     let expired = ctx.in_boxes(cat!(".expired-", ctx.name));
     if expired.is_file() {
         let idle = std::fs::read(&expired)
             .map(|v| strip_nl(&v))
             .unwrap_or_default();
+        let also = if others_up.any_mine() {
+            cat!("; this session has: ", others_up.choices())
+        } else {
+            Vec::new()
+        };
         crate::exit::code("box_expired");
         return Err(ctx.die(cat!(
             "box '",
@@ -790,7 +800,8 @@ pub fn need_box(ctx: &Ctx) -> Res<()> {
             idle,
             " idle (start it again with: omabox up ",
             ctx.name,
-            "; --idle 0 keeps it)"
+            "; --idle 0 keeps it)",
+            also
         )));
     }
     // How its Hyprland ended, when labwc said (#232).
@@ -811,50 +822,10 @@ pub fn need_box(ctx: &Ctx) -> Res<()> {
             ")"
         )));
     }
-    // A name derived in another directory than the session's box was started in (issue #136): that
-    // box first, by name.
-    // With agents named (#519), the caller's own first, another agent's said to be theirs.
-    let (mine, others) = if ctx.name_derived {
-        select::session_boxes_by_agent(ctx)
-    } else {
-        (Vec::new(), Vec::new())
-    };
-    let tail = select::others_tail(&others);
-    match mine.as_slice() {
-        [] if others.is_empty() => {}
-        [] => {
-            crate::exit::code("no_box");
-            return Err(ctx.die(cat!(
-                "no box '",
-                ctx.name,
-                "' is up; this agent has none in this session (another agent's: ",
-                select::others_text(&others),
-                "): omabox up starts its own, -b NAME uses another's"
-            )));
-        }
-        [one] => {
-            crate::exit::code("no_box");
-            return Err(ctx.die(cat!(
-                "no box '",
-                ctx.name,
-                "' is up; this session's box is '",
-                one,
-                "' (started from another directory): -b ",
-                one,
-                tail
-            )));
-        }
-        _ => {
-            crate::exit::code("no_box");
-            return Err(ctx.die(cat!(
-                "no box '",
-                ctx.name,
-                "' is up; this session's boxes are ",
-                mine.join(&b' '),
-                " (started from other directories): -b NAME",
-                tail
-            )));
-        }
+    // The boxes this session has up under other names (#136, #519, #686), by name, first.
+    if let Some(t) = select::no_box_text(ctx, &others_up) {
+        crate::exit::code("no_box");
+        return Err(ctx.die(t));
     }
     // Taken down by a `down` (#295): when, and by whom.
     if let Some(n) = crate::whose::taken_note(ctx, &crate::whose::me()) {

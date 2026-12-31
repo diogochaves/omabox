@@ -96,7 +96,7 @@ click` (#590).
   host`. If omabox is gone (deleted without `guard off`), the hook applies nothing
   and says so in one line. Beside it, a `PreToolUse` hook on Bash (`omabox _agent-hook`, ~1 ms)
   tells omabox which agent runs a command: a command that runs omabox (`omabox ...`, `bin/omabox
-  ...`, after `;`, `|`, `&`, `(`, `do` and the like, `timeout 5`, or in the string of a `bash -c`; not
+  ...`, after `;`, `|`, `&`, `(`, `do` and the like, `timeout 5` or `flock LOCK`, or in the string of a `bash -c`; not
   one that only has the word in an argument, a quoted string, a heredoc or a path, `grep 'omabox log'
   notes.txt`) gets a comment line `#
   omabox-agent=ID` (the subagent's id, `main` for the main agent), which omabox reads from the shell

@@ -27,6 +27,30 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 - `windows`, `tree`, `controls` and `press --no-changes` take about half the time on a small window, and `press`, `press
   --text`, `keys` and `shot --window` 10 to 20 % less: Hyprland is asked once for what a call needs, and a jq is no longer
   started for each plain field ([#705](https://github.com/diogochaves/omabox/issues/705)).
+### Changed
+- A command with no `-b` uses the one box its agent has up, whatever its name and from any directory, and says so once: a
+  box started as `omabox up demo` no longer needs `-b demo` on every line. It must be that agent's for certain. With several,
+  or one that may be another agent's (a sibling subagent's, one started in a script), nothing is guessed: the error names
+  each with its `-b`, and `run` refuses where it started a throwaway. A `run` or `look` with `up`'s options (`--net isolated`)
+  still gets a throwaway with them, and a `run` from a repo that box does not have says that its command runs in the box
+  HOME. `down` with no name still takes only the session's
+  default box; for any other it names the box and its `down` line, and exits 1
+  ([#686](https://github.com/diogochaves/omabox/issues/686)).
+- Outside a repo, a command or a `down` with no `-b` no longer takes the session's one box when no agent is named on both
+  sides (an agent without `omabox guard on` or `OMABOX_AGENT`): that box may be a subagent's. The error gives the `-b` to
+  use ([#686](https://github.com/diogochaves/omabox/issues/686)).
+
+### Fixed
+- A box started with `flock LOCK omabox up` records its agent, in Claude Code under the guard
+  ([#694](https://github.com/diogochaves/omabox/issues/694)).
+- `down` no longer warns an agent about its own box because a script or a `$B` used it last
+  ([#694](https://github.com/diogochaves/omabox/issues/694)).
+- `run -d` says that its command names a host path the box has elsewhere, or not at all, as its last line, after `started`
+  and `satisfied`, or as a `--wait` is interrupted: it came first, where `2>&1 | tail -2` cut it. A file that does not exist yet, in a folder only the host
+  has (a log the app is to create), is said too ([#687](https://github.com/diogochaves/omabox/issues/687)).
+- A `run -d` app that crashed or was killed (`pkill -9`) no longer leaves a line of omabox's own script in its log, but a
+  plain one: `omabox: the command was killed by SIGKILL (137)`
+  ([#695](https://github.com/diogochaves/omabox/issues/695)).
 
 ## 1.21.0 — 2026-12-30
 

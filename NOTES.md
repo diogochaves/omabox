@@ -19097,6 +19097,44 @@ from them.
     - By reading, not seen: one unchanged look after the turn back to the start passed for the start, so a turn
       not drawn yet would have ended the walk with all above unseen. Two are needed, as at the end.
 
+985. **A box is the session's by box.json, and used without -b only when it is the caller's for certain**
+    (2026-12-30, #686; follows 88, 411, 599, 790, 792, 793; ends 411's "waits for an owner"). `session_boxes`
+    went by the name's end, so `omabox up demo` hid its box from its own agent. It now reads box.json `session`
+    and splits the boxes in three: own, unsure, another agent's.
+    - Own needs both sides to name one agent. "No agent named, so as before" was rejected: a script's or a
+      `$B`'s command and a `flock` start look the same as a sibling's. So #136's fallback outside a repo, and
+      its `down` (259), are lost to an agent that names none (no guard, Codex, OpenCode).
+    - A box this agent started but another agent used last is unsure too: a main agent starts boxes for its
+      subagents (`up --new`, then `brief`), and its bare `keys` would land in one at work. A use with no agent
+      named, or the user's from a terminal, does not count.
+    - One unsure box beside an own one stops the fallback: "exactly one" cannot be told.
+    - The fallback also stops when the derived name's own box went idle or was taken down after the other box
+      started (`.expired-`, `.taken-` against info.json's time, which bwrap writes once): commands would move to
+      another box with that not said. A box started since is what the agent works in now.
+    - A throwaway (box.json `owner`) is never one of them: with `omabox run` going in the background, the next
+      command would land in it.
+    - Up's options on `run` or `look` (`--net isolated`) stop it: dropped with "ignored", as for a box of the derived
+      name, the command ran on the box's own network, in a box its caller never named. They get a throwaway.
+    - Left: a box with the derived name itself is used whoever started it (88), a sibling's too.
+986. **An agent's own box used through a script is still its own** (2026-12-30, #694; amends 599, 790). `down` warned
+    of the caller's own box after one `$B windows`, which carries no mark: when box.json names the caller and the
+    last user is of its session with no agent named, no warning and no `.taken-` note. A sibling's unmarked use
+    looks the same and is no longer warned of: the starter decides. `flock` is not like `timeout` in the hook's
+    scan: its first plain word is the lock file, `-c` after it takes a command line, and `flock 9` runs nothing.
+987. **The box HOME's host path is not made to work in the box** (2026-12-30, #687; amends 588). A link in the box's
+    runtime dir (`/run/user/UID/omabox/NAME/home` to its HOME) would cover config files too. Tried by hand in a real
+    box, with omabox run in it:
+    - The path is the one an omabox in the box gives its own box NAME, and the name comes from the repo's folder, so
+      both have the same one by default. `up NAME` there took the link's folder away with no word and put its own
+      box's HOME at the path: a log written through it went to the other box. Its `down NAME` said "down", exit 0,
+      of a box that never was, and removed it.
+    - `ls` there does not list it (no box.json), but `run`, `look`, `down` and `path` take a folder of that name for
+      a box's: `run` with no `-b` would refuse where it starts a throwaway (read in the code). An older omabox in the box too.
+    - Not a bind in its place: up ends a box with a mount under the runtime dir's path (S1).
+    - In a desk box the link names your real HOME's path, which on the host leads there (read, not tried).
+    So the note stays, as `run -d`'s last lines. A plain `run` says it before the command, which may never end. A path
+    inside a config file is still not noted: nothing reads those files.
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.

@@ -12,7 +12,7 @@ use crate::exit::{Ctx, Res, muted, say};
 use crate::jail::{in_jail, jail_id};
 use crate::jq::{self, Args};
 use crate::pidfd::Pidfd;
-use crate::select::{others_tail, select_box, session_boxes_by_agent};
+use crate::select::{SessionBoxes, others_tail, select_box, session_boxes};
 use crate::shell;
 use std::time::Duration;
 
@@ -296,39 +296,24 @@ pub fn prune_marks(ctx: &Ctx) {
 }
 
 /// `down` found no box under the name: said. A name derived here (no -b) while this agent session
-/// has boxes up under others, started from other directories (#262), names each and the down that
-/// takes it, and fails: the agent's box is still up.
+/// has boxes up under others (#262, #686) names each and the down that takes it, and fails: the
+/// agent's box is still up. Another agent's (#519) are said to be theirs, with no down.
 fn down_none(ctx: &Ctx) -> bool {
-    // With agents named (#519), only the caller's own get a down -b; another agent's are said to be
-    // theirs.
-    let (mine, others) = if ctx.name_derived {
-        session_boxes_by_agent(ctx)
+    let b = if ctx.name_derived {
+        session_boxes(ctx)
     } else {
-        (Vec::new(), Vec::new())
+        SessionBoxes::default()
     };
-    let tail = others_tail(&others);
-    if mine.is_empty() {
+    let tail = others_tail(&b.others);
+    if !b.any_mine() {
         say(cat!("no box '", ctx.name, "'", tail));
         return true;
-    }
-    let home = shell::env_or_empty("HOME");
-    let mut has = Vec::new();
-    for n in &mine {
-        let dir = crate::paths::home_short(&BoxMeta::load(&cat!(ctx.boxes, "/", n)).dir, &home);
-        if !has.is_empty() {
-            has.extend_from_slice(b"; ");
-        }
-        has.extend(cat!("'", n, "'"));
-        if !dir.is_empty() {
-            has.extend(cat!(" (started in ", dir, ")"));
-        }
-        has.extend(cat!(": omabox down -b ", n));
     }
     say(cat!(
         "no box '",
         ctx.name,
         "'; this session has ",
-        has,
+        b.downs(ctx),
         tail
     ));
     false

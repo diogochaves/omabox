@@ -154,6 +154,11 @@ enum Next {
     Wrapped,
     /// The value of a wrapper's option.
     Value,
+    /// After `flock`: its options, then its lock file; and the value of one of them.
+    Lock,
+    LockValue,
+    /// After the lock file: the command, or `-c` and a command line.
+    Locked,
     /// An argument of `bash` or `sh`; the one after its `-c` is a command line.
     Shell,
     /// The value of its `-o`.
@@ -282,6 +287,16 @@ impl Scan<'_> {
                 .all(|c| c.is_ascii_alphanumeric() || *c == b'_')
         });
         match next {
+            Next::Lock if w[0] == b'-' => match w {
+                b"--timeout" | b"--wait" | b"--conflict-exit-code" => Next::LockValue,
+                [_, b'-', ..] => next,
+                [.., b'w' | b'E'] => Next::LockValue,
+                _ => next,
+            },
+            Next::Lock => Next::Locked,
+            Next::LockValue => Next::Lock,
+            Next::Locked if w == b"-c" || w == b"--command" => Next::Line,
+            Next::Locked => self.after(Next::Command, w),
             Next::Command | Next::Wrapped if assigned => next,
             Next::Wrapped if w[0] == b'-' => match w {
                 // (those of env, exec, timeout and xargs whose value is no number)
@@ -301,6 +316,7 @@ impl Scan<'_> {
                 b"env" | b"exec" | b"time" | b"nice" | b"ionice" | b"timeout" | b"xargs"
                 | b"nohup" | b"setsid" | b"stdbuf" => Next::Wrapped,
                 b"bash" | b"sh" | b"dash" | b"zsh" => Next::Shell,
+                b"flock" => Next::Lock,
                 b"eval" => Next::Line,
                 _ => Next::Argument,
             },
@@ -439,11 +455,39 @@ pub fn last_user(d: &[u8]) -> Option<Caller> {
 /// a jailed caller's, which records its jail instead).
 pub fn started(d: &[u8]) -> Option<Caller> {
     let m = crate::boxmeta::BoxMeta::load(d);
+    let agent = starter_agent(&m);
     Some(Caller {
         session: m.session?,
         dir: m.dir,
-        agent: m.agent_id.as_deref().and_then(agent_id),
+        agent,
     })
+}
+
+/// The agent that started the box of M, when it named it (#502).
+pub fn starter_agent(m: &crate::boxmeta::BoxMeta) -> Option<Vec<u8>> {
+    m.agent_id.as_deref().and_then(agent_id)
+}
+
+/// Who used box dir D last, when that was another agent than ME of session SID by what it said:
+/// `subagent ID`, `the main agent` or `agent session X` (#686: the box may be in its hands now). None
+/// for a use that names no agent, a script's, or outside any session, the user's own.
+pub fn other_last_user(d: &[u8], sid: &[u8], me: &[u8]) -> Option<Vec<u8>> {
+    let l = last_user(d)?;
+    match (l.session, l.agent) {
+        (Some(s), _) if s != sid => Some(cat!("agent session ", s)),
+        (_, Some(a)) if a != me => Some(crate::select::agent_text(&a)),
+        _ => None,
+    }
+}
+
+/// Whether the box started by ST was last used by L in one session with ME, L not saying its agent,
+/// and ST is ME by name: ME's own, used through a script or a variable, which carries no mark (#694).
+fn own_unmarked(st: &Caller, l: &Caller, me: &Caller) -> bool {
+    me.agent.is_some()
+        && st.agent == me.agent
+        && same(st, me)
+        && l.agent.is_none()
+        && l.session == me.session
 }
 
 /// DIR with $HOME written ~.
@@ -554,7 +598,7 @@ pub fn by_another(d: &[u8], me: &Caller) -> bool {
     let Some(st) = started(d) else {
         return false;
     };
-    !same(&st, me) || last_user(d).is_some_and(|l| !same(&l, me))
+    !same(&st, me) || last_user(d).is_some_and(|l| !same(&l, me) && !own_unmarked(&st, &l, me))
 }
 
 fn taken_file(ctx: &Ctx) -> std::path::PathBuf {
@@ -785,6 +829,8 @@ mod tests {
             "rg 'a|omabox' x; cd ~/code/omabox",
             "ls 2>/dev/null >omabox &>omabox",
             "bash x.sh omabox",
+            "flock omabox ls",
+            "flock l grep omabox x",
             "bash x.sh -c 'omabox ls'",
             "git commit -m \"omabox: fix `foo(` parsing\"",
             "gh issue create --title \"omabox\" --body \"calls `print(` twice\"",
@@ -813,6 +859,14 @@ mod tests {
             "env -u X A=1 omabox up",
             "A='x y' B=2 exec omabox up",
             "time bin/omabox up",
+            // #694: flock skips its options and its lock file
+            "flock lock omabox up demo2",
+            "flock -w 60 /tmp/a.lock omabox up",
+            "flock -xw 60 /tmp/a.lock timeout 90 omabox up",
+            "flock --timeout 60 -E 9 \"$HOME/l\" A=1 bin/omabox up",
+            "flock --timeout=60 l bash -c 'omabox up'",
+            "nice -n 19 flock l -c 'cd x && omabox up'",
+            "(flock 9; omabox up) 9>l",
             "ls | xargs -I {} omabox down {}",
             "! omabox ls",
             "if omabox ls; then echo; fi",
@@ -1008,6 +1062,16 @@ mod tests {
         );
         assert_eq!(said(down_warning(&ctx, &c(Some(s), "/a"))), "none");
         assert_eq!(said(down_warning(&ctx, &ca(s, "/b", "main"))), "none");
+        // #694: its own, used last through a script or a variable, which carries no mark
+        used(&c(Some(s), "/c"));
+        assert_eq!(said(down_warning(&ctx, &ca(s, "/b", "main"))), "none");
+        assert!(!by_another(&ctx.d, &ca(s, "/b", "main")), "...nor noted");
+        used(&c(None, "/c"));
+        assert!(
+            said(down_warning(&ctx, &ca(s, "/b", "main"))).starts_with("box 'b' may be another"),
+            "...by a command outside the session: warned"
+        );
+        used(&ca(s, "/a", "main"));
         assert!(
             said(down_warning(&ctx, &ca(s, "/a", "a04f"))).starts_with(
                 "box 'b' may be another agent's: started in /a (this agent session, the main agent), used 0s ago;"

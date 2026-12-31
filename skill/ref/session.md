@@ -50,8 +50,10 @@ Sections:
   remake the files inside it, not the folder; or `down`, then `up` again.
 - A host path in `run`'s command that the box has elsewhere or not at all (a scratch file in the
   host's `/tmp`, `$(omabox path --home)/…`, a plugin's helper by its host path, a build dir in
-  `LD_LIBRARY_PATH`) is said before it runs, with its path in the box or the mount that brings it in.
-  The command still runs: give it the path the note names.
+  `LD_LIBRARY_PATH`) is said, with its path in the box or the mount that brings it in: before the command,
+  with `-d` as the last line. So is a file it is to create in a folder only the host has. The command still
+  runs: give it the path the note names. A path inside a file (an app's settings) gets no note: write
+  `/home/sbx/…` there (a desk box: its HOME's path), not what `path --home` prints.
 - **The user's fonts** (`~/.local/share/fonts`, `~/.fonts`) are mounted read-only at the same place in
   the box HOME, so a theme's or plugin's own faces draw as on the desk (`up` says it; `ls --json`:
   `desk_fonts`). Not in an `up --stock` box, nor an `up --clean` one (`--keep fonts` brings them), not with `up --no-seed

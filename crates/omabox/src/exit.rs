@@ -263,6 +263,8 @@ pub struct Ctx {
     pub d: Vec<u8>,
     /// NAME_DERIVED: the name came from default_name, not from the caller.
     pub name_derived: bool,
+    /// FELL_BACK: no box had that name, and the agent's one box was taken instead (#686).
+    pub fell_back: bool,
     /// PASS (run --pass): the caller's variables for the command, by name.
     pub pass: Vec<Vec<u8>>,
     /// ENVKV (run --env-file, then --env): KEY=VAL entries for the command, before --pass's.
@@ -281,6 +283,7 @@ impl Ctx {
             name: Vec::new(),
             d: Vec::new(),
             name_derived: false,
+            fell_back: false,
             pass: Vec::new(),
             envkv: Vec::new(),
             box_gone_said: false,

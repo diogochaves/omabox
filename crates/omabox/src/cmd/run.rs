@@ -15,7 +15,8 @@ use crate::jobs::{job_ended, job_note, job_record, job_replace, run_mark_begin, 
 use crate::num::ms_duration;
 use crate::repo::{jail_root, norepo_note, refuse_src, repo_top, run_cwd_note, run_link_notes};
 use crate::select::{
-    env_names_box, others_tail, others_text, own_session_box_up, select_box, session_boxes_by_agent,
+    env_names_box, others_tail, others_text, own_box_note, select_box, select_box_or_new,
+    session_boxes,
 };
 use crate::settle::{Settle, cursor_now, cursor_rect, settle_sent};
 use crate::shell::{self, Re};
@@ -285,7 +286,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     if (quiet || print_log || replace) && !detach {
         return Err(ctx.die("run: -q, --print-log and --replace go with -d"));
     }
-    select_box(ctx, &name)?;
+    select_box_or_new(ctx, &name, !up_args.is_empty())?;
     if box_alive(ctx)? {
         if !up_args.is_empty() {
             say(cat!(
@@ -304,14 +305,24 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         crate::cmd::reap::ensure(ctx); // (need_box's too, when it did not run)
         job_note(ctx); // (need_box's, when it did not run)
         run_link_notes(ctx, "down, then up", false, &cmd); // through a link out of the repo (#235)
-        run_cwd_note(ctx, "down, then up", &cmd); // a path in this dir the box does not have (#251)
+        // a path in this dir the box does not have (#251), else this repo, for a box not named (#686)
+        if !run_cwd_note(ctx, "down, then up", &cmd) && ctx.fell_back {
+            crate::repo::other_repo_note(ctx);
+        }
         crate::repo::mount_gone_notes(ctx); // a folder bound at up, replaced on the host since (#391)
         let words = [cmd.as_slice(), &ctx.envkv].concat();
-        crate::repo::host_path_notes(ctx, "down, then up", &words); // one the box has elsewhere, or not (#301)
+        // One the box has elsewhere, or not (#301), as it is before the command makes any.
+        let paths = crate::repo::host_path_notes(ctx, "down, then up", &words);
         crate::cmd::tree::bus_on_for(ctx, &cmd); // a Chromium with the flag joins its bus (#551)
         if detach {
+            // (however it goes, a TERM in --wait's wait too, which an app that cannot write there may
+            // well never end: the last lines are what a caller keeps, `2>&1 | tail -2`, #687)
+            let _last = (!paths.is_empty())
+                .then(|| crate::trap::on_exit(move || paths.into_iter().for_each(say)));
             return detached(ctx, &mut st, quiet, print_log, replace, &cmd);
         }
+        // (a command run to its end: before it, which may never end)
+        paths.into_iter().for_each(say);
         // (a job it stops is no news: job_note; any status, when it kills: #329)
         let mark = run_mark_begin(ctx, crate::jobs::kill_cmd(&cmd));
         let opts = ExecOpts {
@@ -334,12 +345,12 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     if detach {
         // This session's box, up under another directory's name: named, not an `up` that would
         // start a second box (#296).
-        if ctx.name_derived && own_session_box_up(ctx) {
+        if ctx.name_derived && session_boxes(ctx).any_mine() {
             need_box(ctx)?;
         }
         // (another agent's box is not this one's to use, #521: named, as need_box does)
         let others = if ctx.name_derived {
-            session_boxes_by_agent(ctx).1
+            session_boxes(ctx).others
         } else {
             Vec::new()
         };
@@ -350,6 +361,11 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             others_tail(&others)
         )));
     }
+    // The caller's own boxes, or that may be: with options for a box of this command's own they are not
+    // what it asked for, and it gets that box (#686).
+    let own = session_boxes(ctx);
+    let mine = ctx.name_derived && own.any_mine();
+    let own_note = (mine && !up_args.is_empty()).then(|| own_box_note(&own, &up_args));
     for kv in envs {
         up_args.extend([b"--env".to_vec(), kv]);
     }
@@ -358,7 +374,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     // under another directory's name, as run -d (#327: the command ran in a throwaway without its
     // plugin).
     if !name.is_empty()
-        || (ctx.name_derived && own_session_box_up(ctx))
+        || (mine && own_note.is_none())
         || env_names_box()
         || shell::path(&ctx.d).is_dir()
         || ctx.in_boxes(cat!(".expired-", ctx.name)).is_file()
@@ -368,15 +384,14 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     }
     // Only another agent's box of this session up (#521): not this one's to use, so a throwaway, as
     // with none; said once, with how to use theirs.
-    if ctx.name_derived {
-        let (_, others) = session_boxes_by_agent(ctx);
-        if !others.is_empty() {
-            say(cat!(
-                "note: this agent has no box in this session (another agent's: ",
-                others_text(&others),
-                "): this runs in a box of its own; -b NAME uses another's"
-            ));
-        }
+    if let Some(n) = own_note {
+        say(n);
+    } else if ctx.name_derived && !own.others.is_empty() {
+        say(cat!(
+            "note: this agent has no box in this session (another agent's: ",
+            others_text(&own.others),
+            "): this runs in a box of its own; -b NAME uses another's"
+        ));
     }
     throwaway(ctx, up_args, &cmd)
 }
@@ -706,7 +721,10 @@ fn throwaway_run(
         .chain(ctx.envkv.iter().cloned())
         .chain(envs)
         .collect();
-    crate::repo::host_path_notes(ctx, "run", &words); // a host path the box has elsewhere, or not (#301)
+    // (a host path the box has elsewhere, or not: #301)
+    for n in crate::repo::host_path_notes(ctx, "run", &words) {
+        say(n);
+    }
     let opts = ExecOpts {
         kill_say: true,
         ..ExecOpts::default()
