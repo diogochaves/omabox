@@ -3,6 +3,25 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update: [docs/install.md](docs/install.md).
 
+## Unreleased
+
+### Changed
+- A command with no `-b` uses the one box its agent has up, whatever its name and from any directory, and says so once: a
+  box started as `omabox up demo` no longer needs `-b demo` on every line. It must be that agent's for certain. With several,
+  or one that may be another agent's (a sibling subagent's, one started in a script), nothing is guessed: the error names
+  each with its `-b`, and `run` refuses where it started a throwaway. `down` with no name still takes only the session's
+  default box; for any other it names the box and its `down` line, and exits 1
+  ([#686](https://github.com/diogochaves/omabox/issues/686)).
+- Outside a repo, a command or a `down` with no `-b` no longer takes the session's one box when no agent is named on both
+  sides (an agent without `omabox guard on` or `OMABOX_AGENT`): that box may be a subagent's. The error gives the `-b` to
+  use ([#686](https://github.com/diogochaves/omabox/issues/686)).
+
+### Fixed
+- A box started with `flock LOCK omabox up` records its agent, in Claude Code under the guard
+  ([#694](https://github.com/diogochaves/omabox/issues/694)).
+- `down` no longer warns an agent about its own box because a script or a `$B` used it last
+  ([#694](https://github.com/diogochaves/omabox/issues/694)).
+
 ## 1.21.0 — 2026-12-30
 
 omabox no longer says yes when it does not know. A wait took another window closing for the app drawing, a search said that

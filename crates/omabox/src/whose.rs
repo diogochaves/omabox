@@ -468,6 +468,18 @@ pub fn starter_agent(m: &crate::boxmeta::BoxMeta) -> Option<Vec<u8>> {
     m.agent_id.as_deref().and_then(agent_id)
 }
 
+/// Who used box dir D last, when that was another agent than ME of session SID by what it said:
+/// `subagent ID`, `the main agent` or `agent session X` (#686: the box may be in its hands now). None
+/// for a use that names no agent, a script's, or outside any session, the user's own.
+pub fn other_last_user(d: &[u8], sid: &[u8], me: &[u8]) -> Option<Vec<u8>> {
+    let l = last_user(d)?;
+    match (l.session, l.agent) {
+        (Some(s), _) if s != sid => Some(cat!("agent session ", s)),
+        (_, Some(a)) if a != me => Some(crate::select::agent_text(&a)),
+        _ => None,
+    }
+}
+
 /// Whether the box started by ST was last used by L in one session with ME, L not saying its agent,
 /// and ST is ME by name: ME's own, used through a script or a variable, which carries no mark (#694).
 fn own_unmarked(st: &Caller, l: &Caller, me: &Caller) -> bool {

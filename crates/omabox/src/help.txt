@@ -190,13 +190,16 @@ NAME defaults to $OMABOX, else the current git repo's name, else "default". In a
 (Claude Code, Codex, `guard exec`) that name gets the session's id, myrepo-5cc72cdc: one box per
 session, gone when its agent exits. OMABOX_SESSION= (empty) turns that off. A git worktree is named
 by its own folder, so each worktree has its own box. Outside any repo (a scratch dir) the name
-is default-SESSION; with no box of that name, every command but `up` uses the session's one box
-started from its repo, said once: `down` too, so `omabox down` there takes that box down. A
-`down` whose name has no box, while the session has boxes up started elsewhere, names each with the
-`down -b` that takes it, and exits 1.
+is default-SESSION. With no box of the derived name, every command but `up` and `down` uses the one
+box this agent has up, whatever its name, said once: only one it started for certain (both name the
+agent, below) and that no other agent used last. With several, or one that may be another agent's, it
+names each with its -b and fails; `run` too, with no throwaway. `down` takes such a box only outside
+any repo and when it has the session's id in its name; else it names each with the `down -b` that
+takes it, and exits 1. OMABOX=NAME picks the box for a whole script.
 A session's subagents share that name. To tell them apart omabox takes an agent id: OMABOX_AGENT=ID
 (letters, digits, _ and -; empty: none), else in Claude Code under the guard the `# omabox-agent=ID`
-line its hook adds to each omabox command. A box keeps the id of the agent that started it (`ls`
+line its hook adds to each omabox command (not to one in a script, nor through a variable: set
+OMABOX_AGENT there). A box keeps the id of the agent that started it (`ls`
 says it; `ls --json`: agent_id). With it, a "no box" error names the caller's own boxes first and
 another agent's as theirs, `down` warns of one another agent used just now, and with only another
 agent's box of the session up, `run` starts a throwaway box and `run -d`, `path` and `look` act as

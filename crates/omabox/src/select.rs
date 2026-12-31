@@ -1,7 +1,8 @@
 //! Which box a command is about: a name given (-b, NAME, OMABOX=), else the repo's, with the agent
-//! session's suffix (finding 88), else this session's box from another directory (#136).
+//! session's suffix (finding 88), else the one box this agent has up (#136, #686).
 
 use crate::boxes;
+use crate::boxmeta::BoxMeta;
 use crate::cat;
 use crate::exit::{Ctx, Res, say};
 use crate::jail::{in_jail, jail_id};
@@ -159,66 +160,177 @@ pub fn session_box(ctx: &Ctx) -> bool {
     pick_name(&plain, b"").is_ok_and(|n| n == ctx.name)
 }
 
-/// The boxes up that carry this agent session's id (finding 88's suffix), other than the one
-/// selected; none outside a session, in a jail (its boxes go by jail) or with OMABOX naming the box.
-pub fn session_boxes(ctx: &Ctx) -> Vec<Vec<u8>> {
-    let sid = match agent_session() {
-        Some(s) if !in_jail() && !env_names_box() => s,
-        _ => return Vec::new(),
-    };
-    let tail = cat!("-", sid);
-    shell::words(&boxes::list_names(ctx, false).join(&b'\n'))
-        .into_iter()
-        .filter(|n| n.ends_with(&tail) && *n != ctx.name)
-        .filter(|n| boxes::box_state(&cat!(ctx.boxes, "/", n)) == "up")
-        .collect()
-}
-
 /// Another agent's box: (NAME, AGENT).
 pub type OtherAgentBox = (Vec<u8>, Vec<u8>);
 
-/// session_boxes split by agent (#519): (the caller's own, each other agent's as (NAME, AGENT)). A box
-/// is another agent's when both it and the caller name their agent (#502, box.json `agent_id`) and
-/// the two differ; any other box of the session is the caller's own, as before (no hook, an older
-/// box, an agent that names none).
-pub fn session_boxes_by_agent(ctx: &Ctx) -> (Vec<Vec<u8>>, Vec<OtherAgentBox>) {
-    let all = session_boxes(ctx);
-    let Some(me) = (!all.is_empty()).then(crate::whose::agent).flatten() else {
-        return (all, Vec::new());
-    };
-    let mut own = Vec::new();
-    let mut others = Vec::new();
-    for n in all {
-        match crate::whose::started(&cat!(ctx.boxes, "/", n)).and_then(|c| c.agent) {
-            Some(a) if a != me => others.push((n, a)),
-            _ => own.push(n),
-        }
-    }
-    (own, others)
+/// This agent session's boxes that are up, other than the one selected, by whose they are (#519,
+/// #686). Only `own` is ever used without its name given.
+#[derive(Default)]
+pub struct SessionBoxes {
+    /// The caller's own, for certain: it and the box name one agent, and no other used it last.
+    pub own: Vec<Vec<u8>>,
+    /// Those that may be another agent's: (NAME, WHY).
+    pub unsure: Vec<(Vec<u8>, Vec<u8>)>,
+    /// Those another agent started, by its id.
+    pub others: Vec<OtherAgentBox>,
 }
 
-/// Whether the caller has a box of this session up under another name (#521): its own, as
-/// session_boxes_by_agent splits them. Another agent's box is not the caller's to use, so `run`,
-/// `run -d`, `path` and `look` do what they do with no session box; without agent ids every box of
-/// the session is the caller's own, as before.
-pub fn own_session_box_up(ctx: &Ctx) -> bool {
-    !session_boxes_by_agent(ctx).0.is_empty()
+/// How many boxes a hint names (a session of 30 agents has as many).
+const NAMED: usize = 4;
+
+/// ITEMS joined by SEP, those past NAMED counted.
+fn listed(items: &[Vec<u8>], sep: &[u8]) -> Vec<u8> {
+    let mut t = items[..items.len().min(NAMED)].join(sep);
+    if items.len() > NAMED {
+        t.extend(cat!(
+            sep,
+            "and ",
+            (items.len() - NAMED).to_string(),
+            " more (omabox ls)"
+        ));
+    }
+    t
+}
+
+impl SessionBoxes {
+    /// Whether one of them may be the caller's (#521): what a command that found no box names,
+    /// where with none it would start one or say to.
+    pub fn any_mine(&self) -> bool {
+        !self.own.is_empty() || !self.unsure.is_empty()
+    }
+
+    /// `-b A (this agent's), -b B (WHY)`: those that may be the caller's.
+    pub fn choices(&self) -> Vec<u8> {
+        let own = self.own.iter().map(|n| cat!("-b ", n, " (this agent's)"));
+        let unsure = self
+            .unsure
+            .iter()
+            .map(|(n, w)| cat!("-b ", n, " (", w, ")"));
+        listed(&own.chain(unsure).collect::<Vec<_>>(), b", ")
+    }
+
+    /// `'A' (started in ~/x): omabox down -b A; ...`: those, each with its down.
+    pub fn downs(&self, ctx: &Ctx) -> Vec<u8> {
+        let home = env_or_empty("HOME");
+        let one = |n: &Vec<u8>, why: &[u8]| {
+            let dir = BoxMeta::load(&cat!(ctx.boxes, "/", n)).dir;
+            let mut about = Vec::new();
+            if !dir.is_empty() {
+                about.push(cat!("started in ", crate::paths::home_short(&dir, &home)));
+            }
+            if !why.is_empty() {
+                about.push(why.to_vec());
+            }
+            let about = if about.is_empty() {
+                Vec::new()
+            } else {
+                cat!(" (", about.join(b"; ".as_slice()), ")")
+            };
+            let end = if why.is_empty() {
+                ""
+            } else {
+                " if it is yours"
+            };
+            cat!("'", n, "'", about, ": omabox down -b ", n, end)
+        };
+        let own = self.own.iter().map(|n| one(n, b""));
+        let unsure = self.unsure.iter().map(|(n, w)| one(n, w));
+        listed(&own.chain(unsure).collect::<Vec<_>>(), b"; ")
+    }
+}
+
+/// `subagent ID`, or `the main agent`.
+pub fn agent_text(a: &[u8]) -> Vec<u8> {
+    if a == b"main" {
+        b"the main agent".to_vec()
+    } else {
+        cat!("subagent ", a)
+    }
+}
+
+/// The session's boxes by whose they are. A box is the session's by the `session` in its box.json,
+/// whatever its name (#686); one that records none (from before it, or started outside a session)
+/// only by the session's suffix in its name (finding 88), and then never for certain. None outside a
+/// session, in a jail (its boxes go by jail) or with OMABOX naming the box; never a throwaway, which
+/// goes with its command.
+pub fn session_boxes(ctx: &Ctx) -> SessionBoxes {
+    let mut r = SessionBoxes::default();
+    let sid = match agent_session() {
+        Some(s) if !in_jail() && !env_names_box() => s,
+        _ => return r,
+    };
+    let tail = cat!("-", sid);
+    let mut me = None; // (read once, and only with a box to tell)
+    for n in boxes::list_names(ctx, false) {
+        let d = cat!(ctx.boxes, "/", n);
+        let m = BoxMeta::load(&d);
+        let recorded = match &m.session {
+            Some(Some(s)) => *s == sid,
+            _ if n.ends_with(&tail) => false,
+            _ => continue,
+        };
+        if n == ctx.name
+            || !m.owner.is_empty()
+            || (!recorded && matches!(m.session, Some(Some(_))))
+            || boxes::box_state(&d) != "up"
+        {
+            continue;
+        }
+        let me = me.get_or_insert_with(crate::whose::agent);
+        match (crate::whose::starter_agent(&m), me) {
+            (Some(a), Some(me)) if a != *me => r.others.push((n, a)),
+            (Some(_), Some(me)) if recorded => match crate::whose::other_last_user(&d, &sid, me) {
+                Some(by) => r.unsure.push((n, cat!("this agent's, last used by ", by))),
+                None => r.own.push(n),
+            },
+            (Some(a), None) => r.unsure.push((n, cat!("started by ", agent_text(&a)))),
+            _ => r
+                .unsure
+                .push((n, b"which agent started it is not known".to_vec())),
+        }
+    }
+    r
+}
+
+/// need_box's words for a derived name with no box while the session has boxes up: -b first, not
+/// another `up` (#686). None when none of them may be the caller's and none is another agent's.
+pub fn no_box_text(ctx: &Ctx, b: &SessionBoxes) -> Option<Vec<u8>> {
+    let head = cat!("no box '", ctx.name, "' is up");
+    if !b.any_mine() {
+        return (!b.others.is_empty()).then(|| {
+            cat!(
+                head,
+                "; this agent has none in this session (another agent's: ",
+                others_text(&b.others),
+                "): omabox up starts its own, -b NAME uses another's"
+            )
+        });
+    }
+    // (a script, or omabox run through a variable, carries no mark: #694)
+    let who = if b.unsure.iter().any(|(_, w)| w.starts_with(b"started by"))
+        && crate::whose::agent().is_none()
+    {
+        "; this command does not say which agent it is (OMABOX_AGENT=ID does)"
+    } else {
+        ""
+    };
+    Some(cat!(
+        head,
+        "; this session has: ",
+        b.choices(),
+        who,
+        "; OMABOX=NAME picks one for a whole script",
+        others_tail(&b.others)
+    ))
 }
 
 /// Other agents' boxes as the hints name them: `NAME (subagent ID), NAME (the main agent)`.
 pub fn others_text(others: &[OtherAgentBox]) -> Vec<u8> {
-    let mut t = Vec::new();
-    for (n, a) in others {
-        if !t.is_empty() {
-            t.extend_from_slice(b", ");
-        }
-        if a == b"main" {
-            t.extend(cat!(n, " (the main agent)"));
-        } else {
-            t.extend(cat!(n, " (subagent ", a, ")"));
-        }
-    }
-    t
+    let t: Vec<_> = others
+        .iter()
+        .map(|(n, a)| cat!(n, " (", agent_text(a), ")"))
+        .collect();
+    listed(&t, b", ")
 }
 
 /// The tail a hint that names the caller's own boxes gives other agents' (#519): empty for none.
@@ -229,34 +341,56 @@ pub fn others_tail(others: &[OtherAgentBox]) -> Vec<u8> {
     cat!("; another agent's in this session: ", others_text(others))
 }
 
-/// A command run outside any repo derives default-SESSION, while the session's box was started in
-/// its repo as REPO-SESSION (issue #136): that box is the one meant, when it is the session's only
-/// box and no box has the derived name. Not for `up` (it says so instead), nor a name given (-b,
-/// OMABOX=), which select_box takes as it is. Said once per box, on stderr.
+/// Whether the derived name's own box went (idle, or by another's `down`) after box ONE started: its
+/// next command is told that, not moved to ONE. Started since, ONE is what the caller works in now.
+fn went_after(ctx: &Ctx, one: &[u8]) -> bool {
+    let at = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let started = at(&boxes::at(&cat!(ctx.boxes, "/", one), "info.json"));
+    [".expired-", ".taken-"]
+        .iter()
+        .filter_map(|k| at(&ctx.in_boxes(cat!(*k, ctx.name))))
+        .any(|gone| started.is_none_or(|s| s <= gone))
+}
+
+/// No box has the derived name, and the caller has exactly one up under another (started from
+/// another directory, #136, or named by hand, #686): that box is the one meant. Only when it is the
+/// caller's for certain and no other may be: a command never lands in a box that may be a sibling
+/// subagent's. Not for `up` (it says so instead), nor a name given (-b, OMABOX=), which select_box
+/// takes as it is; `down` only where it always did, outside any repo and for a box named by the
+/// session, else it names the box (down_none). Said once per box and name, on stderr.
 fn session_fallback(ctx: &mut Ctx) {
-    if !ctx.name.starts_with(b"default-") || ctx.main_cmd == b"up" || shell::path(&ctx.d).exists() {
+    if ctx.main_cmd == b"up" || shell::path(&ctx.d).exists() {
         return;
     }
-    // (only the caller's own: another agent's box is named, by need_box, never taken; #519)
-    let (mine, _) = session_boxes_by_agent(ctx);
-    let [one] = mine.as_slice() else {
+    let b = session_boxes(ctx);
+    let ([one], []) = (b.own.as_slice(), b.unsure.as_slice()) else {
         return;
     };
+    let sid = agent_session().unwrap_or_default();
+    if went_after(ctx, one)
+        || (ctx.main_cmd == b"down"
+            && !(ctx.name.starts_with(b"default-") && one.ends_with(&cat!("-", sid))))
+    {
+        return;
+    }
     let from = std::mem::replace(&mut ctx.name, one.clone());
     ctx.d = cat!(ctx.boxes, "/", ctx.name);
-    if ctx.at("noted-default").exists() {
+    let noted = ctx.at("noted-default");
+    let mut said = std::fs::read(&noted).unwrap_or_default();
+    if said.split(|&c| c == b'\n').any(|l| l == from) {
         return;
     }
     say(cat!(
         "note: no box '",
         from,
-        "' (this directory is in no repo); using this session's box '",
+        "'; using the one this agent has up, '",
         ctx.name,
-        "', started from its repo (-b ",
+        "' (-b ",
         ctx.name,
         " names it)"
     ));
-    let _ = std::fs::File::create(ctx.at("noted-default"));
+    said.extend(cat!(from, "\n"));
+    let _ = boxes::state_write(&noted, &said);
 }
 
 /// The agent's own process, as (PID, START), or None (finding 93). Claude Code exports its pid as

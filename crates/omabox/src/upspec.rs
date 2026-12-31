@@ -1097,20 +1097,16 @@ pub fn box_starter() -> Option<Vec<u8>> {
     None
 }
 
-/// up_session_note (#136): `up` outside any repo, while this session has a box from its repo: a
+/// up_session_note (#136): `up` outside any repo, while this session has a box under another name: a
 /// second box starts, but the first one is named.
 pub fn up_session_note(ctx: &Ctx) {
     if !ctx.name.starts_with(b"default-") || boxes::box_state(&ctx.d) == "up" {
         return;
     }
     // (another agent's box is not this agent's to use: not named, #519)
-    let (mine, _) = crate::select::session_boxes_by_agent(ctx);
-    if !mine.is_empty() {
-        say(cat!(
-            "note: this session already has box ",
-            mine.join(&b' '),
-            " (started from another directory); -b NAME to use it"
-        ));
+    let b = crate::select::session_boxes(ctx);
+    if b.any_mine() {
+        say(cat!("note: this session already has: ", b.choices()));
     }
 }
 
