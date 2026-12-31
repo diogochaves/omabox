@@ -9571,7 +9571,7 @@ t_log_rolling() {
 # beside the box dirs: in order, each with its exit code, reads marked; `log commands` reads it while
 # the box is up and after its `down`, whose own line is there too.
 t_cmdlog() {
-  local B=$P-cl out rc L
+  local B=$P-clog out rc L
   up_ok "$B" --no-shell --net isolated || { no "up" "$UP_OUT"; return; }
   L=${XDG_RUNTIME_DIR:-/run/user/$UID}/omabox/.commands/$B.log
   ob windows -b "$B" >/dev/null
