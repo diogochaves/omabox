@@ -305,11 +305,17 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         run_cwd_note(ctx, "down, then up", &cmd); // a path in this dir the box does not have (#251)
         crate::repo::mount_gone_notes(ctx); // a folder bound at up, replaced on the host since (#391)
         let words = [cmd.as_slice(), &ctx.envkv].concat();
-        crate::repo::host_path_notes(ctx, "down, then up", &words); // one the box has elsewhere, or not (#301)
+        // One the box has elsewhere, or not (#301), as it is before the command makes any.
+        let paths = crate::repo::host_path_notes(ctx, "down, then up", &words);
         crate::cmd::tree::bus_on_for(ctx, &cmd); // a Chromium with the flag joins its bus (#551)
         if detach {
-            return detached(ctx, &mut st, quiet, print_log, replace, &cmd);
+            let r = detached(ctx, &mut st, quiet, print_log, replace, &cmd);
+            // (however it went: the last lines are what a caller keeps, `2>&1 | tail -2`, #687)
+            paths.into_iter().for_each(say);
+            return r;
         }
+        // (a command run to its end: before it, which may never end)
+        paths.into_iter().for_each(say);
         // (a job it stops is no news: job_note; any status, when it kills: #329)
         let mark = run_mark_begin(ctx, crate::jobs::kill_cmd(&cmd));
         let opts = ExecOpts {
@@ -704,7 +710,10 @@ fn throwaway_run(
         .chain(ctx.envkv.iter().cloned())
         .chain(envs)
         .collect();
-    crate::repo::host_path_notes(ctx, "run", &words); // a host path the box has elsewhere, or not (#301)
+    // (a host path the box has elsewhere, or not: #301)
+    for n in crate::repo::host_path_notes(ctx, "run", &words) {
+        say(n);
+    }
     let opts = ExecOpts {
         kill_say: true,
         ..ExecOpts::default()

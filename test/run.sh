@@ -8699,12 +8699,13 @@ t_seat_check() {
   rm -rf "$r"
 }
 
-# #301: a host path in run's command that the box has elsewhere or not at all is said before it runs:
+# #301: a host path in run's command that the box has elsewhere or not at all is said, before it runs
+# (with -d after, as the last line, #687):
 # a scratch file, the box HOME's host path, a --plugin folder mounted at its id, a build dir in
 # LD_LIBRARY_PATH; run -d names its log as the box has it too, for a command run there. up says
 # where a --plugin folder is.
 t_host_paths() {
-  local B=$P-hp s=$TMP/hp-src h out lg
+  local B=$P-hp s=$TMP/hp-src h out lg j rc
   rm -rf "$s"; mkdir -p "$s/plug" "$s/lib" "$TMP/$P-hpt"; echo one > "$s/a"
   echo '{"id": "hp.plug", "schemaVersion": 1}' > "$s/plug/manifest.json"; echo 'echo helper' > "$s/plug/h.sh"
   # (a plugin only where Omarchy is, #247: a plain box's checks leave its out)
@@ -8741,6 +8742,27 @@ t_host_paths() {
   check_match "run -d: a host path the box has not, said though its app stays (#647)" "note: $s/a is not in box '$B' " \
     "$(ob run -b "$B" -d -- sh -c 'exec sleep 30' "$s/a" 2>&1 >/dev/null)"
   check "...a command in the box reads it there" ob wait until -b "$B" --timeout 10 -- grep -q said-301 "${lg:-/none}"
+  # #687: with -d the note is the last line, after "started", what --wait says and a job's end: the
+  # lines agents keep.
+  check_match "run -d: the note is after started (#687)" "^omabox: note: $s/a is not in box" \
+    "$(ob run -b "$B" -d -- sh -c 'exec sleep 30' "$s/a" 2>&1 >/dev/null | tail -1)"
+  out=$(ob run -b "$B" -d --wait -- env "LOG=$h/app.log" foot 2>&1)
+  check_match "run -d --wait: the last line, after satisfied (#687)" "satisfied: settled.*note: $h/app.log is box '$B''s HOME [^|]*in the box it is /home/sbx/app.log\$" "$(paste -sd'|' <<<"$out")"
+  check_eq "...said once" 1 "$(grep -c "note: $h/app.log" <<<"$out")"
+  rc=0; out=$(ob run -b "$B" -d -- cat "$s/a" 2>&1 >/dev/null) || rc=$?
+  check_match "run -d, over at once: the last line, its status kept (#687)" "^1 omabox: note: $s/a is not in box" "$rc $(tail -1 <<<"$out")"
+  # #687: a file the command is to create, in a folder the host has and the box does not.
+  out=$(ob run -b "$B" -- sh -c "true $s/new.log" 2>&1)
+  check_match "run: a path that is not there yet, its folder the host's only (#687)" \
+    "note: $s/new.log is not in box '$B', nor is its folder $s, which is the host's: a file the command is to write goes in the box HOME \(omabox path --home; /home/sbx in the box\)" "$out"
+  check_eq "...nothing for a folder both have, or neither" "" "$(ob run -b "$B" -- true /tmp/new-687.log "$s/none/new.log" /home/sbx/new.log 2>&1)"
+  # #695: a job a signal ended leaves nothing of the script's own in its log but one plain line.
+  j=$(ob run -b "$B" -d -q -- sh -c 'echo said-695; exec sleep 31')
+  ob run -b "$B" -- pkill -9 -f 'sleep 31' >/dev/null 2>&1
+  ob wait job "$j" -b "$B" --timeout 10 >/dev/null 2>&1
+  check_eq "a job killed: one plain line in its log (#695)" "said-695|omabox: the command was killed by SIGKILL (137)" \
+    "$(ob log -b "$B" run "$j" 2>/dev/null | paste -sd'|')"
+  check_fails "...and jobs no longer lists it" grep -q '"pid": *'"$j"'\b' <<<"$(ob jobs -b "$B" --json 2>/dev/null)"
   ob run -b "$B" -- pkill -x sleep >/dev/null 2>&1
   ob down "$B" >/dev/null 2>&1
   # A throwaway's (outside any repo): the mount on run's own command line.

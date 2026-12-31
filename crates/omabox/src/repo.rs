@@ -1167,6 +1167,39 @@ pub fn host_path_text(
     ))
 }
 
+/// What host path P is in box NAME when neither has it (host_path_text's None) and its folder is the
+/// host's alone (#687): a log or a shot the command is to write, which fails in the box, or an error
+/// that names a file nobody made. DIR_IN_BOX: the box has something at a folder's path (a desk box's
+/// own HOME counts: the file is made there, in the box). No mount in the fix: --ro-bind's folder takes
+/// no new file. None: P is there, its folder is in the box too, or the host has no such folder.
+fn new_path_text(
+    name: &[u8],
+    p: &[u8],
+    home: &[u8],
+    dir_in_box: &dyn Fn(&[u8]) -> bool,
+    on_host: &dyn Fn(&[u8]) -> bool,
+) -> Option<Vec<u8>> {
+    if p == b"/proc" || p.starts_with(b"/proc/") || on_host(p) {
+        return None;
+    }
+    let p = p.strip_suffix(b"/").unwrap_or(p);
+    let dir = &p[..p.iter().rposition(|&c| c == b'/')?];
+    if dir.is_empty() || !on_host(dir) || !shell::path(dir).is_dir() || dir_in_box(dir) {
+        return None;
+    }
+    Some(cat!(
+        "note: ",
+        no_cntrl(p),
+        " is not in box '",
+        no_cntrl(name),
+        "', nor is its folder ",
+        no_cntrl(dir),
+        ", which is the host's: a file the command is to write goes in the box HOME (omabox path --home; ",
+        no_cntrl(home),
+        " in the box)"
+    ))
+}
+
 /// The first link on absolute path P's way on the host (P itself included), and where it leads
 /// (readlink, as written), or None (#531).
 fn first_link(p: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
@@ -1206,18 +1239,22 @@ pub fn shot_on_host_text(name: &[u8], p: &[u8]) -> Vec<u8> {
 }
 
 /// host_path_notes HOW WORD... (#301): each absolute host path the command names (host_path_words)
-/// that the box has elsewhere or not at all, said before it runs; 3 at most. A path the box HOME's
-/// host path, a /tmp scratch file, a build dir in LD_LIBRARY_PATH: the command fails in the box, or
-/// quietly takes something else, and its error names the file, not why. Not for a jailed caller.
-pub fn host_path_notes(ctx: &Ctx, how: &str, words: &[Vec<u8>]) {
+/// that the box has elsewhere or not at all, a note for each; 3 at most, then how many more. A path
+/// the box HOME's host path, a /tmp scratch file, a build dir in LD_LIBRARY_PATH: the command fails in
+/// the box, or quietly takes something else, and its error names the file, not why. The caller says
+/// them: run before its command, run -d as its last lines (#687). None for a jailed caller.
+pub fn host_path_notes(ctx: &Ctx, how: &str, words: &[Vec<u8>]) -> Vec<Vec<u8>> {
+    let mut said = Vec::new();
     if in_jail() {
-        return;
+        return said;
     }
     let paths = host_path_words(words);
     if paths.is_empty() {
-        return;
+        return said;
     }
-    let Some(pid) = box_root_pid(ctx) else { return };
+    let Some(pid) = box_root_pid(ctx) else {
+        return said;
+    };
     let maps = box_maps(ctx);
     let home = box_home(&ctx.d);
     let desk = home != SBX_HOME.as_bytes();
@@ -1235,8 +1272,9 @@ pub fn host_path_notes(ctx: &Ctx, how: &str, words: &[Vec<u8>]) {
         std::fs::symlink_metadata(shell::path(&cat!("/proc/", pid, "/root", p))).is_ok()
     };
     let on_host = |p: &[u8]| std::fs::symlink_metadata(shell::path(p)).is_ok();
+    let dir_in_box = |p: &[u8]| crate::exec::has_in_box(&ctx.d, &pid, p);
     let uid = crate::procfs::uid();
-    let (mut n, mut more) = (0, 0);
+    let mut more = 0;
     for p in &paths {
         // (a shot, which is on the host already: #478's `run -d -- cat $(shot path) > x.png`)
         let shot = is_shot_path(ctx, p) && on_host(p) && !in_box(p);
@@ -1244,19 +1282,19 @@ pub fn host_path_notes(ctx: &Ctx, how: &str, words: &[Vec<u8>]) {
             Some(shot_on_host_text(&ctx.name, p))
         } else {
             host_path_text(&ctx.name, how, p, &ctx.d, uid, &maps, &in_box, &on_host)
+                .or_else(|| new_path_text(&ctx.name, p, &home, &dir_in_box, &on_host))
         };
         let Some(t) = t else {
             continue;
         };
-        if n >= 3 {
+        if said.len() >= 3 {
             more += 1;
             continue;
         }
-        n += 1;
-        say(t);
+        said.push(t);
     }
     if more > 0 {
-        say(cat!(
+        said.push(cat!(
             "note: and ",
             more.to_string(),
             " more host paths in the command that box '",
@@ -1264,6 +1302,7 @@ pub fn host_path_notes(ctx: &Ctx, how: &str, words: &[Vec<u8>]) {
             "' has elsewhere or not at all"
         ));
     }
+    said
 }
 
 /// What box.json says the box has at another path than the host's (#301): each plugin mounted (not
@@ -1853,6 +1892,32 @@ mod tests {
                 "{r}"
             );
         }
+    }
+
+    // #687: a path neither has, in a folder only the host has.
+    #[test]
+    fn new_path_said() {
+        let dir = std::env::temp_dir().join(format!("omabox-npt-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ds = dir.display().to_string();
+        let on_host = |p: &[u8]| shell::path(p).exists();
+        let t = |p: &str, in_box: bool| {
+            new_path_text(b"B", p.as_bytes(), b"/home/sbx", &|_| in_box, &on_host)
+                .map(|v| String::from_utf8_lossy(&v).into_owned())
+        };
+        assert_eq!(
+            t(&format!("{ds}/new.log"), false),
+            Some(format!(
+                "note: {ds}/new.log is not in box 'B', nor is its folder {ds}, which is the host's: a file the command is to write goes in the box HOME (omabox path --home; /home/sbx in the box)"
+            ))
+        );
+        assert_eq!(t(&format!("{ds}/new.log"), true), None);
+        // (there on the host: host_path_text's; no folder there; the root's; /proc's own)
+        assert_eq!(t(&ds, false), None);
+        assert_eq!(t(&format!("{ds}/none/new.log"), false), None);
+        assert_eq!(t("/new-687.log", false), None);
+        assert_eq!(t("/proc/self/new-687", false), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     // #321: a desk box's HOME is at your HOME's path: its host folder maps to that path, a path of

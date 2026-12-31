@@ -19048,6 +19048,19 @@ from them.
     last user is of its session with no agent named, no warning and no `.taken-` note. A sibling's unmarked use
     looks the same and is no longer warned of: the starter decides. `flock` is not like `timeout` in the hook's
     scan: its first plain word is the lock file, `-c` after it takes a command line, and `flock 9` runs nothing.
+987. **The box HOME's host path is not made to work in the box** (2026-12-30, #687; amends 588). A link in the box's
+    runtime dir (`/run/user/UID/omabox/NAME/home` to its HOME) would cover config files too. Tried by hand in a real
+    box, with omabox run in it:
+    - The path is the one an omabox in the box gives its own box NAME, and the name comes from the repo's folder, so
+      both have the same one by default. `up NAME` there took the link's folder away with no word and put its own
+      box's HOME at the path: a log written through it went to the other box. Its `down NAME` said "down", exit 0,
+      of a box that never was, and removed it.
+    - `ls` there does not list it (no box.json), but `run`, `look`, `down` and `path` take a folder of that name for
+      a box's: `run` with no `-b` would refuse where it starts a throwaway (read in the code). An older omabox in the box too.
+    - Not a bind in its place: up ends a box with a mount under the runtime dir's path (S1).
+    - In a desk box the link names your real HOME's path, which on the host leads there (read, not tried).
+    So the note stays, as `run -d`'s last lines. A plain `run` says it before the command, which may never end. A path
+    inside a config file is still not noted: nothing reads those files.
 
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
