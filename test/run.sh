@@ -7174,6 +7174,12 @@ t_unit_run_job() {
   check_eq "...nothing for TERM, omabox stop's" "out 143" "$(cat "$TMP/rj5.log" "$TMP/rj5" | paste -sd' ')"
   rj rj5 'echo out; exit 255'
   check_eq "...an exit, whatever its status: nothing of omabox's" "out 255" "$(cat "$TMP/rj5.log" "$TMP/rj5" | paste -sd' ')"
+  # (a signal's number, but no signal: git exits 129 of a bad option)
+  rj rj5 'echo out; exit 129'
+  check_eq "...129 or 137 by its own exit too" "out 129" "$(cat "$TMP/rj5.log" "$TMP/rj5" | paste -sd' ')"
+  rj rj5 'sh -c "kill -KILL \$\$"; exit $?'
+  check_eq "......a child's signal, passed on as a status" "137" "$(grep -v '^Killed$' "$TMP/rj5.log" "$TMP/rj5" -h | paste -sd' ')"
+  check_fails "...its own file gone" compgen -G "$TMP/rj*.err"
   bash -c 'exec >"$2.log" 2>&1; "$1" "$2" 4< <(printf "%s\0" /nonexistent-695) 3>/dev/null' _ "$ROOT/share/run-job.sh" "$TMP/rj6"
   check_eq "...a command that is not there: said in its log, 127" "yes 127" \
     "$(grep -q nonexistent-695 "$TMP/rj6.log" && echo yes) $(cat "$TMP/rj6")"
