@@ -4611,7 +4611,9 @@ case "\$1 \$2" in
   "-j activewindow") cat "\$f/active.json" ;; "-j layers") cat "\$f/layers.json" ;;
   "-j cursorpos") if [ -f "\$f/cursor.sleep" ] && grep -q '^-l 1' "\$f/grim.args"; then t=\$(cat "\$f/cursor.sleep"); rm -f "\$f/cursor.sleep"; touch "\$f/cursoring"; sleep "\$t"; fi
     cat "\$f/cursor.json" ;; "version ") [ ! -f "\$f/noversion" ] || exit 1; echo "Hyprland 0.56.2" ;;
-  "--batch "*) for k in clients layers active workspace monitors; do cat "\$f/\$k.json"; done ;;
+  "--batch "*) printf '%s\n' "\$2" | tr ';' '\n' | while read -r q o; do case \$q in
+      j/activewindow) cat "\$f/active.json" ;; j/activeworkspace) cat "\$f/workspace.json" ;;
+      j/getoption) "\$0" -j getoption "\$o" ;; *) cat "\$f/\${q#j/}.json" ;; esac; done ;;
   "-j getoption") cat "\$f/opt-\$3.json" 2>/dev/null || echo '{"option":"\$3","str":"","set":false}' ;;
   "dispatch "*) echo "dispatch \$2" >> "\$f/hyprctl.args"; a=\$(printf '%s' "\$2" | sed -n "s/^hl.dsp.focus({ window = 'address:\\(0x[0-9a-f]*\\)' })\$/\\1/p")
     [ -z "\$a" ] || [ -f "\$f/nofocus" ] || printf '{"address":"%s"}\n' "\$a" > "\$f/active.json"
@@ -24450,7 +24452,7 @@ PY
   printf '#!/bin/sh\necho >> "%s/n"\nexec "%s" "$@"\n' "$D" "$(command -v jq)" > "$D/jq"
   chmod +x "$D/jq"
   # jqs CMD...: how many jq it started, and whether it did what it was asked.
-  jqs() { : > "$D/n"; PATH=$D:$PATH ob "$@" >/dev/null 2>&1 || { echo "failed"; return; }; grep -c '' "$D/n" || true; }
+  jqs() { : > "$D/n"; local said; said=$(PATH=$D:$PATH ob "$@" 2>&1) || { echo "failed: $said"; return; }; grep -c '' "$D/n" || true; }
   for c in "tree:1" "controls:1" "tree --window title:t705:2" "controls --window title:t705:2" "press Go --no-changes --window title:t705:4" \
     "keys --window title:t705 x:2"; do
     # shellcheck disable=SC2086 # the command's words
