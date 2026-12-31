@@ -7208,8 +7208,8 @@ t_unit_cli() {
   check_match "...a fraction of the full help" "^yes$" "$( (( $(ob help shot | wc -c) * 5 < ${#full} )) && echo yes)"
   check_match "...run's has up's options" "omabox up .*--net isolated" "$(ob help run | tr '\n' ' ')"
   check_match "...ports' names its states (#94)" "this-resets .*shared " "$(ob help ports --long | tr '\n' ' ')"
-  check_match "...down's says the session's box is taken from outside any repo too (#136, finding 237)" \
-    "\`down\` too, so \`omabox down\` there takes that box down" "$(ob help down --long | tr '\n' ' ')"
+  check_match "...down's says the session's box is taken from outside any repo too (#136, #686)" \
+    "\`down\` takes such a box only outside any repo and when it has the session's id in its name" "$(ob help down --long | tr '\n' ' ')"
   check_match "...drag's: --hold is a duration, a bare number seconds, as ms_duration reads it (#103)" \
     "--hold DURATION.*like 300ms or 2s: a bare number is seconds" "$(ob help drag --long | tr '\n' ' ')"
   check "confirm-close calls the box's own hyprctl and jq (#113: a stub must not end the box)" \
