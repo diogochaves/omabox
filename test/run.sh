@@ -8773,6 +8773,10 @@ t_host_paths() {
   ob down "$B" >/dev/null 2>&1
   # A throwaway's (outside any repo): the mount on run's own command line.
   out=$(cd "$TMP/$P-hpt" && env -u OMABOX "$CLI" run --no-shell --net isolated -- cat "$s/a" 2>&1)
+  # (a wait cut short, by the caller's own timeout: an app that cannot write there may never settle)
+  rc=0; out=$(timeout 4 "$CLI" run -b "$B" -d --wait --start 30s -- sh -c "sleep 20; : > $h/app.log" 2>&1 >/dev/null) || rc=$?
+  check_match "run -d --wait ended by a TERM: said on the way out, once (#687)" \
+    "^124 omabox: started in [^|]*[|]omabox: note: $h/app.log is box '$B''s HOME [^|]*\$" "$rc $(paste -sd'|' <<<"$out")"
   check_match "a throwaway: the mount on run's command line" \
     "note: $s/a is not in box '[^']+-run[0-9]+' \(a box sees the repo and what --ro-bind mounts, not /tmp or the rest of HOME\): run --ro-bind $s mounts it" "$out"
   # #531: a --ro-bind that is a link goes in at its own path and its target's; a DEST that is a link

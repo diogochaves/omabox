@@ -22,7 +22,7 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 - `down` no longer warns an agent about its own box because a script or a `$B` used it last
   ([#694](https://github.com/diogochaves/omabox/issues/694)).
 - `run -d` says that its command names a host path the box has elsewhere, or not at all, as its last line, after `started`
-  and `satisfied`: it came first, where `2>&1 | tail -2` cut it. A file that does not exist yet, in a folder only the host
+  and `satisfied`, or as a `--wait` is interrupted: it came first, where `2>&1 | tail -2` cut it. A file that does not exist yet, in a folder only the host
   has (a log the app is to create), is said too ([#687](https://github.com/diogochaves/omabox/issues/687)).
 - A `run -d` app that crashed or was killed (`pkill -9`) no longer leaves a line of omabox's own script in its log, but a
   plain one: `omabox: the command was killed by SIGKILL (137)`

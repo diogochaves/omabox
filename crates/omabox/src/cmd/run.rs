@@ -309,10 +309,11 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         let paths = crate::repo::host_path_notes(ctx, "down, then up", &words);
         crate::cmd::tree::bus_on_for(ctx, &cmd); // a Chromium with the flag joins its bus (#551)
         if detach {
-            let r = detached(ctx, &mut st, quiet, print_log, replace, &cmd);
-            // (however it went: the last lines are what a caller keeps, `2>&1 | tail -2`, #687)
-            paths.into_iter().for_each(say);
-            return r;
+            // (however it goes, a TERM in --wait's wait too, which an app that cannot write there may
+            // well never end: the last lines are what a caller keeps, `2>&1 | tail -2`, #687)
+            let _last = (!paths.is_empty())
+                .then(|| crate::trap::on_exit(move || paths.into_iter().for_each(say)));
+            return detached(ctx, &mut st, quiet, print_log, replace, &cmd);
         }
         // (a command run to its end: before it, which may never end)
         paths.into_iter().for_each(say);
