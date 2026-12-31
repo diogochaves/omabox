@@ -3,7 +3,16 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update: [docs/install.md](docs/install.md).
 
-## Unreleased
+## 1.22.0 — 2026-12-31
+
+omabox acts on the window and the box you meant. Two windows of one title shared one tree, so `press` could press in the
+wrong one and say it had; a long list's option was "not there" when it was; a box an agent had named itself was not taken
+as its own. A `--wait` ends with its answer, where a cut output still shows it. Most commands also take 15 to 50 % less time.
+And the skill gives way to you: asked for your real desktop, or for no box, an agent no longer starts one.
+
+**Start your boxes again after the update** (`omabox down NAME`, then `omabox up` as before): in a box started before it,
+`tree` and `press` refuse two windows of one title. **If you use the guard, run `omabox guard on` once**: from then on what it tells
+your agents comes with each update, and it says so on your screen when it needs renewing.
 
 ### Changed
 - **The guard keeps up with updates, and tells you when it cannot. If you use it, run `omabox guard on` once more.** What it
