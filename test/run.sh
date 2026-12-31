@@ -19095,7 +19095,9 @@ t_ask() {
   # The button: the lend starts, its window focused (the user asked); the waiter ends.
   emit action "$id2"
   check "the button: the box lent, its peek window in the stand-in" until_ok 15 peeks 1
-  check_eq "...focused there (the user pressed it)" omabox-peek "$(ob hyprctl -b "$S" -j activewindow | jq -r .class)"
+  # (a moment after the window is there: read once, it was null in two loaded runs)
+  peek_focused() { [ "$(ob hyprctl -b "$S" -j activewindow | jq -r .class)" = omabox-peek ]; }
+  check "...focused there (the user pressed it)" until_ok 5 peek_focused
   check_eq "...the agent's input refused, 75" 75 "$("${in[@]}" keys -b "$C" a >/dev/null 2>&1; echo $?)"
   check "...the notification closed by the waiter (no button left)" closed_by_ask "$id2"
   check "...the waiter gone" until_ok 5 waiters_are 0
