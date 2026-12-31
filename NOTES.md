@@ -19029,10 +19029,11 @@ from them.
 990. **An AUR build's needs, to the end; and what of Caelestia builds** (2026-12-30, #677; follows 900, 901). `needs` (aur.rs)
     goes through the `depends` of each AUR build it lays in, one round each, so a cycle ends. The gate stays per recipe:
     it follows what is built already and builds nothing itself.
-    - A recipe's own packages are left out of its `depends` only. In `makedepends` its own name is a real need (a compiler
+    - A recipe's own packages, and what they provide (a split `-git`), are left out of its `depends` only. In `makedepends` its own name is a real need (a compiler
       built by itself), as it is in another build's `depends`: `up` checks those again and would refuse the box.
     - A build of the very name wanted goes before one that `provides` it: by the first in the alphabet, a `-git` build kept
-      from before was laid in beside the plain one.
+      from before was laid in beside the plain one. In the `up --pkg` line a build ends with, what the new packages provide
+      goes before both: the plain build kept from before, named for a third one's need, hid the new `-git`'s files.
     - Caelestia of that day (shell 2.7.0, cli 2.0.0) does **not** build: `caelestia-lib` 0.1.0's CMake clones `m3colours`
       (FetchContent) in `build()`, a source its recipe does not list. Rejected: a network for it (S12), and fetching what a
       build script names, which no data file says. `ftxui` 7.0.3, the split one, builds (215 s at nice 19).

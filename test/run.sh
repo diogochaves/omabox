@@ -15116,7 +15116,7 @@ t_aur_out() {
 # not needed by its own build. Stand-in builds (records by hand, no network): the recipe needs A, A needs B,
 # B needs A again; one of the recipe's two packages needs the other. Its package is made of a file of each.
 t_aur_needs() {
-  local base=$TMP/$P-aurn n=omabox-t677 out c g b d f
+  local base=$TMP/$P-aurn B=$P-aurn n=omabox-t677 out c g b d f
   if ! command -v pacman >/dev/null || [ ! -f /etc/pacman.d/gnupg/pubring.gpg ]; then
     skip "an AUR build's needs, to the end" "not Arch (aur is Arch only; t_aur_build checks the refusal)"; return
   fi
@@ -15148,6 +15148,33 @@ X
     "$(bsdtar -xOf "$base/cache/omabox/.pkg/aur/built/$n/$n-1-1-any.pkg.tar.zst" "usr/share/$n-made" 2>&1 | paste -sd ' ')"
   check_match "...both its packages kept, up's command with the builds they need" \
     "lay it into a box: omabox up --pkg aur/$n,aur/$n-examples,aur/${n}a,aur/${n}b\$" "$out"
+  # (a -git of it, with the plain one kept: a package of its own and a build it runs with both need the
+  # plain name, which the new one provides; the plain one named too would hide the new one's file)
+  g=$base/cache/omabox/.pkg/aur/git/$n-git d=${n}c b=$base/cache/omabox/.pkg/aur/built/${n}c; f=$d-1-1-any.pkg.tar.gz
+  mkdir -p "$g" "$b" "$base/$d/usr/share/$n"; echo "$d" > "$base/$d/usr/share/$n/$d"
+  printf 'pkgname = %s\npkgver = 1-1\n' "$d" > "$base/$d/.PKGINFO"
+  bsdtar -czf "$b/$f" -C "$base/$d" .PKGINFO usr
+  printf '%s\n' "omabox-aur 1" "name $d" "pkgbase $d" "version 1-1" "commit 1111111111111111111111111111111111111111" \
+    "file $f" "sha256 $(sha256sum "$b/$f" | cut -d' ' -f1)" "built now" "depend $n" > "$b/record"
+  cat > "$g/PKGBUILD" <<X
+pkgbase=$n-git
+pkgname=($n-git $n-tools-git)
+pkgver=2
+pkgrel=1
+arch=(any)
+package_$n-git() { provides=($n); conflicts=($n); depends=($d); mkdir -p "\$pkgdir/usr/share"; echo new > "\$pkgdir/usr/share/$n-made"; }
+package_$n-tools-git() { depends=($n); mkdir -p "\$pkgdir/usr"; }
+X
+  printf 'pkgbase = %s\n\tpkgver = 2\n\tpkgrel = 1\n\tarch = any\n\npkgname = %s\n\tdepends = %s\n\tprovides = %s\n\tconflicts = %s\n\npkgname = %s\n\tdepends = %s\n' \
+    "$n-git" "$n-git" "$d" "$n" "$n" "$n-tools-git" "$n" > "$g/.SRCINFO"
+  c=$(aur_recipe "$base" "$n-git") || { no "a -git recipe of the suite's own" "$c"; return; }
+  out=$(w aur build "$n-git" --reviewed "$c" 2>&1) || { no "a -git of a build kept: built" "$out"; rm -rf "$base"; return; }
+  check_match "a -git of a build kept: up's command leaves the kept one out" \
+    "lay it into a box: omabox up --pkg aur/$n-git,aur/$n-tools-git,aur/$d\$" "$out"
+  out=$(w up "$B" --desktop plain --net isolated --no-shell --pkg "${out##*--pkg }" 2>&1) || { no "...up takes that command" "$out"; w down "$B" >/dev/null 2>&1; rm -rf "$base"; return; }
+  check_eq "...up takes that command, the new build's file in the box" "new" "$(w run -b "$B" -- cat "/usr/share/$n-made" 2>&1)"
+  w down "$B" >/dev/null 2>&1
+  c=$(git -C "$base/cache/omabox/.pkg/aur/git/$n" rev-parse HEAD)
   # (the second one gone: refused, saying which build needs it)
   rm -rf "$base/cache/omabox/.pkg/aur/built/${n}b"
   out=$(w aur build "$n" --reviewed "$c" 2>&1) && { no "a need's need not built: refused" "$out"; rm -rf "$base"; return; }

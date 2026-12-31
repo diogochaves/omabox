@@ -8,8 +8,9 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 ### Fixed
 - `aur build` takes a package whose AUR dependencies have AUR dependencies of their own: each one omabox has built is laid
   into the build box, to the end, and a missing one is said with the build that needs it. A split recipe whose packages
-  need each other (`ftxui`) no longer "needs" itself. The `up --pkg` command it ends with names the AUR builds the package
-  runs with too ([#677](https://github.com/diogochaves/omabox/issues/677)).
+  need each other (`ftxui`), by name or by what one of them provides (a split `-git`), no longer "needs" itself. The
+  `up --pkg` command it ends with names the AUR builds the package runs with too
+  ([#677](https://github.com/diogochaves/omabox/issues/677)).
 
 ## 1.21.0 — 2026-12-30
 

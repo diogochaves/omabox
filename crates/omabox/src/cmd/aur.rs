@@ -285,19 +285,19 @@ fn build(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             b.file
         ));
     }
-    // (with the AUR builds they need to run, which up wants named)
+    // (with the AUR builds they need to run, which up wants named; never an older one of what these
+    // provide: it would lie over them)
     let runs = SrcInfo {
-        pkgnames: s.pkgnames.clone(),
         depends: done.iter().flat_map(|b| b.depends.clone()).collect(),
         ..SrcInfo::default()
     };
-    let more = aur::needs(&runs, &aur::all_built(), &mut |d| aur::host_lacks(d))
+    let more = aur::needs(&runs, &done, &aur::all_built(), &mut |d| aur::host_lacks(d))
         .map(|n| n.from_aur)
         .unwrap_or_default();
     let words: Vec<Vec<u8>> = done
         .iter()
         .map(|b| &b.name)
-        .chain(more.iter().filter(|m| done.iter().all(|b| b.name != **m)))
+        .chain(&more)
         .map(|n| cat!("aur/", n))
         .collect();
     say(cat!(
@@ -383,7 +383,7 @@ type Deps = (Vec<Vec<u8>>, Vec<Vec<u8>>);
 /// (aur::needs). Refused, naming them, when some are in no repository and omabox has built none of them.
 fn build_deps(ctx: &Ctx, s: &SrcInfo) -> Res<Deps> {
     let fail = |e: Vec<u8>| ctx.die(cat!("aur build: ", e));
-    let n = aur::needs(s, &aur::all_built(), &mut |d| aur::host_lacks(d)).map_err(fail)?;
+    let n = aur::needs(s, &[], &aur::all_built(), &mut |d| aur::host_lacks(d)).map_err(fail)?;
     let repos: Vec<Vec<u8>> = n.repos.iter().map(|(r, _)| r.clone()).collect();
     let none = aur::in_no_repo(&repos).map_err(fail)?;
     if !none.is_empty() {
