@@ -13,8 +13,8 @@ its final report does. Claude Code keeps each whole transcript on disk, beside t
 keeps only what the sweep needs: each command that ran omabox, a script that drives a box
 (*box.sh, *-walk.sh, one whose text in a transcript calls omabox, one that printed an "omabox: "
 line, or one named with --wrapper) or a desktop tool the guard is there for (hyprctl, grim, wtype,
-xdg-open, ...), with its result (longer when it looks failed: FAILED?); every shell command the guard answered
-(GUARD); and the agent's own words where it talks about a box, the guard or a workaround. One
+xdg-open, ...), or that omabox answered however it was called (a line of its own in the result), with
+its result (longer when it looks failed: FAILED?); every shell command the guard answered (GUARD); and the agent's own words where it talks about a box, the guard or a workaround. One
 digest file per transcript, and a summary table on stdout. Standard library only; run it with
 `python3 -I`.
 
@@ -53,7 +53,9 @@ GUARD = re.compile(
 TALK = re.compile(r"omabox|\bthe box\b|\bboxes\b|the guard|workaround|work around", re.I)
 # A result that went wrong: Claude Code's "Exit code N", a tool error, or a few loud words.
 BAD = re.compile(
-    r"^Exit code [1-9]|^Traceback|^\s*(error|fatal)[:!]|^omabox: (error|cannot|can.t|no |not |failed)|refus(ed|ing)|permission denied"
+    r"^Exit code [1-9]|^Traceback|^\s*(error|fatal)[:!]|refus(ed|ing)|permission denied"
+    # (a refusal may name the command first: "omabox: up: unknown option --x"; "up: not copied: ..." is a note)
+    r"|^omabox(-keyboard)?: ([\w-]+: )?(?!not copied)(error|cannot|can.t|no |not |failed|unknown |bad |needs? )|^unsatisfied: "
     r"|timed out|no such file|command not found|segmentation fault|core dumped|\bkilled\b",
     re.I | re.M,
 )
@@ -63,21 +65,68 @@ BAD = re.compile(
 QUOTED = re.compile(r"""["']omabox["']\s*,""")
 SCRIPT = re.compile(r"^[\w./~${}-]*(/[\w.-]+|\.(sh|bash|py))$")
 SAYS = re.compile(r"^omabox: ", re.M)
+# A line only omabox prints: its answer, whatever the command looks like ($B keys Down, a function).
+ANSWER = re.compile(r"^(omabox|satisfied|unsatisfied|omabox-keyboard): ", re.M)
+# A command that names omabox itself, so an "omabox: " line says nothing of its other programs.
+NAMES = re.compile(r"(?<![\w.-])omabox(?![\w./-])")
 # ...and not a program of the system's, nor a language's own.
 SYSTEM = re.compile(r"^(/usr(/local)?)?/s?bin/|(^|/)(python[\d.]*|node|ruby|perl|bash|sh|env)$")
 CAT = re.compile(r"(?:cd \S+ *(?:&&|;) *)?cat (?:-n )?([^\s;|&<>]+)")
 
 
+HEREDOC = re.compile(r"(?<!<)<<-?[ \t]*\\?(['\"]?)([\w.-]+)\1")
+# In order: the text of a `bash -c`, an escaped character, a quoted text, a comment.
+QUOTES = re.compile(
+    r"""(?P<run>\b(?:ba|z)?sh\s+(?:-\S+\s+)*-\w*c\s+)(?P<q>['"])(?P<text>.*?)(?<!\\)(?P=q)"""
+    r"""|\\.|'[^']*'|"(?:\\.|[^"\\])*"|(?:(?<=\s)|^)\#[^\n]*""",
+    re.S | re.M,
+)
+
+
+def without_heredocs(cmd):
+    """A shell command without the bodies of its heredocs."""
+    lines, kept, i = cmd.split("\n"), [], 0
+    last = {line.strip(): n for n, line in enumerate(lines)}
+    while i < len(lines):
+        kept.append(lines[i])
+        here, i = HEREDOC.findall(lines[i]), i + 1
+        for _, end in here:
+            if last.get(end, -1) >= i:  # (else it is no heredoc: a shift, C++'s <<)
+                while lines[i].strip() != end:
+                    i += 1
+                i += 1
+    return "\n".join(kept)
+
+
+def plain(cmd):
+    """A shell command without what only looks like one: heredoc bodies and comments out, each
+    quoted text made one word, except what runs in it: a `bash -c`'s text, a $(...)."""
+
+    def word(m):
+        t = m[0]
+        if m["run"]:
+            return "\n" + plain(m["text"]) + "\n"
+        if t == "\\\n":
+            return " "
+        if t[0] == "#":
+            return ""
+        runs = re.search(r"\$\(|`", t) if t[0] == '"' else None
+        at = runs.start() if runs else len(t)
+        return re.sub(r"[\s;|&()`]", "_", t[:at]) + t[at:]
+
+    return QUOTES.sub(word, without_heredocs(cmd))
+
+
 def commands(cmd):
     """The program each part of a shell command runs."""
-    for part in re.split(r"\|\||&&|[;|\n]|\$\(|`", cmd):
+    for part in re.split(r"\|\||&&|[;|\n]|\$\(|`", plain(cmd)):
         part = LEAD.sub("", part.strip())
         if part:
             yield part.split(None, 1)[0].strip("\"'")
 
 
 def runs_box(cmd, wrappers=()):
-    if ENV.search(cmd):
+    if ENV.search(plain(cmd)):
         return True
     names = [os.path.basename(w) for w in commands(cmd)]
     return any(RUNS.match(n) or n in wrappers for n in names)
@@ -114,7 +163,7 @@ def find_wrappers(path):
                     if name == "Read" or cat:
                         script = cat[1].strip("\"'") if cat else inp.get("file_path", "")
                         text = re.sub(r"(?m)^\s*\d+[\t→]", "", out)
-                    elif SAYS.search(out):
+                    elif SAYS.search(out) and not NAMES.search(inp.get("command", "")):
                         # (a script by its path or extension: not the cat or grep that showed the line)
                         ran = commands(inp.get("command", ""))
                         found |= {os.path.basename(w) for w in ran if SCRIPT.match(w) and not SYSTEM.search(w)}
@@ -137,6 +186,21 @@ def project_dir(cwd):
 def clip(s, n):
     s = s.strip()
     return s if len(s) <= n else s[: n // 2] + f"\n  … [{len(s) - n} chars cut] …\n" + s[-n // 2 :]
+
+
+def clip_command(s):
+    """clip() to CMD_MAX, with every line that names omabox kept (400 characters around the name)."""
+    s, half = s.strip(), CMD_MAX // 2
+    if len(s) <= CMD_MAX:
+        return s
+    named = [m.span() for m in re.finditer(r"[^\n]{0,400}omabox[^\n]{0,400}\n?", s)]
+    out, end = "", 0
+    for a, b in sorted([(0, half), (len(s) - half, len(s)), *named]):
+        if a > end:
+            out += ("" if out.endswith("\n") else "\n") + f"  … [{a - end} chars cut] …\n"
+        out += s[max(a, end) : b]
+        end = max(end, b)
+    return out
 
 
 def result_text(block, entry):
@@ -168,6 +232,7 @@ def digest(path, wrappers):
     """Return (lines, stats) for one transcript."""
     pending = {}  # tool_use_id -> n, for the calls kept
     names = {}  # tool_use_id -> tool name, for every call
+    unkept = {}  # tool_use_id -> its time and command, for the shell commands not kept (yet)
     lines, stats = [], {"calls": 0, "bad": 0, "talk": 0}
     n = 0
     with open(path, encoding="utf-8", errors="replace") as f:
@@ -198,8 +263,20 @@ def digest(path, wrappers):
                         n += 1
                         stats["calls"] += 1
                         pending[b.get("id")] = n
-                        lines.append(f"\n[{n}] {ts} {name}: {clip(cmd, CMD_MAX)}")
-                elif t == "tool_result" and b.get("tool_use_id") not in pending:
+                        lines.append(f"\n[{n}] {ts} {name}: {clip_command(cmd)}")
+                    elif name == "Bash":
+                        unkept[b.get("id")] = (ts, cmd)
+                    continue
+                if t == "tool_result" and b.get("tool_use_id") in unkept:
+                    # A command omabox answered counts, however it was called.
+                    at, cmd = unkept.pop(b["tool_use_id"])
+                    out = result_text(b, e)
+                    if ANSWER.search(out) and not GUARD.search(out):
+                        n += 1
+                        stats["calls"] += 1
+                        pending[b["tool_use_id"]] = n
+                        lines.append(f"\n[{n}] {at} Bash: {clip_command(cmd)}")
+                if t == "tool_result" and b.get("tool_use_id") not in pending:
                     # Any command the guard stopped counts, whatever it was.
                     out = result_text(b, e)
                     if names.get(b.get("tool_use_id")) == "Bash" and GUARD.search(out):
