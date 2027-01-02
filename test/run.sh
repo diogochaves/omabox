@@ -28935,6 +28935,13 @@ t_shot_sizes() {
   # (maximized while not the active one, it left the box with none: that is not put back)
   check_eq "...a maximized one itself" "$(jq -c 'map(del(.active))' <<<"$was")" "$(wins | jq -c 'map(del(.active))')"
   ob window -b "$B" -w 'title:^A$' --maximize off >/dev/null 2>&1
+  # Two maximized at once (fullscreen_state leaves the others be): both again after.
+  for t in B C; do ob hyprctl -b "$B" eval "hl.dispatch(hl.dsp.window.fullscreen_state({ internal = 1, client = 1, window = 'title:^$t\$' }))" >/dev/null; done
+  was=$(wins)
+  check_eq "(two maximized)" 2 "$(jq '[.[] | select(.fullscreen == 1)] | length' <<<"$was")"
+  ob shot -b "$B" --window 'title:^A$' --sizes 400x300 -o "$o" >/dev/null 2>&1
+  check_eq "...beside two maximized ones" "$(jq -c 'map(del(.active))' <<<"$was")" "$(wins | jq -c 'map(del(.active))')"
+  for t in B C; do ob hyprctl -b "$B" eval "hl.dispatch(hl.dsp.window.fullscreen_state({ internal = 0, client = 0, window = 'title:^$t\$' }))" >/dev/null; done
   ob window -b "$B" -w 'title:^B$' --size 620x410 >/dev/null 2>&1; was=$(wins)
   ob shot -b "$B" --window 'title:^B$' --sizes 400x300 -o "$o" >/dev/null 2>&1
   check_eq "...a floating one: its size and place" "$was" "$(wins)"
@@ -28947,6 +28954,11 @@ t_shot_sizes() {
   until_ok 10 test -s "$o/g/800x500.png"
   ob run -b "$B" -- pkill -f 'foot -T A' >/dev/null 2>&1; rc=0; wait "$p" || rc=$?
   check_match "the window gone midway: exit 1, said" "^1 .*shot --sizes: stopped at [0-9x]+: window .* went away" "$rc $(tr '\n' ' ' <"$TMP/szs.err")"
+  # Tiled again whatever is asked, as a config may: no shot of the wrong size, the failure window has.
+  ob hyprctl -b "$B" eval 'hl.timer(function() hl.dispatch(hl.dsp.window.float({ action = "disable", window = "title:^C$" })) end, { timeout = 10, type = "repeat" })' >/dev/null
+  rc=0; out=$(ob shot -b "$B" --window 'title:^C$' --sizes 400x300 -o "$o/r" 2>&1) || rc=$?
+  check_match "a window tiled again at once: exit 1, said" "^1 omabox: window: .* is still tiled: a window rule\?.*stopped at 400x300" "$rc $(tr '\n' ' ' <<<"$out")"
+  check_fails "...no shot of it" test -e "$o/r/400x300.png"
   check_eq "...nothing of omabox's left open" "B C" "$(wins | jq -r '[.[].title] | join(" ")')"
   ob down "$B" >/dev/null
 }
@@ -29544,6 +29556,18 @@ t_burst() {
   i=$(find "$o/gone" -name 'frame-*.png' | wc -l)
   check_match "the window closed midway: the frame said, those before it kept ($i)" "^1 omabox: shot --burst: frame $((i + 1)) failed: " "$rc $(grep -v '^ok$' <<<"$out" | tail -n 1)"
   check "...some were" test "$i" -ge 1
+  # The frames held are counted in bytes: a window that grows while nothing reads them does not pile
+  # up its larger ones (515 MB, when the first frame's size said how many).
+  ob run -b "$B" -d -q --wait -- foot -T G sleep 60 >/dev/null 2>&1
+  ob hyprctl -b "$B" eval 'hl.config({ animations = { enabled = false } })' >/dev/null 2>&1
+  ob window -b "$B" -w 'title:^G$' --size 200x100 >/dev/null 2>&1
+  local id hwm; id=$(ob windows -b "$B" --json | jq -r '.[] | select(.title == "G").stableId')
+  ob run -b "$B" -- sh -c "/opt/omabox/bin/omabox-burst -n 100 -e 20 -T $id -l 1 | { sleep 6; tail -c 1 >/dev/null; } &
+    sleep 4; cat /proc/\$(pgrep -x omabox-burst)/status; wait" >"$o/grow" 2>/dev/null & i=$!
+  sleep 0.7; ob window -b "$B" -w 'title:^G$' --size 1900x1000 >/dev/null 2>&1; wait "$i"
+  hwm=$(awk '$1 == "VmHWM:" { print $2 }' "$o/grow")
+  check "a window growing midway, nothing reading: 256 MiB of frames held at most (peak ${hwm:-none} kB)" test "${hwm:-999999}" -lt 400000
+  ob window -b "$B" -w 'title:^G$' --tile >/dev/null 2>&1; ob run -b "$B" -- pkill -f 'foot -T G' >/dev/null 2>&1
   # Hyprland's screencast events (on: screencast, screencastv2; off 500 ms after the last frame): four
   # for a whole burst. A grim a frame was four a frame (finding 249).
   sleep 0.8   # (the bursts before: their sessions' last events, 500 ms after their last frames)
