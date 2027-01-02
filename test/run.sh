@@ -17695,6 +17695,9 @@ t_fixture() {
   n=$(fx_n); "$CLI" scroll -b "$B" $((x0 + 40)) $((y0 + 50)) 300 --source wheel --hires 8 --every 300ms >/dev/null 2>&1 & local sp=$!
   until_ok 5 fx_has "$n" 'any(.[]; .ev == "axis")'; kill -TERM "$sp"; wait "$sp" 2>/dev/null
   check_eq "...on a TERM too" "$f0" "$(fac)"
+  local hp=()
+  for _ in 1 2 3; do "$CLI" scroll -b "$B" $((x0 + 40)) $((y0 + 50)) 60 --source wheel --hires 4 >/dev/null 2>&1 & hp+=($!); done; wait "${hp[@]}"
+  check_eq "...and after three at once" "$f0" "$(fac)"
   n=$(fx_n); ob click -b "$B" $((x1 + 30)) $((y1 + 30)) >/dev/null
   check "a click on window 1: there, not on window 0" until_ok 5 fx_has "$n" "($buttons) == \"1 272 pressed,1 272 released\""
   check_eq "...the keyboard went with it" 1 "$(fx_since "$n" 'map(select(.ev == "enter" and .device == "keyboard")) | last.win')"
@@ -26378,8 +26381,9 @@ def build(app):
     b.append(chairs)
     for l, f in (("Add chair", add), ("Dead", lambda: None), ("Save", save), ("Ask", ask), ("Say", say), ("Many", many)):
         x = Gtk.Button(label=l); x.connect("clicked", lambda _, f=f: f()); b.append(x)
+        if l == "Dead": dead = x
     p, shows = Gtk.PasswordEntry(), Gtk.Label(label="empty")
-    p.connect("changed", lambda *_: shows.set_text("it is " + p.get_text()))
+    p.connect("changed", lambda *_: (shows.set_text("it is " + p.get_text()), dead.set_label("Dead " + p.get_text())))
     for x in (p, shows, note, rows): b.append(x)
     w.present()
 app = Gtk.Application(application_id="org.omabox.Says4")
@@ -29650,15 +29654,16 @@ t_shot_fit() {
   # #712: a shot no one named goes with the box; a named one, and all of them with --keep-shots, stay.
   mkdir -p "$o/tmp"
   TMPDIR=$o/tmp "$CLI" shot -b "$B" >/dev/null 2>&1; TMPDIR=$o/tmp "$CLI" shot -b "$B" -o "$o/tmp/mine.png" >/dev/null 2>&1
-  check_eq "an unnamed shot is in TMPDIR, by the box's name" 1 "$(ls "$o/tmp" | grep -cE "^omabox-$B-[0-9]{6}-[0-9]{3}\.png$")"
+  TMPDIR=$o/tmp "$CLI" shot -b "$B" -o "$o/tmp/omabox-$B-101010-123.png" >/dev/null 2>&1   # (named, in omabox's own way)
+  check_eq "an unnamed shot is in TMPDIR, by the box's name" 2 "$(find "$o/tmp" -name "omabox-$B-*.png" | wc -l)"
   err=$(TMPDIR=$o/tmp "$CLI" down --keep-shots "$B" 2>&1)
   check_fails "down --keep-shots: nothing said of shots" grep -q "unnamed shot" <<<"$err"
-  check_eq "...they stay" 2 "$(ls "$o/tmp" | wc -l)"
+  check_eq "...they stay" 3 "$(ls "$o/tmp" | wc -l)"
   up_ok "$B" --no-shell --net isolated || { no "up again" "$UP_OUT"; return; }
   TMPDIR=$o/tmp "$CLI" shot -b "$B" >/dev/null 2>&1
   err=$(TMPDIR=$o/tmp "$CLI" down "$B" 2>&1)
   check_match "down: the box's own unnamed shot removed, said (#712)" "box '$B': removed its 1 unnamed shot from $o/tmp \(down --keep-shots leaves them" "$err"
-  check_eq "...not the one of the box before, nor a named one" 2 "$(ls "$o/tmp" | wc -l)"
+  check_eq "...not the one of the box before, nor a named one" 3 "$(ls "$o/tmp" | wc -l)"
 }
 
 # shot --grid (#268, finding 620): lettered cells in a margin, --cell a closer look, click --cell.

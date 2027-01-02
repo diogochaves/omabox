@@ -556,6 +556,7 @@ fn new_folder(ctx: &Ctx, kind: &str) -> Res<Vec<u8>> {
         k += 1;
         dir = cat!(base, "-", n(k));
     }
+    crate::cmd::down::note_unnamed(ctx, &dir);
     Ok(dir)
 }
 

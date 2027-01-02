@@ -63,7 +63,7 @@ fn run_with<S: BoxSys + ?Sized>(sys: &S, ctx: &mut Ctx, args: &[Vec<u8>]) -> Res
             return Err(ctx.die("down: --orphans takes no names, nor --all"));
         }
         ctx.parsed();
-        return down_orphans_with(sys, ctx);
+        return down_orphans_with(sys, ctx, shots);
     }
     if all && !names.is_empty() {
         return Err(ctx.die("down: --all or names, not both"));
@@ -203,8 +203,8 @@ fn down_one_with<S: BoxSys + ?Sized>(
     // Its pending ask's waiter (#598, S13): ended before the box, so it closes its notification
     // (no button is left that would lend a box that is gone).
     crate::ask::end_waiter(&ctx.d);
-    let meta = BoxMeta::load(&ctx.d);
-    let was_interactive = meta.interactive();
+    let was_interactive = BoxMeta::load(&ctx.d).interactive();
+    let unnamed = std::fs::read(ctx.at(UNNAMED)).unwrap_or_default();
     if !sys.kill_box(ctx) {
         return Ok(false);
     }
@@ -221,12 +221,8 @@ fn down_one_with<S: BoxSys + ?Sized>(
     if was_interactive {
         muted(|| submap_release(ctx));
     }
-    // (not for a jailed caller: its shots are in the jail's folders)
-    if cond.shots && !in_jail() {
-        let tmp = shell::env("TMPDIR")
-            .filter(|t| !t.is_empty())
-            .unwrap_or(b"/tmp".to_vec());
-        let n = rm_shots(&tmp, &ctx.name, &meta.created);
+    if cond.shots {
+        let (n, tmp) = rm_shots(&unnamed);
         if n > 0 {
             say(cat!(
                 "box '",
@@ -248,56 +244,59 @@ fn down_one_with<S: BoxSys + ?Sized>(
     Ok(true)
 }
 
-/// The shots `shot` named itself for box NAME in TMP since the box was CREATED (#712), removed: a
-/// file omabox-NAME-HHMMSS-mmm.png, and a burst's folder of that name with only its own frames and
-/// sheet in it (one with anything else keeps that). Ours and no link; how many went, a burst as one.
-fn rm_shots(tmp: &[u8], name: &[u8], created: &[u8]) -> usize {
+/// The box dir's list of the shots `shot` named itself (#712), a path a line: what `down` removes. The box
+/// does not see it (only its HOME and run dir are in there).
+const UNNAMED: &str = "unnamed-shots";
+
+/// PATH, a shot (or a burst's folder) omabox named itself, in the list. Not one with a newline in it: kept.
+pub fn note_unnamed(ctx: &Ctx, path: &[u8]) {
+    if in_jail() || path.contains(&b'\n') {
+        return;
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(ctx.at(UNNAMED))
+    {
+        let _ = std::io::Write::write_all(&mut f, &cat!(path, "\n"));
+    }
+}
+
+/// The shots of LIST removed: a file, and a folder (a burst's, --sizes's) with only its own pictures in it (one
+/// with anything else keeps that). Ours and no link; how many went, a burst as one, and the first's folder.
+fn rm_shots(list: &[u8]) -> (usize, Vec<u8>) {
     use std::os::unix::fs::MetadataExt;
-    let Some(since) = iso_secs(created) else {
-        return 0;
-    };
     // SAFETY: geteuid only reads.
     let me = unsafe { libc::geteuid() };
-    let burst = cat!("omabox-", name, "-burst-");
-    let mut n = 0;
-    for f in shell::glob(&shell::path(tmp), false) {
-        let p = shell::path(&cat!(tmp, "/", f));
+    let (mut n, mut dir) = (0, Vec::new());
+    for f in list.split(|&c| c == b'\n').filter(|f| f.starts_with(b"/")) {
+        let p = shell::path(f);
         let Ok(m) = std::fs::symlink_metadata(&p) else {
             continue;
         };
-        if m.uid() != me || m.mtime() < since {
+        if m.uid() != me {
             continue;
         }
-        if m.is_file() && crate::shotcmp::shot_name_box(&f).is_some_and(|b| b == name) {
-            n += usize::from(std::fs::remove_file(&p).is_ok());
-        } else if m.is_dir()
-            && f.strip_prefix(burst.as_slice())
-                .is_some_and(|r| shell::re_match("^[0-9]{6}-[0-9]{3}(-[0-9]+)?$", r))
-        {
+        let gone = if m.is_file() {
+            std::fs::remove_file(&p).is_ok()
+        } else if m.is_dir() {
             for g in shell::glob(&p, false) {
-                if shell::re_match(r"^(frame-[0-9]{3,}|sheet)\.png$", &g) {
+                if shell::re_match(r"^(frame-[0-9]{3,}|[0-9]+x[0-9]+|sheet)\.png$", &g) {
                     let _ = std::fs::remove_file(p.join(std::ffi::OsStr::from_bytes(&g)));
                 }
             }
-            n += usize::from(std::fs::remove_dir(&p).is_ok());
+            std::fs::remove_dir(&p).is_ok()
+        } else {
+            false
+        };
+        if gone {
+            n += 1;
+            if dir.is_empty() {
+                dir = crate::paths::dir_of(f).to_vec();
+            }
         }
     }
-    n
-}
-
-/// box.json's `created` (2026-09-25T10:00:00+01:00) as seconds since the epoch.
-fn iso_secs(v: &[u8]) -> Option<i64> {
-    let c = std::ffi::CString::new(v).ok()?;
-    // SAFETY: a zeroed tm strptime fills in from a valid C string; timegm reads it.
-    unsafe {
-        let mut tm: libc::tm = std::mem::zeroed();
-        let end = libc::strptime(c.as_ptr(), c"%Y-%m-%dT%H:%M:%S%z".as_ptr(), &raw mut tm);
-        if end.is_null() || *end != 0 {
-            return None;
-        }
-        let off = tm.tm_gmtoff;
-        Some(libc::timegm(&raw mut tm) - off)
-    }
+    (n, dir)
 }
 
 /// A down that finds no box leaves when it was started (proc_start: clock ticks since boot), for an
@@ -407,7 +406,7 @@ fn down_none(ctx: &Ctx) -> bool {
 
 /// down --orphans (#220): every box `ls` calls an orphan, each named with what started it, then
 /// taken down as that box (not a new one that took its name meanwhile).
-fn down_orphans_with<S: BoxSys + ?Sized>(sys: &S, ctx: &mut Ctx) -> Res<()> {
+fn down_orphans_with<S: BoxSys + ?Sized>(sys: &S, ctx: &mut Ctx, shots: bool) -> Res<()> {
     let mut found: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
     // (the search is a walk: only an orphan taken down below gets this command's line)
     crate::cmdlog::walking(true);
@@ -439,6 +438,7 @@ fn down_orphans_with<S: BoxSys + ?Sized>(sys: &S, ctx: &mut Ctx) -> Res<()> {
         ));
         let cond = DownIf {
             created: Some(created),
+            shots,
             ..DownIf::default()
         };
         ok &= down_one_with(sys, ctx, &n, &cond)?;
@@ -470,40 +470,40 @@ mod tests {
 
     #[test]
     fn unnamed_shots_go_and_nothing_else() {
-        assert_eq!(iso_secs(b"1970-01-02T01:00:00+01:00"), Some(86_400));
-        assert_eq!(iso_secs(b"2026"), None);
         let t = std::env::temp_dir().join(format!("omabox-rmshots-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&t);
-        std::fs::create_dir_all(t.join("omabox-b-burst-101010-123")).unwrap();
-        std::fs::create_dir_all(t.join("omabox-b-burst-101010-124-2")).unwrap();
+        let (b1, b2) = ("omabox-b-burst-101010-123", "omabox-b-burst-101010-124");
+        std::fs::create_dir_all(t.join(b1)).unwrap();
+        std::fs::create_dir_all(t.join(b2)).unwrap();
         let gone = [
-            "omabox-b-101010-123.png",
-            "omabox-b-burst-101010-123/frame-001.png",
-            "omabox-b-burst-101010-123/sheet.png",
+            "omabox-b-101010-123.png".to_string(),
+            format!("{b1}/frame-001.png"),
+            format!("{b1}/sheet.png"),
         ];
+        // (one with a shot's own kind of name that the list has not: -o's, or the box's before)
         let kept = [
-            "omabox-b-2-101010-123.png", // box b-2's
-            "omabox-b-mine.png",
-            "omabox-b-101010-123.mp4",
-            "omabox-b-burst-101010-124-2/notes.txt",
+            "omabox-b-101010-124.png".to_string(),
+            format!("{b2}/notes.txt"),
         ];
         for f in gone.iter().chain(&kept) {
             std::fs::write(t.join(f), "x").unwrap();
         }
-        std::os::unix::fs::symlink(t.join(kept[1]), t.join("omabox-b-101010-999.png")).unwrap();
+        std::os::unix::fs::symlink(t.join(&kept[0]), t.join("link.png")).unwrap();
         let d = t.as_os_str().as_bytes();
-        // (from before the box: kept)
-        assert_eq!(rm_shots(d, b"b", b"2999-01-01T00:00:00+00:00"), 0);
-        assert_eq!(rm_shots(d, b"b", b""), 0);
-        assert_eq!(rm_shots(d, b"b", b"2020-01-01T00:00:00+00:00"), 2);
-        for f in gone {
+        let list: Vec<u8> = [gone[0].as_str(), b1, b2, "link.png", "not-there.png"]
+            .iter()
+            .flat_map(|f| cat!(d, "/", *f, "\n"))
+            .collect();
+        assert_eq!(rm_shots(&list), (2, d.to_vec()));
+        for f in &gone {
             assert!(!t.join(f).exists(), "{f}");
         }
-        assert!(!t.join("omabox-b-burst-101010-123").exists());
-        for f in kept {
+        assert!(!t.join(b1).exists());
+        for f in &kept {
             assert!(t.join(f).exists(), "{f}");
         }
-        assert!(t.join("omabox-b-101010-999.png").is_symlink());
+        assert!(t.join("link.png").is_symlink());
+        assert_eq!(rm_shots(b"relative.png\n\n").0, 0);
         std::fs::remove_dir_all(&t).unwrap();
     }
 

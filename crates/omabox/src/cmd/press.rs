@@ -1522,6 +1522,11 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     shell_note(ctx)?;
     o.sa.writable(ctx)?;
     let (t, before, place) = resolve(ctx, &o)?;
+    // What goes into a password field is hidden wherever the app then shows it, not in its labels only: in
+    // another field's value, a dialog's title. (--text - is hidden from the start: parse)
+    if let (None, Some(v), "password text") = (&o.hide, &o.text, t.c.role.as_str()) {
+        o.hide = Some(Hide::new(&String::from_utf8_lossy(v)));
+    }
     // --shot: of the window or layer named, as for keys and click (#681)
     if !o.layer.is_empty() {
         o.sa.of_layer(&o.layer);

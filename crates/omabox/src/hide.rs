@@ -128,18 +128,34 @@ impl Hide {
     }
 
     /// CH as it may be printed, INTO as control's.
-    pub fn changed(&self, ch: &mut Changed, into: bool) {
-        if let Some((o, n)) = &mut ch.name {
-            (*o, *n) = (self.words(o), self.words(n));
-        }
-        for (o, n) in [&mut ch.inside, &mut ch.description].into_iter().flatten() {
-            for v in [o, n].into_iter().flatten() {
-                *v = self.words(v);
+    /// Old and new of what one thing showed: both or none, since what shows the text now held the one
+    /// before it, which this call was never given (as Change::said does for a label).
+    fn pair(&self, o: &mut String, n: &mut String) {
+        if self.holds(o) || self.holds(n) {
+            for v in [o, n].into_iter().filter(|v| !v.is_empty()) {
+                *v = mark(v);
             }
         }
-        if let Some((o, n)) = &mut ch.value {
+    }
+
+    pub fn changed(&self, ch: &mut Changed, into: bool) {
+        if let Some((o, n)) = &mut ch.name {
+            self.pair(o, n);
+        }
+        if into && let Some((o, n)) = &mut ch.value {
             for v in [o, n].into_iter().flatten() {
-                *v = self.value(v, into);
+                *v = self.value(v, true);
+            }
+        }
+        let value = ch.value.as_mut().filter(|_| !into);
+        for (o, n) in [ch.inside.as_mut(), ch.description.as_mut(), value]
+            .into_iter()
+            .flatten()
+        {
+            match (o, n) {
+                (Some(o), Some(n)) => self.pair(o, n),
+                (Some(v), None) | (None, Some(v)) => *v = self.words(v),
+                (None, None) => {}
             }
         }
     }
@@ -200,6 +216,20 @@ mod tests {
         assert_eq!(h.words("AB"), "(hidden: 2 characters)");
         assert_eq!(h.words("absent"), "absent");
         assert_eq!(Hide::new("").words("x"), "x");
+    }
+
+    #[test]
+    fn what_shows_it_now_held_the_one_before() {
+        let h = Hide::new("hunter22");
+        let pair = |o: &str, n: &str| {
+            let (mut o, mut n) = (o.to_string(), n.to_string());
+            h.pair(&mut o, &mut n);
+            (o, n)
+        };
+        let hid = |n| format!("(hidden: {n} characters)");
+        assert_eq!(pair("is old-one", "is hunter22"), (hid(10), hid(11)));
+        assert_eq!(pair("", "hunter22"), (String::new(), hid(8)));
+        assert_eq!(pair("31", "32"), ("31".into(), "32".into()));
     }
 
     #[test]

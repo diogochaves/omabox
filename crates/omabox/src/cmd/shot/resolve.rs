@@ -83,6 +83,7 @@ pub(super) fn resolve(ctx: &mut Ctx, o: &mut Opts) -> Res<(Shot, Size)> {
             .filter(|t| !t.is_empty())
             .unwrap_or(b"/tmp".to_vec());
         let (out, f, d) = shot_path(ctx, &cat!(tmp, "/omabox-", ctx.name, "-", hms_ms(), ".png"))?;
+        crate::cmd::down::note_unnamed(ctx, &out); // (`down` takes it with the box, #712)
         (s.out, s.file, s.dir) = (out, f, Some(d));
     }
     let mut wgeo = aim(ctx, &mut s, &o.sels)?;

@@ -648,7 +648,14 @@ fn hires_scrolls(word: &[u8], v: f64, hires: i64) -> Vec<Vec<u8>> {
 
 /// The box's `input:scroll_factor` divided by HIRES until the Trap is dropped (#683): a virtual pointer
 /// sends whole notches only, and Hyprland's factor is what makes one a part (value and value120 both).
-fn finer_wheel(ctx: &Ctx, hires: i64) -> Res<crate::trap::Trap> {
+///
+/// One call at a time in a box: a second that read the factor meanwhile would put back the first's. The Trap
+/// goes before the lock.
+fn finer_wheel(ctx: &Ctx, hires: i64) -> Res<(crate::trap::Trap, crate::boxes::Lock)> {
+    let lock = crate::boxes::lock_file(&ctx.at("hires-lock"), std::time::Duration::from_secs(60))
+        .ok_or_else(|| {
+        ctx.die("scroll --hires: another one in this box has not ended in 60 s (nothing sent)")
+    })?;
     let now = crate::hypr::hypr_json(ctx, &["getoption", "input:scroll_factor"])?;
     let f = serde_json::from_slice::<serde_json::Value>(&now)
         .ok()
@@ -674,7 +681,7 @@ fn finer_wheel(ctx: &Ctx, hires: i64) -> Res<crate::trap::Trap> {
         if r != 0 {
             return Err(ctx.die("scroll --hires: the box's Hyprland did not take the finer wheel"));
         }
-        Ok(t)
+        Ok((t, lock))
     })
 }
 
