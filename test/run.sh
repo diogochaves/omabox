@@ -7259,7 +7259,7 @@ t_unit_cli() {
   check_eq "under run, OMABOX=NAME names the box (#19)" inner "$(OMABOX=inner OMABOX_NAME=outer probe default_name)"
   check_match "run: unknown option named, no box started" "unknown option --interactive" "$(ob run --interactive -- true 2>&1)"
   check_match "run: a throwaway's up error is shown" "--net is connected" "$(cd "$(tmp_repo ne)" && env -u OMABOX "$CLI" run --net bogus -- true 2>&1)"
-  check_match "run --help is the usage" "omabox up" "$(ob run --help 2>&1)"
+  check_match "run --help is the usage" "^  omabox run " "$(ob run --help 2>&1)"
   # One command's help (`help CMD`, `CMD --help`): its lines and paragraphs, not the whole text.
   local full cmds c bad=""
   full=$(ob help --all)
@@ -7277,7 +7277,10 @@ t_unit_cli() {
   check_eq "...after -b NAME too" "$(ob help shot)" "$(ob -b "$P-x" shot --help)"
   check_eq "...an alias's (screenshot)" "$(ob help shot)" "$(ob screenshot -h)"
   check_match "...a fraction of the full help" "^yes$" "$( (( $(ob help shot | wc -c) * 5 < ${#full} )) && echo yes)"
-  check_match "...run's has up's options" "omabox up .*--net isolated" "$(ob help run | tr '\n' ' ')"
+  check_match "...run's own options first, up's named (#689)" "^  omabox run .*UP OPTIONS \(a throwaway box only\): omabox help up" "$(ob help run | head -n 2 | tr '\n' ' ')"
+  check_fails "...up's not in it" grep -q "omabox up \[NAME\]" <<<"$(ob help run)"
+  check_match "...--long has them" "omabox up .*--net isolated" "$(ob help run --long | tr '\n' ' ')"
+  check_match "help up: --ro-bind, --overlay and --seed say what they are (#689)" "--ro-bind [^ ]+ +a folder of yours mounted read-only .*--overlay [^ ]+ +the same, writable.*--seed [^ ]+ +a file or folder of yours copied into the box HOME" "$(ob help up | tr '\n' ' ')"
   check_match "...ports' names its states (#94)" "this-resets .*shared " "$(ob help ports --long | tr '\n' ' ')"
   check_match "...down's says the session's box is taken from outside any repo too (#136, #686)" \
     "\`down\` takes such a box only outside any repo and when it has the session's id in its name" "$(ob help down --long | tr '\n' ' ')"
@@ -17653,6 +17656,29 @@ t_fixture() {
   check "keys in calls of their own each arrive, at window 0 (finding 41)" until_ok 5 fx_has "$n" \
     "($keys) == \"a pressed,a released,b pressed,b released,Shift_L pressed,C pressed,C released,Shift_L released\" and all(.[] | select(.ev == \"key\"); .win == 0)"
   check_eq "...shift+c with shift held, as the client saw it" '"shift"' "$(fx_since "$n" 'map(select(.ev == "modifiers" and .mods != "")) | first.mods')"
+  # #682, #717: a steady pace, a key many times. Starts are 150 ms apart by the clock, so the whole is exact
+  # within a slow machine's one late key; the presses' count is exact.
+  n=$(fx_n); ob keys -b "$B" --every 150ms a b c d >/dev/null
+  check "keys --every 150ms: four keys, from first to last 3 gaps" until_ok 5 fx_has "$n" \
+    'map(select(.ev == "key" and .state == "pressed")) | map(.sym) == ["a", "b", "c", "d"] and ((last.t - first.t) | . > 420 and . < 700)'
+  n=$(fx_n); ob keys -b "$B" 'Down*25' a >/dev/null
+  check "keys 'Down*25' a: 25 presses, then a" until_ok 5 fx_has "$n" \
+    'map(select(.ev == "key" and .state == "pressed") | .sym) | length == 26 and (.[:25] | unique) == ["Down"] and .[25] == "a"'
+  check_match "...'a*0' refused, exit 2" "KEY\*N presses it N times, 1 to 1000, got 0.*"$'\n'"2$" "$(ob keys -b "$B" 'a*0' 2>&1; echo $?)"
+  # #683: a notch is one event of 15, or --hires 8's eight of an eighth; the factor is put back.
+  # shellcheck disable=SC2329 # (called in $(...))
+  fac() { ob hyprctl -b "$B" -j getoption input:scroll_factor | jq .float; }
+  local f0; f0=$(fac)
+  n=$(fx_n); ob scroll -b "$B" $((x0 + 40)) $((y0 + 50)) 45 --source wheel --every 100ms >/dev/null
+  check "scroll --every 100ms: three notches, 2 gaps" until_ok 5 fx_has "$n" \
+    'map(select(.ev == "axis")) | length == 3 and all(.[]; .value == 15) and ((last.t - first.t) | . > 180 and . < 400)'
+  n=$(fx_n); ob scroll -b "$B" $((x0 + 40)) $((y0 + 50)) 15 --source wheel --hires 8 >/dev/null
+  check "scroll 15 --hires 8: eight events, one notch in all" until_ok 5 fx_has "$n" \
+    'map(select(.ev == "axis")) | length == 8 and ((map(.value) | add) as $s | $s > 14.5 and $s < 15.5)'
+  check_eq "...the box's scroll_factor is put back" "$f0" "$(fac)"
+  n=$(fx_n); "$CLI" scroll -b "$B" $((x0 + 40)) $((y0 + 50)) 300 --source wheel --hires 8 --every 300ms >/dev/null 2>&1 & local sp=$!
+  until_ok 5 fx_has "$n" 'any(.[]; .ev == "axis")'; kill -TERM "$sp"; wait "$sp" 2>/dev/null
+  check_eq "...on a TERM too" "$f0" "$(fac)"
   n=$(fx_n); ob click -b "$B" $((x1 + 30)) $((y1 + 30)) >/dev/null
   check "a click on window 1: there, not on window 0" until_ok 5 fx_has "$n" "($buttons) == \"1 272 pressed,1 272 released\""
   check_eq "...the keyboard went with it" 1 "$(fx_since "$n" 'map(select(.ev == "enter" and .device == "keyboard")) | last.win')"
@@ -28232,6 +28258,11 @@ t_unit_window_select() {
   check_eq "class:RE ANDed with title:RE" 0x2 "$(sel class:zen 'title:^oth')"
   check_eq "several matches: exit 2" 2 "$(probe win_select "$W" foot >/dev/null 2>&1; echo $?)"
   check_match "...listing them" "matches 4 windows.*0xa.*0xb.*0xg.*0xd" "$(probe win_select "$W" foot 2>&1 | tr '\n' ' ')"
+  # #696: a word that is one window's class, and in a terminal's title too, is the class's window.
+  local Wq; Wq=$(probe win_annotate "$(jq -c '[.[0] + {address: "0x1", class: "org.qt-project.qml", title: "app"}, .[0] + {address: "0x2", class: "foot", title: "me: ~/code/qml"},
+    .[0] + {address: "0x3", class: "foot", title: "notes qmlx"}]' <<<"$c")" "$m" "$act")
+  check_eq "a word: one window's class wins over others' titles (#696)" 0x1 "$(probe win_select "$Wq" qml 2>/dev/null | jq -r .address)"
+  check_eq "...titles alone: still refused when several" 2 "$(probe win_select "$Wq" me: >/dev/null 2>&1; probe win_select "$(jq -c 'map(select(.class == "foot"))' <<<"$Wq")" qml >/dev/null 2>&1; echo $?)"
   check_eq "none: exit 2" 2 "$(probe win_select "$W" nope >/dev/null 2>&1; echo $?)"
   check_match "...listing the box's windows" "no window matches nope.*0xf" "$(probe win_select "$W" nope 2>&1 | tr '\n' ' ')"
   check_eq "an unmapped window is not a window" 2 "$(probe win_select "$W" 'title:^gone$' >/dev/null 2>&1; echo $?)"
@@ -30539,6 +30570,9 @@ t_unit_pointer() {
   check_match "scroll: X Y DY needed" "need X Y DY" "$(ob scroll -b "$P-x" 1 2 2>&1)"
   check_match "scroll: not both 0" "not both 0" "$(ob scroll -b "$P-x" 1 2 0 0 2>&1)"
   check_match "scroll: a bad source" "--source is wheel" "$(ob scroll -b "$P-x" 1 2 3 --source mouse 2>&1)"
+  check_match "scroll: --every and --hires are a wheel's (#682, #683)" "--every and --hires are a wheel's: add --source wheel.*--every and --hires are a wheel's" \
+    "$(ob scroll -b "$P-x" 1 2 15 --every 40ms 2>&1 | tr '\n' ' '; ob scroll -b "$P-x" 1 2 15 --hires 8 --source finger 2>&1)"
+  check_match "...--hires a divisor of 120" "a divisor of 120 .*got 7" "$(ob scroll -b "$P-x" 1 2 15 --hires 7 --source wheel 2>&1)"
   check_match "scroll: --in or --window" "not both" "$(ob scroll -b "$P-x" --in a -w b 1 2 3 2>&1)"
   check_match "scroll: --quiet goes with --wait" "go with --wait" "$(ob scroll -b "$P-x" --quiet 1s 1 2 3 2>&1)"
   # (scroll is a jailed agent's: broker_side.rs's broker_check_allows_and_refuses)
@@ -32327,6 +32361,12 @@ t_inspect() {
   # #107, finding 176: the other small refusals, said in words.
   check_match "keys -T is omabox's own" "-T is omabox's own" "$(ob keys -b "$B" -T 2>&1)"
   check_match "keys ü: -t named for a character outside the layout" "no key for 'ü' in this layout \(omabox keys -t 'ü' types" "$(ob keys -b "$B" ü 2>&1)"
+  check_match "keys dead_acute on us: the layout, and the line that gives one with it (#684)" \
+    "no key for 'dead_acute' in this layout \(us\): omabox lua 'hl.config\(\{ input = \{ kb_variant = \"intl\" \} \}\)'" "$(ob lua -b "$B" 'hl.config({ input = { kb_layout = "us", kb_variant = "" } })' >/dev/null; ob keys -b "$B" dead_acute e 2>&1)"
+  ob lua -b "$B" 'hl.config({ input = { kb_variant = "intl" } })' >/dev/null
+  check "...which works" ob keys -b "$B" dead_acute e
+  ob lua -b "$B" 'hl.config({ input = { kb_variant = "" } })' >/dev/null
+  check_match "...a word that is no key: said so" "no key for 'nokey' in this layout \(us\): no key has that name" "$(ob keys -b "$B" nokey 2>&1)"
   check_match "click off the screen: said" "click: 99999,99999 is off the 1920x1080 screen" "$(ob click -b "$B" 99999 99999 2>&1)"
   check_match "...pointer and drag too" "pointer: 1920,5 is off.*drag: 5,5000 is off" "$(ob pointer -b "$B" -- move 1920 5 2>&1; ob drag -b "$B" 5 5 5 5000 2>&1)"
   check_match "shot -g off the screen: said (#240: nothing inside is refused before grim)" "shot: -g 5000,5000 10x10 has nothing on the screen \\(1920x1080\\)" "$(ob shot -b "$B" -g "5000,5000 10x10" 2>&1)"

@@ -1,7 +1,7 @@
 // omabox-pointer: drive a virtual pointer on the Wayland display in $WAYLAND_DISPLAY.
 //
 //   omabox-pointer --extent WxH  move X Y  click [BTN]  down [BTN]  up [BTN]  scroll DY  hscroll DX
-//                  source wheel|finger|continuous|tilt  sleep MS  pause
+//                  source wheel|finger|continuous|tilt  every MS  sleep MS  pause
 //   omabox-pointer --hold
 //
 // scroll DY / hscroll DX: the vertical / horizontal axis, in wl_pointer's units (a wheel notch is 15;
@@ -11,7 +11,8 @@
 // then axis_stop (a touchpad lifting off: kinetic scrolling starts there). axis_source goes after the
 // axis request in each frame (#214): Hyprland's axis request builds that frame's event afresh, its
 // source reset to wheel, and axis_source sets the source of the axis last named, so sent first it was
-// lost (a finger scroll reached apps and binds as a wheel; a tilt's first notch too).
+// lost (a finger scroll reached apps and binds as a wheel; a tilt's first notch too). every MS: the gap
+// between the notches of the scrolls after it (15 without, #682).
 // BTN is left (the default), right, middle, side (also back) or extra (also forward): BTN_SIDE and
 // BTN_EXTRA, a mouse's thumb buttons, which apps take as back and forward (#216). pause prints "paused" on stdout and waits for a line (or
 // the end) on stdin: `omabox drag --shot` takes its shot there, with the button still down.
@@ -73,7 +74,7 @@ static uint32_t button_code(const char *name) {   // validated before we connect
 
 static void usage(void) {
     fprintf(stderr, "usage: omabox-pointer [--extent WxH] (move X Y | click [BTN] | down [BTN] | up [BTN] | scroll DY | hscroll DX |\n"
-                    "                      source wheel|finger|continuous|tilt | sleep MS | pause)...\n"
+                    "                      source wheel|finger|continuous|tilt | every MS | sleep MS | pause)...\n"
                     "  BTN: left (default), right, middle, side or back, extra or forward\n");
     exit(2);
 }
@@ -116,6 +117,24 @@ static void sleep_ms(long ms) {
     nanosleep(&ts, NULL);
 }
 
+// A wheel's notches start this far apart (`every MS`, #682; 15 as it always was), on the clock: what sending
+// one took is not added to it.
+static double notch_gap = 15, notch_due = -1;
+static double mono_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec * 1000 + (double)ts.tv_nsec / 1e6;
+}
+static void notch_turn(void) {
+    double now = mono_ms();
+    if (notch_due > now) {
+        struct timespec ts = {(time_t)((notch_due - now) / 1000), 0};
+        ts.tv_nsec = (long)((notch_due - now - (double)ts.tv_sec * 1000) * 1e6);
+        nanosleep(&ts, NULL);
+    } else notch_due = now;
+    notch_due += notch_gap;
+}
+
 // One scroll of D on AXIS, as SOURCE sends it (-1: one axis event, as before #134).
 static void scroll(struct zwlr_virtual_pointer_v1 *ptr, uint32_t axis, double d, int source) {
     if (source < 0) {
@@ -128,12 +147,13 @@ static void scroll(struct zwlr_virtual_pointer_v1 *ptr, uint32_t axis, double d,
         if (notches < 1) notches = 1;
         int dir = d < 0 ? -1 : 1;
         for (long k = 0; k < notches; k++) {
+            notch_turn();
             zwlr_virtual_pointer_v1_axis_discrete(ptr, now_ms(), axis, wl_fixed_from_int(15 * dir), dir);
             zwlr_virtual_pointer_v1_axis_source(ptr, (uint32_t)source);   // after: see the top
             zwlr_virtual_pointer_v1_frame(ptr);
             sync_or_die();
-            sleep_ms(15);
         }
+        sleep_ms(15);
         return;
     }
     for (int k = 0; k < 10; k++) {
@@ -188,6 +208,9 @@ static void commands(struct zwlr_virtual_pointer_v1 *ptr, int argc, char **argv,
             if (!run) continue;
             uint32_t axis = cmd[0] == 'h' ? WL_POINTER_AXIS_HORIZONTAL_SCROLL : WL_POINTER_AXIS_VERTICAL_SCROLL;
             scroll(ptr, axis, d, *source);
+        } else if (!strcmp(cmd, "every") && i + 1 < argc) {
+            double g = numd(argv[++i], 0, 600000);
+            if (run) notch_gap = g;
         } else if (!strcmp(cmd, "sleep") && i + 1 < argc) {
             long ms = num(argv[++i], 0, 600000);
             if (!run) continue;

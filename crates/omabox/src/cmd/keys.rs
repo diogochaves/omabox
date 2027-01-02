@@ -1,5 +1,5 @@
-//! `omabox keys [-b NAME] [--window SEL] [--wait | --after DURATION] [--shot [FILE]] (COMBO | -t TEXT | --pass VAR | -s DURATION |
-//! down:KEY | up:KEY)...`: keys through tools/keyboard (not wtype: finding 13), with the box's own
+//! `omabox keys [-b NAME] [--window SEL] [--wait | --after DURATION] [--shot [FILE]] [--every DURATION] (COMBO[*N] | -t TEXT | --pass VAR |
+//! -s DURATION | down:KEY | up:KEY)...`: keys through tools/keyboard (not wtype: finding 13), with the box's own
 //! layout, so keycodes mean what Hyprland thinks they mean. --pass types a variable of the caller's
 //! (finding 84): its value goes to the tool's stdin, never on a command line.
 
@@ -96,7 +96,21 @@ pub fn type_keys(ctx: &mut Ctx, toks: &[&[u8]], values: &[&[u8]], marks: &[Vec<u
     Ok(())
 }
 
+/// The most presses one COMBO*N is.
+const TIMES_MAX: i64 = 1000;
+
+/// `Down*25` (#717): the combo and how often. None for any other word (`*`, `ctrl+*`, a down: or up:).
+fn times(t: &[u8]) -> Option<(&[u8], i64)> {
+    let at = t.iter().rposition(|&c| c == b'*')?;
+    let (k, n) = (&t[..at], &t[at + 1..]);
+    if k.is_empty() || k.ends_with(b"+") || k.starts_with(b"down:") || k.starts_with(b"up:") {
+        return None;
+    }
+    shell::re_match("^[0-9]{1,9}$", n).then(|| (k, shell::dec(n).unwrap_or(0)))
+}
+
 pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
+    let mut every: i64 = 0;
     let mut name: Vec<u8> = Vec::new();
     let mut toks: Vec<Vec<u8>> = Vec::new();
     let mut sels: Vec<Vec<u8>> = Vec::new();
@@ -141,6 +155,11 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
                 toks.extend([b"-s".to_vec(), t.to_string().into_bytes()]);
                 i += 1;
             }
+            b"--every" => {
+                optarg(ctx, a, v)?;
+                every = pause_ms(ctx, "keys --every", &args[i + 1])?;
+                i += 1;
+            }
             b"--shot" | b"--after" => i += sa.opt(ctx, &args[i..])? - 1,
             b"-m" | b"-p" => {
                 return Err(ctx.die(cat!(
@@ -179,6 +198,14 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
                     // (an option the tool would take for one of its own: --hold never returns, #273)
                     return Err(unknown_opt(ctx, "keys", a));
                 } else {
+                    if let Some((_, n)) = times(a).filter(|(_, n)| !(1..=TIMES_MAX).contains(n)) {
+                        return Err(ctx.die(cat!(
+                            "keys: ",
+                            a,
+                            ": KEY*N presses it N times, 1 to 1000, got ",
+                            n.to_string()
+                        )));
+                    }
                     toks.push(a.clone());
                 }
             }
@@ -218,7 +245,17 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         }
     }
     let mut kb = kb_tool(ctx)?;
-    kb.extend(toks.iter().cloned());
+    if every > 0 {
+        kb.extend([b"--every".to_vec(), every.to_string().into_bytes()]);
+    }
+    let mut value = false; // (-t's and -s's, whatever it looks like)
+    for t in &toks {
+        match times(t).filter(|_| !value) {
+            Some((k, n)) => kb.extend((0..n).map(|_| k.to_vec())),
+            None => kb.push(t.clone()),
+        }
+        value = !value && (t == b"-t" || t == b"-s");
+    }
     // Marks for a peek window, once sent: a secret only as its length.
     let mut lines = Vec::new();
     let (mut k, mut pi) = (0, 0);
@@ -272,4 +309,30 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         sa.take(ctx)?;
     }
     code(rc)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::times;
+
+    #[test]
+    fn a_key_many_times() {
+        assert_eq!(times(b"Down*25"), Some((&b"Down"[..], 25)));
+        assert_eq!(times(b"ctrl+Tab*3"), Some((&b"ctrl+Tab"[..], 3)));
+        assert_eq!(times(b"**3"), Some((&b"*"[..], 3)));
+        assert_eq!(times(b"a*0"), Some((&b"a"[..], 0)));
+        for w in [
+            &b"*"[..],
+            b"ctrl+*",
+            b"ctrl+*3",
+            b"*3",
+            b"down:a*3",
+            b"up:a*3",
+            b"a*b",
+            b"a*",
+            b"a",
+        ] {
+            assert_eq!(times(w), None, "{}", String::from_utf8_lossy(w));
+        }
+    }
 }

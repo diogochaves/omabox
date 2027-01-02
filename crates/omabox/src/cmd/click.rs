@@ -620,10 +620,56 @@ fn zero(v: &[u8]) -> bool {
     awk_num(v) == 0.0
 }
 
+/// V of WORD (scroll, hscroll) for a wheel of HIRES events a notch: whole notches for the tool, each made a
+/// HIRES-th by finer_wheel's factor; at most 600 a word (the tool's own bound is 10000).
+fn hires_scrolls(word: &[u8], v: f64, hires: i64) -> Vec<Vec<u8>> {
+    let mut left = ((v.abs() / 15.0 * hires as f64).round() as i64).max(1);
+    let mut out = Vec::new();
+    while left > 0 {
+        let n = left.min(600);
+        left -= n;
+        out.extend([word.to_vec(), num(if v < 0.0 { -15 * n } else { 15 * n })]);
+    }
+    out
+}
+
+/// The box's `input:scroll_factor` divided by HIRES until the Trap is dropped (#683): a virtual pointer
+/// sends whole notches only, and Hyprland's factor is what makes one a part (value and value120 both).
+fn finer_wheel(ctx: &Ctx, hires: i64) -> Res<crate::trap::Trap> {
+    let now = crate::hypr::hypr_json(ctx, &["getoption", "input:scroll_factor"])?;
+    let f = serde_json::from_slice::<serde_json::Value>(&now)
+        .ok()
+        .and_then(|j| j.get("float")?.as_f64())
+        .ok_or_else(|| ctx.die("scroll --hires: cannot read the box's input:scroll_factor"))?;
+    let set = |ctx: &Ctx, v: f64| {
+        let a = [
+            "timeout".into(),
+            "6".into(),
+            "hyprctl".into(),
+            "eval".into(),
+            format!("hl.config({{ input = {{ scroll_factor = {v:.6} }} }})"),
+        ]
+        .map(String::into_bytes);
+        on_box(ctx, &a, false, Out::Null, ErrTo::Null)
+    };
+    let c = ctx.clone();
+    crate::trap::made(|| {
+        let r = set(ctx, f / hires as f64).or_exit()?.rc;
+        let t = crate::trap::on_exit(move || {
+            let _ = set(&c, f);
+        });
+        if r != 0 {
+            return Err(ctx.die("scroll --hires: the box's Hyprland did not take the finer wheel"));
+        }
+        Ok(t)
+    })
+}
+
 pub fn scroll(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     let (mut name, mut sels, mut raise) = (Vec::new(), Vec::new(), true);
     let mut xyv: Vec<Vec<u8>> = Vec::new();
     let (mut inp, mut source, mut mods) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut every, mut hires): (Option<i64>, i64) = (None, 1);
     let mut st = Settle::default();
     let mut i = 0;
     while i < args.len() {
@@ -650,6 +696,24 @@ pub fn scroll(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             b"--mod" => {
                 optarg(ctx, a, v)?;
                 mods = mods_add(ctx, &mods, &args[i + 1])?;
+                i += 1;
+            }
+            b"--every" => {
+                optarg(ctx, a, v)?;
+                every = Some(crate::input::pause_ms(ctx, "scroll --every", &args[i + 1])?);
+                i += 1;
+            }
+            b"--hires" => {
+                optarg(ctx, a, v)?;
+                // (a notch is 120 in wl_pointer's value120: a part of it is a whole number too)
+                hires = shell::dec(&args[i + 1])
+                    .filter(|n| (2..=120).contains(n) && 120 % n == 0)
+                    .ok_or_else(|| {
+                        ctx.die(cat!(
+                            "scroll: --hires is the events one notch is sent as, a divisor of 120 (2, 4, 8, 12, ...), got ",
+                            args[i + 1]
+                        ))
+                    })?;
                 i += 1;
             }
             b"--source" => {
@@ -709,6 +773,11 @@ pub fn scroll(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     if !(inr(a) && inr(b) && (a != 0.0 || b != 0.0)) {
         return Err(ctx.die("scroll: DY and DX are -10000 to 10000, not both 0"));
     }
+    if (every.is_some() || hires > 1) && source != b"wheel" && source != b"tilt" {
+        return Err(
+            ctx.die("scroll: --every and --hires are a wheel's: add --source wheel (or tilt)")
+        );
+    }
     if !inp.is_empty() && !sels.is_empty() {
         return Err(ctx.die("scroll: --in or --window, not both"));
     }
@@ -729,13 +798,19 @@ pub fn scroll(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     if !source.is_empty() {
         seq.extend([b"source".to_vec(), source.clone()]);
     }
-    if !zero(&xyv[2]) {
-        seq.extend([b"scroll".to_vec(), xyv[2].clone()]);
+    if every.is_some() || hires > 1 {
+        let gap = every.unwrap_or(15) as f64 / hires as f64;
+        seq.extend([b"every".to_vec(), format!("{gap:.3}").into_bytes()]);
     }
-    if !dx.is_empty() && !zero(&dx) {
-        seq.extend([b"hscroll".to_vec(), dx.clone()]);
+    for (w, v) in [(&b"scroll"[..], &xyv[2]), (b"hscroll", &dx)] {
+        if v.is_empty() || zero(v) {
+        } else if hires > 1 {
+            seq.extend(hires_scrolls(w, awk_num(v), hires));
+        } else {
+            seq.extend([w.to_vec(), v.clone()]);
+        }
     }
-    if source == b"wheel" || source == b"tilt" {
+    if hires == 1 && (source == b"wheel" || source == b"tilt") {
         let note = wheel_note(&xyv[2], if dx.is_empty() { b"0" } else { &dx });
         if !note.is_empty() {
             say(cat!(
@@ -751,6 +826,7 @@ pub fn scroll(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     if !mods.is_empty() {
         marks.push(cat!("combo ", mods, "+scroll"));
     }
+    let _factor = (hires > 1).then(|| finer_wheel(ctx, hires)).transpose()?;
     let t0 = epoch_us();
     if !st.wait {
         sh_e(with_mods(ctx, &mods, |c| pointer_tool(c, &ext, &seq))?)?;

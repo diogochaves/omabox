@@ -60,17 +60,18 @@ macro_rules! layer_span_jq { () => { r#"
           elif $r[2] > 0 then .x = .x + .w - $r[2] | .w = $r[2]
           else . end end;"# }; }
 macro_rules! win_sel_jq { () => { r#"
-  def m($s; $loose):
+  def m($s; $tier):
     if $s == "active" then .active
     elif ($s | test("^(address:)?0x[0-9a-fA-F]+$")) then .address == ($s | sub("^address:"; "") | ascii_downcase)
     elif ($s | test("^pid:[0-9]+$")) then .pid == ($s[4:] | tonumber)
     elif ($s | test("^(class|title|initialClass|initialTitle):")) then
       ($s | capture("^(?<k>[A-Za-z]+):(?<v>.*)$")) as $kv | (.[$kv.k] // "") | test($kv.v; "i")
     else (.class | ascii_downcase) as $c | ($s | ascii_downcase) as $w
-      | $c == $w or ($c | split(".") | last) == $w or (.title | ascii_downcase | contains($w))
-        or ($loose and any($c | split("-")[]; . == $w)) end;
-  def hits($loose): [.[] | select(. as $w | all($ARGS.positional[]; . as $s | $w | m($s; $loose)))];
-  hits(false) as $h | if $h | length > 0 then $h else hits(true) end"# }; }
+      | $c == $w or ($c | split(".") | last) == $w or ($tier > 0 and (.title | ascii_downcase | contains($w)))
+        or ($tier > 1 and any($c | split("-")[]; . == $w)) end;
+  def hits($tier): [.[] | select(. as $w | all($ARGS.positional[]; . as $s | $w | m($s; $tier)))];
+  hits(1) as $h | if $h | length == 1 then $h elif $h | length > 1 then
+    (hits(0) | if length == 1 then . else $h end) else hits(2) end"# }; }
 macro_rules! win_desc_jq { () => { concat!(plain_jq!(), r#"
   def n: "\(.address) \(.class) \(.title | tojson)" | plain;
   def d: "\(.address) \(.class) \(.title | tojson) at \(.at[0]),\(.at[1]) \(.size[0])x\(.size[1])" + (if .active then ", focused" else "" end) | plain;"#) }; }

@@ -68,7 +68,17 @@ Sections:
 - `keys -t TEXT` and `--pass VAR` type a newline as Return and a tab as Tab; any other control
   character (backspace, escape, a carriage return) is refused, exit 2, before anything is typed. A
   `--pass` value's one trailing `\r` (a Windows line ending) is dropped.
-- **A held key** (`keys down:KEY` … `keys up:KEY`): KEY stays down across the commands between
+- **A pace** (`keys --every 450ms Right Right Right`, `scroll X Y 900 --source wheel --every 40ms`): each key or
+  notch starts that long after the one before, whatever the machine's load; a shell loop's rhythm is the
+  load's. Without it keys go out some 12 ms apart, notches 15. `-s` is one pause, at that point, not a gap
+  between keys. `omabox keys 'Down*25'` presses a key 25 times. Both work after `frames --` and `record --`.
+- **A high-resolution wheel** (`scroll X Y 15 --source wheel --hires 8`): one notch as 8 small events, as many
+  mice send it. An app that steps once per event passes with a plain wheel and is wrong on those.
+- **Dead keys and other layouts**: a box has the layout of `/etc/vconsole.conf`, not a variant set in the
+  user's Hyprland config. `omabox keys dead_acute e` on plain `us` is refused with the way out: `omabox lua
+  'hl.config({ input = { kb_variant = "intl" } })'`, then again. `-t é` types the character without a dead
+  key, so it does not test one.
+- **A held key** (for a time, in one command: `keys down:Right -s 2s up:Right`; `keys down:KEY` … `keys up:KEY`): KEY stays down across the commands between
   (`pointer move`, `click`, other `keys`), for a bind on a key's release (`hl.bind(KEY, fn, {release =
   true})`) or a gesture made while a key is held. One key each (`down:XF86Tools`, `down:super`,
   `down:a`). It joins the other keys as on a real keyboard: `down:super` then `keys a` fires SUPER+A,

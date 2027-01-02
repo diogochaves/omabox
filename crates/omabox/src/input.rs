@@ -293,7 +293,7 @@ pub fn pointer_marks(seq: &[Vec<u8>]) -> Vec<u8> {
     let mut i = 0;
     while i < seq.len() {
         match seq[i].as_slice() {
-            b"source" => i += 1,
+            b"source" | b"every" => i += 1,
             b"hscroll" => pm.push(b"scroll"),
             w => pm.push(w),
         }

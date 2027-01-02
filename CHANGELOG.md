@@ -11,12 +11,23 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
   ([#691](https://github.com/diogochaves/omabox/issues/691)).
 - `up` says when Vulkan apps cannot show a window in the box it started (NVIDIA, with a screen on the card), and how to
   start one where they can ([#713](https://github.com/diogochaves/omabox/issues/713)).
+- `keys --every DURATION` and `scroll --source wheel --every DURATION`: a steady pace, each key or notch started that long
+  after the one before ([#682](https://github.com/diogochaves/omabox/issues/682)). `keys 'Down*25'` presses a key 25 times
+  ([#717](https://github.com/diogochaves/omabox/issues/717)).
+- `scroll --source wheel --hires N`: one notch as N small events, as a high-resolution wheel sends it
+  ([#683](https://github.com/diogochaves/omabox/issues/683)).
 - `omabox cpu`: each process's peak memory (`PEAK`, `peak_rss_kb`) ([#697](https://github.com/diogochaves/omabox/issues/697)).
 
 ### Changed
 - First guesses that got no hint, or a wrong one, name the command that does it: `hover`, `move`, `resize`, `theme`,
   `up --name`, `--name` for `-b`, `record start FILE`, `pointer move --window`. `omabox run BOX -d -- CMD` is refused before a
   throwaway box starts ([#690](https://github.com/diogochaves/omabox/issues/690)).
+- `help run` starts with run's own options and names `omabox help up` for the rest; `help up` says what `--ro-bind`,
+  `--overlay` and `--seed` do ([#689](https://github.com/diogochaves/omabox/issues/689)).
+- `--window WORD` takes the one window whose class is that word when other windows only have it in their titles (a terminal
+  in the project's folder); it was refused ([#696](https://github.com/diogochaves/omabox/issues/696)).
+- `keys` names the box's layout when it has no such key, and the line that gives it one that does
+  ([#684](https://github.com/diogochaves/omabox/issues/684)).
 - The guard's answer to `hyprctl monitors` names `omabox up --size host`, a box at the desk's size and rate
   ([#718](https://github.com/diogochaves/omabox/issues/718)).
 

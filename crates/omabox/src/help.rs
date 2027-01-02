@@ -101,8 +101,8 @@ fn fields(l: &[u8]) -> Vec<&[u8]> {
 }
 
 /// usage_form CMD LONG: one command's help, long or short, its trailing newlines cut (as bash's
-/// `$(...)` cuts them). run takes up's options (a throwaway box): its help has up's lines too,
-/// after its own. Empty for a word the text has no lines for.
+/// `$(...)` cuts them). run takes up's options (a throwaway box): its long help has up's lines too,
+/// after its own; the short one, read from the top by agents, says where they are (#689). Empty for a word the text has no lines for.
 pub fn form(c: &[u8], long: bool) -> Vec<u8> {
     let (mut prose, mut on, mut mine, mut gap) = (false, false, false, false);
     let (mut up, mut o) = (Vec::new(), Vec::new());
@@ -116,7 +116,7 @@ pub fn form(c: &[u8], long: bool) -> Vec<u8> {
         if !prose {
             if f.first() == Some(&&b"omabox"[..]) {
                 on = f.get(1) == Some(&c);
-                mine = on || (c == b"run" && f.get(1) == Some(&&b"up"[..]));
+                mine = on || (long && c == b"run" && f.get(1) == Some(&&b"up"[..]));
             }
             let to = if on {
                 &mut o
@@ -303,7 +303,7 @@ pub fn unknown_command(c: &[u8]) -> Exit {
 
 /// The first paragraph of `omabox help CMD`: its lines (and up's for run), for opt_form.
 pub fn head(cmd: &[u8]) -> Vec<u8> {
-    let t = text(&[cmd.to_vec()]).unwrap_or_default();
+    let t = form(cmd, true);
     let end = t
         .windows(2)
         .position(|w| w == b"\n\n")

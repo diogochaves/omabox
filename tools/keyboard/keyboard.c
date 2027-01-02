@@ -1,6 +1,6 @@
 // omabox-keyboard: type on the Wayland display in $WAYLAND_DISPLAY through a virtual keyboard.
 //
-//   omabox-keyboard [--layout us] [--variant V] [--model M] [--options O] [--delay MS]  COMBO | -t TEXT | -T | -s MS | -m MODS | -p MS | down:KEY | up:KEY ...
+//   omabox-keyboard [--layout us] [--variant V] [--model M] [--options O] [--delay MS] [--every MS]  COMBO | -t TEXT | -T | -s MS | -m MODS | -p MS | down:KEY | up:KEY ...
 //   omabox-keyboard [--layout ...] --hold
 //
 // COMBO is super+space, ctrl+shift+t, Return, a, F5, ctrl++, super+/ ... (modifiers: super ctrl shift
@@ -17,6 +17,8 @@
 // of it (#230): a holder, forked off by the first down:, keeps a keyboard of its own on the seat while
 // any key is held, answering on $XDG_RUNTIME_DIR/omabox-held-keys, and ends with the last up:. KEY is
 // one key, as in a COMBO without modifiers (a letter is its key: down:A holds a).
+// --every MS starts each key (a COMBO, a -t TEXT, a down: or up:) MS after the one before it started, or at
+// once when that is past: a steady pace, which a pause between them is not (#682).
 // Tokens run left to right in one connection, all checked before it connects. Exit 1 if the
 // compositor goes away mid-run.
 // --hold keeps an idle keyboard on the seat until the compositor goes away (NOTES finding 41).
@@ -74,8 +76,21 @@ static void sleep_ms(long ms) {
     nanosleep(&ts, NULL);
 }
 
+// --every: a key's turn.
+static long every_ms;
+static void pace(void) {
+    static long long due = -1;
+    if (!every_ms) return;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    long long now = ts.tv_sec * 1000LL + ts.tv_nsec / 1000000;
+    if (due > now) sleep_ms((long)(due - now));
+    else due = now;
+    due += every_ms;
+}
+
 static void usage(void) {
-    fprintf(stderr, "usage: omabox-keyboard [--layout L] [--variant V] [--model M] [--options O] [--delay MS] [--hold | (COMBO | -t TEXT | -T | -s MS | -m MODS | -p MS | down:KEY | up:KEY)...]\n");
+    fprintf(stderr, "usage: omabox-keyboard [--layout L] [--variant V] [--model M] [--options O] [--delay MS] [--every MS] [--hold | (COMBO | -t TEXT | -T | -s MS | -m MODS | -p MS | down:KEY | up:KEY)...]\n");
     exit(2);
 }
 
@@ -323,6 +338,15 @@ static xkb_keysym_t key_sym(const char *name, const char **as) {
     return sym;
 }
 
+// " (us, variant intl)": the layout a key was not found in, and how the box gets one that has it (#684).
+static const char *layout_is = "us", *variant_is = "";
+static void no_key(const char *what, const char *name, int known) {
+    fprintf(stderr, "omabox-keyboard: %sno key for '%s' in this layout (%s%s%s)", what, name, layout_is, *variant_is ? " " : "", variant_is);
+    if (!known) fprintf(stderr, ": no key has that name (Return, Tab, F5, XF86AudioMute; text goes with -t)\n");
+    else if (!strncmp(name, "dead_", 5) && !strcmp(layout_is, "us")) fprintf(stderr, ": omabox lua 'hl.config({ input = { kb_variant = \"intl\" } })'\n");
+    else fprintf(stderr, ": a layout that has it: omabox lua 'hl.config({ input = { kb_layout = \"LAYOUT\", kb_variant = \"\" } })'\n");
+}
+
 static int do_combo(const char *tok, int run) {
     char buf[256];
     if (snprintf(buf, sizeof(buf), "%s", tok) >= (int)sizeof(buf)) { fprintf(stderr, "omabox-keyboard: token too long\n"); return 0; }
@@ -346,8 +370,8 @@ static int do_combo(const char *tok, int run) {
         // A character on no key of the layout: -t gives it a spare keycode (finding 176).
         const unsigned char *q = (const unsigned char *)keyname;
         int one = sym != XKB_KEY_NoSymbol && !held && decode(&q, &cp) && !*q;
-        fprintf(stderr, "omabox-keyboard: no key for '%s' in this layout%s%s%s\n", keyname,
-                one ? " (omabox keys -t '" : "", one ? keyname : "", one ? "' types characters outside the layout)" : "");
+        if (one) fprintf(stderr, "omabox-keyboard: no key for '%s' in this layout (omabox keys -t '%s' types characters outside the layout)\n", keyname, keyname);
+        else no_key("", keyname, sym != XKB_KEY_NoSymbol);
         return 0;
     }
     return chord(held | held_for(h.mask), h.code, run); // A, question, ...: the shifted symbol
@@ -507,7 +531,12 @@ static int held_code(const char *tok, xkb_keycode_t *code) {
         return 0;
     }
     if (sym != XKB_KEY_NoSymbol) sym = xkb_keysym_to_lower(sym);
-    if (sym == XKB_KEY_NoSymbol || !find_keysym(sym, &h)) { fprintf(stderr, "omabox-keyboard: %s: no key for '%s' in this layout\n", tok, as); return 0; }
+    if (sym == XKB_KEY_NoSymbol || !find_keysym(sym, &h)) {
+        char what[300];
+        snprintf(what, sizeof(what), "%.280s: ", tok);
+        no_key(what, as, sym != XKB_KEY_NoSymbol);
+        return 0;
+    }
     if (h.mask) { fprintf(stderr, "omabox-keyboard: %s: '%s' takes a modifier on this layout: hold the modifier and its key, each with a down:\n", tok, as); return 0; }
     *code = h.code;
     return 1;
@@ -894,6 +923,7 @@ static int held_only(int argc, char **argv, int i) {
 // leaves half a sequence typed); with run = 1 it sends them.
 static int tokens(int argc, char **argv, int i, int run) {
     for (; i < argc; i++) {
+        if (run && strcmp(argv[i], "-s") && strcmp(argv[i], "-m") && strcmp(argv[i], "-p")) pace();
         if (!strcmp(argv[i], "-t")) {
             if (i + 1 >= argc) usage();
             if (!do_text(argv[++i], run)) return 0;
@@ -980,8 +1010,11 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "--hold")) hold = 1;
         else if (opt) { if (i + 1 >= argc) usage(); *opt = argv[++i]; }
         else if (!strcmp(argv[i], "--delay")) { if (i + 1 >= argc) usage(); delay_ms = (unsigned)num(argv[++i], 0, 10000); }
+        else if (!strcmp(argv[i], "--every")) { if (i + 1 >= argc) usage(); every_ms = num(argv[++i], 0, 600000); }
         else break;
     }
+    layout_is = names.layout;
+    variant_is = names.variant;
     if (hold ? i < argc : i >= argc) usage();
     // -p waits on stdin and -T reads secrets from it: not both. A run that holds modifiers (-m) lets go
     // of them on a signal too, and a closed stdout (SIGPIPE) must not end it with them down.

@@ -1,7 +1,10 @@
 omabox: a contained, invisible Hyprland desktop for agents, Omarchy's or plain.
 
-  omabox up [NAME] [--size WxH[@HZ][,scale=S]|host] [--interactive] [--plugin PATH|ID]... [--overlay DIR]...
-            [--ro-bind DIR[:DEST]]... [--seed SRC:DEST]... [--net isolated [--allow PORT,...] [--addr ADDR]...|host]
+  omabox up [NAME] [--size WxH[@HZ][,scale=S]|host] [--interactive] [--plugin PATH|ID]...
+            [--ro-bind DIR[:DEST]]...                    a folder of yours mounted read-only (a box sees only the repo)
+            [--overlay DIR]...                           the same, writable: what the box writes there is dropped at down
+            [--seed SRC:DEST]...                         a file or folder of yours copied into the box HOME
+            [--net isolated [--allow PORT,...] [--addr ADDR]...|host]
             [--env KEY=VAL]... [--scene FILE|-]
             [--no-seed extensions,fonts]                 your plugins' settings files, your fonts left on the desk
             [--theme-dir DIR]...                         a theme you are editing, live, in the box's themes/
@@ -20,7 +23,7 @@ omabox: a contained, invisible Hyprland desktop for agents, Omarchy's or plain.
             [--new]                                      start it under a free name, box-1, box-2, ... (printed)
             [--json]                                     the box as ls --json lists it, on stdout
   omabox run [-b NAME] [-d [--wait] [--replace] [-q] [--print-log]] [--pass VAR]... [--env-file FILE]...
-             [UP OPTIONS] -- CMD [ARG...]                UP OPTIONS: up's, for a throwaway box only
+             [UP OPTIONS] -- CMD [ARG...]                UP OPTIONS (a throwaway box only): omabox help up
   omabox look [-b NAME] [-o FILE]                        the box now: its screen shot, windows, the active one's
                                                          text, plugins, the problems logged since the last look
   omabox look app|plugin|theme|page ... [-b NAME | --fresh]   in the box that is up (yours, or NAME), left as it is;
@@ -83,7 +86,8 @@ omabox: a contained, invisible Hyprland desktop for agents, Omarchy's or plain.
   omabox check wants ID...                               in a scenario: does this run take any of them (--only)? exit 0 yes, 1 no
   omabox check diff A.png B.png [--ignore "X,Y WxH"]... [--speck 32] [-o MARKED.png] [--report R.png [--report-scale N]] [--json]
                                                          what differs, as a check sees it
-  omabox keys [-b NAME] [--window SEL] [--wait | --after DURATION] [--shot [FILE]] (COMBO | -t TEXT | --pass VAR | -s DURATION | down:KEY | up:KEY)...  e.g. super+space  -t hi  Return
+  omabox keys [-b NAME] [--window SEL] [--wait | --after DURATION] [--shot [FILE]] [--every DURATION]
+               (COMBO | 'KEY*N' | -t TEXT | --pass VAR | -s DURATION | down:KEY | up:KEY)...  e.g. super+space  -t hi  Return  'Down*25'
   omabox click [-b NAME] [--window SEL [--no-raise] | --in SHOT] [--wait | --after DURATION] [--shot [FILE]] (X Y | --cell C3) [BTN] [--double]
                [--steps N | --glide DURATION] [--mod MODS]  --steps: travel there; --glide: in that time; --mod ctrl: ctrl-click
   omabox click [-b NAME] [--window SEL | --layer SEL] --find TEXT [--index N] [BTN] [OPTIONS as above]
@@ -98,7 +102,7 @@ omabox: a contained, invisible Hyprland desktop for agents, Omarchy's or plain.
                  source wheel|finger|continuous|tilt, sleep DURATION
   omabox pointer [-b NAME] hide | show                   the pointer out of shots and recordings (it still moves), over reloads
   omabox scroll [-b NAME] [--window SEL [--no-raise] | --in SHOT] [--wait] X Y DY [DX] [--source wheel|finger|continuous|tilt]
-                [--mod MODS]
+                [--mod MODS] [--every DURATION] [--hires N]
                                                          scroll there (DX: sideways; 15 is a wheel notch)
   omabox wait [-b NAME] [--timeout 10s] [--json] COND   until COND holds (exit 0), 124 if not in time
          COND: still [--quiet 300ms | --like SHOT] [-g GEOM | --window SEL] [--ignore GEOM]... [--strict]
@@ -655,8 +659,14 @@ its own), and prints its path last. FILE is a name ending in .png: any other wor
 its options as with --wait; a 124 takes the shot too), or after --after DURATION (up to 60s): a fixed
 pause in place of that wait, for a window that never stops changing (a video), where --wait runs to its
 --timeout. --after without --shot is a pause before returning (press: before it reads what changed).
-Not --after with --wait, nor --shot with --json. A pause between keys is `keys -s DURATION`. A FILE
+Not --after with --wait, nor --shot with --json. A pause between keys is `keys --every DURATION`. A FILE
 that cannot be written is refused before anything is sent. Not --shot from inside ai-jail yet.
+@ keys
+`keys --every 450ms a b c` starts each key (a -t TEXT is one) 450 ms after the one before: a steady
+pace. `-s DURATION` is one pause, where it stands: the keys after it go out at once, about 12 ms
+apart. 'Down*25' is Down 25 times (1 to 1000; quoted, as a shell may take * for files). A key held for
+a time, in one command: `keys down:Right -s 2s up:Right`. A key the layout lacks (dead_acute on us)
+is exit 1, with the line that gives the box a layout that has it.
 @ keys pointer
 `keys -s DURATION` and `pointer -- sleep DURATION` pause there (300ms, 1.5s; up to 10m). A bare
 number there is refused (milliseconds up to 0.9, seconds everywhere else): write the unit.
@@ -708,7 +718,10 @@ one down to (1456 for 16:9 on Claude), set once. It goes wherever --fit goes (a 
 left), in wl_pointer units (15 is one wheel notch). Without --source it is one plain axis event;
 --source wheel (or tilt) sends a notch a frame, as a mouse does (apps counting notches see each),
 finger or continuous the distance in 10 frames then a stop, as a touchpad does (kinetic scrolling).
-A wheel turns in whole notches: DY 20 scrolls 15, said on stderr. Hyprland binds see a wheel as
+A wheel turns in whole notches: DY 20 scrolls 15, said on stderr. They go 15 ms apart; --every 40ms is
+another pace. --hires 8 sends each notch as 8 smaller events, as many mice do: an app that takes a step
+for every event, not every notch, is wrong there. (N divides 120; the box's input.scroll_factor is set
+for the call and put back.) Hyprland binds see a wheel as
 mouse_up/mouse_down and mouse_left/mouse_right (--mod super: Omarchy's SUPER+wheel binds); a tilt or
 a finger reaches apps but no bind (Hyprland binds the wheel source only): test binds with a wheel.
 Qt apps get every wheel, a real mouse's too, from a device of type TouchPad (Qt's Wayland plugin has
