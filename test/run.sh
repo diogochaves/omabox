@@ -29074,6 +29074,7 @@ t_unit_pixel() {
   check_match "shot --burst with --zoom refused" "--burst or --zoom" "$(ob shot -b "$P-x" --burst 3 --zoom 2 -g "0,0 9x9" 2>&1)"
   check_match "shot --after: an omabox command that acts" "got ls" "$(ob shot -b "$P-x" --burst 3 --after -- ls 2>&1)"
   check_match "...scroll and monitor are (#167)" "no box '$P-x' is up.*"$'\n'"omabox: no box '$P-x' is up" "$(ob shot -b "$P-x" --burst 3 --after -- scroll 1 1 15 2>&1; ob shot -b "$P-x" --burst 3 --after -- monitor add 800x600 2>&1)"
+  check_match "...press is (#711)" "^omabox: no box '$P-x' is up" "$(ob shot -b "$P-x" --burst 3 --after -- press OK --window APP 2>&1)"
   check_eq "...tray click, menu and activate are (#343)" 3 "$({ ob shot -b "$P-x" --burst 3 --after -- tray click x y; ob shot -b "$P-x" --burst 3 --after -- tray menu x; ob shot -b "$P-x" --burst 3 --after -- tray activate x; } 2>&1 | grep -c "^omabox: no box '$P-x' is up")"
   check_match "...a tray listing is not" "got tray \(a listing" "$(ob shot -b "$P-x" --burst 3 --after -- tray 2>&1)"
   check_match "...on the burst's box" "no -b" "$(ob shot -b "$P-x" --burst 3 --after -- keys -b other a 2>&1)"
@@ -32595,6 +32596,8 @@ t_unit_frames() {
   check_eq "frames and record --frames-log: bad values and words that do not go together exit 2" "" "$bad"
   check_match "frames: a duration it does not take, said with its range" "frames: how long to watch, 100ms to 10m, like 5s .*got soon \(omabox help frames\)" "$(ob frames soon 2>&1)"
   check_match "...-- ACTION: one that acts" "frames -- ACTION: an omabox command that acts \(keys, click.*got shot" "$(ob frames -- shot 2>&1)"
+  check_eq "...press is, for frames and record (#711)" 2 \
+    "$({ ob frames -b "$P-x" -- press OK --window APP; ob record -b "$P-x" -- press OK --window APP; } 2>&1 | grep -c "^omabox: no box '$P-x' is up")"
   check_match "...on the watched box" "frames -- ACTION: the action runs on the watched box \(no -b\)" "$(ob frames -- keys -b x a 2>&1)"
   check_match "...DURATION or an action" "frames: DURATION or -- ACTION, not both" "$(ob frames 5 -- keys a 2>&1)"
   check_match "record -- ACTION's own words kept" "record -- ACTION: the action runs on the recorded box \(no -b\)" "$(ob record -- keys -b x a 2>&1)"

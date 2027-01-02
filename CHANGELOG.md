@@ -10,6 +10,9 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
   script that drives omabox, and keeps every command omabox answered, one through a variable or a function too. A refusal
   such as `omabox: up: unknown option --name` and an `unsatisfied: ` wait count as failed, and a long command that is cut
   keeps its omabox lines ([#693](https://github.com/diogochaves/omabox/issues/693)).
+- `shot --burst --after --`, `record --` and `frames --` take `press` as their action, as they take `click` and `keys`: a
+  control pressed by its name is filmed from its start
+  ([#711](https://github.com/diogochaves/omabox/issues/711)).
 
 ## 1.22.0 — 2026-12-31
 

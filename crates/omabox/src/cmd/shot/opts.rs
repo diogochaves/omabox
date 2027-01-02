@@ -351,30 +351,16 @@ fn burst_after(ctx: &Ctx, o: &Opts) -> Res<()> {
     }
     let after = &o.after;
     let first = after.first().map(Vec::as_slice).unwrap_or_default();
-    if !matches!(
-        first,
-        b"" | b"keys"
-            | b"click"
-            | b"scroll"
-            | b"drag"
-            | b"pointer"
-            | b"run"
-            | b"hyprctl"
-            | b"lua"
-            | b"output"
-            | b"monitor"
-            | b"mode"
-            | b"window"
-            | b"restart-shell"
-    ) && !(first == b"tray" && crate::cmd::tray::acts(&after[1..]))
-    {
+    if !first.is_empty() && !crate::cmd::record::acts(after) {
         let note = if first == b"tray" {
             crate::cmd::tray::LISTING_NOTE
         } else {
             ""
         };
         return Err(ctx.die(cat!(
-            "shot --after: an omabox command that acts (keys, click, scroll, drag, pointer, run, hyprctl, lua, output, monitor, mode, window, tray menu|activate|click, restart-shell), got ",
+            "shot --after: an omabox command that acts (",
+            crate::cmd::record::ACTS,
+            "), got ",
             first,
             note
         )));
