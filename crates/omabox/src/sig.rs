@@ -532,7 +532,9 @@ fn down(name: &[u8], done: &Mutex<bool>) {
     down_with(
         || {
             let mut c = omabox_cmd();
-            c.arg("down").arg(OsStr::from_bytes(name));
+            // (its shots stay: a look's is what it was run for, #712)
+            c.args(["down", "--keep-shots"])
+                .arg(OsStr::from_bytes(name));
             c
         },
         done,

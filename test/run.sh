@@ -13652,9 +13652,10 @@ t_up_dies() {
 # An up that fails before box.json leaves no half-made dir that ls and down --all would not see
 # (finding 163). /dev/dri/card9 is only a path render_node refuses (not a render node): never bound.
 t_up_aborted() {
-  local B=$P-abort S=$P-abs out
+  local B=$P-abort S=$P-abs out here="" n
+  for n in /dev/dri/renderD*; do here+="${here:+, }${n##*/} $(basename "$(readlink -f "/sys/class/drm/${n##*/}/device/driver")")"; [ -w "$n" ] || here+=" (no access)"; done
   out=$(OMABOX_RENDER_NODE=/dev/dri/card9 "$CLI" up "$B" --no-shell 2>&1) && no "up with no usable render node fails" "$out"
-  check_eq "up with no usable render node fails, saying so once" "omabox: no usable GPU render node (/dev/dri/renderD*); set OMABOX_RENDER_NODE" "$out"
+  check_eq "up with no usable render node fails, saying so once" "omabox: OMABOX_RENDER_NODE=/dev/dri/card9: no usable GPU render node; here: $here (omabox up --gpu NAME picks one by name)" "$out"
   check_fails "...and leaves no box dir" test -e "$XDG_RUNTIME_DIR/omabox/$B"
   check_fails "...nor a box HOME" test -e "${XDG_CACHE_HOME:-$HOME/.cache}/omabox/$B"
   check_eq "...nor a box ls lists" "" "$(ob ls --json | jq -r --arg n "$B" '.[] | select(.name == $n) | .name')"
@@ -15531,8 +15532,9 @@ C
   cc -shared -fPIC -o "$base/src/usr/lib/libt936.so" "$base/who.c" || { no "the package's library built"; return; }
   echo /usr/lib/libt936.so > "$base/src/etc/ld.so.preload"
   cp /usr/bin/hyprctl "$base/src/usr/bin/t936-hyprctl"
+  # (not where the box's own Hyprland runs it, for a second screen: that is the box's, inside it)
   # shellcheck disable=SC2016 # (the package's script, run in the box)
-  printf '#!/bin/sh\necho "the-packages-hyprctl" >> "$XDG_RUNTIME_DIR/t936"\nexec /usr/bin/t936-hyprctl "$@"\n' > "$base/src/usr/bin/hyprctl"
+  printf '#!/bin/sh\n[ "$(cat /proc/$PPID/comm)" = Hyprland ] || echo "the-packages-hyprctl" >> "$XDG_RUNTIME_DIR/t936"\nexec /usr/bin/t936-hyprctl "$@"\n' > "$base/src/usr/bin/hyprctl"
   chmod 755 "$base/src/usr/bin/hyprctl"
   printf '#!/bin/sh\necho "Quickshell 9.9.9-t936"\n' > "$base/src/usr/bin/quickshell"
   chmod 755 "$base/src/usr/bin/quickshell"
@@ -20825,7 +20827,7 @@ EOF
   local nl=$'\n'
   cx_cpu_rows() {
     check_match "$1: the header, aquamarine, GPU, the column heads, PID 1's row alone, the total" \
-      "^box '$B': [^$nl]+${nl}aquamarine: [^$nl]+${nl}GPU: [^$nl]+${nl}  PROCESS +PID +CPU +RSS +PSS${nl}  bwrap +1 +[0-9]+\\.[0-9]% +[0-9.]+[KMG] +([0-9.]+[KMG]|-)${nl}  total +[0-9]+\\.[0-9]% +[0-9.]+[KMG] +([0-9.]+[KMG]|-)\$" "$(cat "$2")"
+      "^box '$B': [^$nl]+${nl}aquamarine: [^$nl]+${nl}GPU: [^$nl]+${nl}  PROCESS +PID +CPU +RSS +PSS +PEAK${nl}  bwrap +1 +[0-9]+\\.[0-9]% +[0-9.]+[KMG] +([0-9.]+[KMG]|-) +[0-9.]+[KMG]${nl}  total +[0-9]+\\.[0-9]% +[0-9.]+[KMG] +([0-9.]+[KMG]|-)\$" "$(cat "$2")"
   }
   cx_check=cx_cpu_rows
   cx_want=(rc=0 "out~^box '$B': 1920x1080@$r60 on $mn, 0\\.3s, CPU as % of one core \\([0-9]+ cores\\), memory as last seen\$" 'out~^  total ' err=)

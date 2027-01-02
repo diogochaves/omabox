@@ -411,7 +411,7 @@ fn gpu_release(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         return Ok(());
     }
     let mut c = crate::sig::omabox_cmd();
-    c.arg("down")
+    c.args(["down", "--keep-shots"])
         .args(names.iter().map(|n| std::ffi::OsStr::from_bytes(n)));
     let rc = crate::sig::run_status(c).unwrap_or(126);
     crate::cmd::hyprctl::code(rc)

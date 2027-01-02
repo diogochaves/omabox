@@ -333,7 +333,7 @@ pub(super) fn check_run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         let all = bx.lock().map(|v| v.clone()).unwrap_or_default();
         for b in all {
             let _ = crate::sig::omabox_cmd()
-                .arg("down")
+                .args(["down", "--keep-shots"])
                 .arg(OsStr::from_bytes(&b))
                 .stdin(Stdio::inherit())
                 .stdout(Stdio::null())
@@ -425,7 +425,7 @@ pub(super) fn check_run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         let only = opts.only.join(&b',');
         let rc = crate::sig::takes_ctrl_c(|| scenario(&scen, &path, &bname, &rund, &runlog, &only));
         let mut c = crate::sig::omabox_cmd();
-        c.arg("down")
+        c.args(["down", "--keep-shots"])
             .arg(OsStr::from_bytes(&bname))
             .stdin(Stdio::inherit())
             .stdout(Stdio::null())

@@ -660,7 +660,7 @@ fn finer_wheel(ctx: &Ctx, hires: i64) -> Res<crate::trap::Trap> {
             "6".into(),
             "hyprctl".into(),
             "eval".into(),
-            format!("hl.config({{ input = {{ scroll_factor = {v:.6} }} }})"),
+            format!("hl.config({{ input = {{ scroll_factor = {v} }} }})"),
         ]
         .map(String::into_bytes);
         on_box(ctx, &a, false, Out::Null, ErrTo::Null)

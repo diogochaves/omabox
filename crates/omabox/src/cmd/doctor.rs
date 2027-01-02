@@ -1530,7 +1530,7 @@ fn smoke_box(quiet: bool) -> Smoke {
         }
         None => sm.error = "up did not start".into(),
     }
-    let _ = run_capture(&exe, &["down", &name]);
+    let _ = run_capture(&exe, &["down", "--keep-shots", &name]);
     if !quiet {
         let _ = out(if sm.ok {
             format!(
