@@ -51,6 +51,7 @@ const KEEP: &[&str] = &[
     "--base",
     "--burst",
     "--cell",
+    "--cols",
     "--crf",
     "--cycles",
     "--delay",

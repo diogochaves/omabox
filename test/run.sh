@@ -2466,13 +2466,25 @@ t_unit_sheet() {
   sh_() { local o r=0; o=$(cd "$d" && "$CLI" sheet "$@" 2>&1) || r=$?; echo "$r $o"; }
   out=$(cd "$d" && "$CLI" sheet dark/home.png light/home.png last.png -o all.png 2>"$d/err"); rc=$?
   check_eq "sheet: the sheet's path on stdout" "0 $d/all.png" "$rc $out"
-  # (each cell 480 px and its margins; the tallest picture, and a row for the labels under it)
-  check_match "...3 a row, each at most 480 px wide, a row for the names" '^1464x5[2-4][0-9]$' "$(magick identify -format %wx%h "$d/all.png" 2>&1)"
+  # (each cell 658 px and its margins: what 2000 leaves three, #692; the tallest picture, and a row for
+  # the labels under it)
+  check_match "...3 a row, as wide as a sheet of 2000 px leaves them, a row for the names" '^1998x5[2-4][0-9]$' "$(magick identify -format %wx%h "$d/all.png" 2>&1)"
   check_eq "...said on stderr" "omabox: sheet: 3 pictures, 3 a row, $(magick identify -format %wx%h "$d/all.png" 2>/dev/null)" "$(cat "$d/err")"
-  for f in 0 488 976; do
-    check "...a label under the picture at $f" test "$(magick "$d/all.png" -crop "480x18+$f+510" +repage -format %k info: 2>/dev/null || echo 0)" -gt 1
+  for f in 0 666 1332; do
+    check "...a label under the picture at $f" test "$(magick "$d/all.png" -crop "658x18+$f+510" +repage -format %k info: 2>/dev/null || echo 0)" -gt 1
   done
   check_match "...of one picture, over an earlier sheet" "^0 .*sheet: 1 picture, 1 a row, 488x" "$(sh_ last.png --output all.png)"
+  # #692: the columns and the sheet's size, chosen; full rows by default.
+  magick -size 1600x1040 xc:gray "png:$d/w.png"
+  local a; for a in 2 3 4 5 6; do cp "$d/w.png" "$d/w$a.png"; done
+  check_match "two window shots: 992 px each" "^0 .*2 pictures, 2 a row, 2000x" "$(sh_ w.png w2.png -o w_.png)"
+  check_match "...six: three a row" "^0 .*6 pictures, 3 a row, 1998x" "$(sh_ w.png w2.png w3.png w4.png w5.png w6.png -o w_.png)"
+  check_match "...--cols 1: one under another, 2000 px high at most" "^0 .*2 pictures, 1 a row, 1[45][0-9][0-9]x(19[5-9][0-9]|2000)"$'\n' "$(sh_ --cols 1 w.png w2.png -o w_.png)"
+  check_match "...--fit 1000: within it" "^0 .*2 pictures, 2 a row, 1000x[0-9]{3}"$'\n' "$(sh_ --fit 1000 w.png w2.png -o w_.png)"
+  check_match "...six in --fit 1000, one under another: its height" "^0 .*1 a row, [0-9]{3}x(9[5-9][0-9]|1000)"$'\n' "$(sh_ --fit 1000 --cols 1 w.png w2.png w3.png w4.png w5.png w6.png -o w_.png)"
+  check_match "...--fit 0: each at its own size" "^0 .*2 a row, 3216x" "$(sh_ --fit 0 w.png w2.png -o w_.png)"
+  check_match "...--fit too small for them: said (1)" "^1 omabox: sheet: --fit 20 leaves no room for 2 pictures" "$(sh_ --fit 20 w.png w2.png -o n.png)"
+  check_match "...--cols 0: refused (2)" "^2 omabox: sheet: --cols takes the pictures a row, 1-100" "$(sh_ --cols 0 w.png -o n.png)"
   # A name is drawn as it is (finding 974): one with \n in it on one line, the sheet as high as a plain
   # name's. (Not @FILE: magick reads it only at a label's start, where the number is; shots.rs's
   # labels_are_the_names and look's contact_sheet_names_each_picture have it.)
@@ -29090,6 +29102,7 @@ t_unit_pixel() {
   check_match "shot --zoom or --fit" "not both" "$(ob shot -b "$P-x" -g "0,0 9x9" --zoom 4 --fit 100 2>&1)"
   # shot --burst (#132, finding 212)
   check_match "shot --every without --burst refused" "go with --burst" "$(ob shot -b "$P-x" --every 1s 2>&1)"
+  check_match "shot --cols without --sheet refused" "--cols goes with --sheet" "$(ob shot -b "$P-x" --burst 3 --cols 2 2>&1)"
   # #191, finding 249: --every 0 is back to back (the default is 100 ms apart); a stray unit is not 0.
   check_match "...--every 0 too (it is a pace: back to back)" "go with --burst" "$(ob shot -b "$P-x" --every 0 2>&1)"
   check_match "shot --every 0x refused" "takes a duration .*0: back to back" "$(ob shot -b "$P-x" --burst 3 --every 0x 2>&1)"
@@ -29177,6 +29190,10 @@ t_burst() {
   check_match "...the first frame before the keys, a later one changed" "frame-001\.png 0\.[0-4][0-9]s"$'\n'".*changed [0-9]+,[0-9]+ [0-9]+x[0-9]+" "$out"
   check_match "...one contact sheet, last" "^$o/b/sheet\.png$" "$(tail -n 1 <<<"$out")"
   check_match "...a PNG" "PNG image data" "$(file "$o/b/sheet.png")"
+  ob shot -b "$B" --burst 2 --every 0 --sheet -g "0,0 1200x200" -o "$o/c" >/dev/null 2>&1
+  check_eq "...of two frames: as wide as 2000 px leaves them (#692)" 2000 "$(magick identify -format %w "$o/c/sheet.png" 2>&1)"
+  ob shot -b "$B" --burst 2 --every 0 --sheet --cols 1 -g "0,0 1200x200" -o "$o/c" >/dev/null 2>&1
+  check_eq "...--cols 1: one under another" 1206 "$(magick identify -format %w "$o/c/sheet.png" 2>&1)"
   ob click -b "$B" --in "$o/a/frame-003.png" 10 20 >/dev/null 2>&1
   check_eq "click --in a frame" "10, 20" "$(ob hyprctl -b "$B" cursorpos)"
   # #167, finding 236. --diff in the screen's coordinates: a crop at 60,30, halved by --fit, and the

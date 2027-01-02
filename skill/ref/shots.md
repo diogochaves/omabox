@@ -145,7 +145,9 @@ Sections:
   `omabox sheet a.png b.png c.png -o all.png`, one picture to read instead of one each, numbered and
   named under each (`dark/home.png` and `light/home.png` by their paths). No box needed, no script of
   your own. Take each with `shot --window SEL`, which fails when the app is gone; a shot of the screen
-  shows an empty desktop then, and exits 0. 480 px each: read small text in the shot itself.
+  shows an empty desktop then, and exits 0. Two to six
+  come out large (two window shots at 992 px each, a sheet of 2000 px at most); `--cols N` chooses the
+  columns (1: one under another), `--fit N` the sheet's size. With many (480 px each), read small text in the shot itself.
 
 - A look compared with a baseline over time, no person looking (an app's or a plugin's screens after
   a change): `omabox check`, next section.

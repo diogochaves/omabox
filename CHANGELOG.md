@@ -10,6 +10,10 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
   NAME --find TEXT --shot` the layer's: it was the whole screen. `-g` crops the picture too, and `--fit N` goes beside
   `--shot`. Without a window named it is the screen, as before; a window the input closed gives the screen, and says so
   ([#681](https://github.com/diogochaves/omabox/issues/681)).
+- `sheet` makes few pictures larger and fills its rows: two window shots come 992 px wide each, not 480, on a sheet of at
+  most 2000 px a side, and six go three a row. `--cols N` chooses the columns (1: one under another), `--fit N` the
+  sheet's size. `shot --burst --sheet` does the same and takes `--cols`
+  ([#692](https://github.com/diogochaves/omabox/issues/692)).
 - `shot --burst` takes its frames first and makes their pictures after, so `--fit` no longer halves the pace and a large
   screen is as quick as a crop: 14 frames of 3440x1440 with `--fit 900` come 0.01 s apart, not 0.13, and `--every 30ms` is
   30 ms there. `--every 0` covers much less time for it: to film a transition, give a pace. A pace well short of `--every`

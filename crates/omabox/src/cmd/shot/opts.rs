@@ -37,6 +37,8 @@ pub(super) struct Opts {
     /// --grid N, --cell C3[:D3]
     pub grid: Option<i64>,
     pub cell: Option<Span>,
+    /// --cols N, the pictures a row of --sheet (#692).
+    pub cols: Option<usize>,
     /// --burst N, 2-200, and what goes with it: --every (ms; 0 back to back), --sheet, --diff,
     /// --after's action.
     pub burst: Option<i64>,
@@ -206,6 +208,11 @@ pub(super) fn parse(ctx: &mut Ctx, args: &[Vec<u8>], host: &Host) -> Res<Opts> {
                 i += 1;
             }
             b"--sheet" => o.sheet = true,
+            b"--cols" => {
+                optarg(ctx, a, v)?;
+                o.cols = Some(crate::cmd::sheet::cols_arg(ctx, "shot", &val())?);
+                i += 1;
+            }
             b"--diff" => o.diff = true,
             b"--changed" => o.changed = true,
             b"--since" => {
@@ -279,6 +286,9 @@ fn together(ctx: &mut Ctx, o: &mut Opts, host: &Host) -> Res<()> {
         burst_after(ctx, o)?;
     } else if !(o.every.is_none() && !o.sheet && !o.diff && o.after.is_empty()) {
         return Err(ctx.die("shot: --every, --sheet, --diff and --after go with --burst N"));
+    }
+    if o.cols.is_some() && !o.sheet {
+        return Err(ctx.die("shot: --cols goes with --sheet"));
     }
     // --changed (#145, finding 243): the whole window or screen is compared, and the crop is its own.
     if o.changed {

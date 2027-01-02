@@ -2,7 +2,7 @@
 //! waited for, keys sent, shot (a page's contact sheet), its output (a page's console) read.
 
 use super::*;
-use crate::cmd::sheet::{Picture, make};
+use crate::cmd::sheet::{Picture, Wide, make};
 
 /// After a look app's program ended before its window, as E (`exited with status 126`), its log
 /// TAIL: jobs::exit_hint's line for 126 and 127, as the look that runs it.
@@ -927,7 +927,7 @@ fn contact_sheet(paths: &[Vec<u8>], cols: usize, out: &[u8]) -> Result<Vec<u8>, 
             label: crate::shots::name_label(p),
         });
     }
-    make(pictures, cols, out).map(|s| s.path)
+    make(pictures, cols, Wide::Px(480), out).map(|s| s.path)
 }
 
 #[cfg(test)]

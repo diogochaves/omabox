@@ -560,7 +560,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             &mut s,
             nf,
             o.every.unwrap_or(100),
-            o.sheet,
+            o.sheet.then_some(o.cols),
             o.diff,
             &o.after,
         );

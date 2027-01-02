@@ -6,13 +6,13 @@ use super::*;
 /// back), into a folder; each a shot of its own. From tools/burst, one capture client for the whole
 /// burst (#196, finding 314); a box without it takes a grim a frame. --after: the action beside the
 /// rest, from the first frame on; --diff: per frame, where it differs from the one before; --sheet:
-/// one contact sheet.
+/// one contact sheet (its --cols, when given).
 pub(super) fn burst_run(
     ctx: &mut Ctx,
     s: &mut Shot,
     nf: i64,
     every: i64,
-    sheet: bool,
+    sheet: Option<Option<usize>>,
     bd: bool,
     act_args: &[Vec<u8>],
 ) -> Res<()> {
@@ -21,7 +21,7 @@ pub(super) fn burst_run(
             "shot --burst: not for a jailed agent yet (its frames would each need a file of the jail's)",
         ));
     }
-    if (sheet || bd) && !on_path("magick") {
+    if (sheet.is_some() || bd) && !on_path("magick") {
         return Err(ctx.die(
             "shot: --sheet and --diff need ImageMagick's magick (package imagemagick, part of Omarchy)",
         ));
@@ -387,8 +387,19 @@ pub(super) fn burst_run(
         prev = Some(f);
         out(cat!(line, "\n"))?;
     }
-    if sheet {
-        // Tiles at most 320 px wide, 5 a row, each frame's number and time under it.
+    if let Some(cols) = sheet {
+        // Each frame's number and time under it, 5 a row at most, 320 px wide or more where few leave
+        // room in a sheet read whole (#692); never wider than the frame (--fit's).
+        let cols = cols
+            .unwrap_or(crate::cmd::sheet::cols_for(files.len(), 5))
+            .min(files.len());
+        let w = crate::cmd::sheet::width(
+            &vec![(iw, ih); files.len()],
+            cols,
+            3,
+            crate::cmd::sheet::Wide::Read(320),
+        )
+        .unwrap_or(320);
         let mut c = crate::sig::command("magick");
         c.arg("montage");
         let font = crate::grid::font("sans");
@@ -401,10 +412,10 @@ pub(super) fn burst_run(
                 .arg(std::ffi::OsStr::from_bytes(&crate::shots::png_arg(f)));
         }
         c.arg("-tile")
-            .arg(format!("{}x", nf.min(5)))
+            .arg(format!("{cols}x"))
             .args([
                 "-geometry",
-                "320x>+3+3",
+                &format!("{w}x>+3+3"),
                 "-pointsize",
                 "16",
                 "-background",
