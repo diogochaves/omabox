@@ -3,6 +3,14 @@
 What changed in each version of omabox, newest first. The CLI, the agent skill and the bar widget
 share one version (`omabox --version`). Update: [docs/install.md](docs/install.md).
 
+## Unreleased
+
+### Fixed
+- The `omabox-feedback` skill's `digest.py` no longer takes the app's own binary, a heredoc's lines or a quoted pattern for a
+  script that drives omabox, and keeps every command omabox answered, one through a variable or a function too. A refusal
+  such as `omabox: up: unknown option --name` and an `unsatisfied: ` wait count as failed, and a long command that is cut
+  keeps its omabox lines ([#693](https://github.com/diogochaves/omabox/issues/693)).
+
 ## 1.22.0 — 2026-12-31
 
 omabox acts on the window and the box you meant. Two windows of one title shared one tree, so `press` could press in the

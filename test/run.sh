@@ -3076,7 +3076,8 @@ t_unit_version() {
   check_match "skill-feedback/digest.py --help runs under python3 -I" "^usage: digest.py" \
     "$(python3 -I "$ROOT/skill-feedback/digest.py" --help 2>&1 | head -n 1)"
   # #637: a workflow's agents too, one it cannot place named, and the project's own scripts that drive
-  # omabox: one read there, one that printed omabox's line, one named. (cat and grep stay out.)
+  # omabox: one read there, one that printed omabox's line, one named. #693: what omabox answered is a
+  # call however it was made (so a cat of its line too), and its own command names no script of the project's.
   local dg=$TMP/digest out
   mkdir -p "$dg/s1/subagents/workflows/wf_9" "$dg/s1/subagents/deep/er"
   # calls FILE TOOL INPUT RESULT...: a transcript of these calls
@@ -3099,13 +3100,34 @@ t_unit_version() {
   : > "$dg/s1/subagents/deep/er/agent-c3.jsonl"
   out=$(python3 -I "$ROOT/skill-feedback/digest.py" --project "$dg" --out "$dg/out")
   check_match "digest.py reads a workflow's agents, their scripts that drive omabox counted (#637)" $'\n''wf_9/b2 +3 ' "$out"
-  check_match "...the session's own cat of a line of omabox's is no call" $'\n''session +0 ' "$out"
+  check_match "...a cat of a line of omabox's is a call (#693), its name no script's" $'\n''session +1 ' "$out"
   check_match "...nor a subagent's other commands" $'\n''a1 +0 ' "$out"
-  check_match "...a script in a bin/ and one read with cat are; a system's program and python are not" $'\n''d4 +2 ' "$out"
+  check_match "...a script in a bin/ and one read with cat are; a system's program and python only where omabox answered (#693)" $'\n''d4 +4 ' "$out"
   check_match "...an agent's transcript it did not read is named" "not read[^"$'\n'"]*/deep/er/agent-c3.jsonl" "$out"
   check "...the digest under the workflow's id" grep -q 'tools/look.sh main' "$dg/out/wf_9-b2.txt"
   check_match "...--wrapper names one more" $'\n''wf_9/b2 +4 ' \
     "$(python3 -I "$ROOT/skill-feedback/digest.py" --project "$dg" --out "$dg/out" --wrapper tools/third)"
+  # #693: the app's binary beside omabox's own command, a heredoc's lines and a quoted pattern are not
+  # scripts that drive it; a call through a variable is kept by its answer; a refusal that names its
+  # command failed, a note did not; a cut command keeps its omabox lines.
+  local long; long=$(printf 'echo %s\n' {1..120}; echo 'omabox keys Down'; printf 'echo %s\n' {1..120})
+  mkdir -p "$dg/two"
+  calls "$dg/two/s2.jsonl" \
+    Bash '{"command":"omabox run -d -- ./app; ./target/release/app --version"}' "omabox: started in box 'x' (pid 9)" \
+    Bash '{"command":"./target/release/app --test"}' "3 passed" \
+    Bash "$(jq -nc --arg c $'cat > a.sh <<\'EOF\'\nit\'s\nomabox up\nEOF' '{command: $c}')" "" \
+    Bash '{"command":"grep -n \"up|omabox down; x\" notes"}' "" \
+    Bash '{"command":"B=\"omabox -b x\"; $B keys Down --wait"}' "unsatisfied: nothing changed" \
+    Bash '{"command":"omabox up --name x"}' "omabox: up: unknown option --name" \
+    Bash '{"command":"omabox up"}' "omabox: up: not copied: ~/.config/x" \
+    Bash "$(jq -nc --arg c "$long" '{command: $c}')" "ok" Bash '{"command":"bash -c \"cd x; omabox list\""}' "ok"
+  out=$(python3 -I "$ROOT/skill-feedback/digest.py" --project "$dg/two" --out "$dg/out2")
+  check_match "digest.py takes no other word of a command for omabox's, and keeps what omabox answered (#693)" $'\n''session +6 +2 ' "$out"
+  check "...a call through a variable" grep -q 'B="omabox -b x"; $B keys Down' "$dg/out2/session.txt"
+  check_eq "...not the app's own run" 0 "$(grep -c -- '--test' "$dg/out2/session.txt")"
+  check "...a refusal that names its command failed" grep -q 'FAILED?: omabox: up: unknown option' "$dg/out2/session.txt"
+  check "...a note of up's did not" grep -q 'ok: omabox: up: not copied' "$dg/out2/session.txt"
+  check "...a cut command keeps its omabox line" grep -qx 'omabox keys Down' "$dg/out2/session.txt"
   # #143, finding 215, #464: SKILL.md is short and names the rest as "ref: FILE", a page of skill/ref/.
   local refs; refs=$(skill_refs "$ROOT/skill/SKILL.md" "$ROOT/skill/ref" 2>&1)
   check_match "SKILL.md points to its ref/ pages by file" "^refs [1-9][0-9]*$" "$(tail -n 1 <<<"$refs")"
