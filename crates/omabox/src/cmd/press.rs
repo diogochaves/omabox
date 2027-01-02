@@ -495,6 +495,9 @@ fn changed_line(ch: &Changed, after: &[Numbered]) -> String {
             controls::quote(n)
         ));
     }
+    if let Some((o, n)) = &ch.description {
+        parts.push(format!("described {} → {}", val(o), val(n)));
+    }
     if let Some((o, n)) = &ch.value {
         parts.push(format!("value {} → {}", val(o), val(n)));
     }
@@ -620,6 +623,7 @@ impl Answer<'_> {
                                 "n": c.n,
                                 "role": a.map(|a| a.c.role.clone()),
                                 "name": c.name.as_ref().map(|(o, n)| pair(o.clone().into(), n.clone().into())),
+                                "description": c.description.as_ref().map(|(o, n)| pair(json!(o), json!(n))),
                                 "value": c.value.as_ref().map(|(o, n)| pair(json!(o), json!(n))),
                                 "states": c.states.as_ref().map(|(o, n)| pair(json!(o), json!(n))),
                                 "in": c.inside.as_ref().map(|(o, n)| pair(json!(o), json!(n))),

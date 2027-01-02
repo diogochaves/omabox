@@ -46,6 +46,8 @@ pub struct Control {
     pub path: String,
     pub role: String,
     pub name: String,
+    /// What describes one with no name (an icon's tooltip, #702); None for one that has a name.
+    pub description: Option<String>,
     pub value: Option<String>,
     pub states: Vec<String>,
     pub in_view: bool,
@@ -65,6 +67,7 @@ impl Control {
             path: s("path").unwrap_or_default(),
             role: s("role")?,
             name: s("name").unwrap_or_default(),
+            description: s("description"),
             value: s("value"),
             states: strings(v.get("states")),
             in_view: v.get("in_view").and_then(Value::as_bool).unwrap_or(true),
@@ -388,7 +391,7 @@ pub fn renumber(
 }
 
 /// What `--find`, `--role` and `--limit` leave of a numbered listing to print, and how many more
-/// matched past the limit. FIND: any case, in the role, name, value or row; ROLE: the role, any case.
+/// matched past the limit. FIND: any case, in the role, name, description, value or row; ROLE: the role, any case.
 pub fn shown<'a>(
     all: &'a [Numbered],
     find: Option<&str>,
@@ -404,6 +407,7 @@ pub fn shown<'a>(
                 [
                     Some(&x.c.role),
                     Some(&x.c.name),
+                    x.c.description.as_ref(),
                     x.c.value.as_ref(),
                     x.c.inside.as_ref(),
                 ]
@@ -434,7 +438,7 @@ pub fn is_field(role: &str) -> bool {
 }
 
 /// One control's line: `12 button "Approve" in "Invoice 7" [disabled]`; a field's value after its
-/// name (`=VALUE`), its states, `(out of view)` for one outside its viewport, and the way a press
+/// name (`=VALUE`), what describes one with no name (`button described "Delete the row"`), its states, `(out of view)` for one outside its viewport, and the way a press
 /// goes only where it is not its plain action (`pointer`, `refused`). A field never says `pointer`:
 /// it is filled (`press --text`), not pressed, and the hint would mislead (#597 step 5).
 pub fn line(x: &Numbered) -> String {
@@ -442,6 +446,8 @@ pub fn line(x: &Numbered) -> String {
     let mut l = format!("{} {}", x.n, c.role);
     if !c.name.is_empty() {
         l += &format!(" {}", quote(&cut(&c.name, 80)));
+    } else if let Some(d) = &c.description {
+        l += &format!(" described {}", quote(&cut(d, 80)));
     }
     if let Some(v) = &c.value
         && *v != c.name
@@ -627,6 +633,8 @@ pub fn lookup<'a>(all: &'a [Numbered], text: &str, role: Option<&str>) -> Lookup
 pub struct Changed {
     pub n: u64,
     pub name: Option<(String, String)>,
+    /// What describes one with no name: a play button's tooltip, once it pauses (#702).
+    pub description: Option<(Option<String>, Option<String>)>,
     pub value: Option<(Option<String>, Option<String>)>,
     pub states: Option<(Vec<String>, Vec<String>)>,
     /// The row, tab or dialog it is in.
@@ -669,12 +677,19 @@ pub fn diff<'a>(before: &'a [Numbered], after: &'a [Numbered]) -> Diff<'a> {
         let ch = Changed {
             n: a.n,
             name: (bc.name != ac.name).then(|| (bc.name.clone(), ac.name.clone())),
+            description: (bc.description != ac.description)
+                .then(|| (bc.description.clone(), ac.description.clone())),
             value: (bc.value != ac.value).then(|| (bc.value.clone(), ac.value.clone())),
             states: states_differ(&bc.states, &ac.states)
                 .then(|| (bc.states.clone(), ac.states.clone())),
             inside: (bc.inside != ac.inside).then(|| (bc.inside.clone(), ac.inside.clone())),
         };
-        if ch.name.is_none() && ch.value.is_none() && ch.states.is_none() && ch.inside.is_none() {
+        if ch.name.is_none()
+            && ch.description.is_none()
+            && ch.value.is_none()
+            && ch.states.is_none()
+            && ch.inside.is_none()
+        {
             d.unchanged += 1;
         } else {
             d.changed.push(ch);
@@ -999,6 +1014,18 @@ mod tests {
             line(&Numbered { n: 5, c: s }),
             r#"5 slider "Level" ="20" (out of view, refused)"#
         );
+        let mut icon = ctl("/6", "button", "");
+        icon.description = Some("Delete the row".into());
+        assert_eq!(
+            line(&Numbered {
+                n: 8,
+                c: icon.clone()
+            }),
+            r#"8 button described "Delete the row""#,
+            "#702: no name, its tooltip marked as one"
+        );
+        icon.name = "Delete".into();
+        assert_eq!(line(&Numbered { n: 8, c: icon }), r#"8 button "Delete""#);
         let long = "x".repeat(100);
         let l = line(&Numbered {
             n: 6,

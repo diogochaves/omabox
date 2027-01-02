@@ -970,14 +970,16 @@ process with one size cannot be told apart on AT-SPI (their frames have no names
 holds the keyboard (a launcher, an Omarchy 4.5 bar popup): said so, exit 1; the shell's text is read
 by the layer's namespace.
 @short controls
---find TEXT: the controls holding TEXT (any case: role, name, value, row); --role ROLE: of that role; --limit N: the first N; --find TEXT --scroll: the one found scrolled into view
+--find TEXT: the controls holding TEXT (any case: role, name, description, value, row); --role ROLE: of that role; --limit N: the first N; --find TEXT --scroll: the one found scrolled into view
 @ controls
 `controls` lists what can be pressed in a window (--window SEL; none: the active window), a line
 each, numbered: `12 button "Approve" in "Invoice 7" [disabled]`. A control is known by its role:
 button, toggle button, check box, radio button, switch, combo box, an editable field, spin button,
 slider, link, menu item, page tab, list item, tree item, a selectable table cell; never by having
 an action (labels and text are left out: `tree` reads them). A field says its value (=VALUE; a
-password field only its length), a control in a row, tab or dialog says it (`in "Invoice 7"`), a
+password field only its length), a combo box the option it holds (`combo box "Country" ="Norway"`; not said when
+that is its name), one with no name what describes it, often its tooltip (`button described "Delete the
+row"`: not a name, so press it by its number), a control in a row, tab or dialog says it (`in "Invoice 7"`), a
 nameless row is named by its first texts. `(out of view)`: scrolled out of its viewport or past the
 window's edge, there but not shown: `press` reaches it by its action, not by the pointer. `--find
 TEXT --scroll` scrolls the one control found into view by its toolkit (scroll_to: a web page's
@@ -989,8 +991,8 @@ The numbers are the box's, one counter for all its windows: a control keeps its 
 window lists it (its accessible's bus name and path, with its role), a new one gets the next, and
 a number is never given again while the box lives. A listing is numbered whole, then --find,
 --role and --limit choose what is printed; a read cut short (time, size) retires nothing.
---json: an array, each `n` and the helper's fields: `bus, path, role, name, value, states, x, y, w,
-h` (the window's coordinates), `in_view, visible` (`x, y, w, h` of the part that shows, where a
+--json: an array, each `n` and the helper's fields: `bus, path, role, name, description (only of one with no
+name that has one), value, states, x, y, w, h` (the window's coordinates), `in_view, visible` (`x, y, w, h` of the part that shows, where a
 pointer reaches it; null out of view), `in, how` (`how`: action, select, pointer, disabled or
 refused; `action, index` for an action). --layer SEL (or -l SEL) lists what a layer publishes; the Omarchy
 shell's publish no control, so its text items, as `tree --layer` reads them: `text item`, pressed

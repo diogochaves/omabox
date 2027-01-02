@@ -78,6 +78,7 @@
 //    "in": "alpha", "how": {"how": "action", "action": "click", "index": 0}}
 // bus and path are the accessible's (its identity on the bus, as long as the widget lives); value is a
 // field's text (a password field's length only, #586), a combo box's shown choice, a slider's value;
+// a control with no name has "description" after it when it publishes one (an icon's tooltip, #702);
 // x..h are absent without bounds; in_view is false when nothing of it is inside the window and what it
 // is in (scrolled out), or it or an ancestor is not showing; `in` names the row, tab or dialog it sits
 // in (that one's name, else the first texts inside it), null outside one; how is how a press would go:
@@ -449,8 +450,26 @@ static char *value_of(AtspiAccessible *a) {
 
 // The most options of a combo box looked at, within the deadline (#610: a list of countries has 249).
 #define OPTIONS_MAX 5000
-// A closed combo box's choice: its (hidden) menu's selected item, as Chromium has it.
+// The one item A's own Selection holds, by its name: GTK 3's combo box named by something else than its
+// choice says the choice nowhere else (#702). NULL: no Selection, nothing chosen, or an item with no name.
+static char *selection_choice(AtspiAccessible *a) {
+    AtspiSelection *s = atspi_accessible_get_selection_iface(a);
+    if (!s) return NULL;
+    char *r = NULL;
+    AtspiAccessible *it = atspi_selection_get_n_selected_children(s, NULL) == 1 ? atspi_selection_get_selected_child(s, 0, NULL) : NULL;
+    if (it) {
+        r = name_of(it, full);
+        if (!*r) g_clear_pointer(&r, g_free);
+        g_object_unref(it);
+    }
+    g_object_unref(s);
+    return r;
+}
+// A closed combo box's choice: what its Selection holds, else its (hidden) menu's selected item, as
+// Chromium has it.
 static char *combo_choice(AtspiAccessible *a) {
+    char *own = selection_choice(a);
+    if (own) return own;
     gint n = child_count(a);
     for (int i = 0; i < MIN(n, 4); i++) {
         AtspiAccessible *menu = child_at(a, i);
@@ -1059,6 +1078,14 @@ static void emit_control(AtspiAccessible *a, const char *role, const char *name,
         return;
     }
     const char *where = control_in();
+    // One with no name (an icon alone): what describes it, its tooltip in most toolkits (#702). Asked
+    // of those only: a call each.
+    char *desc = NULL;
+    if (!*name && !(own && *own) && !secret && !secret_role(role)) {
+        char *raw = atspi_accessible_get_description(a, NULL);
+        desc = clean(raw, FULL);
+        g_free(raw);
+    }
 
     g_string_append(out, out->len ? ",\n " : "[");
     g_string_append(out, "{\"bus\": ");
@@ -1070,6 +1097,8 @@ static void emit_control(AtspiAccessible *a, const char *role, const char *name,
     g_string_append(out, ", \"name\": ");
     json_str(out, own ? own : name);
     g_free(own);
+    if (desc && *desc) g_string_append(out, ", \"description\": "), json_str(out, desc);
+    g_free(desc);
     g_string_append(out, ", \"value\": ");
     if (val) json_str(out, val);
     else g_string_append(out, "null");
@@ -1227,7 +1256,7 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
     }
     val = in_secret || secret_role(role) ? NULL : value_of(a); // (a password field's value is its text: #586)
     if (!val && !in_secret && strcmp(role, "combo box") == 0) val = combo_choice(a);
-    if (!val && !in_secret && opt_controls && strcmp(role, "combo box") == 0) val = combo_shown(a, 0);
+    if (!val && !in_secret && strcmp(role, "combo box") == 0) val = combo_shown(a, 0);
     text = in_secret ? g_strdup("") : text_of(a, role, HAS(ATSPI_STATE_EDITABLE), &more);
     if (opt_controls) cval = val ? g_strdup(val) : *text ? g_strdup(text) : NULL;
     if (val && strcmp(val, name) == 0) g_clear_pointer(&val, g_free);

@@ -99,8 +99,9 @@ Sections:
   `12 button "Approve" in "Invoice 7" [disabled]`, a field with its value (`=VALUE`), `(out of
   view)` for one scrolled out of its viewport or past the window's edge (pressed by action, not by
   the pointer), `(pointer)` where a press can only go by the pointer, `(refused)` for a slider or
-  spin button. Labels and text are not controls: `tree` reads them. A combo box is one line; its
-  options are listed only while it is open (`press N --text OPTION` chooses one). `--find TEXT
+  spin button. Labels and text are not controls: `tree` reads them. A control with no name says what
+  describes it (`button described "Delete the row"`, its tooltip): press it by its number. A combo box is one line,
+  with the option it holds (`="Norway"`, or as its name); its options are listed only while it is open (`press N --text OPTION` chooses one). `--find TEXT
   --scroll` scrolls the one found into view and prints its line again (a web page does; GTK and Qt
   refuse: exit 1, use `omabox scroll`).
 - The numbers are the box's: a control keeps its number while its window lists it, a new one gets

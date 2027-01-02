@@ -5,6 +5,12 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 
 ## Unreleased
 
+### Changed
+- `controls` and `tree` say which option a combo box holds when it has a name of its own (`combo box "Country" ="Norway"`), and
+  `press` says when it changed. GTK 3 gave nothing but the name, and `press Country --text Chile` could not check what it
+  chose. A control with no name, an icon alone, shows what describes it, its tooltip in most toolkits: `button described
+  "Delete the row"` ([#702](https://github.com/diogochaves/omabox/issues/702)).
+
 ### Fixed
 - The `omabox-feedback` skill's `digest.py` no longer takes the app's own binary, a heredoc's lines or a quoted pattern for a
   script that drives omabox, and keeps every command omabox answered, one through a variable or a function too. A refusal

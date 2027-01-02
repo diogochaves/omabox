@@ -19192,6 +19192,17 @@ from them.
     - *Rejected*: running `guard on` from the hook (346's reason holds: the settings are the user's, often in a dotfiles
       repo, and Codex would drop the changed hook until it is trusted).
 
+993. **Where each toolkit keeps a combo box's choice once it has a name of its own** (2027-01-02, #702). GTK 3.24's `ComboBoxText`
+    is named by its choice until the app names it; then the choice is in no name, value or text, and its menu's items have no
+    SELECTED state: only the combo's own `Selection` (`get_selected_child(0)`) holds it. Asked first for every combo box, it
+    also spares the walk over a long list's options. GTK 4's `DropDown` keeps its choice as its name, whatever label the app
+    gives it (the label is lost: nothing in the tree has it), and so does a Qt Widgets `QComboBox` on Linux. Qt Quick has it in a
+    text under the combo, Chromium in the SELECTED option of its hidden menu. **GTK 4's deprecated `ComboBoxText` publishes its
+    choice nowhere** (empty panels under a toggle button, no options even while open): only a shot shows it.
+    An icon's tooltip: GTK 4 makes it the name; GTK 3 names a button by its icon; Qt Widgets and Chromium (`title`, when the
+    button has no other name or only a private-use glyph) give it as the description, as Qt Quick does `Accessible.description`
+    (not `ToolTip.text`, which is published nowhere).
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.

@@ -72,9 +72,15 @@ impl Hide {
         let mut x = x.clone();
         let c = &mut x.c;
         c.name = self.words(&c.name);
+        c.description = c.description.as_deref().map(|v| self.words(v));
         c.value = c.value.as_deref().map(|v| self.value(v, into));
         c.inside = c.inside.as_deref().map(|v| self.words(v));
-        for (k, into) in [("name", false), ("value", into), ("in", false)] {
+        for (k, into) in [
+            ("name", false),
+            ("description", false),
+            ("value", into),
+            ("in", false),
+        ] {
             if let Some(Value::String(s)) = c.raw.get_mut(k) {
                 *s = self.value(s, into);
             }
@@ -100,7 +106,7 @@ impl Hide {
         if let Some((o, n)) = &mut ch.name {
             (*o, *n) = (self.words(o), self.words(n));
         }
-        if let Some((o, n)) = &mut ch.inside {
+        for (o, n) in [&mut ch.inside, &mut ch.description].into_iter().flatten() {
             for v in [o, n].into_iter().flatten() {
                 *v = self.words(v);
             }
