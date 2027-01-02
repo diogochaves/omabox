@@ -69,6 +69,10 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
   30 ms there. `--every 0` covers much less time for it: to film a transition, give a pace. A pace well short of `--every`
   is said, with what was asked and got ([#710](https://github.com/diogochaves/omabox/issues/710)).
 
+### Deprecated
+- `check point --expect TEXT` goes on working, with its warning, until 1.25, not 1.23 as 1.22.0 said: write `--describe TEXT`
+  ([#565](https://github.com/diogochaves/omabox/issues/565)).
+
 ### Fixed
 - The `omabox-feedback` skill's `digest.py` no longer takes the app's own binary, a heredoc's lines or a quoted pattern for a
   script that drives omabox, and keeps every command omabox answered, one through a variable or a function too. A refusal

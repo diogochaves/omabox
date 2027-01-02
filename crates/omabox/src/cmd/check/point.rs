@@ -152,7 +152,7 @@ pub(super) fn check_point(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
                 }
                 // (#565: its name before 1.22 reads as a check, beside --expect-tree; it checks nothing)
                 if x == b"--expect" && !warned {
-                    ctx.deprecated(b"check point --expect", b"check point --describe")?;
+                    ctx.deprecated(b"check point --expect", b"check point --describe", "1.25")?;
                     warned = true;
                 }
                 i += 1;

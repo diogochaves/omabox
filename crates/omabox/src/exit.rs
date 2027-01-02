@@ -323,19 +323,11 @@ impl Ctx {
         Exit(self.die_rc.unwrap_or(2))
     }
 
-    /// deprecated OLD NEW (#287): the one helper every deprecation warning goes through, `omabox:
-    /// deprecated: OLD: write NEW (refused in X.Y)`, the next minor release of the one this was
-    /// built from; OMABOX_STRICT=1 refuses the form at once (usage_die).
-    pub fn deprecated(&self, old: &[u8], new: &[u8]) -> Res<()> {
-        const VERSION: &str = include_str!("../../../VERSION");
-        let mut p = VERSION.trim().split('.');
-        let v = match (
-            p.next().map(str::parse::<u64>),
-            p.next().map(str::parse::<u64>),
-        ) {
-            (Some(Ok(a)), Some(Ok(b))) => format!("{a}.{}", b + 1),
-            _ => "the next minor release".to_string(),
-        };
+    /// deprecated OLD NEW GONE (#287): the one helper every deprecation warning goes through, `omabox:
+    /// deprecated: OLD: write NEW (refused in X.Y)`. GONE is that release, named where the form is: one
+    /// worked out from the running version moved on with each release. OMABOX_STRICT=1 refuses the form
+    /// at once (usage_die).
+    pub fn deprecated(&self, old: &[u8], new: &[u8], gone: &str) -> Res<()> {
         if crate::shell::env_or_empty("OMABOX_STRICT") == b"1" {
             return Err(self.usage_die(crate::cat!(
                 "deprecated: ",
@@ -350,7 +342,7 @@ impl Ctx {
             old,
             ": write ",
             new,
-            format!(" (refused in {v})")
+            format!(" (refused in {gone})")
         ));
         Ok(())
     }
@@ -462,26 +454,18 @@ mod tests {
     // refuses it; OMABOX_STRICT=1 refuses it at once (2, or run's own failure).
     #[test]
     fn deprecated_as_bash() {
-        let v = include_str!("../../../VERSION");
-        let mut p = v.trim().split('.');
-        let (a, b): (u64, u64) = (
-            p.next().unwrap().parse().unwrap(),
-            p.next().unwrap().parse().unwrap(),
-        );
-        let next = format!("{a}.{}", b + 1);
         let mut ctx = Ctx::new(b"up", Vec::new());
         let dep = |ctx: &Ctx, strict: Option<&str>| {
             heard(|| {
                 crate::shell::with_env(&[("OMABOX_STRICT", strict)], || {
-                    ctx.deprecated(b"up --old", b"up --new")
+                    ctx.deprecated(b"up --old", b"up --new", "9.9")
                 })
             })
         };
         let (r, said) = dep(&ctx, None);
         assert!(r.is_ok());
         assert_eq!(
-            said,
-            format!("omabox: deprecated: up --old: write up --new (refused in {next})\n"),
+            said, "omabox: deprecated: up --old: write up --new (refused in 9.9)\n",
             "deprecated: one line on stderr, naming the new form and the release that refuses it; then read"
         );
         assert!(
