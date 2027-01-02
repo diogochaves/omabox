@@ -33,6 +33,9 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
   in the project's folder); it was refused ([#696](https://github.com/diogochaves/omabox/issues/696)).
 - `keys` names the box's layout when it has no such key, and the line that gives it one that does
   ([#684](https://github.com/diogochaves/omabox/issues/684)).
+- The skill leads to what agents kept writing by hand: `run -d --replace`, `shot --burst`, recording, `frames`, `cpu`, `--shot`;
+  and says that a box sees only the repo, so a build or scripts elsewhere need `--ro-bind` at `up`
+  ([#688](https://github.com/diogochaves/omabox/issues/688), [#714](https://github.com/diogochaves/omabox/issues/714)).
 - `omabox brief` teaches `controls` and `press`, so a subagent no longer presses by pixels
   ([#704](https://github.com/diogochaves/omabox/issues/704)).
 - The guard's answer to `hyprctl monitors` names `omabox up --size host`, a box at the desk's size and rate

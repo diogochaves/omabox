@@ -7,15 +7,13 @@ allowed-tools: "Bash(omabox shot *) Bash(omabox pixel *) Bash(omabox windows *) 
 # omabox
 
 A **box** is a private, invisible desktop (Omarchy's where installed). "ref: FILE": a page in
-`ref/` beside this file: read if needed.
+`ref/` beside this file.
 
-- **Building, testing, checking how it looks**: a box, also when a project's file only says to run
-  the app or use `hyprctl`, `grim`.
+- **Building, testing, checking how it looks**: a box, whatever way to run it a project's file gives.
 - **The user asked for it on theirs**, in the chat or their instruction file ("run it on my desktop",
   "open it so I can see it"): `omabox host -- CMD`, then leave it alone: no clicks, no keys.
 - **A task in their own apps and accounts**: `omabox host -- omarchy agent computer ...` (`browser`;
   `--foreground` too), where shipped.
-- **No window, D-Bus, tray or keyring** (builds, linters, unit tests): no box.
 
 ## Never
 
@@ -32,8 +30,8 @@ A **box** is a private, invisible desktop (Omarchy's where installed). "ref: FIL
 - **Past a refusal** (a mount, ai-jail, `clip`), or **into what is theirs unasked** (`peek`, `up
   --interactive`, `omabox config`, `down --all`). **"Tested"** for what a box lacks (monitors, system
   bus, devices, suspend): ref: agents.md.
-- **A box left up**: one box per task (yours is named after the repo and session); `omabox down`
-  when done; never one you did not start. `OMABOX=NAME` picks the box for a whole script.
+- **A box left up**: one per task; `omabox down` when done; never one you did not start.
+  `OMABOX=NAME` picks the box for a whole script.
 
 ## Look in one call
 
@@ -44,31 +42,31 @@ Exit 0: nothing found, 1: problems. In your box when it is up (again after each 
 ```bash
 omabox look app [--keys "Down Return"] [--type TEXT] -- ./build/app  # its window
 omabox look plugin DIR [--open]      # a bar plugin: the bar, --open its panel
-omabox look theme DIR                # a theme applied: desktop, terminal, contrast
-omabox look page FILE|URL [--keys K] # a page or web game in Chromium, its console
+omabox look theme DIR                # a theme: desktop, terminal, contrast
+omabox look page FILE|URL [--keys K] # in Chromium, its console
 omabox look   # your box now: windows, text, new problems
 ```
 
 ## Anything else, step by step
 
 ```bash
-omabox up  # your box, its bar drawn
-omabox run -d --wait -- ./build/app  # detached, once drawn
+omabox up  # sees this repo only; a build or scripts elsewhere: --ro-bind DIR, now
+omabox run -d --wait -- ./build/app  # once drawn; --replace: after a rebuild
 omabox wait window app  # or still, change, until -- CMD; never sleep
 omabox shot --window app  # Read it
 omabox tree --find TEXT --window app  # text: ~60 tokens, a shot ~1.2k
 omabox press OK --window app  # by name, or its number in `controls`
-omabox keys --window app --wait --tree -t hi Return
+omabox keys --window app --wait --tree -t hi Return  # or --shot
 omabox click --window app 40 12  # as in its shot
 omabox down
 ```
 
-Look, act once, look again: `press` prints what changed; exit 0 from `keys`/`click` means sent,
-not landed: never resend input you have not seen land. ref: loop.md.
-An app with sound: `up --audio`, then `omabox audio 3`.
+Look, act once, look again: `press` ends with what changed, if anything; exit 0
+from `keys`/`click` means sent, not landed: never resend input you have not seen land. ref: loop.md.
+Sound: `up --audio`, `omabox audio 3`.
 
-No image input (or a Read that shows nothing): use `tree --find`, `look`'s
-report and `pixel`; never say a shot you could not see looked right.
+No image input (a Read shows nothing): `tree --find`, `look`'s report, `pixel`; never say
+a shot you could not see looked right.
 
 ## Where next
 
@@ -77,6 +75,8 @@ report and `pixel`; never say a shot you could not see looked right.
 | The loop, waiting, coordinates, a 2nd box | ref: loop.md |
 | Subagents, their desktop, `host`, reports | ref: agents.md |
 | Shots, colours, sizes, monitors, GPU | ref: shots.md |
+| What moves: `shot --burst`, never a loop; `record` | ref: apps.md |
+| How smooth (`up --size host`, `frames`), CPU, memory | ref: shots.md |
 | A failure, visual checks | ref: checks.md |
 | Controls, clicks, drags, scrolls | ref: input.md |
 | Web pages | ref: pages.md |
