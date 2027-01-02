@@ -26398,12 +26398,13 @@ PY
   timed() { t0=${EPOCHREALTIME/[.,]/}; rc=0; out=$(ob "$@" 2>&1) || rc=$?; ms=$(((${EPOCHREALTIME/[.,]/} - t0) / 1000)); }
   ob run -b "$B" -d -- python3 /home/sbx/moving.py >/dev/null 2>&1
   ob wait -b "$B" --timeout 20s window "$WM" >/dev/null
-  timed keys -b "$B" --window "$WM" --after 1s --shot "$o/k.png" a
+  # (its stderr names the window the picture is of, #681)
+  timed keys -b "$B" --window "$WM" --after 1s --shot "$o/k.png" a; out=$(grep -v '^omabox: window 0x' <<<"$out")
   check_eq "keys --after 1s --shot FILE KEY: exit 0, the path alone on stdout" "0 $o/k.png" "$rc $out"
   check "...the shot is there" png "$o/k.png"
   check "...the key was typed" counted 1
   check "...after the pause, not the wait's 10 s ($ms ms)" test "$ms" -ge 1000 -a "$ms" -lt 6000
-  rc=0; out=$(cd "$o" && ob click -b "$B" --window "$WM" --after 300ms --shot 5 5 2>&1) || rc=$?
+  rc=0; out=$(cd "$o" && ob click -b "$B" --window "$WM" --after 300ms --shot 5 5 2>/dev/null) || rc=$?
   check_match "click --shot X Y: X no FILE, the shot named by omabox" '^0 /.*\.png$' "$rc $out"
   check "...there" png "$out"
   check_fails "...none named 5" test -e "$o/5"
@@ -26472,6 +26473,28 @@ PY
     rc=0; out=$(ob keys -b "$B" --window 'title:^Quiet$' --shot "$o/q.png" -t hello 2>/dev/null) || rc=$?
     check_match "in a window that settles: satisfied, then the path; no word of --after" "^0 satisfied: settled[^|]*\|$o/q.png\|\$" "$rc $(tr '\n' '|' <<<"$out")"
     check_fails "...no word of --after" grep -q -- '--after' <<<"$out"
+    # #681: the window's own pixels, as `shot --window` takes them, --fit and -g with it; none named: the
+    # screen; one the input closed: the screen, said.
+    size() { magick identify -format '%wx%h' "$1" 2>&1; }
+    ob window -b "$B" --window 'title:^Quiet$' --size 800x500 >/dev/null 2>&1
+    ob shot -b "$B" --window 'title:^Quiet$' "$o/own.png" >/dev/null 2>&1
+    local own; own=$(size "$o/own.png")
+    check_match "(the window is smaller than the screen)" '^[78][0-9][0-9]x[45][0-9][0-9]$' "$own"
+    ob keys -b "$B" --window 'title:^Quiet$' --shot "$o/q1.png" -t x >/dev/null 2>&1
+    check_eq "keys --window --shot: that window's pixels (#681)" "$own" "$(size "$o/q1.png")"
+    ob click -b "$B" --window 'title:^Quiet$' --shot "$o/q2.png" --fit 400 20 20 >/dev/null 2>&1
+    check_match "click --window --shot --fit 400" '^400x[0-9]+$' "$(size "$o/q2.png")"
+    ob keys -b "$B" --window 'title:^Quiet$' --shot "$o/q3.png" -g '10,20 300x100' -t x >/dev/null 2>&1
+    check_eq "...-g crops the picture" 300x100 "$(size "$o/q3.png")"
+    rc=0; ob keys -b "$B" --window 'title:^Quiet$' --after 200ms --shot "$o/q4.png" -g '10,20 300x100' -t x >/dev/null 2>&1 || rc=$?
+    check_eq "...beside --after too" "0 300x100" "$rc $(size "$o/q4.png")"
+    ob keys -b "$B" --shot "$o/q5.png" -t x >/dev/null 2>&1
+    check_eq "...no --window: the screen" 1920x1080 "$(size "$o/q5.png")"
+    rc=0; out=$(ob keys -b "$B" --window 'title:^Quiet$' --fit 400 a 2>&1) || rc=$?
+    check_match "...--fit without --shot: refused, exit 2" '^2 .*keys: --fit goes with --shot' "$rc $out"
+    rc=0; out=$(ob keys -b "$B" --window 'title:^Quiet$' --shot "$o/q6.png" ctrl+c 2>&1) || rc=$?
+    check_match "...the input closed it: the screen, said" '^0 .*keys: window 0x[0-9a-f]+ is gone after the input: the shot is the whole screen' "$rc $(tr '\n' ' ' <<<"$out")"
+    check_eq "...the whole of it" 1920x1080 "$(size "$o/q6.png")"
   else
     skip "keys --shot in a window that settles" "no foot"
   fi

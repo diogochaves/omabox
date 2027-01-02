@@ -41,6 +41,7 @@ mod tests;
 
 use burst::burst_run;
 use changed::changed;
+pub use opts::fit_arg;
 use opts::{host_here, parse};
 use resolve::{Size, resolve};
 

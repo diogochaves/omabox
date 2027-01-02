@@ -31,7 +31,7 @@ use crate::select::select_box;
 use crate::settle::{Settle, cursor_now, cursor_rect};
 use crate::shell;
 use crate::shellnote::shell_note;
-use crate::win::{Raise, jq_r, screen_layer, win_point};
+use crate::win::{Raise, box_windows, jq_r, screen_layer, win_point, win_select};
 
 /// A button word.
 fn button(w: &[u8]) -> bool {
@@ -285,6 +285,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     let mut cell = None;
     let mut st = Settle::default();
     let mut sa = ShotAfter::new("click");
+    let mut geom: Vec<u8> = Vec::new();
     let mut i = 0;
     while i < args.len() {
         let a = &args[i];
@@ -371,12 +372,15 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
                 cell = Some(c);
                 i += 1;
             }
-            b"--shot" | b"--after" => i += sa.opt(ctx, &args[i..])? - 1,
+            b"--shot" | b"--after" | b"--fit" => i += sa.opt(ctx, &args[i..])? - 1,
             w if button(w) => btn = w.to_vec(),
             w if w == b"-g" || w.starts_with(b"--") => {
                 st.opt(ctx, &args[i..])?;
                 if st.took == 0 {
                     return Err(unknown_opt(ctx, "click", a));
+                }
+                if w == b"-g" {
+                    geom = args[i + 1].clone();
                 }
                 i += st.took - 1;
             }
@@ -396,6 +400,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     }
     sa.check(ctx, st.wait, st.json)?;
     st.wait |= sa.settles();
+    sa.region(&geom, &mut st);
     // --find without --window clicks in the active window: its coordinates, as --window's.
     let on_window = sels.len() + usize::from(!find.is_empty() && layer.is_empty());
     st.opts_check(ctx, on_window)?;
@@ -484,6 +489,14 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     } else {
         found(ctx, &mut st, raise, &mut sels, &layer, &find, index)?
     };
+    // --shot's picture: the window named, or that --find looked in; the layer named (#681). By its
+    // address, read before the click: a title or the focus may change with it.
+    if sa.shoots() && st.window {
+        let w = win_select(ctx, &box_windows(ctx, None)?, &sels)?;
+        sa.of_window(jq_r(".address", &w));
+    } else if !layer.is_empty() {
+        sa.of_layer(&layer);
+    }
     let seq = click_seq(x, y, &btn, double);
     let ext = extent(ctx)?;
     on_screen(ctx, "click", &num(x), &num(y), &ext)?;

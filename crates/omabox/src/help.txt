@@ -82,8 +82,8 @@ omabox: a contained, invisible Hyprland desktop for agents, Omarchy's or plain.
   omabox check wants ID...                               in a scenario: does this run take any of them (--only)? exit 0 yes, 1 no
   omabox check diff A.png B.png [--ignore "X,Y WxH"]... [--speck 32] [-o MARKED.png] [--report R.png [--report-scale N]] [--json]
                                                          what differs, as a check sees it
-  omabox keys [-b NAME] [--window SEL] [--wait | --after DURATION] [--shot [FILE]] (COMBO | -t TEXT | --pass VAR | -s DURATION | down:KEY | up:KEY)...  e.g. super+space  -t hi  Return
-  omabox click [-b NAME] [--window SEL [--no-raise] | --in SHOT] [--wait | --after DURATION] [--shot [FILE]] (X Y | --cell C3) [BTN] [--double]
+  omabox keys [-b NAME] [--window SEL] [--wait | --after DURATION] [--shot [FILE] [--fit N]] (COMBO | -t TEXT | --pass VAR | -s DURATION | down:KEY | up:KEY)...  e.g. super+space  -t hi  Return
+  omabox click [-b NAME] [--window SEL [--no-raise] | --in SHOT] [--wait | --after DURATION] [--shot [FILE] [--fit N]] (X Y | --cell C3) [BTN] [--double]
                [--steps N | --glide DURATION] [--mod MODS]  --steps: travel there; --glide: in that time; --mod ctrl: ctrl-click
   omabox click [-b NAME] [--window SEL | --layer SEL] --find TEXT [--index N] [BTN] [OPTIONS as above]
                                                          what the accessibility tree names TEXT, at its middle
@@ -219,7 +219,8 @@ too (omabox -b NAME windows).
        after it, a change on screen within --start, then still for --quiet; 124 if not by --timeout;
        the line adds what changed on the desktop (windows, layers, focus, an app not responding), a 124 where the input went
 @short keys click press
---shot [FILE]: then a shot of the screen, its path on stdout (FILE: a name ending in .png), once settled as with --wait;
+--shot [FILE]: then a shot, its path on stdout (FILE: a name ending in .png), once settled as with --wait; keys, click: of
+--window SEL's own pixels where one is given (else the screen), cropped by -g, at most --fit N px; press: of the screen
 --after DURATION: a fixed pause in place of the wait (a video never settles): keys --after 1s --shot a.png space
 @short run
 -d (or --detach): the command left running in the box, its pid on stdout (J=$(omabox run -d -- APP)), pid and log said on stderr; --replace: the same one stopped first
@@ -648,8 +649,11 @@ up:KEY not held, is exit 1, before any key of the call is sent. Anything still h
 the box goes down (with your agent, for a box named after your session); a holder killed outright,
 by the next keys (said). Not with --pass.
 @ keys click press
---shot [FILE] takes a shot of the screen after the input, as `shot -o FILE` takes it (none: a file of
-its own), and prints its path last. FILE is a name ending in .png: any other word there is the command's own
+--shot [FILE] takes a shot after the input, as `shot -o FILE` takes it (none: a file of its own), and
+prints its path last. keys and click with --window SEL (click --find in its window or --layer too) shoot
+that window's own pixels, as `shot --window` does, or the layer's place; else the screen, as press always
+does. -g crops the picture as well as what the wait watches, in the same coordinates; --fit N is shot's.
+A window the input closed is no more: the whole screen then, said. FILE is a name ending in .png: any other word there is the command's own
 (a key, X, a control). It is taken once the screen settled, as --wait waits (the line, the 124 and
 its options as with --wait; a 124 takes the shot too), or after --after DURATION (up to 60s): a fixed
 pause in place of that wait, for a window that never stops changing (a video), where --wait runs to its

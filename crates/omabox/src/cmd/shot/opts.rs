@@ -64,6 +64,18 @@ pub(super) fn host_here() -> Host<'static> {
     }
 }
 
+/// --fit's value, for CMD: the longest side in pixels, 0 for full size.
+pub fn fit_arg(ctx: &Ctx, cmd: &str, v: &[u8]) -> Res<Vec<u8>> {
+    if !shell::re_match("^(0|[1-9][0-9]{1,4})$", v) {
+        return Err(ctx.die(cat!(
+            cmd,
+            ": --fit takes the longest side in pixels (10-99999; 0: full size), got ",
+            v
+        )));
+    }
+    Ok(v.to_vec())
+}
+
 /// shot's words to its options, refusing what needs no box: a value that is none of its forms, and
 /// options that do not go together. The command line is read at the end (ctx.parsed): what is
 /// refused from there exits 1.
@@ -127,13 +139,7 @@ pub(super) fn parse(ctx: &mut Ctx, args: &[Vec<u8>], host: &Host) -> Res<Opts> {
             }
             b"--fit" => {
                 optarg(ctx, a, v)?;
-                if !shell::re_match("^(0|[1-9][0-9]{1,4})$", &val()) {
-                    return Err(ctx.die(cat!(
-                        "shot: --fit takes the longest side in pixels (10-99999; 0: full size), got ",
-                        val()
-                    )));
-                }
-                o.fit = val();
+                o.fit = fit_arg(ctx, "shot", &val())?;
                 o.fit_given = true;
                 i += 1;
             }
