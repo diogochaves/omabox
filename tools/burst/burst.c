@@ -11,7 +11,8 @@
 //
 // Taking and drawing are apart (#710, finding 996): this thread takes the frames at their times, up to
 // four others scale and compress them (-s of a large frame costs as much again as its PNG), one more
-// writes them out in order. Frames taken and not yet out are held up to RAW_MOST bytes; past that the
+// writes them out in order. Frames taken and not yet out are held up to RAW_MOST bytes, counted as
+// they are (a window's grow with it), though always one, however big; past that the
 // next waits for room, so a long burst of a large screen falls to the pace they are drawn at.
 //
 // Why one client: Hyprland posts four screencast events on its socket2 for each capture client
@@ -730,8 +731,7 @@ static void put(const void *p, size_t n) {
 
 // ---- the frames drawn beside the taking (#710) -------------------------------------------------------
 
-// A frame taken, the I-th in ring[(I - 1) % nring]: its buffers, swapped with the takers' own (so none is
-// copied), then its PNG.
+// A frame taken: its buffers, the takers' own handed over (so none is copied), then its PNG.
 struct shot {
     struct capture caps[MAX_OUTPUTS];
     struct buffer bufs[MAX_OUTPUTS];
@@ -742,10 +742,15 @@ struct shot {
     int64_t t;
     char *png;
     size_t len;
-    int drawn;
+    size_t bytes;
+    int drawn, reaped;
 };
-static struct shot *ring;
-static long nring, ntaken, ndrawing, nout;   // frames taken, given to a drawer, written out
+static struct shot *shots;                     // one each of the burst's frames, frame I at I - 1
+static long ntaken, ndrawing, nout;           // frames taken, given to a drawer, written out
+static size_t waiting;                        // bytes: the buffers not yet drawn, the PNGs not yet out
+#define MAX_SPARE (2 * MAX_OUTPUTS)
+static struct buffer spare[MAX_SPARE];        // drawn ones, to take frames in again (the takers' only)
+static int nspare;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t moved = PTHREAD_COND_INITIALIZER;
 
@@ -757,13 +762,15 @@ static void *drawer(void *arg) {
         while (ndrawing >= ntaken) pthread_cond_wait(&moved, &lock);
         const long i = ++ndrawing;
         pthread_mutex_unlock(&lock);
-        struct shot *s = &ring[(i - 1) % nring];
+        struct shot *s = &shots[i - 1];
         pixman_image_t *img = render(s->caps, s->ncaps, &s->geometry, s->scale);
         FILE *mem = open_memstream(&s->png, &s->len);
         if (!mem || write_png(img, mem, s->level) < 0 || fclose(mem) != 0) fail("frame %ld: cannot write its PNG", i);
         pixman_image_unref(img);
         pthread_mutex_lock(&lock);
         s->drawn = 1;
+        waiting += s->len;
+        waiting -= s->bytes;
         pthread_cond_broadcast(&moved);
         pthread_mutex_unlock(&lock);
     }
@@ -774,9 +781,9 @@ static void *writer(void *arg) {
     (void)arg;
     for (long i = 1;; i++) {
         pthread_mutex_lock(&lock);
-        while (i > ntaken || !ring[(i - 1) % nring].drawn) pthread_cond_wait(&moved, &lock);
+        while (i > ntaken || !shots[i - 1].drawn) pthread_cond_wait(&moved, &lock);
         pthread_mutex_unlock(&lock);
-        struct shot *s = &ring[(i - 1) % nring];
+        struct shot *s = &shots[i - 1];
         char head[96];
         int hl = snprintf(head, sizeof(head), "frame %ld %lld %zu\n", i, (long long)s->t, s->len);
         put(head, (size_t)hl);
@@ -784,7 +791,7 @@ static void *writer(void *arg) {
         free(s->png);
         s->png = NULL;
         pthread_mutex_lock(&lock);
-        s->drawn = 0;
+        waiting -= s->len;
         nout = i;
         pthread_cond_broadcast(&moved);
         pthread_mutex_unlock(&lock);
@@ -799,10 +806,26 @@ static void written_out(void) {
     pthread_mutex_unlock(&lock);
 }
 
-static long held(void) {
+// The drawn frames' buffers to the spares (a wl_buffer is this thread's to destroy); then the bytes held:
+// waiting's and the spares'. *NONE: no frame taken is still to be written out.
+static size_t held(int *none) {
+    static long done;   // the frames before it all reaped
     pthread_mutex_lock(&lock);
-    const long n = ntaken - nout;
+    for (long i = done; i < ntaken; i++) {
+        struct shot *s = &shots[i];
+        if (s->drawn && !s->reaped) {
+            for (int c = 0; c < s->ncaps; c++) {
+                if (nspare < MAX_SPARE) spare[nspare++] = s->bufs[c];
+                else buffer_free(&s->bufs[c]);
+            }
+            s->reaped = 1;
+        }
+        if (s->reaped && i == done) done++;
+    }
+    size_t n = waiting;
+    *none = nout == ntaken;
     pthread_mutex_unlock(&lock);
+    for (int i = 0; i < nspare; i++) n += spare[i].size;
     return n;
 }
 
@@ -812,30 +835,39 @@ static void start_thread(void *(*f)(void *)) {
     pthread_detach(th);
 }
 
-// The frame in the takers' buffers (caps), taken at T, to the drawers: one of N. The first says how many
-// of its size are held.
+// The frame in the takers' buffers (caps), taken at T, to the drawers: one of N. It waits for room first.
 static void hand_over(long n, int64_t t, double scale, int level) {
-    if (!ring) {
-        size_t bytes = 0;
-        for (int c = 0; c < ncaps; c++) bytes += caps[c].buf->size;
-        nring = (long)(RAW_MOST / (bytes ? bytes : 1));
-        if (nring < 2) nring = 2;
-        if (nring > n) nring = n;
-        ring = calloc((size_t)nring, sizeof(*ring));
-        if (!ring) fail("out of memory");
+    if (!shots) {
+        shots = calloc((size_t)n, sizeof(*shots));
+        if (!shots) fail("out of memory");
         long cpus = sysconf(_SC_NPROCESSORS_ONLN) / 2;
         for (long d = 0; d < (cpus < 1 ? 1 : cpus > MAX_DRAWERS ? MAX_DRAWERS : cpus) && d < n; d++) start_thread(drawer);
         start_thread(writer);
     }
-    while (held() >= nring) pump(2);
-    struct shot *s = &ring[ntaken % nring];
+    size_t bytes = 0;
+    for (int c = 0; c < ncaps; c++) bytes += caps[c].buf->size;
+    for (int none; held(&none) + bytes > RAW_MOST;) {
+        if (nspare) buffer_free(&spare[--nspare]);
+        else if (none) break;   // one over RAW_MOST by itself: held alone
+        else pump(2);
+    }
+    struct shot *s = &shots[ntaken];
     s->ncaps = ncaps;
+    s->bytes = bytes;
     for (int c = 0; c < ncaps; c++) {
-        struct buffer was = s->bufs[c];
         s->bufs[c] = *caps[c].buf;
-        *caps[c].buf = was;
         s->caps[c] = caps[c];
         s->caps[c].buf = &s->bufs[c];
+        // The next frame's: a spare of the same shape, else made when it is taken.
+        struct buffer next = {0};
+        for (int i = 0; i < nspare; i++) {
+            const struct buffer *b = &spare[i];
+            if (b->format != s->bufs[c].format || b->width != s->bufs[c].width || b->height != s->bufs[c].height) continue;
+            next = *b;
+            spare[i] = spare[--nspare];
+            break;
+        }
+        *caps[c].buf = next;
     }
     // (a window whole: its buffer)
     s->geometry = toplevel_id && !have_geometry ? caps[0].logical : geometry;
@@ -844,6 +876,7 @@ static void hand_over(long n, int64_t t, double scale, int level) {
     s->level = level;
     pthread_mutex_lock(&lock);
     ntaken++;
+    waiting += s->bytes;
     pthread_cond_broadcast(&moved);
     pthread_mutex_unlock(&lock);
 }

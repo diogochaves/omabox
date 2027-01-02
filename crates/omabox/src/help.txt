@@ -759,7 +759,8 @@ wait says them, whatever -g, --monitor or --fit took; with --window in the windo
 screencast events once (four a monitor), not four a frame, which stalled the timers and animations of
 a shell or widget that works on each event: any pace is safe. Frames identical to the one before are
 counted on stderr: nothing new drawn between them. A long burst of a large screen slows once ~256 MB of
-frames wait for their PNGs (60 of 3440x1440: ~40 ms apart); a pace well short of --every is said. (A box started by an omabox from before takes a
+frames (or one bigger than that) wait for their PNGs (60 of 3440x1440: ~40 ms apart); a pace well
+short of --every is said. (A box started by an omabox from before takes a
 grim a frame, and says so: there, faster than 100 ms can stall them.)
 -o DIR: a folder used before loses the frame-NNN.png and sheet.png a burst left there, nothing else;
 without -o, a new folder each time. --after -- ACTION takes the first frame, then runs `omabox
