@@ -29206,6 +29206,21 @@ t_burst() {
   out=$(ob shot -b "$B" --burst 5 -g "300,300 100x100" -o "$o/still" 2>&1 >/dev/null)
   check_match "...repeated frames said as nothing new drawn, no longer the grabs (#191)" \
     "4 of 4 frames identical to the one before: nothing new drawn between them$" "$out"
+  # #710, finding 996: made smaller after the taking, so --fit keeps the pace (it took twice as long a
+  # frame). 3 tries, as load comes and goes.
+  span() { awk 'END { sub(/s$/, "", $2); printf "%d", $2 * 1000 }' <<<"$1"; }
+  local t0 t1 i
+  for i in 1 2 3; do
+    t0=$(span "$(ob shot -b "$B" --burst 12 --every 0 -o "$o/p0" 2>/dev/null)")
+    t1=$(span "$(ob shot -b "$B" --burst 12 --every 0 --fit 700 -o "$o/p1" 2>/dev/null)")
+    [ $((t1 * 10)) -gt $((t0 * 14 + 200)) ] || break
+  done
+  check "--burst --fit at the pace of none ($t1 ms for 12 frames, $t0 without)" test "$t0" -gt 0 -a $((t1 * 10)) -le $((t0 * 14 + 200))
+  # ...and a frame that fails is counted after those before it are out.
+  out=$(ob shot -b "$B" --window A --burst 60 --every 50ms -o "$o/gone" --after -- hyprctl dispatch 'hl.dsp.window.close({ window = "title:^A$" })' 2>&1); rc=$?
+  i=$(find "$o/gone" -name 'frame-*.png' | wc -l)
+  check_match "the window closed midway: the frame said, those before it kept ($i)" "^1 omabox: shot --burst: frame $((i + 1)) failed: " "$rc $(grep -v '^ok$' <<<"$out" | tail -n 1)"
+  check "...some were" test "$i" -ge 1
   # Hyprland's screencast events (on: screencast, screencastv2; off 500 ms after the last frame): four
   # for a whole burst. A grim a frame was four a frame (finding 249).
   sleep 0.8   # (the bursts before: their sessions' last events, 500 ms after their last frames)

@@ -5,6 +5,12 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 
 ## Unreleased
 
+### Changed
+- `shot --burst` takes its frames first and makes their pictures after, so `--fit` no longer halves the pace and a large
+  screen is as quick as a crop: 14 frames of 3440x1440 with `--fit 900` come 0.01 s apart, not 0.13, and `--every 30ms` is
+  30 ms there. `--every 0` covers much less time for it: to film a transition, give a pace. A pace well short of `--every`
+  is said, with what was asked and got ([#710](https://github.com/diogochaves/omabox/issues/710)).
+
 ### Fixed
 - The `omabox-feedback` skill's `digest.py` no longer takes the app's own binary, a heredoc's lines or a quoted pattern for a
   script that drives omabox, and keeps every command omabox answered, one through a variable or a function too. A refusal

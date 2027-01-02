@@ -136,8 +136,8 @@ Sections:
   8` shows a 1 px border or a glyph's edge unblended. Never read a colour off a scaled shot.
 - Frames over time (a transition): `shot --burst N --sheet --diff --after -- ACTION` ("Testing an app
   as a desktop app" in apps.md), one contact sheet, never a loop of shots. 100 ms apart by default (`--every`; `--every 0`:
-  back to back, ~15 ms a crop, ~25 a 1920x1080 screen, over in a fraction of a second, before an
-  `--after` action may have landed). The whole burst is one capture client, so Hyprland's `screencast`
+  back to back, 10 to 20 ms whatever the size or `--fit`, over in a fraction of a second, before an
+  `--after` action may have landed: for a short animation `--every 20ms`). A pace missed is said on stderr. The whole burst is one capture client, so Hyprland's `screencast`
   events come once and a shell or widget that works on each event is not held up at any pace (a grim
   a frame stalled its timers). `N of M frames identical to the one before` on stderr: nothing new
   drawn between them.

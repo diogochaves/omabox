@@ -165,7 +165,8 @@ pub(super) fn burst_run(
             ))
         };
     if one {
-        // One client in the box (tools/burst), streaming `frame I T LEN` and LEN bytes of PNG. A
+        // One client in the box (tools/burst), streaming `taken 1` once the first frame is taken (its
+        // PNG is made beside the next ones, #710), then `frame I T LEN` and LEN bytes of PNG each. A
         // window is primed in it (finding 81).
         let mut a = vec![
             BOX_BURST.as_bytes().to_vec(),
@@ -210,6 +211,11 @@ pub(super) fn burst_run(
             }
             line.pop();
             line.retain(|&c| c != 0);
+            if line == b"taken 1" {
+                // The action, once the first frame is taken: beside the rest.
+                act = spawn_act(ctx);
+                continue;
+            }
             let f = shell::read_fields(&line, 4);
             let (w, fno, ft, fl) = (&f[0], &f[1], &f[2], &f[3]);
             let digits = cat!(fno, ft, fl);
@@ -233,8 +239,8 @@ pub(super) fn burst_run(
             }
             ts.push(ft.clone());
             files.push(fpath);
-            // The action, once the first frame is there: beside the rest.
-            if fno == b"1" {
+            // (a box started before the tool said `taken`)
+            if fno == b"1" && act.is_none() {
                 act = spawn_act(ctx);
             }
         }
@@ -450,6 +456,9 @@ pub(super) fn burst_run(
         s.out,
         "; click with --in a frame"
     ));
+    if let Some(m) = behind(every, bi(last)?, nf) {
+        say(m);
+    }
     // Frames identical to the one before (#191): the same pixels give the same PNG (grim -l 1).
     let mut same = 0;
     let mut pd: Option<Vec<u8>> = None;
@@ -484,4 +493,30 @@ pub(super) fn burst_run(
         return Err(Exit(1));
     }
     Ok(())
+}
+
+/// What to say of a burst that fell well short of --every's pace (#710): NF frames asked EVERY ms
+/// apart, the last taken at LAST ms. None: on its pace, near it, or back to back (0).
+fn behind(every: i64, last: i64, nf: i64) -> Option<String> {
+    let got = last / (nf - 1).max(1);
+    (every > 0 && got * 2 > every * 3 && got > every + 5).then(|| {
+        format!(
+            "shot --burst: asked for a frame every {every} ms, got one every {got}: a smaller -g or fewer frames would be nearer it"
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::behind;
+
+    #[test]
+    fn a_pace_missed_is_said() {
+        assert_eq!(behind(0, 5000, 10), None, "back to back: none asked for");
+        assert_eq!(behind(100, 900, 10), None);
+        assert_eq!(behind(100, 1300, 10), None, "near it");
+        assert_eq!(behind(5, 90, 10), None, "a few ms");
+        let m = behind(30, 1690, 14).unwrap();
+        assert!(m.contains("every 30 ms, got one every 130:"), "{m}");
+    }
 }

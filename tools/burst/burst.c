@@ -6,8 +6,13 @@
 // across monitors at the highest scale they have, or a window's own pixels, its -g in its buffer's
 // pixels), frame I when I-1 x -e ms have passed since the first (or as soon as the one before is out),
 // and writes each to stdout as one line, `frame I T LEN` (T: ms from the first frame's start), then
-// LEN bytes of PNG. Exit 0 once all N are out; 1 with a line on stderr when one fails (the box writes
+// LEN bytes of PNG; a line `taken 1` before them says the first is taken (its PNG comes later). Exit 0 once all N are out; 1 with a line on stderr when one fails (the box writes
 // no files: the CLI writes them on the host); 2 usage.
+//
+// Taking and drawing are apart (#710, finding 996): this thread takes the frames at their times, up to
+// four others scale and compress them (-s of a large frame costs as much again as its PNG), one more
+// writes them out in order. Frames taken and not yet out are held up to RAW_MOST bytes; past that the
+// next waits for room, so a long burst of a large screen falls to the pace they are drawn at.
 //
 // Why one client: Hyprland posts four screencast events on its socket2 for each capture client
 // (`screencast>>1`, `screencastv2>>1`, and both `>>0` when it stops), and a grim per frame was four
@@ -64,6 +69,7 @@
 #include <pixman.h>
 #include <png.h>
 #include <poll.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -71,6 +77,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <unistd.h>
 #include <wayland-client.h>
 
@@ -84,6 +91,8 @@
 
 #define MAX_OUTPUTS 16
 #define FRAME_MS 10000   // one frame's deadline, as `timeout 10 grim` had
+#define RAW_MOST ((size_t)256 << 20)   // the frames taken and not yet written out, in bytes
+#define MAX_DRAWERS 4
 
 struct gbox { int32_t x, y, width, height; };
 
@@ -147,15 +156,23 @@ static void usage(void) {
     exit(2);
 }
 
+static pthread_t main_thread;
+static void written_out(void);
+
+// Ends the tool, WHY on stderr; from the thread that takes the frames, once those taken before are out
+// (the CLI counts them to say which failed).
 static void fail(const char *fmt, ...) __attribute__((format(printf, 1, 2), noreturn));
 static void fail(const char *fmt, ...) {
+    const int taking = pthread_equal(pthread_self(), main_thread);
+    if (taking) written_out();
     va_list ap;
     va_start(ap, fmt);
     fputs("omabox-burst: ", stderr);
     vfprintf(stderr, fmt, ap);
     fputc('\n', stderr);
     va_end(ap);
-    exit(1);
+    if (taking) exit(1);
+    _exit(1);
 }
 
 static long num(const char *s, long lo, long hi) {
@@ -698,6 +715,126 @@ static void put(const void *p, size_t n) {
     }
 }
 
+// ---- the frames drawn beside the taking (#710) -------------------------------------------------------
+
+// A frame taken, the I-th in ring[(I - 1) % nring]: its buffers, swapped with the takers' own (so none is
+// copied), then its PNG.
+struct shot {
+    struct capture caps[MAX_OUTPUTS];
+    struct buffer bufs[MAX_OUTPUTS];
+    int ncaps;
+    struct gbox geometry;
+    double scale;
+    int level;
+    int64_t t;
+    char *png;
+    size_t len;
+    int drawn;
+};
+static struct shot *ring;
+static long nring, ntaken, ndrawing, nout;   // frames taken, given to a drawer, written out
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t moved = PTHREAD_COND_INITIALIZER;
+
+static void *drawer(void *arg) {
+    (void)arg;
+    setpriority(PRIO_PROCESS, 0, 10);   // (this thread's own) what is filmed goes first
+    for (;;) {
+        pthread_mutex_lock(&lock);
+        while (ndrawing >= ntaken) pthread_cond_wait(&moved, &lock);
+        const long i = ++ndrawing;
+        pthread_mutex_unlock(&lock);
+        struct shot *s = &ring[(i - 1) % nring];
+        pixman_image_t *img = render(s->caps, s->ncaps, &s->geometry, s->scale);
+        FILE *mem = open_memstream(&s->png, &s->len);
+        if (!mem || write_png(img, mem, s->level) < 0 || fclose(mem) != 0) fail("frame %ld: cannot write its PNG", i);
+        pixman_image_unref(img);
+        pthread_mutex_lock(&lock);
+        s->drawn = 1;
+        pthread_cond_broadcast(&moved);
+        pthread_mutex_unlock(&lock);
+    }
+    return NULL;
+}
+
+static void *writer(void *arg) {
+    (void)arg;
+    for (long i = 1;; i++) {
+        pthread_mutex_lock(&lock);
+        while (i > ntaken || !ring[(i - 1) % nring].drawn) pthread_cond_wait(&moved, &lock);
+        pthread_mutex_unlock(&lock);
+        struct shot *s = &ring[(i - 1) % nring];
+        char head[96];
+        int hl = snprintf(head, sizeof(head), "frame %ld %lld %zu\n", i, (long long)s->t, s->len);
+        put(head, (size_t)hl);
+        put(s->png, s->len);
+        free(s->png);
+        s->png = NULL;
+        pthread_mutex_lock(&lock);
+        s->drawn = 0;
+        nout = i;
+        pthread_cond_broadcast(&moved);
+        pthread_mutex_unlock(&lock);
+    }
+    return NULL;
+}
+
+// Every frame taken is out.
+static void written_out(void) {
+    pthread_mutex_lock(&lock);
+    while (nout < ntaken) pthread_cond_wait(&moved, &lock);
+    pthread_mutex_unlock(&lock);
+}
+
+static long held(void) {
+    pthread_mutex_lock(&lock);
+    const long n = ntaken - nout;
+    pthread_mutex_unlock(&lock);
+    return n;
+}
+
+static void start_thread(void *(*f)(void *)) {
+    pthread_t th;
+    if (pthread_create(&th, NULL, f, NULL) != 0) fail("cannot start a thread");
+    pthread_detach(th);
+}
+
+// The frame in the takers' buffers (caps), taken at T, to the drawers: one of N. The first says how many
+// of its size are held.
+static void hand_over(long n, int64_t t, double scale, int level) {
+    if (!ring) {
+        size_t bytes = 0;
+        for (int c = 0; c < ncaps; c++) bytes += caps[c].buf->size;
+        nring = (long)(RAW_MOST / (bytes ? bytes : 1));
+        if (nring < 2) nring = 2;
+        if (nring > n) nring = n;
+        ring = calloc((size_t)nring, sizeof(*ring));
+        if (!ring) fail("out of memory");
+        long cpus = sysconf(_SC_NPROCESSORS_ONLN) / 2;
+        for (long d = 0; d < (cpus < 1 ? 1 : cpus > MAX_DRAWERS ? MAX_DRAWERS : cpus) && d < n; d++) start_thread(drawer);
+        start_thread(writer);
+    }
+    while (held() >= nring) pump(2);
+    struct shot *s = &ring[ntaken % nring];
+    s->ncaps = ncaps;
+    for (int c = 0; c < ncaps; c++) {
+        struct buffer was = s->bufs[c];
+        s->bufs[c] = *caps[c].buf;
+        *caps[c].buf = was;
+        s->caps[c] = caps[c];
+        s->caps[c].buf = &s->bufs[c];
+    }
+    // (a window whole: its buffer)
+    s->geometry = toplevel_id && !have_geometry ? caps[0].logical : geometry;
+    s->t = t;
+    s->scale = scale;
+    s->level = level;
+    pthread_mutex_lock(&lock);
+    ntaken++;
+    pthread_cond_broadcast(&moved);
+    pthread_mutex_unlock(&lock);
+}
+
 // ---- frames: the times of one output's frames (#488) -------------------------------------------------
 
 static int64_t now_ns(void) {
@@ -854,6 +991,7 @@ static int frames_main(int argc, char **argv) {
 }
 
 int main(int argc, char **argv) {
+    main_thread = pthread_self();
     // Only ever inside a box (omabox runs it there): from a host shell it would take the real desktop.
     if (!omabox_inside_box()) {
         fprintf(stderr, "%s: only runs inside an omabox box (use omabox shot --burst)\n", argv[0]);
@@ -946,25 +1084,14 @@ int main(int argc, char **argv) {
     }
 
     if (prime >= 0) { take_frame(0); wait_until(omabox_now_ms() + prime); }
-    char *png = NULL;
-    size_t len = 0;
     const int64_t t0 = omabox_now_ms();
     for (long i = 1; i <= n; i++) {
         wait_until(t0 + (i - 1) * every);
         const int64_t t = omabox_now_ms() - t0;
         take_frame(i);
-        struct gbox g = geometry;
-        if (toplevel_id && !have_geometry) g = caps[0].logical;   // a window whole: its buffer
-        pixman_image_t *img = render(caps, ncaps, &g, scale);
-        FILE *mem = open_memstream(&png, &len);
-        if (!mem || write_png(img, mem, (int)level) < 0 || fclose(mem) != 0) fail("frame %ld: cannot write its PNG", i);
-        pixman_image_unref(img);
-        char head[96];
-        int hl = snprintf(head, sizeof(head), "frame %ld %lld %zu\n", i, (long long)t, len);
-        put(head, (size_t)hl);
-        put(png, len);
-        free(png);
-        png = NULL;
+        if (i == 1) put("taken 1\n", 8);
+        hand_over(n, t, scale, (int)level);
     }
+    written_out();
     return 0;
 }

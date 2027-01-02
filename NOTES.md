@@ -19192,6 +19192,18 @@ from them.
     - *Rejected*: running `guard on` from the hook (346's reason holds: the settings are the user's, often in a dotfiles
       repo, and Codex would drop the changed hook until it is trusted).
 
+996. **A burst's frames are taken on one thread and drawn on others** (2027-01-02, #710; builds on 314). omabox-burst took a
+    frame, scaled it, compressed it and only then took the next. At 3440x1440 on a 144 Hz box (amdgpu, 16 CPUs): taking one is
+    under 10 ms, its PNG ~55, the scaling of --fit ~60 more (a Lanczos filter over every pixel), so --fit halved the pace.
+    - 14 frames back to back, before and after: whole screen 0.07 s apart and 0.01; --fit 900 0.13 and 0.01; a 3416x1416 window
+      with --fit 0.19 and 0.01; 60 frames with --fit 900 0.14 and 0.04, the pace four threads draw at once the held ones fill up.
+    - Frames not yet out are held up to 256 MiB (13 of that screen; the tool peaks at 355 MB); past it the taking waits. The
+      buffers are swapped with the drawers', not copied. The drawers run at nice 10: what is filmed goes first.
+    - Back to back is now so fast that 14 frames of a large screen are over in 0.15 s: to cover a transition, give --every.
+    - The tool says `taken 1` before the first PNG, and --after's action starts there: on the PNG it would start frames late.
+    - *Rejected*: taking without -s and scaling on the host with magick: another filter, so a frame would no longer be the
+      shot's own image (t_burst compares them), and the PNG of the full size is still made.
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.
