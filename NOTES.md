@@ -19203,6 +19203,23 @@ from them.
     button has no other name or only a private-use glyph) give it as the description, as Qt Quick does `Accessible.description`
     (not `ToolTip.text`, which is published nowhere).
 
+994. **The texts `press` compares, and what "nothing changed" can claim** (2027-01-02, #701). They come from the walk that lists the
+    controls (`omabox-tree --controls --texts`), at no call to the app more: a press that changes a label took 744 ms, 752 before
+    (the median of 15, twice, a GTK 4 window of 8 controls; `--no-changes` 66 and 68).
+    - A label is left out of the tree when its parent's name says it, and that parent may be one whose name is no text to say
+      (a group box, a panel): `--texts` says the label then. What a control holds is the control's. But GTK 3 has a whole
+      notebook page inside its `page tab`, so only the tab's own words are the tab's; and the window's title is no reason to
+      leave out a label whose words are in it ("3" in "Chapter 3").
+    - A text is the same one by its path. A list filled again has new paths: the same words gone and come are no change, and a
+      new text in the very place of a gone one (role, x, y) is that one changed.
+    - **A press by action draws**: a GTK 4 button in the active window shows itself pressed for a moment, so a dead one says
+      `the screen last changed at` its own place; in Qt Quick and Chromium nothing is drawn. So the screen is said beside the
+      verdict, never as proof that the press did something.
+    - Hidden: a label that shows a secret held the one before it, which that call was never given, so a changed text with one
+      side hidden hides both.
+    - *Rejected*: reading a text over 4000 characters to its end as `--past` does (#678): every press would read a log
+      twice, up to 8 million characters. Its first 4000 and its length are compared, and the verdict says so.
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.
