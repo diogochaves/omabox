@@ -6,7 +6,7 @@
 //   omabox-tree --bus-on   (only turns the box's accessibility bus on: omabox run, before a command
 //                           with --force-renderer-accessibility, #551)
 //   omabox-tree ... --click TEXT [--index N]
-//   omabox-tree ... --controls
+//   omabox-tree ... --controls [--texts]
 //   omabox-tree ... --act VERB --bus BUS --path PATH --role ROLE --name NAME [--option TEXT [--index N]]
 //
 // Run by `omabox tree` inside the box (box_exec: the box's session bus and pid numbering), never on the
@@ -78,6 +78,7 @@
 //    "in": "alpha", "how": {"how": "action", "action": "click", "index": 0}}
 // bus and path are the accessible's (its identity on the bus, as long as the widget lives); value is a
 // field's text (a password field's length only, #586), a combo box's shown choice, a slider's value;
+// a control with no name has "description" after it when it publishes one (an icon's tooltip, #702);
 // x..h are absent without bounds; in_view is false when nothing of it is inside the window and what it
 // is in (scrolled out), or it or an ancestor is not showing; `in` names the row, tab or dialog it sits
 // in (that one's name, else the first texts inside it), null outside one; how is how a press would go:
@@ -91,6 +92,12 @@
 // and takes nothing that such a read does not hold as gone (#603). A --find that found nothing adds
 // `omabox-tree: find: to the end`: this helper looks through a text past its 4000th character (#671); one
 // in a box started by an older omabox does not, and does not say so.
+//
+// --controls --texts (#701): {"controls": that array, "texts": [...]}: the texts the same walk passes over,
+// for `press` to compare: {"bus", "path", "role", "text", "in_view", "cut", "length", "x".."h"}. What shows,
+// or is scrolled out of view, in a text's role (SAYS_ROLES; the window itself by its title), and is not said
+// by a control or by a text it is in. Nothing under a password field. cut: TEXT is the first FULL characters of
+// one with `length` (-1: not known).
 //
 // --act VERB --bus BUS --path PATH --role ROLE --name NAME [--option TEXT [--index N]] (#597 step 3,
 // NOTES finding 929): walks as --controls does, finds the control whose bus name and object path are
@@ -174,7 +181,7 @@
                          // that is not showing is none of the 50 (#657)
 #define MAX_DEPTH 64
 
-static int opt_all, opt_json, opt_past, opt_controls, win_w = -1, win_h = -1, opt_layer, layer_ox, layer_oy, active_hint = -1, twins;
+static int opt_all, opt_json, opt_past, opt_controls, opt_texts, win_w = -1, win_h = -1, opt_layer, layer_ox, layer_oy, active_hint = -1, twins;
 static const char *peers; // --peers: the app's other windows of --title's title
 static const char *address; // --address: the window's, to know its frame again (told_frame)
 static const char *find, *click, *layer_ns;
@@ -262,6 +269,11 @@ static const char *CONTAINERS[] = {"filler", "panel", "section", "unknown", "gro
     "landmark", "form", "paragraph", NULL};
 static const char *TEXT_ROLES[] = {"text", "entry", "password text", "terminal", "label", "static", "paragraph",
     "heading", "document text", "editbar", NULL};
+// --texts: the roles whose words a person reads on the screen, beside TEXT_ROLES (another's name is a label
+// for it: a panel's, a tool bar's, an icon's).
+static const char *SAYS_ROLES[] = {"table cell", "table column header", "table row header", "column header", "row header",
+    "status bar", "notification", "alert", "dialog", "tool tip", "info bar", "caption", "description term",
+    "description value", "block quote", "log", "timer", "marquee", "math", "comment", "footer", "header", "list item", NULL};
 static const char *CHECKABLE[] = {"check box", "radio button", "toggle button", "check menu item",
     "radio menu item", "switch", NULL};
 
@@ -402,7 +414,8 @@ static int clickable(AtspiAccessible *a) {
 static int secret_role(const char *role) {
     return !strcmp(role, "password text") || !strcmp(role, "?");
 }
-// MORE (when given): whether the text goes on past what is returned of it.
+// MORE (when given): whether the text goes on past what is returned of it; text_count then has its length.
+static glong text_count;
 static char *text_of(AtspiAccessible *a, const char *role, int editable, int *more) {
     if (more) *more = 0;
     if (!strcmp(role, "?")) return g_strdup("");
@@ -418,6 +431,7 @@ static char *text_of(AtspiAccessible *a, const char *role, int editable, int *mo
     g_free(raw);
     g_object_unref(t);
     if (n > FULL) {
+        text_count = n;
         if (more) *more = 1;
         if (!g_str_has_suffix(s, "…")) { // (white space taken out: shorter than FULL, and cut all the same)
             char *c = g_strconcat(s, "…", NULL);
@@ -449,8 +463,26 @@ static char *value_of(AtspiAccessible *a) {
 
 // The most options of a combo box looked at, within the deadline (#610: a list of countries has 249).
 #define OPTIONS_MAX 5000
-// A closed combo box's choice: its (hidden) menu's selected item, as Chromium has it.
+// The one item A's own Selection holds, by its name: GTK 3's combo box named by something else than its
+// choice says the choice nowhere else (#702). NULL: no Selection, nothing chosen, or an item with no name.
+static char *selection_choice(AtspiAccessible *a) {
+    AtspiSelection *s = atspi_accessible_get_selection_iface(a);
+    if (!s) return NULL;
+    char *r = NULL;
+    AtspiAccessible *it = atspi_selection_get_n_selected_children(s, NULL) == 1 ? atspi_selection_get_selected_child(s, 0, NULL) : NULL;
+    if (it) {
+        r = name_of(it, full);
+        if (!*r) g_clear_pointer(&r, g_free);
+        g_object_unref(it);
+    }
+    g_object_unref(s);
+    return r;
+}
+// A closed combo box's choice: what its Selection holds, else its (hidden) menu's selected item, as
+// Chromium has it.
 static char *combo_choice(AtspiAccessible *a) {
+    char *own = selection_choice(a);
+    if (own) return own;
     gint n = child_count(a);
     for (int i = 0; i < MIN(n, 4); i++) {
         AtspiAccessible *menu = child_at(a, i);
@@ -897,14 +929,20 @@ static int defunct(AtspiAccessible *a) {
 // `in`. A row's `in` words are worked out once, when a control under it first asks.
 // combo: for a combo box, 1 | COMBO_EDITABLE | COMBO_OPEN (#597 step 6); 0 for anything else.
 enum { COMBO_EDITABLE = 2, COMBO_OPEN = 4 };
-static struct { AtspiAccessible *a; const char *role, *name; char *in; int in_done, combo; } anc[MAX_DEPTH];
+static struct { AtspiAccessible *a; const char *role, *name; char *in; int in_done, combo, ctl; char *says; } anc[MAX_DEPTH];
 static int anc_n;
+static GString *texts;  // --texts' array
+static char *row_words; // emit_control's word to walk: a nameless row's first texts, its name in the listing
 static AtspiAccessible *toggle_child(AtspiAccessible *x, int depth);
 // The nearest combo box the node being read sits in: its combo flags, 0 for none.
 static int combo_above(void) {
     for (int i = anc_n - 1; i >= 1; i--)
         if (anc[i].combo) return anc[i].combo;
     return 0;
+}
+
+static void box_json(GString *g, const int b[4]) {
+    g_string_append_printf(g, "\"x\": %d, \"y\": %d, \"w\": %d, \"h\": %d", b[0] + layer_ox, b[1] + layer_oy, b[2], b[3]);
 }
 
 // The first texts (at most 3) under A that are not input nor a control's own: a nameless row's words
@@ -951,6 +989,49 @@ static const char *control_in(void) {
         return anc[i].in;
     }
     return NULL;
+}
+
+// --texts: whether WORDS, in what the node being read sits in, are said already: part of a control (a
+// button's label, a field's text, a combo box's choice), or of the words of a row, a tab or a text.
+// (GTK 3 has a notebook's page inside its tab, and a row may hold more than its name says: not theirs. The
+// window, anc[0], is said by its title, which is no text of what is in it.)
+static int words_said(const char *words) {
+    for (int i = anc_n - 1; i >= 1; i--) {
+        if (anc[i].combo) return 1;
+        if (anc[i].ctl && !strcmp(anc[i].role, "page tab")) {
+            if (!strcmp(anc[i].name, words)) return 1;
+            continue;
+        }
+        if (anc[i].ctl && !ctl_is_row(anc[i].role)) return 1;
+        if (anc[i].ctl && *anc[i].name && strstr(anc[i].name, words)) return 1;
+        if (anc[i].says && strstr(anc[i].says, words)) return 1;
+    }
+    return 0;
+}
+// --texts: A's words (its text, else its name) as one object of the array; B its bounds, SHOWS whether any of
+// it is in view. The words kept (to free), NULL when A is none to say.
+static char *emit_text(AtspiAccessible *a, int depth, const char *role, const char *name, const char *text, int more,
+                       const int *b, int shows) {
+    const char *words = *text ? text : name;
+    if (!*words || !b || hidden || secret || secret_role(role)) return NULL;
+    if (depth > 0 && !in(role, TEXT_ROLES) && !in(role, SAYS_ROLES)) return NULL;
+    if (words_said(words)) return NULL;
+    AtspiObject *o = ATSPI_OBJECT(a);
+    int cut_here = more || longer(words, FULL - 1);
+    g_string_append(texts, texts->len ? ",\n " : "[");
+    g_string_append(texts, "{\"bus\": ");
+    json_str(texts, o->app && o->app->bus_name ? o->app->bus_name : "");
+    g_string_append(texts, ", \"path\": ");
+    json_str(texts, o->path ? o->path : "");
+    g_string_append(texts, ", \"role\": ");
+    json_str(texts, depth ? role : "window");
+    g_string_append(texts, ", \"text\": ");
+    json_str(texts, words);
+    g_string_append_printf(texts, ", \"in_view\": %s, \"cut\": %s, \"length\": %ld, ", shows ? "true" : "false",
+                           cut_here ? "true" : "false", more ? text_count : cut_here ? -1 : g_utf8_strlen(words, -1));
+    box_json(texts, b);
+    g_string_append_c(texts, '}');
+    return g_strdup(words);
 }
 
 // A combo box's shown choice when it has no value and no selected item (Qt Quick: a child text holding
@@ -1007,9 +1088,6 @@ static void keep_target(AtspiAccessible *a, int found, const char *role, const c
     if ((tgt.hasvis = vis != NULL)) memcpy(tgt.vis, vis, sizeof tgt.vis);
     tgt.offx = off_x, tgt.offy = off_y, tgt.scale = doc_scale;
 }
-static void box_json(GString *g, const int b[4]) {
-    g_string_append_printf(g, "\"x\": %d, \"y\": %d, \"w\": %d, \"h\": %d", b[0] + layer_ox, b[1] + layer_oy, b[2], b[3]);
-}
 
 // --controls: the control A as one object of the array (controls.h says which nodes are controls);
 // VIS the part of it that shows (NULL: out of view), where a pointer reaches it (#609). With --act, the
@@ -1059,6 +1137,14 @@ static void emit_control(AtspiAccessible *a, const char *role, const char *name,
         return;
     }
     const char *where = control_in();
+    // One with no name (an icon alone): what describes it, its tooltip in most toolkits (#702). Asked
+    // of those only: a call each.
+    char *desc = NULL;
+    if (!*name && !(own && *own) && !secret && !secret_role(role)) {
+        char *raw = atspi_accessible_get_description(a, NULL);
+        desc = clean(raw, FULL);
+        g_free(raw);
+    }
 
     g_string_append(out, out->len ? ",\n " : "[");
     g_string_append(out, "{\"bus\": ");
@@ -1069,7 +1155,10 @@ static void emit_control(AtspiAccessible *a, const char *role, const char *name,
     json_str(out, role);
     g_string_append(out, ", \"name\": ");
     json_str(out, own ? own : name);
-    g_free(own);
+    g_free(row_words);
+    row_words = own;
+    if (desc && *desc) g_string_append(out, ", \"description\": "), json_str(out, desc);
+    g_free(desc);
     g_string_append(out, ", \"value\": ");
     if (val) json_str(out, val);
     else g_string_append(out, "null");
@@ -1227,7 +1316,7 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
     }
     val = in_secret || secret_role(role) ? NULL : value_of(a); // (a password field's value is its text: #586)
     if (!val && !in_secret && strcmp(role, "combo box") == 0) val = combo_choice(a);
-    if (!val && !in_secret && opt_controls && strcmp(role, "combo box") == 0) val = combo_shown(a, 0);
+    if (!val && !in_secret && strcmp(role, "combo box") == 0) val = combo_shown(a, 0);
     text = in_secret ? g_strdup("") : text_of(a, role, HAS(ATSPI_STATE_EDITABLE), &more);
     if (opt_controls) cval = val ? g_strdup(val) : *text ? g_strdup(text) : NULL;
     if (val && strcmp(val, name) == 0) g_clear_pointer(&val, g_free);
@@ -1312,7 +1401,11 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
         int dup = !strcmp(name, parent_name) || strstr(parent_name, bare) != NULL;
         g_free(bare);
         // (a text that is not its name, or a long one, may hold what --find looks for: 0 from --absent)
-        if (dup && *parent_name && !(find && *text) && !((find || opt_past) && more)) goto done;
+        if (dup && *parent_name && !(find && *text) && !((find || opt_past) && more)) {
+            // (its parent may be one --texts does not say: a group box and the label of its title)
+            if (opt_texts) g_free(emit_text(a, depth, role, name, text, more, hasb ? b : NULL, hasvis));
+            goto done;
+        }
     }
 
     int is_ctl = opt_controls && depth > 0 &&
@@ -1333,10 +1426,11 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
     if (is_ctl)
         emit_control(a, role, name, cval, states, hasb ? b : NULL, !hidden && hasvis ? vis : NULL,
                      ss && !HAS(ATSPI_STATE_SENSITIVE) && !HAS(ATSPI_STATE_ENABLED));
+    char *says = opt_texts && !is_ctl && printed ? emit_text(a, depth, role, name, text, more, hasb ? b : NULL, hasvis) : NULL;
     int anc_pushed = 0;
     if (opt_controls && anc_n < MAX_DEPTH) {
         anc[anc_n].a = a, anc[anc_n].role = role, anc[anc_n].name = name, anc[anc_n].in = NULL, anc[anc_n].in_done = 0;
-        anc[anc_n].combo = 0;
+        anc[anc_n].combo = 0, anc[anc_n].ctl = is_ctl, anc[anc_n].says = says;
         if (depth > 0 && !strcmp(role, "combo box")) {
             int open = HAS(ATSPI_STATE_EXPANDED);
             AtspiAccessible *tb = open ? NULL : toggle_child(a, 0);
@@ -1348,6 +1442,7 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
             }
             anc[anc_n].combo = 1 | (HAS(ATSPI_STATE_EDITABLE) ? COMBO_EDITABLE : 0) | (open ? COMBO_OPEN : 0);
         }
+        if (is_ctl && row_words) anc[anc_n].says = row_words, row_words = NULL; // (never both: a control says none)
         anc_n++, anc_pushed = 1;
     }
     int pushed = 0, name_cut = 0;
@@ -1414,6 +1509,9 @@ static int walk(AtspiAccessible *a, int depth, const char *parent_name, const in
     if (anc_pushed) {
         anc_n--;
         g_free(anc[anc_n].in);
+        g_free(anc[anc_n].says);
+    } else {
+        g_free(says);
     }
     if (pushed) {
         path_n--;
@@ -2847,6 +2945,7 @@ static int tree_main(int argc, char **argv) {
         else if (!strcmp(a, "--json")) opt_json = 1;
         else if (!strcmp(a, "--past")) opt_json = opt_past = 1;
         else if (!strcmp(a, "--controls")) opt_controls = 1;
+        else if (!strcmp(a, "--texts")) opt_texts = 1;
         else if (!strcmp(a, "--pid") && v) pid = strtol(argv[++i], NULL, 10);
         else if (!strcmp(a, "--title") && v) title = argv[++i];
         else if (!strcmp(a, "--find") && v) find = argv[++i];
@@ -2878,7 +2977,7 @@ static int tree_main(int argc, char **argv) {
             active_hint = !strcmp(v, "yes") ? 1 : !strcmp(v, "no") ? 0 : -1;
         } else {
             fprintf(stderr, "usage: omabox-tree --pid PID [--title TITLE | --layer] [--size WxH] [--twins N] [--peers \"WxH[*]...\"] [--address 0x...] [--offset X,Y] [--namespace NS] [--active yes|no] "
-                            "[--find TEXT | --click TEXT [--index N] | --controls | --act VERB --bus BUS --path PATH --role ROLE (--name NAME [--option TEXT [--index N]] | --stdin)] "
+                            "[--find TEXT | --click TEXT [--index N] | --controls [--texts] | --act VERB --bus BUS --path PATH --role ROLE (--name NAME [--option TEXT [--index N]] | --stdin)] "
                             "[--json | --past] [--all] [--deadline-ms N]\n");
             return 2;
         }
@@ -2954,6 +3053,10 @@ static int tree_main(int argc, char **argv) {
         fprintf(stderr, "omabox-tree: --controls takes no --find, --click or --all (it is JSON already)\n");
         return 2;
     }
+    if (opt_texts && (!opt_controls || act_verb != VERB_NONE || opt_layer)) {
+        fprintf(stderr, "omabox-tree: --texts goes with --controls, of a window\n");
+        return 2;
+    }
     if (click_index < 0 || (click_index && !click)) {
         fprintf(stderr, "omabox-tree: --index N is 1 or more, with --click\n");
         return 2;
@@ -2962,6 +3065,7 @@ static int tree_main(int argc, char **argv) {
     g_log_set_handler("atspi", G_LOG_LEVEL_WARNING, dbind_log, NULL);
 
     out = g_string_new(NULL);
+    texts = g_string_new(NULL);
     seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
     frame_why = g_string_new(NULL);
     if (click) hits = g_ptr_array_new();
@@ -3098,7 +3202,8 @@ static int tree_main(int argc, char **argv) {
     if (act_verb != VERB_NONE) return act_run();
     if (qt == QT_OK) qtext_emit();
     if (opt_json || opt_controls) g_string_append(out, out->len ? "]\n" : "[]\n");
-    fputs(out->str, stdout);
+    if (opt_texts) printf("{\"controls\": %s, \"texts\": %s}\n", out->str, texts->len ? g_string_append_c(texts, ']')->str : "[]");
+    else fputs(out->str, stdout);
     // Chromium and Electron export the page only when started with --force-renderer-accessibility, or
     // woken (above); a short page whose document was read is just short.
     if (chromium && (opt_controls ? nodes : lines) <= 3 && !saw_document)

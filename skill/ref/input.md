@@ -112,8 +112,9 @@ Sections:
   `12 button "Approve" in "Invoice 7" [disabled]`, a field with its value (`=VALUE`), `(out of
   view)` for one scrolled out of its viewport or past the window's edge (pressed by action, not by
   the pointer), `(pointer)` where a press can only go by the pointer, `(refused)` for a slider or
-  spin button. Labels and text are not controls: `tree` reads them. A combo box is one line; its
-  options are listed only while it is open (`press N --text OPTION` chooses one). `--find TEXT
+  spin button. Labels and text are not controls: `tree` reads them. A control with no name says what
+  describes it (`button described "Delete the row"`, its tooltip): press it by its number. A combo box is one line,
+  with the option it holds (`="Norway"`, or as its name); its options are listed only while it is open (`press N --text OPTION` chooses one). `--find TEXT
   --scroll` scrolls the one found into view and prints its line again (a web page does; GTK and Qt
   refuse: exit 1, use `omabox scroll`).
 - The numbers are the box's: a control keeps its number while its window lists it, a new one gets
@@ -121,13 +122,17 @@ Sections:
   window. Read it again after anything changed before going by its number.
 - `omabox press N|NAME|--name NAME [--window SEL | --layer SEL] [--role ROLE] [--pointer] [--no-changes]
   [--after DURATION] [--shot [FILE] | --json]` presses one: by the number `controls` printed (no `--window`: a number names one control
-  in one window), or by its name in the window (exact, or the one it starts; one named by digits, a bar's workspace:
+  in one window), or by its name in the window (exact, or the one whose first words it is: `Save` for "Save as...", never `new` for "Newsletter"; else exit 3, with what holds it listed; one named by digits, a bar's workspace:
   `--name 3`). Its first line says
   which way it went: `pressed by action click: 12 button "Approve"`, `selected: ...` (a row),
   `clicked at X,Y: ...` (no action to take, or `--pointer`). Then what changed, by number: `new:`,
-  `changed:` (old -> new), `gone:`, `N unchanged`, `focus moved to WINDOW:` with its listing (a
+  `changed:` (old -> new), `gone:`, `text: "chair: 31" → "chair: 32"` (a label's, eight at most; `text: new
+  "Saved"`), `focus moved to WINDOW:` with its listing and its words, `says: "Discard it?"` (a
   dialog of its own; `opened, not focused: WINDOW:` for one its app opened without the focus, or that
   another app's window took it from: it is there, waiting; of several one is listed, each other one a line, `also opened: WINDOW`), or `closed`.
+  The last line is the verdict: `1 text changed; 8 controls unchanged`, or `nothing changed on the screen in
+  2.00s; ...`, so a test needs no second look; `the screen last changed at X,Y WxH` with no control or text
+  changed: a focus ring, or something only a shot shows.
   `read in part ...` (over 4000 nodes, a busy app): what was not
   reached is not said as new or gone, and may still be there. `not listed after the press: WHY` (a
   page with no controls, a busy app): exit 0, it was pressed: look, never press again. A number whose control is gone, or whose name or row is no longer what was printed, is

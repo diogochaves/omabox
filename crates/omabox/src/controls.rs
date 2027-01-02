@@ -46,6 +46,8 @@ pub struct Control {
     pub path: String,
     pub role: String,
     pub name: String,
+    /// What describes one with no name (an icon's tooltip, #702); None for one that has a name.
+    pub description: Option<String>,
     pub value: Option<String>,
     pub states: Vec<String>,
     pub in_view: bool,
@@ -65,6 +67,7 @@ impl Control {
             path: s("path").unwrap_or_default(),
             role: s("role")?,
             name: s("name").unwrap_or_default(),
+            description: s("description"),
             value: s("value"),
             states: strings(v.get("states")),
             in_view: v.get("in_view").and_then(Value::as_bool).unwrap_or(true),
@@ -122,10 +125,14 @@ fn strings(v: Option<&Value>) -> Vec<String> {
 /// The helper's array (its stdout) as controls; Err: it is not one.
 pub fn parse(out: &[u8]) -> Result<Vec<Control>, String> {
     match serde_json::from_slice::<Value>(out) {
-        Ok(Value::Array(a)) => Ok(a.iter().filter_map(Control::from_value).collect()),
-        Ok(_) => Err("not a JSON array".into()),
+        Ok(v) => of_array(&v),
         Err(e) => Err(e.to_string()),
     }
+}
+/// parse, of the array itself.
+pub fn of_array(v: &Value) -> Result<Vec<Control>, String> {
+    let a = v.as_array().ok_or("not a JSON array")?;
+    Ok(a.iter().filter_map(Control::from_value).collect())
 }
 
 /// A layer's text items, from `tree --layer --json`'s array: its `text` nodes.
@@ -388,7 +395,7 @@ pub fn renumber(
 }
 
 /// What `--find`, `--role` and `--limit` leave of a numbered listing to print, and how many more
-/// matched past the limit. FIND: any case, in the role, name, value or row; ROLE: the role, any case.
+/// matched past the limit. FIND: any case, in the role, name, description, value or row; ROLE: the role, any case.
 pub fn shown<'a>(
     all: &'a [Numbered],
     find: Option<&str>,
@@ -404,6 +411,7 @@ pub fn shown<'a>(
                 [
                     Some(&x.c.role),
                     Some(&x.c.name),
+                    x.c.description.as_ref(),
                     x.c.value.as_ref(),
                     x.c.inside.as_ref(),
                 ]
@@ -419,7 +427,7 @@ pub fn shown<'a>(
 }
 
 /// A value or name cut for the text view, ending in an ellipsis past N characters.
-fn cut(s: &str, n: usize) -> String {
+pub fn cut(s: &str, n: usize) -> String {
     if s.chars().count() <= n {
         return s.to_string();
     }
@@ -434,7 +442,7 @@ pub fn is_field(role: &str) -> bool {
 }
 
 /// One control's line: `12 button "Approve" in "Invoice 7" [disabled]`; a field's value after its
-/// name (`=VALUE`), its states, `(out of view)` for one outside its viewport, and the way a press
+/// name (`=VALUE`), what describes one with no name (`button described "Delete the row"`), its states, `(out of view)` for one outside its viewport, and the way a press
 /// goes only where it is not its plain action (`pointer`, `refused`). A field never says `pointer`:
 /// it is filled (`press --text`), not pressed, and the hint would mislead (#597 step 5).
 pub fn line(x: &Numbered) -> String {
@@ -442,6 +450,8 @@ pub fn line(x: &Numbered) -> String {
     let mut l = format!("{} {}", x.n, c.role);
     if !c.name.is_empty() {
         l += &format!(" {}", quote(&cut(&c.name, 80)));
+    } else if let Some(d) = &c.description {
+        l += &format!(" described {}", quote(&cut(d, 80)));
     }
     if let Some(v) = &c.value
         && *v != c.name
@@ -587,9 +597,42 @@ pub enum Lookup<'a> {
     None,
 }
 
+/// Whether NAME starts with TEXT (both in lower case), to the end of a word (#703): "save" starts "save
+/// as…", "new" not "newsletter", nor "can" "can't undo".
+fn starts(name: &str, text: &str) -> bool {
+    let Some(rest) = name.strip_prefix(text) else {
+        return false;
+    };
+    // (a letter, or a mark that goes on the one before it)
+    let letter = |c: char| c.is_alphanumeric() || ('\u{300}'..='\u{36f}').contains(&c);
+    let mut next = rest.chars();
+    let goes_on = match next.next() {
+        Some('\'' | '’') => next.next().is_some_and(letter),
+        Some(c) => letter(c),
+        None => false,
+    };
+    !goes_on || !text.chars().next_back().is_some_and(letter)
+}
+
+/// The controls of ALL (ROLE narrows) that hold every word of TEXT, in any case and order, in their name, what
+/// describes them or their value: what a name that names none may have meant.
+pub fn holding<'a>(all: &'a [Numbered], text: &str, role: Option<&str>) -> Vec<&'a Numbered> {
+    let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
+    let has = |x: &Numbered| {
+        let c = &x.c;
+        let s = [Some(&c.name), c.description.as_ref(), c.value.as_ref()];
+        let s: Vec<String> = s.into_iter().flatten().map(|s| s.to_lowercase()).collect();
+        words.iter().all(|w| s.iter().any(|s| s.contains(w)))
+    };
+    all.iter()
+        .filter(|x| role.is_none_or(|r| x.c.role.eq_ignore_ascii_case(r)))
+        .filter(|x| !words.is_empty() && has(x))
+        .collect()
+}
+
 /// The control TEXT names in ALL (ROLE, when given, narrows it, any case): the one whose name is TEXT
-/// (any case); else the one whose name starts with TEXT (any case, three letters or more). Several
-/// at either step: those.
+/// (any case); else the one whose name starts with TEXT (any case, three letters or more, whole words).
+/// Several at either step: those.
 pub fn lookup<'a>(all: &'a [Numbered], text: &str, role: Option<&str>) -> Lookup<'a> {
     let t = text.trim().to_lowercase();
     let pool: Vec<&Numbered> = all
@@ -617,7 +660,7 @@ pub fn lookup<'a>(all: &'a [Numbered], text: &str, role: Option<&str>) -> Lookup
     }
     pick(
         pool.into_iter()
-            .filter(|x| x.c.name.to_lowercase().starts_with(&t))
+            .filter(|x| starts(&x.c.name.to_lowercase(), &t))
             .collect(),
     )
 }
@@ -627,6 +670,8 @@ pub fn lookup<'a>(all: &'a [Numbered], text: &str, role: Option<&str>) -> Lookup
 pub struct Changed {
     pub n: u64,
     pub name: Option<(String, String)>,
+    /// What describes one with no name: a play button's tooltip, once it pauses (#702).
+    pub description: Option<(Option<String>, Option<String>)>,
     pub value: Option<(Option<String>, Option<String>)>,
     pub states: Option<(Vec<String>, Vec<String>)>,
     /// The row, tab or dialog it is in.
@@ -669,12 +714,19 @@ pub fn diff<'a>(before: &'a [Numbered], after: &'a [Numbered]) -> Diff<'a> {
         let ch = Changed {
             n: a.n,
             name: (bc.name != ac.name).then(|| (bc.name.clone(), ac.name.clone())),
+            description: (bc.description != ac.description)
+                .then(|| (bc.description.clone(), ac.description.clone())),
             value: (bc.value != ac.value).then(|| (bc.value.clone(), ac.value.clone())),
             states: states_differ(&bc.states, &ac.states)
                 .then(|| (bc.states.clone(), ac.states.clone())),
             inside: (bc.inside != ac.inside).then(|| (bc.inside.clone(), ac.inside.clone())),
         };
-        if ch.name.is_none() && ch.value.is_none() && ch.states.is_none() && ch.inside.is_none() {
+        if ch.name.is_none()
+            && ch.description.is_none()
+            && ch.value.is_none()
+            && ch.states.is_none()
+            && ch.inside.is_none()
+        {
             d.unchanged += 1;
         } else {
             d.changed.push(ch);
@@ -999,6 +1051,18 @@ mod tests {
             line(&Numbered { n: 5, c: s }),
             r#"5 slider "Level" ="20" (out of view, refused)"#
         );
+        let mut icon = ctl("/6", "button", "");
+        icon.description = Some("Delete the row".into());
+        assert_eq!(
+            line(&Numbered {
+                n: 8,
+                c: icon.clone()
+            }),
+            r#"8 button described "Delete the row""#,
+            "#702: no name, its tooltip marked as one"
+        );
+        icon.name = "Delete".into();
+        assert_eq!(line(&Numbered { n: 8, c: icon }), r#"8 button "Delete""#);
         let long = "x".repeat(100);
         let l = line(&Numbered {
             n: 6,
@@ -1123,21 +1187,51 @@ mod tests {
             "one 1",
             "--role narrows"
         );
-        assert_eq!(n(lookup(&all, "appr", None)), "one 4", "the one it starts");
+        assert_eq!(
+            n(lookup(&all, "approve", None)),
+            "one 4",
+            "the one it starts"
+        );
+        assert_eq!(
+            n(lookup(&all, "appr", None)),
+            "none",
+            "#703: never in the middle of a word"
+        );
         assert_eq!(
             n(lookup(&all, "open", None)),
             "one 5",
             "exact wins over a prefix"
         );
-        assert_eq!(n(lookup(&all, "Open r", None)), "one 6");
+        assert_eq!(n(lookup(&all, "Open r", None)), "none");
+        let held = |t: &str, r| -> Vec<u64> { holding(&all, t, r).iter().map(|x| x.n).collect() };
         assert_eq!(
-            n(lookup(&all, "ap", None)),
-            "none",
-            "a prefix of three letters at least"
+            held("SAV", Some("button")),
+            [1, 2],
+            "what holds it, to list"
         );
-        assert_eq!(n(lookup(&all, "sav", Some("button"))), "several [1, 2]");
+        assert_eq!(held("all appr", None), [4], "every word, in any order");
+        assert!(held("save all", None).is_empty() && held(" ", None).is_empty());
         assert_eq!(n(lookup(&all, "", None)), "none");
         assert_eq!(n(lookup(&all, "zzz", None)), "none");
+    }
+
+    #[test]
+    fn a_start_ends_with_a_word() {
+        for (name, text, yes) in [
+            ("save as…", "save", true),
+            ("save: all", "save", true),
+            ("save", "save", true),
+            ("newsletter", "new", false),
+            ("new", "newsletter", false),
+            ("row 12", "row 1", false),
+            ("can't undo", "can", false),
+            ("dogs' names", "dogs", true),
+            ("cafe\u{301} noir", "cafe", false),
+            ("c++ (beta)", "c++", true),
+            ("保存する", "保存", false),
+        ] {
+            assert_eq!(starts(name, text), yes, "{name} / {text}");
+        }
     }
 
     #[test]
