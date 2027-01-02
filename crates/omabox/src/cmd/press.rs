@@ -5,7 +5,7 @@
 //! - A number names one control in one window (crate::controls, rule 10): its window is read again
 //!   and the number refused (exit 3) when that window no longer lists it as it was printed.
 //! - A name is looked up in the window (--window/--layer, else the active one), read now: exact, or
-//!   the one control whose name starts with it; several are listed (exit 3). A word of digits is the
+//!   the one control whose name starts with it, to the end of a word (#703); several are listed (exit 3). A word of digits is the
 //!   number while that number is live, and ambiguous (exit 3) when another control is named so too.
 //! - The press goes by the control's action or its list's Selection (omabox-tree --act press, rules
 //!   2-5), else by the pointer at the middle of the part that shows (#609) as `click --window` sends it (a check box with no action,
@@ -1217,6 +1217,9 @@ fn resolve(ctx: &mut Ctx, o: &Opts) -> Res<(Numbered, Listed, Place)> {
                 nb.next,
                 &place.again(ctx),
             ));
+            if why == NoneWhy::Name {
+                maybe_meant(ctx, o, &controls::holding(&l.all, &o.word, role))?;
+            }
             return Err(Exit(3));
         }
     };
@@ -1240,6 +1243,28 @@ fn resolve(ctx: &mut Ctx, o: &Opts) -> Res<(Numbered, Listed, Place)> {
             Err(Exit(3))
         }
     }
+}
+
+/// The most controls listed as what a name may have meant.
+const MEANT_MOST: usize = 10;
+
+/// After a name that names none (#703): the controls FOUND that hold its words, to press by their numbers.
+fn maybe_meant(ctx: &Ctx, o: &Opts, found: &[&Numbered]) -> Res<()> {
+    if found.is_empty() {
+        return Ok(());
+    }
+    let shown = &found[..found.len().min(MEANT_MOST)];
+    let more = match found.len() - shown.len() {
+        0 => String::new(),
+        n => format!(" ({n} more)"),
+    };
+    say(format!(
+        "press: what holds {} there{more}: press one by its number, or by its whole name:",
+        controls::quote(o.word.trim())
+    ));
+    let lines = shown.iter().map(|x| controls::line(&o.seen(x, false)));
+    err_lines(&lines.collect::<Vec<_>>());
+    printed(ctx, o, shown)
 }
 
 /// A control's bounds (x, y, w, h) from an object that has them.

@@ -26163,8 +26163,11 @@ PY
     rc=0; out=$(ob press -b "$B" Approve --window "$W4" 2>&1) || rc=$?
     check_match "...press NAME --window: the same control, by its number" "^0 pressed by action click: $n button \"Approve\"" "$rc $out"
     check "...counted" count "Press GTK4" 2
-    rc=0; out=$(ob press -b "$B" appr --window "$W4" --no-changes 2>&1) || rc=$?
-    check_match "...a name's start (any case), --no-changes: the first line alone" "^0 pressed by action click: $n button \"Approve\"( \\[[a-z ]+\\])?\$" "$rc $out"
+    rc=0; out=$(ob press -b "$B" appr --window "$W4" 2>&1) || rc=$?
+    check_match "...a start that ends inside a word (#703): none, exit 3, what holds it listed by number" \
+      "^3 omabox: press: no control named \"appr\" in .* omabox: press: what holds \"appr\" there: .*: $n button \"Approve\"" "$rc $(tr '\n' ' ' <<<"$out")"
+    rc=0; out=$(ob press -b "$B" approve --window "$W4" --no-changes 2>&1) || rc=$?
+    check_match "...a name in any case, --no-changes: the first line alone" "^0 pressed by action click: $n button \"Approve\"( \\[[a-z ]+\\])?\$" "$rc $out"
     check "...counted" count "Press GTK4" 3
     rc=0; out=$(ob press -b "$B" "$n" --json 2>/dev/null) || rc=$?
     check_eq "...--json: one object, its keys" '0 ["also_opened","changed","closed","control","focus_moved","gone","how","new","opened_not_focused","read","read_why","screen","texts","unchanged"] action true' \
@@ -26179,6 +26182,8 @@ PY
     check_match "a button that adds one: new, with the box's next number" "^new: $nx button \"Extra 1\"$" "$(grep '^new:' <<<"$out")"
     rc=0; out=$(ob press -b "$B" Relabel --window "$W4" 2>&1) || rc=$?
     check_match "one that relabels another: changed, old -> new" "^changed: [0-9]+ button \"Target 2\": name \"Target\" → \"Target 2\"$" "$(grep '^changed:' <<<"$out")"
+    rc=0; out=$(ob press -b "$B" target --window "$W4" --no-changes 2>&1) || rc=$?
+    check_match "...pressed by its first word" "^0 pressed by action click: [0-9]+ button \"Target 2\"" "$rc $out"
     rc=0; out=$(ob press -b "$B" Remove --window "$W4" 2>&1) || rc=$?
     check_match "one that removes: gone, its number and last name" "^gone: $nx button \"Extra 1\"$" "$(grep '^gone:' <<<"$out")"
     rc=0; out=$(ob press -b "$B" "$nx" 2>&1) || rc=$?

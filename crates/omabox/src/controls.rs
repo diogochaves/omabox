@@ -597,9 +597,42 @@ pub enum Lookup<'a> {
     None,
 }
 
+/// Whether NAME starts with TEXT (both in lower case), to the end of a word (#703): "save" starts "save
+/// as…", "new" not "newsletter", nor "can" "can't undo".
+fn starts(name: &str, text: &str) -> bool {
+    let Some(rest) = name.strip_prefix(text) else {
+        return false;
+    };
+    // (a letter, or a mark that goes on the one before it)
+    let letter = |c: char| c.is_alphanumeric() || ('\u{300}'..='\u{36f}').contains(&c);
+    let mut next = rest.chars();
+    let goes_on = match next.next() {
+        Some('\'' | '’') => next.next().is_some_and(letter),
+        Some(c) => letter(c),
+        None => false,
+    };
+    !goes_on || !text.chars().next_back().is_some_and(letter)
+}
+
+/// The controls of ALL (ROLE narrows) that hold every word of TEXT, in any case and order, in their name, what
+/// describes them or their value: what a name that names none may have meant.
+pub fn holding<'a>(all: &'a [Numbered], text: &str, role: Option<&str>) -> Vec<&'a Numbered> {
+    let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
+    let has = |x: &Numbered| {
+        let c = &x.c;
+        let s = [Some(&c.name), c.description.as_ref(), c.value.as_ref()];
+        let s: Vec<String> = s.into_iter().flatten().map(|s| s.to_lowercase()).collect();
+        words.iter().all(|w| s.iter().any(|s| s.contains(w)))
+    };
+    all.iter()
+        .filter(|x| role.is_none_or(|r| x.c.role.eq_ignore_ascii_case(r)))
+        .filter(|x| !words.is_empty() && has(x))
+        .collect()
+}
+
 /// The control TEXT names in ALL (ROLE, when given, narrows it, any case): the one whose name is TEXT
-/// (any case); else the one whose name starts with TEXT (any case, three letters or more). Several
-/// at either step: those.
+/// (any case); else the one whose name starts with TEXT (any case, three letters or more, whole words).
+/// Several at either step: those.
 pub fn lookup<'a>(all: &'a [Numbered], text: &str, role: Option<&str>) -> Lookup<'a> {
     let t = text.trim().to_lowercase();
     let pool: Vec<&Numbered> = all
@@ -627,7 +660,7 @@ pub fn lookup<'a>(all: &'a [Numbered], text: &str, role: Option<&str>) -> Lookup
     }
     pick(
         pool.into_iter()
-            .filter(|x| x.c.name.to_lowercase().starts_with(&t))
+            .filter(|x| starts(&x.c.name.to_lowercase(), &t))
             .collect(),
     )
 }
@@ -1154,21 +1187,51 @@ mod tests {
             "one 1",
             "--role narrows"
         );
-        assert_eq!(n(lookup(&all, "appr", None)), "one 4", "the one it starts");
+        assert_eq!(
+            n(lookup(&all, "approve", None)),
+            "one 4",
+            "the one it starts"
+        );
+        assert_eq!(
+            n(lookup(&all, "appr", None)),
+            "none",
+            "#703: never in the middle of a word"
+        );
         assert_eq!(
             n(lookup(&all, "open", None)),
             "one 5",
             "exact wins over a prefix"
         );
-        assert_eq!(n(lookup(&all, "Open r", None)), "one 6");
+        assert_eq!(n(lookup(&all, "Open r", None)), "none");
+        let held = |t: &str, r| -> Vec<u64> { holding(&all, t, r).iter().map(|x| x.n).collect() };
         assert_eq!(
-            n(lookup(&all, "ap", None)),
-            "none",
-            "a prefix of three letters at least"
+            held("SAV", Some("button")),
+            [1, 2],
+            "what holds it, to list"
         );
-        assert_eq!(n(lookup(&all, "sav", Some("button"))), "several [1, 2]");
+        assert_eq!(held("all appr", None), [4], "every word, in any order");
+        assert!(held("save all", None).is_empty() && held(" ", None).is_empty());
         assert_eq!(n(lookup(&all, "", None)), "none");
         assert_eq!(n(lookup(&all, "zzz", None)), "none");
+    }
+
+    #[test]
+    fn a_start_ends_with_a_word() {
+        for (name, text, yes) in [
+            ("save as…", "save", true),
+            ("save: all", "save", true),
+            ("save", "save", true),
+            ("newsletter", "new", false),
+            ("new", "newsletter", false),
+            ("row 12", "row 1", false),
+            ("can't undo", "can", false),
+            ("dogs' names", "dogs", true),
+            ("cafe\u{301} noir", "cafe", false),
+            ("c++ (beta)", "c++", true),
+            ("保存する", "保存", false),
+        ] {
+            assert_eq!(starts(name, text), yes, "{name} / {text}");
+        }
     }
 
     #[test]

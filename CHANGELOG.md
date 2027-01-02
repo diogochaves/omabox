@@ -6,6 +6,10 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 ## Unreleased
 
 ### Changed
+- **`press NAME` no longer takes the start of a word.** `press new` with no "New" button pressed "Newsletter" and exited 0: a
+  pass for a button that is missing. A start now ends where a word does: "Save" still finds "Save as...", "appr" no longer
+  finds "Approve". A name that finds nothing (exit 3) lists the controls that hold its words, with their numbers
+  ([#703](https://github.com/diogochaves/omabox/issues/703)).
 - `controls` and `tree` say which option a combo box holds when it has a name of its own (`combo box "Country" ="Norway"`), and
   `press` says when it changed. GTK 3 gave nothing but the name, and `press Country --text Chile` could not check what it
   chose. A control with no name, an icon alone, shows what describes it, its tooltip in most toolkits: `button described

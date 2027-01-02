@@ -109,7 +109,7 @@ Sections:
   window. Read it again after anything changed before going by its number.
 - `omabox press N|NAME|--name NAME [--window SEL | --layer SEL] [--role ROLE] [--pointer] [--no-changes]
   [--after DURATION] [--shot [FILE] | --json]` presses one: by the number `controls` printed (no `--window`: a number names one control
-  in one window), or by its name in the window (exact, or the one it starts; one named by digits, a bar's workspace:
+  in one window), or by its name in the window (exact, or the one whose first words it is: `Save` for "Save as...", never `new` for "Newsletter"; else exit 3, with what holds it listed; one named by digits, a bar's workspace:
   `--name 3`). Its first line says
   which way it went: `pressed by action click: 12 button "Approve"`, `selected: ...` (a row),
   `clicked at X,Y: ...` (no action to take, or `--pointer`). Then what changed, by number: `new:`,

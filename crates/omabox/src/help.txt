@@ -1006,7 +1006,8 @@ exit 1: look with `shot`, press with `click`. Exit 1 too when --find or --role m
 `press` presses one control: N, a number `controls` printed (no --window needed: a number names
 one control in one window), or NAME, looked up in the window (--window SEL or --layer SEL; none:
 the active one) read now: the control of that name (any case), else the one whose name starts with
-it; --role narrows; --layer SEL (or -l SEL) a layer's. A word of digits is the number while that number is live; a control also named
+it, to the end of a word (three letters or more: "Save" finds "Save as...", "new" never "Newsletter"); a name that
+finds none lists the controls that hold its words (exit 3); --role narrows; --layer SEL (or -l SEL) a layer's. A word of digits is the number while that number is live; a control also named
 so (a calculator's "7", a bar's workspace) makes it ambiguous: exit 3, both listed; --name 7 is the
 one named 7, never the number. Before a number is pressed its
 window is read again: refused (exit 3, said why, `controls --window ...` to list again) when the
