@@ -29682,12 +29682,12 @@ t_shot_fit() {
   check_eq "an unnamed shot is in TMPDIR, by the box's name" 2 "$(find "$o/tmp" -name "omabox-$B-*.png" | wc -l)"
   err=$(TMPDIR=$o/tmp "$CLI" down --keep-shots "$B" 2>&1)
   check_fails "down --keep-shots: nothing said of shots" grep -q "unnamed shot" <<<"$err"
-  check_eq "...they stay" 3 "$(ls "$o/tmp" | wc -l)"
+  check_eq "...they stay" 3 "$(find "$o/tmp" -mindepth 1 | wc -l)"
   up_ok "$B" --no-shell --net isolated || { no "up again" "$UP_OUT"; return; }
   TMPDIR=$o/tmp "$CLI" shot -b "$B" >/dev/null 2>&1
   err=$(TMPDIR=$o/tmp "$CLI" down "$B" 2>&1)
   check_match "down: the box's own unnamed shot removed, said (#712)" "box '$B': removed its 1 unnamed shot from $o/tmp \(down --keep-shots leaves them" "$err"
-  check_eq "...not the one of the box before, nor a named one" 3 "$(ls "$o/tmp" | wc -l)"
+  check_eq "...not the one of the box before, nor a named one" 3 "$(find "$o/tmp" -mindepth 1 | wc -l)"
 }
 
 # shot --grid (#268, finding 620): lettered cells in a margin, --cell a closer look, click --cell.
