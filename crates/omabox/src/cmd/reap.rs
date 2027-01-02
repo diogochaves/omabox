@@ -594,6 +594,7 @@ fn poll(ctx: &mut Ctx, r: &mut Reap) -> Res<bool> {
             created: Some(created.clone()),
             agent_gone,
             idle,
+            shots: false,
         };
         down_one(ctx, &name, &cond)
     };

@@ -190,6 +190,8 @@ cleanup() {
   [ ${#SERVERS[@]} = 0 ] || kill "${SERVERS[@]}" 2>/dev/null
   [ -n "${WATCH_PID:-}" ] && kill "$WATCH_PID" 2>/dev/null
   rm -rf "$TMP" "$TMP.bar" "$TMP.bin"
+  # its boxes' unnamed shots: a down takes them (#712), a box that went by itself leaves them
+  rm -rf "${TMPDIR:-/tmp}/omabox-$P-"*-[0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9]*
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -29360,7 +29362,18 @@ t_shot_fit() {
   err=$(OMABOX_SHOT_FIT=640 ob shot -b "$B" --fit 0 -o "$o/full.png" 2>&1 >/dev/null)
   check_match "--fit 0: full size" "1920 x 1080," "$(file "$o/full.png")"
   check_eq "...said nothing extra (1:1)" "" "$err"
-  ob down "$B" >/dev/null 2>&1
+  # #712: a shot no one named goes with the box; a named one, and all of them with --keep-shots, stay.
+  mkdir -p "$o/tmp"
+  TMPDIR=$o/tmp "$CLI" shot -b "$B" >/dev/null 2>&1; TMPDIR=$o/tmp "$CLI" shot -b "$B" -o "$o/tmp/mine.png" >/dev/null 2>&1
+  check_eq "an unnamed shot is in TMPDIR, by the box's name" 1 "$(ls "$o/tmp" | grep -cE "^omabox-$B-[0-9]{6}-[0-9]{3}\.png$")"
+  err=$(TMPDIR=$o/tmp "$CLI" down --keep-shots "$B" 2>&1)
+  check_fails "down --keep-shots: nothing said of shots" grep -q "unnamed shot" <<<"$err"
+  check_eq "...they stay" 2 "$(ls "$o/tmp" | wc -l)"
+  up_ok "$B" --no-shell --net isolated || { no "up again" "$UP_OUT"; return; }
+  TMPDIR=$o/tmp "$CLI" shot -b "$B" >/dev/null 2>&1
+  err=$(TMPDIR=$o/tmp "$CLI" down "$B" 2>&1)
+  check_match "down: the box's own unnamed shot removed, said (#712)" "box '$B': removed its 1 unnamed shot from $o/tmp \(down --keep-shots leaves them" "$err"
+  check_eq "...not the one of the box before, nor a named one" 2 "$(ls "$o/tmp" | wc -l)"
 }
 
 # shot --grid (#268, finding 620): lettered cells in a margin, --cell a closer look, click --cell.

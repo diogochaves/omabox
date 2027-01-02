@@ -22,6 +22,9 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 - First guesses that got no hint, or a wrong one, name the command that does it: `hover`, `move`, `resize`, `theme`,
   `up --name`, `--name` for `-b`, `record start FILE`, `pointer move --window`. `omabox run BOX -d -- CMD` is refused before a
   throwaway box starts ([#690](https://github.com/diogochaves/omabox/issues/690)).
+- **`down` removes the box's unnamed shots** (`/tmp/omabox-NAME-….png`, a burst's folder) and says how many: they stayed
+  until a reboot, in memory where `/tmp` is a tmpfs. `--keep-shots` leaves them, a shot with `-o FILE` is never touched,
+  and a box that goes by itself leaves its own ([#712](https://github.com/diogochaves/omabox/issues/712)).
 - `help run` starts with run's own options and names `omabox help up` for the rest; `help up` says what `--ro-bind`,
   `--overlay` and `--seed` do ([#689](https://github.com/diogochaves/omabox/issues/689)).
 - `--window WORD` takes the one window whose class is that word when other windows only have it in their titles (a terminal

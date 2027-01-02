@@ -164,7 +164,7 @@ omabox: a contained, invisible Hyprland desktop for agents, Omarchy's or plain.
   omabox events [-b NAME] [--since MARK] (--until RE [--timeout 10s] | -f) [--json]
   omabox path [NAME | -b NAME] [--home | --run | --logs [--json]]   the box dir; --home: its HOME (<dir>/home);
                                                          --run: its /run/user/$UID (<dir>/run); --logs: each log's file
-  omabox down [NAME | -b NAME | --all | --orphans]       --orphans: the boxes ls calls orphans (no idle limit, starter gone)
+  omabox down [NAME | -b NAME | --all | --orphans] [--keep-shots]   --orphans: the boxes ls calls orphans (no idle limit, starter gone)
   omabox ls [--json]
   omabox which [--json] PID                              the box a host process is in, or "not in a box" (exit 1)
   omabox pid [-b NAME] [hyprland|shell] [--in-box] [--json]   the host PID of the box's Hyprland (or shell)
@@ -1555,6 +1555,10 @@ agent_id: OMABOX_AGENT or the guard's hook, help up --long).
 A `down` of a box another caller started or used in the last 10 minutes warns that it may be
 another agent's, and still takes it down; the name's next command says when a down took it, and
 from where.
+@ down shot
+A shot without a file of yours is /tmp/omabox-NAME-HHMMSS-mmm.png ($TMPDIR's, when set; a burst's a
+folder there). `down` removes the ones taken since the box started, said; --keep-shots leaves them,
+and so does a box that goes by itself (idle, its agent gone). One to keep: `shot -o FILE`.
 @ up mode gpu cpu run
 Sizes: WxH is @60; `host` copies your focused monitor's size and refresh rate (scale stays 1).
 On NVIDIA a box's screen runs at a whole number of milliseconds a frame, so the nearest such rate is
