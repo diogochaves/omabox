@@ -5,7 +5,7 @@
 use super::*;
 use crate::cmd::scene::eval;
 use crate::cmd::sheet::{Picture, Wide, cols_for, make};
-use crate::cmd::window::{Act, apply, lua_head, parse_size};
+use crate::cmd::window::{Act, apply, lua_head, parse_size, unmet};
 use crate::settle::try_poll;
 use serde_json::Value;
 use std::sync::Mutex;
@@ -46,6 +46,8 @@ struct Was {
     size: (i64, i64),
     /// Hyprland's `fullscreen`: 0 none, 1 maximized, 2 fullscreen.
     full: i64,
+    /// What its app is told of it, the same way.
+    client: i64,
 }
 
 fn pair(c: &Value, k: &str) -> (i64, i64) {
@@ -62,6 +64,7 @@ impl Was {
             at: pair(c, "at"),
             size: pair(c, "size"),
             full: c["fullscreen"].as_i64().unwrap_or(0),
+            client: c["fullscreenClient"].as_i64().unwrap_or(0),
         }
     }
 
@@ -96,23 +99,15 @@ impl Was {
         }
         l
     }
-
-    fn mode(&self) -> Option<&'static str> {
-        match self.full {
-            0 => None,
-            1 => Some("maximized"),
-            _ => Some("fullscreen"),
-        }
-    }
 }
 
-/// The Lua that sets (or, without ON, unsets) fullscreen mode MODE on the window at ADDR.
-fn full_lua(addr: &str, mode: &str, on: bool) -> Vec<u8> {
-    let action = if on { "set" } else { "unset" };
+/// The Lua that gives the window at ADDR Hyprland's fullscreen states (MODE its own, CLIENT what its app is
+/// told). Not `fullscreen`'s set: that takes every other window of the workspace out of its own.
+fn full_lua(addr: &str, mode: i64, client: i64) -> Vec<u8> {
     cat!(
         lua_head(addr.as_bytes()),
         format!(
-            "d(hl.dsp.window.fullscreen({{ mode = '{mode}', action = '{action}', window = w }}), 'hl.dsp.window.fullscreen')"
+            "d(hl.dsp.window.fullscreen_state({{ internal = {mode}, client = {client}, window = w }}), 'hl.dsp.window.fullscreen_state')"
         )
     )
 }
@@ -124,12 +119,12 @@ struct Place {
     stdin: OwnedFd,
 }
 
-/// What the way back needs beside WAS: the placeholder, and the window beside that was fullscreen or
+/// What the way back needs beside WAS: the placeholder, and the windows beside that were fullscreen or
 /// maximized (a window opened under it, or swapped, takes it out of that).
 #[derive(Default)]
 struct Held {
     place: Option<Place>,
-    full: Option<Was>,
+    full: Vec<Was>,
     /// The workspace's tiled windows as they were.
     tiles: Vec<Was>,
 }
@@ -246,10 +241,10 @@ fn put_back(ctx: &Ctx, was: &Was, held: Held, active: &[u8]) -> Res<()> {
     // (before any is fullscreen again: a focus under one of those goes to it)
     crate::cmd::scene::refocus(ctx, active, &clients(ctx)?)?;
     for f in full.iter().chain(Some(was)) {
-        if let Some(m) = f.mode()
-            && f.find(&clients(ctx)?).is_some()
-        {
-            why = eval(ctx, full_lua(&f.addr, m, true))?.err().or(why);
+        if f.full != 0 && f.find(&clients(ctx)?).is_some() {
+            why = eval(ctx, full_lua(&f.addr, f.full, f.client))?
+                .err()
+                .or(why);
         }
     }
     if !there {
@@ -368,7 +363,10 @@ pub(super) fn sizes_run(ctx: &mut Ctx, o: &Opts) -> Res<()> {
         } else {
             Act::Fullscreen(false)
         };
-        apply(ctx, &w, &addr, act, true)?;
+        if let Some(m) = unmet(act, &apply(ctx, &w, &addr, act, true)?) {
+            say(m);
+            return Err(Exit(1));
+        }
     }
     let beside: Vec<&Value> = cs
         .iter()
@@ -380,22 +378,24 @@ pub(super) fn sizes_run(ctx: &mut Ctx, o: &Opts) -> Res<()> {
         .collect();
     if !was.floating && beside.iter().any(|x| x["floating"] == false) {
         let kept = crate::trap::made(|| -> Res<bool> {
-            if let Some(f) = beside.iter().map(|x| Was::of(x)).find(|f| f.full != 0) {
-                let _ = eval(
-                    ctx,
-                    full_lua(&f.addr, f.mode().unwrap_or("fullscreen"), false),
-                )?;
+            // (each in the way back before it is changed)
+            for f in beside.iter().map(|x| Was::of(x)).filter(|f| f.full != 0) {
+                let unset = full_lua(&f.addr, 0, 0);
                 if let Ok(mut h) = held.lock() {
-                    h.full = Some(f);
+                    h.full.push(f);
                 }
+                let _ = eval(ctx, unset)?;
             }
+            // The tiles, each window in its own now.
+            let on =
+                |x: &Value| x["workspace"]["id"] == c["workspace"]["id"] && x["floating"] == false;
+            let tiles = clients(ctx)?
+                .iter()
+                .filter(|x| on(x))
+                .map(Was::of)
+                .collect();
             if let Ok(mut h) = held.lock() {
-                let tiled = beside.iter().copied().filter(|x| x["floating"] == false);
-                h.tiles = tiled
-                    .chain(Some(c))
-                    .map(Was::of)
-                    .filter(|t| t.full == 0)
-                    .collect();
+                h.tiles = tiles;
             }
             let p = hold_place(ctx, c)?;
             let kept = p.is_some();
@@ -432,7 +432,12 @@ pub(super) fn sizes_run(ctx: &mut Ctx, o: &Opts) -> Res<()> {
             ));
             e
         };
-        let now = apply(ctx, &w, &addr, Act::Size(wd, ht), true).map_err(at)?;
+        let act = Act::Size(wd, ht);
+        let now = apply(ctx, &w, &addr, act, true).map_err(at)?;
+        if let Some(m) = unmet(act, &now) {
+            say(m);
+            return Err(at(Exit(1)));
+        }
         let took = jq_r(crate::jqprog::WIN_SIZE_JQ, &now);
         let mut c = crate::sig::omabox_cmd();
         c.args(["wait", "-b"])

@@ -221,6 +221,48 @@ pub fn apply(ctx: &Ctx, w: &[u8], addr: &[u8], act: Act, dispatch: bool) -> Res<
     }
 }
 
+/// Why the window NOW, as apply left it, is not as ACT asked (still tiled, not in the mode, not pinned);
+/// None: it is. Its size apart.
+pub fn unmet(act: Act, now: &[u8]) -> Option<Vec<u8>> {
+    let words = |what: &[u8]| {
+        Some(cat!(
+            "window: ",
+            win_desc(now),
+            what,
+            ": a window rule? (omabox log --grep windowrule)"
+        ))
+    };
+    if let Some(f) = act.floats()
+        && jq_r(".floating", now) != f
+    {
+        return words(if f == b"true" {
+            b" is still tiled"
+        } else {
+            b" is still floating"
+        });
+    }
+    if let Some((m, on)) = act.mode() {
+        let is = jq_r(r#".fullscreenMode // "none""#, now);
+        if !act.mode_ok(&is) {
+            return words(&if on {
+                cat!(" did not become ", m, " (it is ", is, ")")
+            } else {
+                cat!(" is still ", m)
+            });
+        }
+    }
+    if let Act::Pin(on) = act
+        && !act.pin_ok(now)
+    {
+        return words(if on {
+            b" did not become pinned"
+        } else {
+            b" is still pinned"
+        });
+    }
+    None
+}
+
 pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     let (mut name, mut sels, mut size) = (Vec::new(), Vec::new(), Vec::new());
     let (mut float, mut tile, mut json) = (false, false, false);
@@ -389,8 +431,6 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         _ => act.mode_ok(&mode_was) && act.mode().is_some(),
     };
     let now = apply(ctx, &w, &addr, act, !as_asked)?;
-    let want_float = act.floats();
-    let pin_ok = |now: &[u8]| act.pin_ok(now);
     if json {
         let r = jq::jq(
             &["-c", crate::jqprog::WINDOWS_JSON_JQ],
@@ -405,49 +445,8 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         );
         out(cat!(line, "\n"))?;
     }
-    if let Some(f) = want_float
-        && jq_r(".floating", &now) != f
-    {
-        say(cat!(
-            "window: ",
-            win_desc(&now),
-            " is still ",
-            if f == b"true" { "tiled" } else { "floating" },
-            " (a window rule? omabox log --grep windowrule)"
-        ));
-        return Err(Exit(1));
-    }
-    if let Some((m, on)) = act.mode() {
-        let is = jq_r(r#".fullscreenMode // "none""#, &now);
-        if !act.mode_ok(&is) {
-            say(cat!(
-                "window: ",
-                win_desc(&now),
-                if on { " did not become " } else { " is still " },
-                m,
-                if on {
-                    cat!(" (it is ", is, ")")
-                } else {
-                    Vec::new()
-                },
-                ": a window rule? (omabox log --grep windowrule)"
-            ));
-            return Err(Exit(1));
-        }
-    }
-    if let Act::Pin(on) = act
-        && !pin_ok(&now)
-    {
-        say(cat!(
-            "window: ",
-            win_desc(&now),
-            if on {
-                " did not become pinned"
-            } else {
-                " is still pinned"
-            },
-            ": a window rule? (omabox log --grep windowrule)"
-        ));
+    if let Some(m) = unmet(act, &now) {
+        say(m);
         return Err(Exit(1));
     }
     if let Act::Size(wd, ht) = act {
