@@ -254,7 +254,7 @@ fn cpu_snap(ctx: &Ctx, threads: bool, pid: &[u8], tapp: &[u8], into: &mut Vec<u8
     let mut tp: Vec<Vec<u8>> = Vec::new();
     for l in &lines {
         into.extend_from_slice(&cat!(l, "\n"));
-        let f = shell::read_fields(l, 7);
+        let f = shell::read_fields(l, 8);
         let (hp, bp, nm) = (&f[0], &f[5], &f[6]);
         if !pid.is_empty() {
             if bp == pid || hp == pid {
@@ -327,8 +327,8 @@ fn ticks(st: &[Vec<u8>]) -> String {
     a.saturating_add(b).to_string()
 }
 
-/// cpu_sample PID...: a line each, "HOSTPID START TICKS RSS PSS BOXPID NAME" (PSS - when
-/// smaps_rollup cannot be read); one gone meanwhile is skipped. Read without a fork per process.
+/// cpu_sample PID...: a line each, "HOSTPID START TICKS RSS PSS BOXPID NAME PEAK" (PSS - when
+/// smaps_rollup cannot be read; PEAK, VmHWM, the largest RSS since the process started); one gone meanwhile is skipped. Read without a fork per process.
 fn cpu_sample(pids: &[Vec<u8>]) -> Vec<Vec<u8>> {
     cpu_sample_in(b"/proc", pids)
 }
@@ -345,8 +345,10 @@ pub fn cpu_sample_in(proc: &[u8], pids: &[Vec<u8>]) -> Vec<Vec<u8>> {
             continue;
         }
         let (mut rss, mut pss, mut bp) = (b"0".to_vec(), b"-".to_vec(), p.clone());
+        let mut peak = b"-".to_vec();
         for f in line_words(&cat!(proc, "/", p, "/status")) {
             match f.first().map(Vec::as_slice) {
+                Some(b"VmHWM:") => peak = f.get(1).cloned().unwrap_or_else(|| b"-".to_vec()),
                 Some(b"VmRSS:") => rss = f.get(1).cloned().unwrap_or_default(),
                 Some(b"NSpid:") => bp = f.last().cloned().unwrap_or_default(),
                 _ => {}
@@ -375,7 +377,9 @@ pub fn cpu_sample_in(proc: &[u8], pids: &[Vec<u8>]) -> Vec<Vec<u8>> {
             " ",
             bp,
             " ",
-            comm
+            comm,
+            " ",
+            peak
         ));
     }
     out

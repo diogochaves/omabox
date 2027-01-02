@@ -74,7 +74,8 @@ them, and `omabox config KEY default` puts one back.
   (`0000:01:00.0`: for two GPUs of one kind). `omabox config gpu` lists the GPUs with the values that
   name each, and marks the one in use. When that GPU is not there (an NVIDIA card handed to a VM), `up`
   renders on the first one and says so, and why (`bound to vfio-pci`).
-  `OMABOX_RENDER_NODE=/dev/dri/renderDN` overrides it. Interactive boxes render on your desktop's
+  `omabox up --gpu amd` picks it for one box, `OMABOX_RENDER_NODE` (a name or `/dev/dri/renderDN`) for
+  each box started with it. Interactive boxes render on your desktop's
   GPU whatever it says. `auto` stays the default: on a laptop the iGPU saves battery. The widget's
   Settings has it as a picker on a machine with more than one GPU (a GPU bound to `vfio-pci` is listed,
   unavailable, and why). `omabox ls` and `omabox gpu` show each box's GPU, and **`omabox gpu release

@@ -7,6 +7,7 @@ omabox: a contained, invisible Hyprland desktop for agents, Omarchy's or plain.
             [--theme-dir DIR]...                         a theme you are editing, live, in the box's themes/
             [--theme NAME]                               start on that theme, not your desktop's current one
             [--monitor WxH[@HZ][,scale=S][,right|below|X,Y]]...     more monitors
+            [--gpu amd|nvidia|intel|SLOT]                that GPU for this box (config gpu lists them)
             [--idle DURATION] [--stock-bar] [--systemd] [--xwayland] [--autoreload] [--no-shell] [--from SAVE] [--home-ram SIZE]
             [--desk-shell]                               your desktop's whole shell: every plugin, shell.json, their files
             [--audio] [--polkit]                         its own PipeWire (a silent mic); a polkit agent can register (polkit ask)
@@ -1396,9 +1397,10 @@ nvidia` (amd, intel, a driver's name, or a PCI slot: two GPUs of one kind) picks
 falls back to the first, saying so and why, when that one is not there (a card handed to a VM).
 The first is one that renders: a VM's virtio-gpu without virgl (software only) comes after any
 other, and when it is the only one `up` refuses it before starting a box that would die there.
-$OMABOX_RENDER_NODE overrides it. An interactive box renders on the GPU your desktop's compositor
+`up --gpu amd` is that choice for one box, an error when the GPU is not there; $OMABOX_RENDER_NODE (a
+node's path, or the same names) is it for every box started with it set. An interactive box renders on the GPU your desktop's compositor
 uses, whatever the setting. When the GPU a headless box renders on has under 1 GB of video memory
-free (a local model on it), `up` says so with the other GPU's OMABOX_RENDER_NODE; it never picks
+free (a local model on it), `up` says so with the --gpu of the other; it never picks
 another itself (NVIDIA's figures through nvidia-smi; amdgpu's with 4 GB or more of its own).
 `omabox config protect-ports 8080,5432` keeps those host ports from every connected box, through
 any of the host's addresses (an isolated box's --allow refuses them; `default` removes them; it
@@ -1644,7 +1646,8 @@ the GPU as seen once a second (`--json` says which, as source).
 `cpu` is `gpu`'s twin for CPU and memory: each process in the box's pid namespace (never the
 desktop's, which a host `top` or `pgrep` mixes in), its CPU over DURATION (5s) as % of one core (100% is
 one core busy; the rows add up to the total), its RSS and PSS (shared pages split among the processes
-sharing them: the total is what the box holds) as last seen. Sampled every second: a process that
+sharing them: the total is what the box holds) as last seen, and its PEAK (the largest RSS since the
+process started, not only in the window). Sampled every second: a process that
 started in the window counts all its time, one that exited keeps what was seen up to its last sample
 (both said). --settle DURATION waits that long before the window (an app's start-up left out). --pid PID: one
 process, as the box numbers it (`omabox run -- ps -e`) or its host pid; --app NAME: the processes of
@@ -1652,7 +1655,7 @@ that name (their /proc comm, the first 15 bytes). --threads, with --pid or --app
 threads too, under its process, by its name (comm: a Qt Quick app's GUI thread apart from its
 QSGRenderThread), over the same window; one row per thread, names repeated or not, its tid as the box
 numbers it, started or exited said as for processes. --json: percent by name (as `gpu`'s), processes
-(pid, host_pid, name, cpu, rss_kb, pss_kb, started, exited; with --threads, threads: tid, host_tid,
+(pid, host_pid, name, cpu, rss_kb, pss_kb, peak_rss_kb, started, exited; with --threads, threads: tid, host_tid,
 name, cpu, started, exited) and total.
 @ output
 `output drop [OUT]` removes one of a headless box's screens, as a monitor that drops off on wake

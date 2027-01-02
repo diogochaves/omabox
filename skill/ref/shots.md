@@ -154,8 +154,8 @@ Sections:
 
 - **A GPU nearly out of video memory** (a local model on it) starves boxes there ("shell not ready
   after 30s"). `up` then says `note: GPU … has N MB of … MB of video memory free; boxes there may
-  be slow or not start (OMABOX_RENDER_NODE=/dev/dri/renderDN for the other, …)`: start the next
-  boxes with that variable. `up` never moves a box to another GPU itself.
+  be slow or not start (omabox up --gpu amd --new for the other, …)`: start the next boxes with
+  that `--gpu`. `up` never moves a box to another GPU itself.
 - `omabox up --size 3440x1440` for another screen size (@60), `--size 3440x1440@144` for a refresh
   rate, `--size host` for the user's own monitor; `omabox mode` shows or changes it on a running box. On NVIDIA the
   rate is the nearest whole-millisecond one, all monitors alike: 60 is `@58.82`, 144 `@142.85`.
@@ -219,7 +219,7 @@ Sections:
   desk: the main screen 1-10, the first added 11-20, the next 21-30 (the bar labels each 1-10). An app that makes its own output (`hyprctl output create
   headless`, a streaming helper's virtual screen) gets one listed **0x0 in a box on NVIDIA**, with no
   error (`monitor list` and `shot` say so): test it in a box on the AMD/Intel GPU,
-  `OMABOX_RENDER_NODE=/dev/dri/renderDN omabox up --new` (`omabox config gpu` lists them); with no
+  `omabox up --gpu amd --new` (`omabox config gpu` lists them); with no
   other GPU it cannot be tested here. In an interactive box (the user's) each monitor is a window on their
   desktop, the box's layout scaled as a whole (each a view: the size asked for, at a scale below 1):
   only when they ask for it. Those windows have class `aquamarine-omabox-<token>` (the main one
@@ -267,19 +267,19 @@ Sections:
   window and shots look right, the frame times are not the GPU's. `run --wait`, `look app` and `frames` say
   `may be drawing on the CPU` when the log of a `run -d` job shows it; measure on the other node. Use
   the app's GL renderer (`godot --rendering-driver opengl3`, eframe's `glow`), or run it in a box on the
-  AMD/Mesa render node, whose Vulkan (RADV) a box has: `OMABOX_RENDER_NODE=/dev/dri/renderDN omabox
-  up --new` (`omabox config gpu` lists them).
+  AMD/Mesa render node, whose Vulkan (RADV) a box has: `omabox up --gpu amd --new`
+  (`omabox config gpu` lists them); `up` says at the start when a box is one where Vulkan cannot.
 - **Apps in a box that render in software** (llvmpipe; on NVIDIA they draw on the GPU, but Vulkan
   there fails while an NVIDIA card drives a screen). Their CPU and frame cost measured there is software rendering's, and `gpu`
   counts none of their drawing. `up` says so once, `ls` and `gpu`/`cpu` show an `apps: llvmpipe, in software` line,
   `ls --json` has each box's `client_render` (`renderer`, `software`; from `eglinfo`, absent without
-  mesa-utils). For GPU rendering use a box on another GPU (`OMABOX_RENDER_NODE=/dev/dri/renderD128
-  omabox up --new`, the node `up` names); with no other GPU, compare against a baseline measured in
+  mesa-utils). For GPU rendering use a box on another GPU (`omabox up --gpu amd --new`, the
+  one `up` names); with no other GPU, compare against a baseline measured in
   the same box and report only the difference.
 - **Measuring CPU and memory** (an app's idle cost, a busy loop, a leak): `omabox cpu 30 --settle 5
   --app NAME` (or `--pid PID`, as `omabox run -- ps -e` numbers it, or the host's; neither: every
-  process of the box), CPU as % of one core over the window, RSS and PSS as last seen (`--json`:
-  `processes[]`, `total`). `--settle` stands for the `sleep` you would put before measuring.
+  process of the box), CPU as % of one core over the window, RSS and PSS as last seen, and the peak RSS since the
+  process started, which is what a leak hunt wants (`--json`: `processes[]` with `peak_rss_kb`, `total`). `--settle` stands for the `sleep` you would put before measuring.
   `--threads` (with `--app`/`--pid`): each thread's CPU by name, an app's main thread apart from its
   render thread (`QSGRenderThread`); `--json`: `processes[].threads[]` (`tid`, `name`, `cpu`). Not
   `top`/`pgrep` on the host: they mix the box's processes with the user's (`omabox which PID`).

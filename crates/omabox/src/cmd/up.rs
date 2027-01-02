@@ -194,6 +194,8 @@ pub struct Up {
     pub aq: Aq,
     /// The render node's VRAM, read at its choice and said after the box is up (#470).
     pub vram: Option<render::VramWatch>,
+    /// --gpu (#691), render::ask_gpu's: a headless box's GPU by name.
+    pub gpu: bool,
     /// The lock on the name (one up or down at a time) and up --new's on the choice of a name.
     pub lock: Option<crate::boxes::Lock>,
     pub newlock: Option<crate::boxes::Lock>,
@@ -511,6 +513,16 @@ fn parse(ctx: &mut Ctx, args: &[Vec<u8>], u: &mut Up) -> Res<bool> {
             b"--hyprland" => {
                 optarg(ctx, a, v)?;
                 set_hyprland(ctx, u, &val, jailed)?;
+            }
+            b"--gpu" => {
+                optarg(ctx, a, v)?;
+                if !render::ask_gpu(&val) {
+                    return Err(ctx.usage_die(cat!(
+                        "up: --gpu takes nvidia, amd, intel, a driver's name or a PCI slot (omabox config gpu lists them), got ",
+                        val
+                    )));
+                }
+                u.gpu = true;
             }
             b"--quickshell" => {
                 optarg(ctx, a, v)?;
@@ -1522,6 +1534,11 @@ fn check_host(ctx: &mut Ctx, u: &mut Up, jailed: bool) -> Res<bool> {
 /// Omarchy theme, and what needs aquamarine's fix (--monitor, --confirm-close).
 fn check_render(ctx: &Ctx, u: &mut Up) -> Res<()> {
     // The render node, resolved once, before anything is made (finding 163).
+    if u.gpu && u.interactive {
+        return Err(ctx.usage_die(
+            "up: --gpu is a headless box's: an interactive one renders on the GPU your desktop's compositor uses",
+        ));
+    }
     let render = render::render_node(ctx)?;
     // A node that renders in software only, which nobody asked for (#396, finding 637): said now,
     // not after a box died starting on it.
@@ -2309,6 +2326,17 @@ pub fn up_already(ctx: &mut Ctx, u: &Up) -> Res<()> {
             or(m.hyprland.clone(), "the installed one"),
             ")"
         ));
+    }
+    if u.gpu {
+        let n = render::render_node(ctx)?;
+        let has = jqr(".render.node // empty");
+        if has != n.as_bytes() {
+            diff.push(cat!(
+                "--gpu (it renders on ",
+                jqr(r#".render | "\(.driver) \(.pci)""#),
+                ")"
+            ));
+        }
     }
     if u.has("quickshell") && m.quickshell != u.quickshell {
         diff.push(cat!(

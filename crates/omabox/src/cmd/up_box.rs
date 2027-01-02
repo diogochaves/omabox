@@ -699,6 +699,11 @@ fn up_said(ctx: &mut Ctx, u: &mut Up, end: UpEnd) -> Res<()> {
         }
     }
     // The GPU it renders on nearly out of VRAM (#470): said, never acted on.
+    if !u.interactive
+        && let Some(l) = u.render.as_ref().and_then(crate::render::vulkan_note)
+    {
+        say(l);
+    }
     if let Some(l) = u.vram.take().and_then(crate::render::VramWatch::note) {
         say(l);
     }

@@ -34,7 +34,7 @@ What a machine needs, what `install.sh` does, updating and removing. Back to the
   one; the test containers get DejaVu).
 - **A GPU render node** (`/dev/dri/renderD*`). Tested on AMD and Intel iGPUs, an NVIDIA RTX 4070
   SUPER (driver 615.71.09) and an RTX 5070 Ti (610.57.04, open kernel module). A headless box takes
-  the first usable node, or the GPU `omabox config gpu` names (`OMABOX_RENDER_NODE` overrides); an
+  the first usable node, or the GPU `omabox config gpu` names (`omabox up --gpu NAME` for one box); an
   interactive box renders on the GPU your desktop renders on.
 - For headless boxes on NVIDIA and for confirm-close: a fix in aquamarine (Hyprland's backend
   library), [PR #415](https://github.com/hyprwm/aquamarine/pull/415). Aquamarine 0.16.0 has it; an

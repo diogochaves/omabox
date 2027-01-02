@@ -2044,9 +2044,7 @@ fn other_gpu(lead: &str) -> Vec<u8> {
     match other {
         Some(n) => cat!(
             lead,
-            "OMABOX_RENDER_NODE=",
-            n.as_bytes(),
-            " omabox up --new"
+            crate::render::up_on(n.as_bytes(), &n.driver(), &n.slot(), b"nvidia")
         ),
         None => b"there is no other GPU here: start the app with its OpenGL renderer".to_vec(),
     }

@@ -29061,7 +29061,7 @@ t_unit_monitors() {
   local zm='[{"name":"WAYLAND-1","width":1920,"height":1080,"disabled":false},{"name":"MINE","width":0,"height":0,"disabled":false},{"name":"OFF","width":0,"height":0,"disabled":true}]'
   out=$(probe zero_note "$zm" true "renderD128 amdgpu")
   check_match "zero_note: the 0x0 one named, why, and a box on the other GPU" \
-    "^MINE listed 0x0: this box draws on NVIDIA, .*output create headless.*monitor add makes one that works.*OMABOX_RENDER_NODE=/dev/dri/renderD128 omabox up --new \(renderD128 is amdgpu\)$" "$out"
+    "^MINE listed 0x0: this box draws on NVIDIA, .*output create headless.*monitor add makes one that works.*omabox up --gpu amd --new \(renderD128 is amdgpu\)$" "$out"
   check_fails "...a disabled one is not" grep -q OFF <<<"$out"
   check_match "...no other GPU: said" "a machine with a GPU other than NVIDIA's \(this one has none\)" "$(probe zero_note "$zm" true "")"
   check_eq "...nothing in a box not drawing on NVIDIA" "" "$(probe zero_note "$zm" false "renderD128 amdgpu")"
@@ -30077,11 +30077,12 @@ t_cpu() {
   check "cpu --json parses, with gpu's fields and its own" jq -e '.box and .output and .mode and (.seconds == 2) and (.percent | type == "object")
     and (.processes | length > 0) and (.total | has("cpu") and has("rss_kb") and has("pss_kb")) and (.cores > 0) and has("render")' <<<"$j"
   check "...every process with pid, host_pid, name, cpu, rss_kb, pss_kb, started, exited" \
-    jq -e '[.processes[] | keys == ["cpu","exited","host_pid","name","pid","pss_kb","rss_kb","started"]] | all' <<<"$j"
+    jq -e '[.processes[] | keys == ["cpu","exited","host_pid","name","peak_rss_kb","pid","pss_kb","rss_kb","started"]] | all' <<<"$j"
   check "...the box's own: Hyprland at its pid in the box" jq -e --argjson p "$(ob run -b "$B" -- pgrep -xo Hyprland)" \
     '[.processes[] | select(.name == "Hyprland" and .pid == $p)] | length == 1' <<<"$j"
   check "an idle box: under 30% of one core in all" jq -e '.total.cpu < 30' <<<"$j"
   check "...RSS read, PSS too, no larger" jq -e '.total.rss_kb > 10000 and .total.pss_kb > 0 and .total.pss_kb <= .total.rss_kb' <<<"$j"
+  check "...a peak no smaller than the RSS now (#697)" jq -e '[.processes[] | .peak_rss_kb >= .rss_kb] | all' <<<"$j"
   ob run -b "$B" -d -q -- sh -c 'while :; do :; done' >/dev/null 2>&1
   until_ok 5 ob run -b "$B" -- pgrep -x sh >/dev/null
   bp=$(ob run -b "$B" -- pgrep -xn sh) || bp=0
@@ -30356,7 +30357,7 @@ t_unit_gpu() {
   check_eq "...nor from no output (no eglinfo)" "" "$(probe egl_render </dev/null)"
   local soft='{"renderer":"llvmpipe (LLVM 22.1.8, 256 bits)","software":true}'
   check_match "soft_note: llvmpipe in an NVIDIA box, why, and a box on the other GPU" \
-    "^its apps render on llvmpipe, in software \(NVIDIA's EGL did not initialise in it.*omabox gpu counts none of their drawing; for GPU rendering, a box on another GPU: OMABOX_RENDER_NODE=/dev/dri/renderD128 omabox up --new \(renderD128 is amdgpu\)$" \
+    "^its apps render on llvmpipe, in software \(NVIDIA's EGL did not initialise in it.*omabox gpu counts none of their drawing; for GPU rendering, a box on another GPU: omabox up --gpu amd --new \(renderD128 is amdgpu\)$" \
     "$(probe soft_note "$soft" nvidia "renderD128 amdgpu")"
   check_match "...no other GPU: a baseline in the same box" "this machine has no other GPU: compare against a baseline measured in this same box$" "$(probe soft_note "$soft" nvidia "")"
   check_match "...an interactive box (no GPU of its own): a baseline" "omabox gpu counts none of their drawing; compare against a baseline" "$(probe soft_note "$soft" "")"
@@ -30375,6 +30376,17 @@ t_unit_gpu() {
   ln -sfn "$f/drivers/nvidia" "$pci/0000:01:00.0/driver"
   printf 'gpu=nvidia\n' > "$cf"
   check_eq "OMABOX_RENDER_NODE still first" /dev/dri/renderD128 "$(HOME=$f/home OMABOX_RENDER_NODE=/dev/dri/renderD128 probe render_node "$f" 2>&1)"
+  # #691: the variable by name too; one not here, or no GPU's name, is an error that names what is here,
+  # never another GPU. (up --gpu: t_gpu_by_name)
+  rn() { HOME=$f/home OMABOX_RENDER_NODE=$1 probe render_node "$f" 2>&1; }
+  : > "$dri/renderD129"
+  check_eq "OMABOX_RENDER_NODE=amd: over the setting, by name" /dev/dri/renderD128 "$(rn amd)"
+  check_eq "...a slot" /dev/dri/renderD129 "$(rn 01:00.0)"
+  check_match "...one not here: refused, with what is" "no usable GPU here is intel \(no intel GPU on this machine\); here: renderD128 amdgpu, renderD129 nvidia" "$(rn intel)"
+  check_match "...no GPU's name: refused" "OMABOX_RENDER_NODE=geforce: a render node's path, or a GPU as omabox config gpu names it .*here: renderD128 amdgpu" "$(rn geforce)"
+  check_match "...a path not there: named, with what is" "OMABOX_RENDER_NODE=/dev/dri/renderD199: no usable GPU render node; here: renderD128 amdgpu, renderD129 nvidia" "$(rn /dev/dri/renderD199)"
+  rm "$dri/renderD129"
+  check_match "up --gpu junk: refused, exit 2" "up: --gpu takes nvidia, amd, intel, .*got geforce.*"$'\n'"2$" "$(ob up "$P-x" --gpu geforce 2>&1; echo $?)"
   # config gpu VALUE: stdout the value as stored (a slot written short whole, a kind in any case);
   # a driver's name as its kind, junk refused: gpu.rs gpus_as_the_setting_takes_them.
   local h2=$TMP/gpu-home2; mkdir -p "$h2"
@@ -30463,25 +30475,25 @@ t_unit_cpu() {
   mkdir -p "$f/10" "$f/11"
   # A name with blanks and parens (the box sets its own: prctl), NSpid's last its pid in the box.
   printf '10 (my (odd) app) S 1 10 10 0 -1 4194304 100 0 0 0 250 50 0 0 20 0 3 0 5000 1000000 300 18446744073709551615\n' > "$f/10/stat"
-  printf 'Name:\tx\nVmRSS:\t  2048 kB\nNSpid:\t10\t7\n' > "$f/10/status"
+  printf 'Name:\tx\nVmHWM:\t  9000 kB\nVmRSS:\t  2048 kB\nNSpid:\t10\t7\n' > "$f/10/status"
   printf 'Rss:   2048 kB\nPss:   1024 kB\n' > "$f/10/smaps_rollup"
   printf '11 (sleep) S 1 10 10 0 -1 4194304 100 0 0 0 1 2 0 0 20 0 3 0 6000 1000000 300 18446744073709551615\n' > "$f/11/stat"
-  check_eq "cpu_sample: pid, start, utime+stime, RSS, PSS, pid in the box, the name as one field" \
-    $'10 5000 300 2048 1024 7 my_?odd?_app\n11 6000 3 0 - 11 sleep' "$(probe cpu_sample "$f" 10 11 12)"
+  check_eq "cpu_sample: pid, start, utime+stime, RSS, PSS, pid in the box, the name as one field, its peak RSS (#697)" \
+    $'10 5000 300 2048 1024 7 my_?odd?_app 9000\n11 6000 3 0 - 11 sleep -' "$(probe cpu_sample "$f" 10 11 12)"
   # Two samples 2 s apart at 100 ticks/s: pid 10 (box 7) used 100 ticks (50%), 11 exited, 12 started
   # with 50 ticks (25%); a pid reused by another process (start time) is another process.
-  printf 'S 1000000000\n10 5000 300 2048 1024 7 a\n11 6000 3 0 - 11 b\n13 100 70 10 - 13 d\nS 3000000000\n10 5000 400 4096 1024 7 a\n12 7000 50 100 - 12 c\n13 900 10 10 - 13 d\n' > "$f/s"
+  printf 'S 1000000000\n10 5000 300 2048 1024 7 a\n11 6000 3 0 - 11 b\n13 100 70 10 - 13 d\nS 3000000000\n10 5000 400 4096 1024 7 a 9000\n12 7000 50 100 - 12 c\n13 900 10 10 - 13 d\n' > "$f/s"
   out=$(probe cpu_report 100 < "$f/s")
   check_eq "cpu_report: % of one core over the window, busiest first, a total" \
-    $'p 10 7 a 50.0 4096 1024 0 0\np 12 12 c 25.0 100 - 1 0\np 13 13 d 5.0 10 - 1 0\np 11 11 b 0.0 0 - 0 1\np 13 13 d 0.0 10 - 0 1\ntotal 80.0 4216 1024' "$out"
-  check_eq "...--pid: the box's number" $'p 10 7 a 50.0 4096 1024 0 0\ntotal 50.0 4096 1024' "$(probe cpu_report 100 7 < "$f/s")"
-  check_eq "...or the host's" "p 10 7 a 50.0 4096 1024 0 0" "$(probe cpu_report 100 10 < "$f/s" | head -1)"
+    $'p 10 7 a 50.0 4096 1024 0 0 9000\np 12 12 c 25.0 100 - 1 0 -\np 13 13 d 5.0 10 - 1 0 -\np 11 11 b 0.0 0 - 0 1 -\np 13 13 d 0.0 10 - 0 1 -\ntotal 80.0 4216 1024' "$out"
+  check_eq "...--pid: the box's number" $'p 10 7 a 50.0 4096 1024 0 0 9000\ntotal 50.0 4096 1024' "$(probe cpu_report 100 7 < "$f/s")"
+  check_eq "...or the host's" "p 10 7 a 50.0 4096 1024 0 0 9000" "$(probe cpu_report 100 10 < "$f/s" | head -1)"
   check_eq "...a pid not there at the start: none" "total 0.0 0 -" "$(probe cpu_report 100 12 < "$f/s")"
-  check_eq "...--app: by name" $'p 12 12 c 25.0 100 - 1 0\ntotal 25.0 100 -' "$(probe cpu_report 100 "" c < "$f/s")"
+  check_eq "...--app: by name" $'p 12 12 c 25.0 100 - 1 0 -\ntotal 25.0 100 -' "$(probe cpu_report 100 "" c < "$f/s")"
   check_eq "cpu_tame: as cpu_sample names" "my_?odd?_app" "$(probe cpu_tame 'my (odd) app')"
   out=$(probe cpu_report 100 < "$f/s" | probe cpu_table)
-  check_match "cpu_table: a header, then the rows" $'^  PROCESS +PID +CPU +RSS +PSS\n  a +7 +50.0% +4.0M +1.0M\n' "$out"
-  check_match "...one that started, and one that exited, said" $'\n  c +12 +25.0% +0.1M +-  \\(started in the window\\)\n.*\n  b +11 +0.0% +0.0M +-  \\(exited in the window\\)' "$out"
+  check_match "cpu_table: a header, then the rows" $'^  PROCESS +PID +CPU +RSS +PSS +PEAK\n  a +7 +50.0% +4.0M +1.0M +8.8M\n' "$out"
+  check_match "...one that started, and one that exited, said" $'\n  c +12 +25.0% +0.1M +- +-  \\(started in the window\\)\n.*\n  b +11 +0.0% +0.0M +- +-  \\(exited in the window\\)' "$out"
   check_match "...the total last" $'\n  total +80.0% +4.1M +1.0M$' "$out"
   # --threads (#242): each thread's own stat under task/, its tid in the box from its status.
   mkdir -p "$f/10/task/10" "$f/10/task/14"
@@ -30497,12 +30509,12 @@ t_unit_cpu() {
     't 10 5000 15 5200 50 10 R' '11 6000 3 0 - 11 b' 'S 3000000000' '10 5000 400 2048 1024 7 a' 't 10 5000 10 5000 110 7 a' \
     't 10 5000 14 5100 160 9 R' 't 10 5000 16 5300 20 11 R' '11 6000 4 0 - 11 b' > "$f/t"
   check_eq "cpu_report --threads: each thread under its process, busiest first, one that started or exited said" \
-    $'p 10 7 a 50.0 2048 1024 0 0\nt 14 9 R 30.0 0 0\nt 16 11 R 10.0 1 0\nt 10 7 a 5.0 0 0\nt 15 10 R 0.0 0 1\np 11 11 b 0.5 0 - 0 0\ntotal 50.5 2048 1024' \
+    $'p 10 7 a 50.0 2048 1024 0 0 -\nt 14 9 R 30.0 0 0\nt 16 11 R 10.0 1 0\nt 10 7 a 5.0 0 0\nt 15 10 R 0.0 0 1\np 11 11 b 0.5 0 - 0 0 -\ntotal 50.5 2048 1024' \
     "$(probe cpu_report 100 < "$f/t")"
   check_eq "...--pid: that process and its threads" 5 "$(probe cpu_report 100 7 < "$f/t" | grep -c '^[pt] ')"
   out=$(probe cpu_report 100 < "$f/t" | probe cpu_table)
   check_match "cpu_table: threads indented under their process, by the box's tid, no memory" \
-    $'\n  a +7 +50.0% +2.0M +1.0M\n    R +9 +30.0%\n    R +11 +10.0%  \\(started in the window\\)\n    a +7 +5.0%\n    R +10 +0.0%  \\(exited in the window\\)\n  b +11 ' "$out"
+    $'\n  a +7 +50.0% +2.0M +1.0M +-\n    R +9 +30.0%\n    R +11 +10.0%  \\(started in the window\\)\n    a +7 +5.0%\n    R +10 +0.0%  \\(exited in the window\\)\n  b +11 ' "$out"
   check_match "cpu --threads alone: refused, with what to name" "--threads is for one app's threads: name it with --pid PID or --app NAME" \
     "$(ob cpu -b "$P-x" --threads 2>&1)"
   check_match "cpu: a duration above 0" "cpu: how long to measure, like 5s or 500ms \(a bare number is seconds\), got 0" "$(ob cpu -b "$P-x" 0 2>&1)"
@@ -32896,6 +32908,18 @@ t_record_shared() {
   rm -f "$v" "$TMP/$P-rs.err"
 }
 
+# up --gpu (#691): one box's GPU by name.
+t_gpu_by_name() {
+  local B=$P-gpun n d k out
+  n=$(probe render_nodes | head -n 1); d=$(basename "$(readlink -f "/sys/class/drm/${n##*/}/device/driver")")
+  case $d in amdgpu) k=amd ;; i915|xe) k=intel ;; nvidia) k=nvidia ;; *) skip "up --gpu (#691)" "no name for $d"; return ;; esac
+  out=$(OMABOX_RENDER_NODE=/dev/dri/renderD199 ob up "$B" --gpu "$k" --no-shell --net isolated 2>&1) || { no "up --gpu $k" "$out"; return; }
+  check_eq "up --gpu $k: over OMABOX_RENDER_NODE, that GPU" "$d" "$(ob ls --json | jq -r --arg n "$B" '.[] | select(.name == $n) | .render.driver')"
+  check_match "...again: already up" "is already up$" "$(ob up "$B" --gpu "$k" --no-shell 2>&1)"
+  check_match "...one not here: an error, not another GPU" "no usable GPU here is 0000:ff:1f.7 .*; here: " "$(ob up "$B-2" --gpu ff:1f.7 2>&1)"
+  ob down "$B" >/dev/null 2>&1
+}
+
 # gpu on NVIDIA gives the other boxes pmon's figures (#518, finding 789): two boxes on the RTX, the
 # second animating; the first's gpu gives the second a sampled %, frames names it with none.
 # #643: a Vulkan app opens no window in a box on an NVIDIA card that has a screen (no
@@ -32906,11 +32930,13 @@ t_vulkan_nvidia() {
   local n o; n=$(nvidia_ready) || { skip "Vulkan on NVIDIA: why no window" "$n"; return; }
   command -v vkcube >/dev/null || { skip "Vulkan on NVIDIA: why no window" "no vkcube (vulkan-tools) here"; return; }
   local B=$P-vkn out fix="there is no other GPU here"
-  o=$(gpu_node other); [ -z "$o" ] || fix="OMABOX_RENDER_NODE=$o omabox up --new"
+  o=$(gpu_node other); [ -z "$o" ] || fix="omabox up --gpu [a-z0-9:.]+ --new"
   OMABOX_RENDER_NODE="$n" up_ok "$B" --desktop plain --net isolated || { no "up" "$UP_OUT"; return; }
   if ob run -b "$B" -- test -e /dev/nvidia-modeset 2>/dev/null; then
+    check_fails "up with no screen on the card: nothing said of Vulkan (#713)" grep -q "Vulkan apps" <<<"$UP_OUT"
     skip "Vulkan on NVIDIA: why no window" "no NVIDIA card has a screen: Vulkan shows one"; ob down "$B" >/dev/null 2>&1; return
   fi
+  [ -z "$o" ] || check_match "up says so at once (#713)" "note: Vulkan apps in this box show no window, or draw on the CPU: .* a box for them: $fix" "$UP_OUT"
   out=$(ob run -b "$B" -d --wait -- vkcube --wsi wayland 2>&1)
   check_match "run --wait, vkcube: Vulkan cannot show a window there, and what can (#643)" \
     "omabox: note: the app uses Vulkan, which cannot show a window on this box's NVIDIA GPU .*$fix" "$out"
@@ -32987,7 +33013,7 @@ t_gpu_shared_nvidia() {
 
 UNIT=(t_unit_json t_unit_frames t_unit_fd_exposed t_unit_flag_forms t_unit_exit_codes t_unit_cli_contract t_unit_tree_layer t_unit_tree_controls t_unit_ns_fds t_unit_rec_ff t_unit_gdb_crashes t_unit_home_secrets t_unit_down_jail_race t_unit_calibrate t_unit_sheet t_unit_git_dirs t_unit_on_box_kill t_unit_monitors t_unit_agent_session t_unit_orphan t_unit_clip t_unit_keys_to_box t_unit_shot_hidden t_unit_config t_unit_shot_fit t_unit_bar_seed_note t_unit_bar_filter t_unit_wait t_unit_wait_facts t_unit_pixel t_unit_gpu t_unit_cpu t_unit_pointer t_unit_window_select t_unit_guard_exec_host t_unit_guard_omarchy_shell t_unit_guard_theme_set t_unit_guard_dispatcher t_unit_layout t_unit_parse_mode t_unit_record t_unit_scene t_unit_duration t_unit_deprecated t_unit_mount_rules t_unit_refusals t_unit_run_named_dead t_unit_cli t_unit_uwsm_guard t_unit_install t_unit_host_session t_unit_guard_settings t_unit_guard_codex_merge t_unit_theme_dir t_unit_plugin_cmd t_unit_plugin_link t_unit_shell_warnings t_unit_xwayland t_unit_desk_shell t_unit_no_seed t_unit_desk_fonts t_unit_version t_unit_skill_tools t_unit_bash_changes t_unit_omarchy_contract t_unit_omarchy45 t_unit_inotifywait t_unit_monitor_add_window t_unit_signal_cleanup t_unit_capture_errors t_unit_jailed_caller t_unit_broker_side t_unit_cli_opts t_unit_skill_opts t_unit_rust_ignored t_unit_saves t_unit_host_dispatch t_unit_bench_checks t_unit_mutants
   t_unit_aquamarine t_unit_aq_runpath t_unit_theme_check t_unit_aq_worktree t_unit_setup t_unit_docs t_unit_release t_unit_package_retries t_unit_no_theme t_unit_hyprland t_unit_quickshell t_unit_registry t_unit_leak_scan t_unit_evidence t_unit_jail_policy t_unit_jail_covers t_unit_jail_paths t_unit_relay t_unit_broker_units t_unit_inspect t_unit_parallel t_unit_which t_unit_brief t_unit_run_job t_unit_replace_others t_unit_link_out t_unit_user_unit t_unit_run_cwd_note t_unit_check t_unit_standin_mounts t_unit_doctor t_unit_session_scan t_unit_desk_copy t_unit_autostart t_unit_desk_shell_lua t_unit_missing_hook t_unit_inbox_refusals)
-BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_home_linked t_desk_dms t_desk_waybar t_desk_source t_up_pkg t_pkg_stamp t_pkg_prune t_aur_build t_aur_recipe t_aur_home t_aur_out t_aur_needs t_pkg_caches t_pkg_tools t_tools_ns t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_gdb_app_crash t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_tree_webkit t_run_splash t_run_wait_closed t_run_wait_closed_menu t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_ask t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_edges t_record_input t_record_hold t_record_frames_log t_frames t_frames_nvidia t_gpu_shared t_record_shared t_handover t_vulkan_nvidia t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_run_other_repo t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_reaper_kept t_caller_fds t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_file_transfer t_stock_bar t_saves t_save_killed t_save_paused t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
+BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_home_linked t_desk_dms t_desk_waybar t_desk_source t_up_pkg t_pkg_stamp t_pkg_prune t_aur_build t_aur_recipe t_aur_home t_aur_out t_aur_needs t_pkg_caches t_pkg_tools t_tools_ns t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_gdb_app_crash t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_tree_webkit t_run_splash t_run_wait_closed t_run_wait_closed_menu t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_ask t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_edges t_record_input t_record_hold t_record_frames_log t_frames t_frames_nvidia t_gpu_shared t_record_shared t_handover t_gpu_by_name t_vulkan_nvidia t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_run_other_repo t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_reaper_kept t_caller_fds t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_file_transfer t_stock_bar t_saves t_save_killed t_save_paused t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
   t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_same_title t_tree_same_title_open t_tree_qt_log t_read_processes t_tree_cuts t_tree_long_text t_tree_absent t_tree_password t_controls t_controls_cmd t_act t_press t_press_opened t_shot_after t_press_text t_press_more t_press_answers t_press_reach t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_bar t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_seed_unloaded t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_hyprland_folder_libs t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_up_dies t_stock)
 
 # The tests of what only Omarchy has (#247): its shell, bar and widget, plugins, themes, the desk's

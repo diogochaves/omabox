@@ -221,7 +221,7 @@ and data cannot be verified in a box: do not report it as tested. (`systemctl --
   dropping off on wake, a KVM, a dock) can be tested: `omabox output drop [NAME] --for 300ms
   --cycles 20`, which stops at the first shell crash; an unplug for good: `omabox monitor remove NAME`.
   On NVIDIA an output the app creates itself (`hyprctl output create headless`) comes up 0x0: a box
-  on the other GPU (`OMABOX_RENDER_NODE`, "Screen size and rendering cost" in shots.md).
+  on the other GPU (`up --gpu`, "Screen size and rendering cost" in shots.md).
 - **Nothing in a box is root's**: one user, so `/`, `/run`, `/tmp` are yours and the host's root
   files read as `nobody` (65534). Code that wants a root-owned parent chain or refuses a path the
   user owns (Omarchy's update inhibitor, sudo and Windows VM helpers; their update-lock,

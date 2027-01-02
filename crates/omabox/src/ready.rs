@@ -250,9 +250,9 @@ fn render_why_from(log: &[u8], node: &[u8], driver: &[u8], other: &[u8]) -> Vec<
     if !other.is_empty() {
         let n = other.split(|&c| c == b' ').next().unwrap_or_default();
         m.extend(cat!(
-            "; a box on another GPU: OMABOX_RENDER_NODE=/dev/dri/",
-            n,
-            " omabox up --new (",
+            "; a box on another GPU: ",
+            crate::render::up_on(n, after_space(other), b"", driver),
+            " (",
             n,
             " is ",
             after_space(other),
@@ -1240,9 +1240,9 @@ pub fn soft_note(rec: &[u8], driver: &[u8], other: Option<&[u8]>) -> Vec<u8> {
     } else {
         let n = other.split(|&c| c == b' ').next().unwrap_or_default();
         m.extend(cat!(
-            "for GPU rendering, a box on another GPU: OMABOX_RENDER_NODE=/dev/dri/",
-            n,
-            " omabox up --new (",
+            "for GPU rendering, a box on another GPU: ",
+            crate::render::up_on(n, after_space(&other), b"", driver),
+            " (",
             n,
             " is ",
             after_space(&other),
@@ -1648,7 +1648,7 @@ mod tests {
                 b"renderD129 nvidia"
             )),
             format!(
-                "a box needs GPU rendering: /dev/dri/renderD128 renders in software only (no 3D acceleration); {}; a box on another GPU: OMABOX_RENDER_NODE=/dev/dri/renderD129 omabox up --new (renderD129 is nvidia)",
+                "a box needs GPU rendering: /dev/dri/renderD128 renders in software only (no 3D acceleration); {}; a box on another GPU: omabox up --gpu nvidia --new (renderD129 is nvidia)",
                 String::from_utf8_lossy(VIRGL_HINT)
             ),
             "...beside a real GPU: that one named"
@@ -2037,9 +2037,7 @@ mod tests {
             b"its apps render on llvmpipe, in software: CPU and frame cost measured in it are software rendering's, and omabox gpu counts none of their drawing; compare against a baseline measured in this same box".to_vec()
         );
         let n = soft_note(rec, b"nvidia", Some(b"renderD128 amdgpu"));
-        assert!(n.ends_with(
-            b"OMABOX_RENDER_NODE=/dev/dri/renderD128 omabox up --new (renderD128 is amdgpu)"
-        ));
+        assert!(n.ends_with(b"omabox up --gpu amd --new (renderD128 is amdgpu)"));
         assert!(crate::exit::contains(&n, b"so Mesa fell back to software)"));
         let n = soft_note(rec, b"amdgpu", Some(b""));
         assert!(n.ends_with(

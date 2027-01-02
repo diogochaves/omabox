@@ -195,12 +195,66 @@ fn conf_want() -> Vec<u8> {
     crate::conf::conf_get("gpu", conf_gpu, b"auto")
 }
 
+/// What `up --gpu` asked for (#691), for this process: over OMABOX_RENDER_NODE.
+static ASKED: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+
+/// `up --gpu V`: V as render_node takes it from here on. False when it is no GPU's name.
+pub fn ask_gpu(v: &[u8]) -> bool {
+    let Some(g) = conf_gpu(v).filter(|g| g != b"auto") else {
+        return false;
+    };
+    let _ = ASKED.set(g);
+    true
+}
+
+/// The GPU asked for over the `gpu` setting: --gpu's, else $OMABOX_RENDER_NODE (a node's path, or a
+/// name `omabox config gpu` takes), else empty.
+pub fn asked() -> Vec<u8> {
+    ASKED
+        .get()
+        .cloned()
+        .unwrap_or_else(|| shell::env_or_empty("OMABOX_RENDER_NODE"))
+}
+
+/// The render nodes under ROOT as an error names them: "renderD128 amdgpu, renderD129 nvidia (no access)".
+fn nodes_here(root: &[u8]) -> Vec<u8> {
+    let v: Vec<Vec<u8>> = render_globbed(root)
+        .iter()
+        .map(|n| {
+            let no: &[u8] = if rw(root, n) { b"" } else { b" (no access)" };
+            cat!(shell::basename(n), " ", render_driver_in(n, root), no)
+        })
+        .collect();
+    if v.is_empty() {
+        b"none".to_vec()
+    } else {
+        v.join(&b", "[..])
+    }
+}
+
+/// How `up` is pointed at GPU O from a box on one of driver D: "omabox up --gpu amd --new", by its slot when
+/// both are of one kind, by its node for a driver no name is for. OD is O's driver, OS its slot.
+pub fn up_on(o: &[u8], od: &[u8], os: &[u8], d: &[u8]) -> Vec<u8> {
+    let k = gpu_kind(od);
+    if k.is_empty() {
+        cat!(
+            "OMABOX_RENDER_NODE=/dev/dri/",
+            shell::basename(o),
+            " omabox up --new"
+        )
+    } else if k == gpu_kind(d) && !os.is_empty() {
+        cat!("omabox up --gpu ", os, " --new")
+    } else {
+        cat!("omabox up --gpu ", k, " --new")
+    }
+}
+
 /// render_node: the GPU render node a headless box renders with: $OMABOX_RENDER_NODE; else the first
 /// usable one the `gpu` setting names (#156, finding 214); else, and when that GPU is not there (an
 /// NVIDIA card handed to a VM), the first usable one, said with why (finding 237). Only ever a render
 /// node, never a card node: that is the seat (finding 5).
 pub fn render_node(ctx: &Ctx) -> Res<RenderNode> {
-    render_node_with(ctx, shell::env_or_empty("OMABOX_RENDER_NODE"))
+    render_node_with(ctx, asked())
 }
 
 /// render_node with OMABOX_RENDER_NODE as N (`OMABOX_RENDER_NODE="" render_node`: the setting's).
@@ -211,6 +265,32 @@ pub fn render_node_with(ctx: &Ctx, n: Vec<u8>) -> Res<RenderNode> {
 /// render_node_with, the devices under ROOT.
 pub fn render_node_in(ctx: &Ctx, n: Vec<u8>, root: &[u8]) -> Res<RenderNode> {
     let mut n = n;
+    // (a name, `amd` or a slot, as `config gpu` takes: that GPU or an error, never another, #691)
+    if !n.is_empty() && !n.starts_with(b"/") {
+        let Some(want) = conf_gpu(&n).filter(|w| w != b"auto") else {
+            return Err(ctx.die(cat!(
+                "OMABOX_RENDER_NODE=",
+                n,
+                ": a render node's path, or a GPU as omabox config gpu names it (nvidia, amd, intel, a driver, a PCI slot); here: ",
+                nodes_here(root)
+            )));
+        };
+        n = render_globbed(root)
+            .into_iter()
+            .find(|x| rw(root, x) && gpu_is_in(x, &want, root))
+            .unwrap_or_default();
+        if n.is_empty() {
+            return Err(ctx.die(cat!(
+                "no usable GPU here is ",
+                want,
+                " (",
+                gpu_why_not_in(&want, root),
+                "); here: ",
+                nodes_here(root)
+            )));
+        }
+    }
+    let given = n.clone();
     if n.is_empty() {
         let want = conf_want();
         let mut fell = false;
@@ -243,6 +323,13 @@ pub fn render_node_in(ctx: &Ctx, n: Vec<u8>, root: &[u8]) -> Res<RenderNode> {
     }
     match RenderNode::new(&n) {
         Some(r) if rw(root, &n) => Ok(r),
+        _ if !given.is_empty() => Err(ctx.die(cat!(
+            "OMABOX_RENDER_NODE=",
+            given,
+            ": no usable GPU render node; here: ",
+            nodes_here(root),
+            " (omabox up --gpu NAME picks one by name)"
+        ))),
         _ => Err(ctx.die(cat!(
             "no usable GPU render node (",
             DRI,
@@ -271,7 +358,7 @@ pub fn first_usable_in(root: &[u8]) -> Vec<u8> {
 /// software only, where a box dies while starting, and nobody asked for it: not FORCED
 /// (OMABOX_RENDER_NODE), nor the GPU the `gpu` setting WANT names.
 pub fn software_refused(n: &RenderNode) -> bool {
-    let forced = !shell::env_or_empty("OMABOX_RENDER_NODE").is_empty();
+    let forced = !asked().is_empty();
     software_refused_with(n.as_bytes(), forced, b"/")
 }
 
@@ -308,7 +395,7 @@ pub fn render_fallback(n: &RenderNode) -> bool {
 
 /// render_fallback, the devices under ROOT.
 pub fn render_fallback_in(n: &RenderNode, root: &[u8]) -> bool {
-    if !shell::env_or_empty("OMABOX_RENDER_NODE").is_empty() {
+    if !asked().is_empty() {
         return false;
     }
     let want = conf_want();
@@ -388,7 +475,11 @@ pub fn vram_note(
     }
     let node = n.rsplit(|&c| c == b'/').next().unwrap_or_default();
     let tail = match other {
-        Some((o, od)) => cat!("OMABOX_RENDER_NODE=", o, " for the other, ", od, ")"),
+        Some((o, od)) => {
+            let mut w = od.splitn(2, |&c| c == b' ');
+            let (d, s) = (w.next().unwrap_or_default(), w.next().unwrap_or_default());
+            cat!(up_on(o, d, s, driver), " for the other, ", od, ")")
+        }
         None => b"no other GPU here)".to_vec(),
     };
     Some(cat!(
@@ -886,6 +977,29 @@ pub fn nvidia_card_in(render: &[u8], sys: &[u8]) -> Option<Vec<u8>> {
         .find(|n| shell::re_match("^card[0-9]+$", n))
 }
 
+/// What `up` says of a box on NVIDIA render node N whose Vulkan apps cannot show a window (#713: a
+/// screen on an NVIDIA card keeps nvidia-modeset out of the box), when another GPU here can.
+pub fn vulkan_note(n: &RenderNode) -> Option<Vec<u8>> {
+    vulkan_note_in(n.as_bytes(), b"/")
+}
+
+/// vulkan_note, the devices under ROOT.
+pub fn vulkan_note_in(n: &[u8], root: &[u8]) -> Option<Vec<u8>> {
+    if render_driver_in(n, root) != b"nvidia" || nvidia_screens_off_in(root) {
+        return None;
+    }
+    let o = other_gpu_in(n, root).filter(|o| render_driver_in(o, root) != b"nvidia")?;
+    Some(cat!(
+        "note: Vulkan apps in this box show no window, or draw on the CPU: an NVIDIA card here has a screen connected; a box for them: ",
+        up_on(
+            &o,
+            &render_driver_in(&o, root),
+            &render_slot_in(&o, root),
+            b"nvidia"
+        )
+    ))
+}
+
 /// nvidia_screens_off: an NVIDIA card is here and none has a screen connected (#580, finding 909).
 /// `/dev/nvidia-modeset` is NVIDIA's mode-setting interface for every one of its GPUs, so a box gets
 /// it only then: every NVIDIA card lists its connectors and each reads `disconnected`. A card with
@@ -990,7 +1104,30 @@ mod tests {
         card("card2", "nvidia");
         status("card2", "DP-1", "connected");
         assert!(!nvidia_screens_off_in(&tb));
+        // no render node, no other GPU: nothing to point at (#713)
+        assert_eq!(vulkan_note_in(b"/dev/dri/renderD128", &tb), None);
         std::fs::remove_dir_all(&t).unwrap();
+    }
+
+    #[test]
+    fn another_gpu_by_name() {
+        let on = |od: &[u8], os: &[u8], d: &[u8]| {
+            String::from_utf8(up_on(b"/dev/dri/renderD130", od, os, d)).unwrap()
+        };
+        assert_eq!(
+            on(b"amdgpu", b"0000:03:00.0", b"nvidia"),
+            "omabox up --gpu amd --new"
+        );
+        // two of one kind: by its slot; no name for its driver: by its node
+        assert_eq!(
+            on(b"nvidia", b"0000:03:00.0", b"nvidia"),
+            "omabox up --gpu 0000:03:00.0 --new"
+        );
+        assert_eq!(
+            on(b"virtio_gpu", b"", b"nvidia"),
+            "OMABOX_RENDER_NODE=/dev/dri/renderD130 omabox up --new"
+        );
+        assert!(!ask_gpu(b"auto") && !ask_gpu(b"/dev/dri/card0") && !ask_gpu(b"geforce"));
     }
 
     #[test]
@@ -1101,7 +1238,7 @@ mod tests {
         assert_eq!(
             String::from_utf8(vram_note(n, b"nvidia", b"0000:01:00.0", (926, 16303), o).unwrap())
                 .unwrap(),
-            "note: GPU nvidia 0000:01:00.0 (renderD129) has 926 MB of 16303 MB of video memory free; boxes there may be slow or not start (OMABOX_RENDER_NODE=/dev/dri/renderD128 for the other, amdgpu 0000:03:00.0)"
+            "note: GPU nvidia 0000:01:00.0 (renderD129) has 926 MB of 16303 MB of video memory free; boxes there may be slow or not start (omabox up --gpu amd --new for the other, amdgpu 0000:03:00.0)"
         );
         assert!(
             vram_note(n, b"nvidia", b"s", (10, 16303), None)

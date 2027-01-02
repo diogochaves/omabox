@@ -795,7 +795,7 @@ pub const CPU_REPORT_AWK: &str = r#"
       tlast[key] = k; ttk[key] = $6; tbt[key] = $7; tnm[key] = $8; next }
     { key = $1 " " $2
       if (!(key in first)) { first[key] = k; base[key] = k == 1 ? $3 : 0; keys[++n] = key }
-      last[key] = k; tk[key] = $3; rss[key] = $4; pss[key] = $5; bp[key] = $6; nm[key] = $7 }
+      last[key] = k; tk[key] = $3; rss[key] = $4; pss[key] = $5; bp[key] = $6; nm[key] = $7; pk[key] = $8 == "" ? "-" : $8 }
     END {
       wall = k > 1 ? (t[k] - t[1]) / 1e9 : 0
       sorted = "sort -k1,1rn -k2,2n -k3,3n -k4,4rn -k5,5n | cut -d\" \" -f6-"
@@ -811,8 +811,8 @@ pub const CPU_REPORT_AWK: &str = r#"
         if (c < 0) c = 0
         started = first[key] > 1; exited = last[key] < k
         # Sorted on a prefix (cut off): the CPU and order of the process, then its threads by CPU.
-        printf "%.1f %d 0 0 0 p %s %s %s %.1f %d %s %d %d\n", c, i, substr(key, 1, index(key, " ") - 1), bp[key], nm[key], c,
-          rss[key], pss[key], started, exited | sorted
+        printf "%.1f %d 0 0 0 p %s %s %s %.1f %d %s %d %d %s\n", c, i, substr(key, 1, index(key, " ") - 1), bp[key], nm[key], c,
+          rss[key], pss[key], started, exited, pk[key] | sorted
         for (j = 1; j <= tn; j++) {
           tq = tkeys[j]; if (tpar[tq] != key) continue
           d = wall > 0 ? (ttk[tq] - tbase[tq]) / clk / wall * 100 : 0
@@ -833,7 +833,7 @@ pub const CPU_JSON_JQ: &str = r#"
       reduce ($r[] | select(.[0] == "p" or .[0] == "t")) as $x ([];
         if $x[0] == "p" then
           . + [{pid: ($x[2] | tonumber), host_pid: ($x[1] | tonumber), name: $x[3], cpu: ($x[4] | tonumber),
-            rss_kb: ($x[5] | tonumber), pss_kb: ($x[6] | n), started: ($x[7] == "1"), exited: ($x[8] == "1")}
+            rss_kb: ($x[5] | tonumber), pss_kb: ($x[6] | n), peak_rss_kb: ($x[9] | n), started: ($x[7] == "1"), exited: ($x[8] == "1")}
             + (if $threads == 1 then {threads: []} else {} end)]
         else .[length - 1].threads += [{tid: ($x[2] | tonumber), host_tid: ($x[1] | tonumber), name: $x[3], cpu: ($x[4] | tonumber),
           started: ($x[5] == "1"), exited: ($x[6] == "1")}] end) as $p |
@@ -845,9 +845,9 @@ pub const CPU_JSON_JQ: &str = r#"
 
 /// cpu_table: cpu's table.
 pub const CPU_TABLE_AWK: &str = r#"function mem(k) { if (k == "-") return "-"; return k >= 1048576 ? sprintf("%.2fG", k / 1048576) : sprintf("%.1fM", k / 1024) }
-    BEGIN { printf "  %-20s %8s %7s %9s %9s\n", "PROCESS", "PID", "CPU", "RSS", "PSS" }
+    BEGIN { printf "  %-20s %8s %7s %9s %9s %9s\n", "PROCESS", "PID", "CPU", "RSS", "PSS", "PEAK" }
     $1 == "p" { note = $8 && $9 ? "  (started and exited in the window)" : $8 ? "  (started in the window)" : $9 ? "  (exited in the window)" : ""
-      printf "  %-20s %8s %6.1f%% %9s %9s%s\n", $4, $3, $5, mem($6), mem($7), note; rows++ }
+      printf "  %-20s %8s %6.1f%% %9s %9s %9s%s\n", $4, $3, $5, mem($6), mem($7), mem($10 == "" ? "-" : $10), note; rows++ }
     $1 == "t" { note = $6 && $7 ? "  (started and exited in the window)" : $6 ? "  (started in the window)" : $7 ? "  (exited in the window)" : ""
       printf "    %-18s %8s %6.1f%%%s\n", $4, $3, $5, note }
     $1 == "total" { if (!rows) print "  (no processes)"

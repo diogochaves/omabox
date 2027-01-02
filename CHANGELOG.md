@@ -5,6 +5,14 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 
 ## Unreleased
 
+### Added
+- `omabox up --gpu amd|nvidia|intel|DRIVER|SLOT`: that GPU for one box, an error when it is not there. `OMABOX_RENDER_NODE`
+  takes the same names, and a value it cannot use is named with the GPUs there are
+  ([#691](https://github.com/diogochaves/omabox/issues/691)).
+- `up` says when Vulkan apps cannot show a window in the box it started (NVIDIA, with a screen on the card), and how to
+  start one where they can ([#713](https://github.com/diogochaves/omabox/issues/713)).
+- `omabox cpu`: each process's peak memory (`PEAK`, `peak_rss_kb`) ([#697](https://github.com/diogochaves/omabox/issues/697)).
+
 ### Changed
 - First guesses that got no hint, or a wrong one, name the command that does it: `hover`, `move`, `resize`, `theme`,
   `up --name`, `--name` for `-b`, `record start FILE`, `pointer move --window`. `omabox run BOX -d -- CMD` is refused before a

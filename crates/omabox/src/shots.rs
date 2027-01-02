@@ -1380,9 +1380,9 @@ pub fn zero_note(mons: &[u8], wayland_screen: bool, other: Option<&[u8]>) -> Vec
             None => (other.clone(), other.clone()),
         };
         m.extend(cat!(
-            "for a program that makes its own, a box on another GPU: OMABOX_RENDER_NODE=/dev/dri/",
-            n,
-            " omabox up --new (",
+            "for a program that makes its own, a box on another GPU: ",
+            crate::render::up_on(&n, &d, b"", b"nvidia"),
+            " (",
             n,
             " is ",
             d,

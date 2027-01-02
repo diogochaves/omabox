@@ -211,9 +211,9 @@ pub(super) fn check_run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
                 i += 1;
             }
             b"--size" | b"--plugin" | b"--net" | b"--allow" | b"--addr" | b"--from"
-            | b"--home-ram" | b"--hyprland" | b"--quickshell" | b"--omarchy" | b"--seed"
-            | b"--no-seed" | b"--monitor" | b"--theme-dir" | b"--theme" | b"--keep" | b"--env"
-            | b"--overlay" | b"--ro-bind" | b"--pkg" => {
+            | b"--home-ram" | b"--gpu" | b"--hyprland" | b"--quickshell" | b"--omarchy"
+            | b"--seed" | b"--no-seed" | b"--monitor" | b"--theme-dir" | b"--theme" | b"--keep"
+            | b"--env" | b"--overlay" | b"--ro-bind" | b"--pkg" => {
                 optarg(ctx, x, v)?;
                 upopts.push(x.clone());
                 upopts.push(args[i + 1].clone());
