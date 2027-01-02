@@ -15,7 +15,9 @@ Sections:
 - In short: on Omarchy a box is a full Omarchy desktop (its Hyprland config, shell, theme, tray,
   notifications, keyring); without Omarchy it is plain (Plain boxes, in builds.md). Read-only in it are the
   repo (same path), `--ro-bind`, `--plugin` and `--theme-dir` dirs, mise's toolchains and the fonts;
-  nothing else of the user's HOME. Mounting HOME, `~/.config/omarchy`, `/tmp`, secret stores or the
+  nothing else of the user's HOME: not a scratch folder with your scripts, nor a build folder outside the
+  repo (a shared `CARGO_TARGET_DIR`). Those need `--ro-bind DIR`, which only `up` takes: give it there, or the box
+  is made again. Mounting HOME, `~/.config/omarchy`, `/tmp`, secret stores or the
   runtime dir is refused: do not work around it. The box HOME is fake (`/home/sbx`, or your HOME's path in
   a desk box; `omabox path --home` on the host). The box's /run/user/$UID is `omabox path --run` on the host; the host's own
   is the real session's: never read app state there. Private session bus and keyring; audio: `up

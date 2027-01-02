@@ -43,6 +43,7 @@ Sections:
   one run: raw, it raises nothing (a `--window` must be on screen and uncovered). BTN is left (the default), right, middle, back or forward (a mouse's thumb buttons, also `side` and `extra`; `click X Y back` too). A button pressed with `down` stays
   down after the call, until an `up` (in a later call too): end every `down` with an `up`, or the
   box's next clicks are drags.
+- **Hover** (a tooltip, a highlight): `omabox pointer --window SEL -- move X Y`, then `omabox wait change` or a shot.
 - `omabox pointer hide` / `show`: the pointer out of every shot and recording of the box until `show`,
   over reloads and theme switches. It still moves, clicks and gives focus (focus follows it).
 - `omabox scroll [--window SEL | --in SHOT] [--wait] [--mod MODS] X Y DY [DX] [--source wheel|finger]`:
@@ -82,7 +83,9 @@ Sections:
   (`pointer move`, `click`, other `keys`), for a bind on a key's release (`hl.bind(KEY, fn, {release =
   true})`) or a gesture made while a key is held. One key each (`down:XF86Tools`, `down:super`,
   `down:a`). It joins the other keys as on a real keyboard: `down:super` then `keys a` fires SUPER+A,
-  `down:shift` types capitals; a held letter repeats in the focused app until another key is pressed.
+  `down:shift` types capitals (what moves meanwhile: `omabox shot --window app --burst 12 --every 150ms --sheet
+  --after -- keys down:Right -s 1500ms up:Right`, or `omabox frames -- keys down:Down -s 3s up:Down` for how
+  smoothly; never a loop of shots); a held letter repeats in the focused app until another key is pressed.
   A second `down:` of the same key, or an `up:` of one not held, is exit 1, before any key of that call
   is sent (`keys a up:super` with nothing held types nothing). A holder killed outright leaves its keys
   down: the next `keys` lets go of them, once, and says so (an `up:` of one is that release). A key still held goes with

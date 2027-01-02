@@ -304,7 +304,8 @@ itself (PATH, HOME, XDG_RUNTIME_DIR, XDG_*_HOME, WAYLAND_DISPLAY, DISPLAY, HYPRL
 LD_PRELOAD, OMABOX_BOX...), by any of them.
 @ up run
 --seed SRC:DEST: a file or folder of yours copied into the box HOME at DEST (.config/x or ~/.config/x)
-before its session starts, for a plugin that reads its config once at start; the same refusals as
+before its session starts, for an app or a plugin that reads its files at start (--seed
+DIR/config/app:.config/app --seed DIR/data/app:.local/share/app, never cp by hand); the same refusals as
 --ro-bind (no secret stores; nothing in ~/.config/omarchy but plugins/ and themes/). A copy: the
 box's changes stay in the box; a link already in DEST is replaced, never written through. A link
 in it that leads into your HOME (or to `/`, `/home`), to a file you can write, to your session's

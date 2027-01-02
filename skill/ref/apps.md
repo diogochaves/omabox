@@ -2,7 +2,8 @@
 
 The safety rules are in `SKILL.md` ("Never"), some spelled out here; nothing here relaxes them.
 
-Read it for an app started from the launcher like a desktop app, or a test suite that touches the desktop.
+Read it for an app started from the launcher like a desktop app, an app with the user's data, something that
+moves (`shot --burst`, a recording), or a test suite that touches the desktop.
 
 Sections:
 
@@ -46,6 +47,11 @@ Sections:
   there: `omabox look app --ro-bind DIR -- DIR/App.AppImage` (its folder mounted: a download in a
   scratch folder is not in the box). An old type-1 AppImage ignores the variable: unpack it on the
   host (`App.AppImage --appimage-extract`) and run `squashfs-root/AppRun`.
+- **An app with config or data of the user's**: `omabox up --ro-bind DIR/library --seed DIR/config/app:.config/app
+  --seed DIR/data/app:.local/share/app`: a folder mounted read-only, and copies in the box HOME before anything
+  starts. Not `cp` into `$(omabox path --home)`: if `up` failed that is empty, and the copy goes to your own `/`.
+- **Again after a build or with another setting**: `omabox run -d --replace --wait -- ./app`, which stops the one
+  before and waits for it, also when only the environment differs. Not `pkill` and a sleep.
 - **From the launcher** (desktop entry, icon, app id): put `myapp.desktop` in
   `.local/share/applications/` under `omabox path --home`, its icon in
   `.local/share/icons/hicolor/SIZE/apps/`, and, when `Exec` names a command, a wrapper of
