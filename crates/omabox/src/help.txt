@@ -1623,7 +1623,8 @@ is "no frame" and not one long late frame, and a stall is not hidden either. Mea
 at a time, and read late frames as "the screen showed nothing new for that long".
 What the numbers do not mean: a frame's time is when the compositor handed it to its output (in a
 headless box there is no monitor: no page flip is timed), and a headless box draws at its mode's
-rate (`omabox mode`), so set the mode to the monitor you mean. An interactive box draws when your
+rate (`omabox mode`), so set the mode to the monitor you mean: `up --size host` is yours, and frames says
+so when the box is slower than it. An interactive box draws when your
 compositor lets it: hidden, about 15 frames a second whatever it shows, which is your compositor's
 pace and not the box's cost (said under the report). On software rendering (a box whose apps or
 compositor have no GPU) they are the CPU's times, said too. Other boxes on the same GPU slow the

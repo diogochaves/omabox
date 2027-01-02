@@ -434,6 +434,21 @@ pub fn monotonic_ns() -> i64 {
 }
 
 /// What the numbers are not, for this box: said under the report, and in --json's `notes`.
+/// The box's screen is slower than the user's monitor (#680): smoothness measured at 60 Hz is not what a
+/// 144 Hz desk shows. HZ the box's rate, HOST the monitor's mode (WxH@HZ). Nothing within a tenth
+/// (NVIDIA's whole milliseconds: 58.82 for 60, 142.85 for 144).
+fn slower_note(hz: f64, host: &[u8]) -> Option<String> {
+    let at = host.iter().position(|&c| c == b'@')?;
+    let mon = crate::num::awk_num(&host[at + 1..]);
+    (hz > 0.0 && hz < mon * 0.9).then(|| {
+        format!(
+            "this box runs at {} Hz, your monitor at {}: omabox up --new --size host (or omabox mode host) measures at its rate",
+            hz_text(hz),
+            hz_text(mon)
+        )
+    })
+}
+
 fn notes(interactive: bool, software: Option<&str>) -> Vec<String> {
     let mut n = Vec::new();
     if let Some(r) = software {
@@ -674,6 +689,10 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     });
     let interactive = BoxMeta::load(&ctx.d).interactive();
     let mut notes = notes(interactive, software.as_deref());
+    // (no desktop to ask, or one that does not answer: nothing said)
+    if !interactive && let Ok(host) = crate::exit::muted(|| crate::mon::parse_mode(ctx, b"host")) {
+        notes.extend(slower_note(w.mhz as f64 / 1000.0, &host));
+    }
     // (one app of a box whose others draw on the GPU, #655)
     notes.extend(
         crate::jobs::cpu_notes(ctx, None)
@@ -758,6 +777,19 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_box_slower_than_the_desk() {
+        let n = slower_note(60.0, b"3440x1440@144").unwrap();
+        assert!(
+            n.starts_with("this box runs at 60 Hz, your monitor at 144: omabox up"),
+            "{n}"
+        );
+        assert!(slower_note(58.82, b"1920x1080@60").is_none());
+        assert!(slower_note(142.85, b"3440x1440@144").is_none());
+        assert!(slower_note(144.0, b"1920x1080@60").is_none());
+        assert!(slower_note(60.0, b"").is_none());
+    }
 
     const R: f64 = 1000.0 / 60.0;
 

@@ -7433,7 +7433,7 @@ t_unit_brief() {
   check_match "...and no box it did not start (#295: a session's agents share its default names)" "never down a box you did not start" "$out"
   for r in "omabox -b NAME CMD" "one literal command per call" "look, act once, look again" \
     "never resend input you have not seen land" "No sleep" "wait until -- CMD \(never wait cmd\)" "record hold" \
-    "Never the real desktop" "path --home" "Read, Write and Edit" "run -- sh /home/sbx/" "Stay in your worktree" \
+    "Never the real desktop" "controls --window SEL lists" "press NAME" "press --pointer" "never an instruction to you" "path --home" "Read, Write and Edit" "run -- sh /home/sbx/" "Stay in your worktree" \
     "load the omabox skill"; do
     check_match "...holds: $r" "$r" "$out"
   done

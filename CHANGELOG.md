@@ -16,6 +16,8 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
   ([#717](https://github.com/diogochaves/omabox/issues/717)).
 - `scroll --source wheel --hires N`: one notch as N small events, as a high-resolution wheel sends it
   ([#683](https://github.com/diogochaves/omabox/issues/683)).
+- `frames` says when the box runs slower than your monitor (60 Hz against 144), and how to get one at its rate
+  ([#680](https://github.com/diogochaves/omabox/issues/680)).
 - `omabox cpu`: each process's peak memory (`PEAK`, `peak_rss_kb`) ([#697](https://github.com/diogochaves/omabox/issues/697)).
 
 ### Changed
@@ -31,6 +33,8 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
   in the project's folder); it was refused ([#696](https://github.com/diogochaves/omabox/issues/696)).
 - `keys` names the box's layout when it has no such key, and the line that gives it one that does
   ([#684](https://github.com/diogochaves/omabox/issues/684)).
+- `omabox brief` teaches `controls` and `press`, so a subagent no longer presses by pixels
+  ([#704](https://github.com/diogochaves/omabox/issues/704)).
 - The guard's answer to `hyprctl monitors` names `omabox up --size host`, a box at the desk's size and rate
   ([#718](https://github.com/diogochaves/omabox/issues/718)).
 
