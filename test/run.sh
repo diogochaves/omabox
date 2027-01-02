@@ -3163,7 +3163,7 @@ t_unit_version() {
   # pre-approved controls and press (66 bytes of allowed-tools, the body tightened to make room for
   # its press line): the whole file's cap (CAPS in test/docs.sh) grew by what the body could not give back.
   local sk_body; sk_body=$(awk 'f >= 2; /^---$/ && f < 2 { f++ }' "$ROOT/skill/SKILL.md")
-  check "...and stays short (its body under 4 250 bytes: #143, #270, #464, #595)" test "$(wc -c <<<"$sk_body")" -lt 4250
+  check "...and stays short (its body under 4 370 bytes: #143, #270, #464, #595)" test "$(wc -c <<<"$sk_body")" -lt 4370
   # #699: an agent decides from the description alone, and "REQUIRED" won over the user's own word.
   local sk_desc; sk_desc=$(sed -n 's/^description: //p' "$ROOT/skill/SKILL.md")
   check "the description gives way to the user's word, theirs or their file's (#699)" \

@@ -29,7 +29,7 @@ from urllib.parse import unquote
 root, security_line = sys.argv[1], int(sys.argv[2])
 # In bytes. SKILL.md is loaded whole by every agent's task (finding 723): its cap grows only with what it must
 # say. The others have about 10% to spare: over it, move something out rather than raise the cap.
-CAPS = {"README.md": 10240, "AGENTS.md": 7900, "CONTRIBUTING.md": 8192, "skill/SKILL.md": 6064}
+CAPS = {"README.md": 10240, "AGENTS.md": 7900, "CONTRIBUTING.md": 8192, "skill/SKILL.md": 6180}
 FINDING_CAP, FINDING_FROM = 3072, 932  # the older findings are exempt
 REPO = re.compile(r"https://github\.com/diogochaves/omabox/(?:blob|tree|raw)/main/")
 

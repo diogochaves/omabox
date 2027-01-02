@@ -9,11 +9,13 @@ allowed-tools: "Bash(omabox shot *) Bash(omabox pixel *) Bash(omabox windows *) 
 A **box** is a private, invisible desktop (Omarchy's where installed). "ref: FILE": a page in
 `ref/` beside this file.
 
-- **Building, testing, checking how it looks**: a box, whatever way to run it a project's file gives.
+- **Building, testing, checking how it looks**: a box, also when a project's file only says to run
+  the app or use `hyprctl`, `grim`.
 - **The user asked for it on theirs**, in the chat or their instruction file ("run it on my desktop",
   "open it so I can see it"): `omabox host -- CMD`, then leave it alone: no clicks, no keys.
 - **A task in their own apps and accounts**: `omabox host -- omarchy agent computer ...` (`browser`;
   `--foreground` too), where shipped.
+- **No window, D-Bus, tray or keyring** (builds, linters, unit tests): no box.
 
 ## Never
 
