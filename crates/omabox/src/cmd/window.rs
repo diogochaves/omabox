@@ -57,6 +57,23 @@ impl Act {
             None => true,
         }
     }
+
+    /// The floating ACT leaves the window in, as `windows --json` says it; None: as it was.
+    fn floats(self) -> Option<&'static [u8]> {
+        match self {
+            Act::Tile => Some(b"false"),
+            Act::Size(..) | Act::Float => Some(b"true"),
+            _ => None,
+        }
+    }
+
+    /// Whether the window NOW is pinned as ACT asks (always, for the others).
+    fn pin_ok(self, now: &[u8]) -> bool {
+        match self {
+            Act::Pin(on) => (jq_r(".pinned // false", now) == b"true") == on,
+            _ => true,
+        }
+    }
 }
 
 /// `--fullscreen`'s and `--maximize`'s word: none or `on` sets, `off` leaves; None for another.
@@ -138,6 +155,69 @@ pub fn lua(addr: &[u8], act: Act) -> Vec<u8> {
             "', window = w }), 'hl.dsp.window.fullscreen')"
         ),
         Act::Pin(on) => cat!(head, lua_pin(on)),
+    }
+}
+
+/// ACT done to the window W (an element of box_windows) at ADDR by the box's Hyprland (not when DISPATCH is
+/// false: it is so already), and the window as the box has it then. Refused, or closed meanwhile: said.
+pub fn apply(ctx: &Ctx, w: &[u8], addr: &[u8], act: Act, dispatch: bool) -> Res<Vec<u8>> {
+    if dispatch {
+        let r = on_box(
+            ctx,
+            &[
+                b"timeout".to_vec(),
+                HYPR_LIMIT.as_bytes().to_vec(),
+                b"hyprctl".to_vec(),
+                b"eval".to_vec(),
+                lua(addr, act),
+            ],
+            true,
+            Out::Capture(None),
+            ErrTo::Out,
+        );
+        let res = shell::subst(&r.out);
+        if res != b"ok" {
+            if !hypr_answers_in(ctx, "1")? {
+                let t = hung_text(ctx, "")?;
+                return Err(ctx.die(t));
+            }
+            return Err(ctx.die(cat!(
+                "window: box '",
+                ctx.name,
+                "''s Hyprland refused it for ",
+                win_desc(w),
+                ": ",
+                res
+            )));
+        }
+    }
+    // As the box has it now: floating (or in the mode) as asked, the same place and size twice
+    // 100 ms apart (an app's own limits may change what it took), 2 s at most.
+    let want_float = act.floats();
+    let done = |now: &[u8]| {
+        want_float.is_none_or(|f| jq_r(".floating", now) == f)
+            && act.pin_ok(now)
+            && act.mode_ok(&jq_r(r#".fullscreenMode // "none""#, now))
+    };
+    let sel = [addr.to_vec()];
+    let deadline = after(2);
+    let mut last: Vec<u8> = Vec::new();
+    loop {
+        crate::sig::sleep(Duration::from_millis(100));
+        let wins = box_windows(ctx, None)?;
+        let hits = crate::win::win_hits(&wins, &sel).unwrap_or_default();
+        if jq_length(&hits) != b"1" {
+            return Err(ctx.die(cat!("window: ", win_desc(w), " closed meanwhile")));
+        }
+        let now = jq::jq(&["-c", ".[0]"], Some(&hits), jq::Err::Inherit).text();
+        let geom = jq_r(
+            r#""\(.floating) \(.pinned) \(.fullscreenMode) \(.at) \(.size)""#,
+            &now,
+        );
+        if (geom == last && done(&now)) || past(deadline) {
+            return Ok(now);
+        }
+        last = geom;
     }
 }
 
@@ -308,72 +388,9 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         Act::Pin(on) => on == pinned_was,
         _ => act.mode_ok(&mode_was) && act.mode().is_some(),
     };
-    if !as_asked {
-        let r = on_box(
-            ctx,
-            &[
-                b"timeout".to_vec(),
-                HYPR_LIMIT.as_bytes().to_vec(),
-                b"hyprctl".to_vec(),
-                b"eval".to_vec(),
-                lua(&addr, act),
-            ],
-            true,
-            Out::Capture(None),
-            ErrTo::Out,
-        );
-        let res = shell::subst(&r.out);
-        if res != b"ok" {
-            if !hypr_answers_in(ctx, "1")? {
-                let t = hung_text(ctx, "")?;
-                return Err(ctx.die(t));
-            }
-            return Err(ctx.die(cat!(
-                "window: box '",
-                ctx.name,
-                "''s Hyprland refused it for ",
-                win_desc(&w),
-                ": ",
-                res
-            )));
-        }
-    }
-    // As the box has it now: floating (or in the mode) as asked, the same place and size twice
-    // 100 ms apart (an app's own limits may change what it took), 2 s at most.
-    let want_float: Option<&[u8]> = match act {
-        Act::Tile => Some(b"false"),
-        Act::Size(..) | Act::Float => Some(b"true"),
-        _ => None,
-    };
-    let pin_ok = |now: &[u8]| match act {
-        Act::Pin(on) => (jq_r(".pinned // false", now) == b"true") == on,
-        _ => true,
-    };
-    let done = |now: &[u8]| {
-        want_float.is_none_or(|f| jq_r(".floating", now) == f)
-            && pin_ok(now)
-            && act.mode_ok(&jq_r(r#".fullscreenMode // "none""#, now))
-    };
-    let sel = [addr.clone()];
-    let deadline = after(2);
-    let mut last: Vec<u8> = Vec::new();
-    let now = loop {
-        crate::sig::sleep(Duration::from_millis(100));
-        let wins = box_windows(ctx, None)?;
-        let hits = crate::win::win_hits(&wins, &sel).unwrap_or_default();
-        if jq_length(&hits) != b"1" {
-            return Err(ctx.die(cat!("window: ", win_desc(&w), " closed meanwhile")));
-        }
-        let now = jq::jq(&["-c", ".[0]"], Some(&hits), jq::Err::Inherit).text();
-        let geom = jq_r(
-            r#""\(.floating) \(.pinned) \(.fullscreenMode) \(.at) \(.size)""#,
-            &now,
-        );
-        if (geom == last && done(&now)) || past(deadline) {
-            break now;
-        }
-        last = geom;
-    };
+    let now = apply(ctx, &w, &addr, act, !as_asked)?;
+    let want_float = act.floats();
+    let pin_ok = |now: &[u8]| act.pin_ok(now);
     if json {
         let r = jq::jq(
             &["-c", crate::jqprog::WINDOWS_JSON_JQ],

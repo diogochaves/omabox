@@ -19204,6 +19204,16 @@ from them.
     - *Rejected*: taking without -s and scaling on the host with magick: another filter, so a frame would no longer be the
       shot's own image (t_burst compares them), and the PNG of the full size is still made.
 
+997. **A tiled window floated and tiled again does not go back to its tile** (2027-01-02, #675). Hyprland 0.57.2 puts it where
+    a new window would go, so after `window --size` and `--tile` the windows beside it have changed places and sizes. For
+    `shot --sizes`, `omabox-burst place` opens an empty window on that workspace, which is swapped (`hl.dsp.window.swap` with
+    `window` and `target`) into the tile; on the way back the window is tiled, swapped with it, and the empty one closed.
+    - Seen right in dwindle, scrolling and master, on a hidden and a special workspace. In master a new window takes the
+      first place and moves the others round: after it closes, each tile not where it was is swapped with the one in it.
+    - A window opened or swapped under a fullscreen or maximized one takes it out of that: unset before, set again after.
+    - The placeholder ends when its stdin closes, so with omabox however that ends. Only a KILL leaves the window floating.
+    - *Rejected*: building the dwindle tree again from the rectangles (one layout only, every window floated on the way).
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.

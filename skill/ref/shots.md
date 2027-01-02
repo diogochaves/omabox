@@ -141,7 +141,10 @@ Sections:
   events come once and a shell or widget that works on each event is not held up at any pace (a grim
   a frame stalled its timers). `N of M frames identical to the one before` on stderr: nothing new
   drawn between them.
-- Several shots to compare (an app at several sizes, in several themes or languages, a flow's steps):
+- An app at several sizes: `omabox shot --window app --sizes 1280x800,700x900,640x460 --sheet -o DIR`: each
+  size set, waited for and shot, one sheet labelled with the sizes it took (its smallest can win, said), and the
+  window back as it was. No loop of `window --size` and `shot`.
+- Several shots to compare (an app in several themes or languages, a flow's steps):
   `omabox sheet a.png b.png c.png -o all.png`, one picture to read instead of one each, numbered and
   named under each (`dark/home.png` and `light/home.png` by their paths). No box needed, no script of
   your own. Take each with `shot --window SEL`, which fails when the app is gone; a shot of the screen

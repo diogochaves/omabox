@@ -27,21 +27,7 @@ pub(super) fn burst_run(
         ));
     }
     if s.out.is_empty() {
-        // A folder of its own (#167), to the millisecond, made here (no -p): two bursts started
-        // together never share one.
-        let tmp = shell::env("TMPDIR")
-            .filter(|t| !t.is_empty())
-            .unwrap_or(b"/tmp".to_vec());
-        let base = cat!(tmp, "/omabox-", ctx.name, "-burst-", hms_ms());
-        let mut k = 1;
-        s.out = base.clone();
-        while std::fs::create_dir(shell::path(&s.out)).is_err() {
-            if std::fs::symlink_metadata(shell::path(&s.out)).is_err() {
-                return Err(ctx.die(cat!("shot --burst: cannot make ", s.out)));
-            }
-            k += 1;
-            s.out = cat!(base, "-", n(k));
-        }
+        s.out = new_folder(ctx, "burst")?;
     } else {
         let p = shell::path(&s.out);
         if p.exists() && !p.is_dir() {

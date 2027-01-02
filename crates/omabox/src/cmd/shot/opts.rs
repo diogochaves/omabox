@@ -37,6 +37,8 @@ pub(super) struct Opts {
     /// --grid N, --cell C3[:D3]
     pub grid: Option<i64>,
     pub cell: Option<Span>,
+    /// --sizes, the window's sizes to shoot (#675); empty: none asked.
+    pub sizes: Vec<(u32, u32)>,
     /// --cols N, the pictures a row of --sheet (#692).
     pub cols: Option<usize>,
     /// --burst N, 2-200, and what goes with it: --every (ms; 0 back to back), --sheet, --diff,
@@ -207,6 +209,11 @@ pub(super) fn parse(ctx: &mut Ctx, args: &[Vec<u8>], host: &Host) -> Res<Opts> {
                 }
                 i += 1;
             }
+            b"--sizes" => {
+                optarg(ctx, a, v)?;
+                o.sizes = super::sizes::sizes_arg(ctx, &val())?;
+                i += 1;
+            }
             b"--sheet" => o.sheet = true,
             b"--cols" => {
                 optarg(ctx, a, v)?;
@@ -282,10 +289,12 @@ fn together(ctx: &mut Ctx, o: &mut Opts, host: &Host) -> Res<()> {
     if o.fit == b"0" {
         o.fit.clear();
     }
-    if o.burst.is_some() {
+    if !o.sizes.is_empty() {
+        sizes_alone(ctx, o)?;
+    } else if o.burst.is_some() {
         burst_after(ctx, o)?;
     } else if !(o.every.is_none() && !o.sheet && !o.diff && o.after.is_empty()) {
-        return Err(ctx.die("shot: --every, --sheet, --diff and --after go with --burst N"));
+        return Err(ctx.die("shot: --every, --sheet, --diff and --after go with --burst N (--sheet with --sizes too)"));
     }
     if o.cols.is_some() && !o.sheet {
         return Err(ctx.die("shot: --cols goes with --sheet"));
@@ -349,6 +358,31 @@ fn together(ctx: &mut Ctx, o: &mut Opts, host: &Host) -> Res<()> {
     } else if o.cell.is_some() {
         return Err(ctx.die(
             "shot: --cell goes with --grid N, the grid it is a cell of (shot --grid 8 --cell C3)",
+        ));
+    }
+    Ok(())
+}
+
+/// --sizes' own refusals (#675): it is of one window, whole, and its files go in a folder.
+fn sizes_alone(ctx: &Ctx, o: &Opts) -> Res<()> {
+    if o.sels.is_empty() {
+        return Err(ctx.die(
+            "shot: --sizes goes with --window SEL (or --active), the window to size (the screen's: omabox mode)",
+        ));
+    }
+    if o.burst.is_some() || o.every.is_some() || o.diff || !o.after.is_empty() {
+        return Err(ctx.die("shot: --sizes or --burst, not both"));
+    }
+    if o.g.is_some()
+        || !o.monitor.is_empty()
+        || !o.zoom.is_empty()
+        || o.grid.is_some()
+        || o.cell.is_some()
+        || o.changed
+        || o.json
+    {
+        return Err(ctx.die(
+            "shot: --sizes takes --window, --sheet, --cols, --fit and -o DIR: not -g, --monitor, --zoom, --grid, --changed or --json",
         ));
     }
     Ok(())

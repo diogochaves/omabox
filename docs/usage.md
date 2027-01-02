@@ -37,6 +37,7 @@ omabox press Name --text Ada --enter   # a field filled and read back, Return ty
 omabox tray click myapp sync           # a tray menu's row clicked over the box's bus; omabox tray lists them
 omabox shot --changed --window myapp   # only what changed since its last shot, cropped
 omabox sheet dark.png light.png -o both.png   # PNGs you have on one sheet, each named under it (--cols N, --fit N)
+omabox shot --window myapp --sizes 1280x800,700x900 --sheet   # one window at several sizes, on one sheet
 omabox shot --burst 12 --sheet --after -- keys super+space   # a transition in frames
 omabox up --stock                      # Omarchy as a new user sees it: none of your look (a showcase)
 omabox up --clean                      # --stock, frozen: a desktop where only what is tested moves (no clock, pointer, network)

@@ -36,14 +36,16 @@ mod burst;
 mod changed;
 mod opts;
 mod resolve;
+mod sizes;
 #[cfg(test)]
 mod tests;
 
 use burst::burst_run;
 use changed::changed;
 pub use opts::fit_arg;
-use opts::{host_here, parse};
+use opts::{Opts, host_here, parse};
 use resolve::{Size, resolve};
+use sizes::sizes_run;
 
 pub const BOX_BURST: &str = "/opt/omabox/bin/omabox-burst";
 
@@ -189,6 +191,8 @@ struct Shot {
     /// "X Y W H" as -g's words: a crop of the screen there.
     layer: Vec<u8>,
     lrect: Option<[Vec<u8>; 4]>,
+    /// run_as's QUIET.
+    quiet: bool,
 }
 
 impl Shot {
@@ -536,10 +540,37 @@ fn sh_e(rc: i32) -> Res<()> {
     crate::cmd::hyprctl::code(rc)
 }
 
+/// A folder of its own for --KIND (#167), to the millisecond, made here (no -p): two started together
+/// never share one.
+fn new_folder(ctx: &Ctx, kind: &str) -> Res<Vec<u8>> {
+    let tmp = shell::env("TMPDIR")
+        .filter(|t| !t.is_empty())
+        .unwrap_or(b"/tmp".to_vec());
+    let base = cat!(tmp, "/omabox-", ctx.name, "-", kind, "-", hms_ms());
+    let mut k = 1;
+    let mut dir = base.clone();
+    while std::fs::create_dir(shell::path(&dir)).is_err() {
+        if std::fs::symlink_metadata(shell::path(&dir)).is_err() {
+            return Err(ctx.die(cat!("shot --", kind, ": cannot make ", dir)));
+        }
+        k += 1;
+        dir = cat!(base, "-", n(k));
+    }
+    Ok(dir)
+}
+
 /// shot's words read (parse), what they mean against the box (resolve), then the frames: a burst,
 /// or one capture (--changed's and --grid's to a file of omabox's first).
 pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
+    run_as(ctx, args, false)
+}
+
+/// run; QUIET: nothing said of a shot that went well, for --sizes, which says each its own way.
+fn run_as(ctx: &mut Ctx, args: &[Vec<u8>], quiet: bool) -> Res<()> {
     let mut o = parse(ctx, args, &host_here())?;
+    if !o.sizes.is_empty() {
+        return sizes_run(ctx, &o);
+    }
     let (
         mut s,
         Size {
@@ -549,6 +580,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             scaled,
         },
     ) = resolve(ctx, &mut o)?;
+    s.quiet = quiet;
     // --no-pointer (#228): hidden from the first frame on, shown again when this omabox ends. A
     // window's own pixels never have it.
     if o.nopointer && s.win.is_empty() {
@@ -1153,6 +1185,9 @@ fn capture(ctx: &mut Ctx, s: &mut Shot, _long: i64, lw: i64, lh: i64, scaled: bo
             (s.ref_key(), p.unwrap_or(b"-".to_vec()))
         };
         shot_ref_save(ctx, &s.file, &key, &s.win, [&s.out, &mode, &geo, &ptr])?;
+    }
+    if s.quiet {
+        return Ok(());
     }
     // One line on stderr when image pixels are not screen pixels (cropped or scaled).
     let mut k = Vec::new();

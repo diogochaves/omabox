@@ -39,6 +39,7 @@ omabox: a contained, invisible Hyprland desktop for agents, Omarchy's or plain.
               [--changed [--since SHOT] [--ignore "X,Y WxH"]...]    only what changed since the last shot of it
               [--grid N [--cell C3]]                  lettered cells to aim with, no tree; --cell: that cell, closer
               [--burst N [--every DURATION] [--diff] [--sheet [--cols N]] [-o DIR] [--after -- ACTION...]]   frames over time
+              [--window SEL --sizes WxH,WxH... [--sheet [--cols N]] [-o DIR]]   one window at several sizes, then as it was
   omabox sheet A.png B.png... -o OUT.png [--cols N] [--fit N]   PNGs you have on one contact sheet, each named under it (no box needed)
   omabox record [-b NAME] (start [-o FILE] [--monitor NAME|all] [--fps 30] [--crf 18] [--no-pointer] [--audio] [--glide DURATION]
                 | mark TEXT [--hold DURATION] | hold DURATION | stop [SHEET] [POLISH] | status [--json])   a video of the screen
@@ -894,6 +895,14 @@ since): a whole shot, said why. A caret blinking alone (4 px thin, 40 long at mo
 pointer was before it moved are not changes; --ignore "X,Y WxH" (up to 16, in the shot's
 coordinates: the window's with --window, the screen's with --layer) leaves out an animation or a
 caret elsewhere. --since SHOT compares with that whole shot instead (not from a jail).
+@ shot window
+`shot --window SEL --sizes 1280x800,700x900,640x460 --sheet` shoots one window at each size (WxH in
+layout pixels, up to 24): floated at it, waited for until still (5 s at most, said past that), and
+written to -o DIR (or a new folder) as WxH.png by the size asked, one line each: its path and the size
+the window took, which its app's smallest or largest may keep from the one asked (said). --sheet adds
+DIR/sheet.png, each picture labelled with the size it took; --fit N is the shots'. The window then goes
+back to its size, place, tile (the windows beside it too) and fullscreen, on a signal as well. One that
+goes away on the way is an error, exit 1, the shots before it kept. Not a window in a group.
 @ sheet
 `sheet` puts PNGs you already have side by side, up to 4 a row (--cols N: that many; 1 is one under
 another), each with its number and name under it, as wide as a sheet of 2000 px a side leaves it (two

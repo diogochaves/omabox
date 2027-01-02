@@ -5,6 +5,11 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 
 ## Unreleased
 
+### Added
+- `shot --window SEL --sizes 1280x800,700x900,640x460 --sheet` shoots one window at each size, waited for until still, and
+  puts them on one sheet labelled with the sizes it took. The window goes back to its size, its place or its tile (the
+  windows beside it too), on a signal as well ([#675](https://github.com/diogochaves/omabox/issues/675)).
+
 ### Changed
 - `keys` and `click` with `--window SEL --shot` give that window's own pixels, as `shot --window` does, and `click --layer
   NAME --find TEXT --shot` the layer's: it was the whole screen. `-g` crops the picture too, and `--fit N` goes beside

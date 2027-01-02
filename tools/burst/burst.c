@@ -48,6 +48,11 @@
 // frame without them) into one buffer, never read: 8x8 of the output's corner at scale 1, else (or
 // with --whole) the whole output, which costs the compositor a read-back each frame (fw_capture).
 //
+//   omabox-burst place TITLE
+//
+// And a third (#675, finding 997): an empty, transparent window (app-id omabox-place) that lasts until
+// stdin closes. `omabox shot --sizes` swaps it into a tiled window's place while that one floats.
+//
 // The image is made as grim 1.5 makes it (its render and PNG writer below), so a frame is a grim shot
 // of the same moment. Those parts are grim's, under its licence:
 //   Copyright (c) 2018 emersion. MIT License: permission is hereby granted, free of charge, to any
@@ -86,6 +91,7 @@
 #include "ext-image-copy-capture-v1-client-protocol.h"
 #include "wlr-screencopy-unstable-v1-client-protocol.h"
 #include "xdg-output-unstable-v1-client-protocol.h"
+#include "xdg-shell-client-protocol.h"
 #include "../common/box.h"
 #include "../common/roundtrip.h"
 
@@ -128,6 +134,8 @@ struct toplevel {
 
 static struct wl_display *display;
 static struct wl_shm *shm;
+static struct wl_compositor *compositor;
+static struct xdg_wm_base *wm_base;
 static struct zxdg_output_manager_v1 *xdg_manager;
 static struct zwlr_screencopy_manager_v1 *screencopy;
 static uint32_t screencopy_version;
@@ -152,7 +160,8 @@ static struct {
 
 static void usage(void) {
     fprintf(stderr, "usage: omabox-burst -n N [-e MS] [--prime MS] [-g \"X,Y WxH\"] [-T ID] [-s SCALE] [-l LEVEL]\n"
-                    "       omabox-burst frames [--output NAME] [--for MS] [--tied]\n");
+                    "       omabox-burst frames [--output NAME] [--for MS] [--tied]\n"
+                    "       omabox-burst place TITLE\n");
     exit(2);
 }
 
@@ -581,6 +590,10 @@ static void global(void *data, struct wl_registry *reg, uint32_t name, const cha
     (void)data;
     if (!strcmp(iface, wl_shm_interface.name)) {
         shm = wl_registry_bind(reg, name, &wl_shm_interface, 1);
+    } else if (!strcmp(iface, wl_compositor_interface.name)) {
+        compositor = wl_registry_bind(reg, name, &wl_compositor_interface, 1);
+    } else if (!strcmp(iface, xdg_wm_base_interface.name)) {
+        wm_base = wl_registry_bind(reg, name, &xdg_wm_base_interface, 1);
     } else if (!strcmp(iface, zxdg_output_manager_v1_interface.name)) {
         xdg_manager = wl_registry_bind(reg, name, &zxdg_output_manager_v1_interface, version > 2 ? 2 : version);
     } else if (!strcmp(iface, wl_output_interface.name) && !started && nouts < MAX_OUTPUTS) {
@@ -990,6 +1003,52 @@ static int frames_main(int argc, char **argv) {
     return 0;
 }
 
+// ---- place: a window that holds a tiled one's place (#675) -------------------------------------------
+
+static struct {
+    struct wl_surface *surface;
+    struct buffer buf;
+    int32_t w, h;
+} pl;
+
+static void pl_ping(void *d, struct xdg_wm_base *wm, uint32_t serial) { (void)d; xdg_wm_base_pong(wm, serial); }
+static const struct xdg_wm_base_listener pl_wm_listener = {pl_ping};
+static void pl_top_configure(void *d, struct xdg_toplevel *t, int32_t w, int32_t h, struct wl_array *states) {
+    (void)d; (void)t; (void)states;
+    pl.w = w > 0 ? w : 100;
+    pl.h = h > 0 ? h : 100;
+}
+static void pl_top_close(void *d, struct xdg_toplevel *t) { (void)d; (void)t; exit(0); }
+static const struct xdg_toplevel_listener pl_top_listener = {.configure = pl_top_configure, .close = pl_top_close};
+static void pl_configure(void *d, struct xdg_surface *s, uint32_t serial) {
+    (void)d;
+    xdg_surface_ack_configure(s, serial);
+    buffer_fit(&pl.buf, WL_SHM_FORMAT_ARGB8888, pl.w, pl.h, pl.w * 4);   // (new memory is zeros: nothing to see)
+    wl_surface_attach(pl.surface, pl.buf.wl, 0, 0);
+    wl_surface_damage(pl.surface, 0, 0, INT32_MAX, INT32_MAX);
+    wl_surface_commit(pl.surface);
+}
+static const struct xdg_surface_listener pl_listener = {pl_configure};
+
+static int place_main(const char *title) {
+    display = wl_display_connect(NULL);
+    if (!display) fail("cannot connect to $WAYLAND_DISPLAY");
+    wl_registry_add_listener(wl_display_get_registry(display), &registry_listener, NULL);
+    if (omabox_roundtrip(display, FRAME_MS) < 0) fail("the compositor did not answer");
+    if (!shm || !compositor || !wm_base) fail("the compositor offers no wl_shm, wl_compositor or xdg_wm_base");
+    xdg_wm_base_add_listener(wm_base, &pl_wm_listener, NULL);
+    pl.surface = wl_compositor_create_surface(compositor);
+    struct xdg_surface *xs = xdg_wm_base_get_xdg_surface(wm_base, pl.surface);
+    xdg_surface_add_listener(xs, &pl_listener, NULL);
+    struct xdg_toplevel *top = xdg_surface_get_toplevel(xs);
+    xdg_toplevel_add_listener(top, &pl_top_listener, NULL);
+    xdg_toplevel_set_app_id(top, "omabox-place");
+    xdg_toplevel_set_title(top, title);
+    wl_surface_commit(pl.surface);
+    while (!fw_pump(1000, 1)) {}
+    return 0;
+}
+
 int main(int argc, char **argv) {
     main_thread = pthread_self();
     // Only ever inside a box (omabox runs it there): from a host shell it would take the real desktop.
@@ -999,6 +1058,7 @@ int main(int argc, char **argv) {
     }
     unsetenv("WAYLAND_SOCKET");
     if (argc > 1 && !strcmp(argv[1], "frames")) return frames_main(argc, argv);
+    if (argc == 3 && !strcmp(argv[1], "place")) return place_main(argv[2]);
     long n = 0, every = 0, prime = -1, level = 6;
     double scale = 1.0;
     int greatest = 1;

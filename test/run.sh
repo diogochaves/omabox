@@ -28673,6 +28673,50 @@ t_window_size() {
   ob down "$B" >/dev/null
 }
 
+# shot --sizes (#675, finding 997): a window at several sizes on one sheet, and back as it was, the windows
+# beside it too: tiled, floating, maximized, in the master layout, on a signal; one that goes away.
+t_shot_sizes() {
+  local B=$P-szs o=$TMP/szs out rc t was p
+  up_ok "$B" --no-shell --net isolated || { no "up" "$UP_OUT"; return; }
+  for t in A B C; do ob run -b "$B" -d --wait -- foot -T "$t" sleep 600 >/dev/null 2>&1; done
+  wins() { ob hyprctl -b "$B" -j clients | jq -cS '[.[] | {title, floating, at, size, fullscreen, active: (.focusHistoryID == 0)}] | sort_by(.title)'; }
+  was=$(wins)
+  check_eq "three windows tiled" 3 "$(jq '[.[] | select(.floating | not)] | length' <<<"$was")"
+  out=$(ob shot -b "$B" --window 'title:^A$' --sizes 800x500,400x600,5x5 --sheet -o "$o" 2>"$TMP/szs.err"); rc=$?
+  check_match "shot --sizes: a line each, its path and the size it took, the sheet last" \
+    "^0 $o/800x500.png 800x500\|$o/400x600.png 400x600\|$o/5x5.png [0-9]+x[0-9]+\|$o/sheet.png\|\$" "$rc $(tr '\n' '|' <<<"$out")"
+  on_gpu check_eq "...each of that size" "800x500 400x600" "$(magick identify -format '%wx%h ' "$o/800x500.png" "$o/400x600.png" 2>&1 | xargs)"
+  check_match "...a size its app does not take: said" "asked for 5x5, the window took [0-9]+x[0-9]+: its app's smallest" "$(cat "$TMP/szs.err")"
+  check_eq "...three a row on the sheet" 1464 "$(magick identify -format %w "$o/sheet.png" 2>&1 | awk '{ print ($1 >= 1464 ? 1464 : $1) }')"
+  check_eq "...the windows and the focus as they were" "$was" "$(wins)"
+  ob hyprctl -b "$B" eval "hl.config({ general = { layout = 'master' } })" >/dev/null
+  ob wait -b "$B" still >/dev/null 2>&1; was=$(wins)
+  ob shot -b "$B" --window 'title:^B$' --sizes 400x300 -o "$o" >/dev/null 2>&1
+  check_eq "...in the master layout too" "$was" "$(wins)"
+  ob hyprctl -b "$B" eval "hl.config({ general = { layout = 'dwindle' } })" >/dev/null
+  ob window -b "$B" -w 'title:^A$' --maximize >/dev/null 2>&1; was=$(wins)
+  ob shot -b "$B" --window 'title:^C$' --sizes 400x300 -o "$o" >/dev/null 2>&1
+  check_eq "...beside a maximized one" "$was" "$(wins)"
+  ob shot -b "$B" --window 'title:^A$' --sizes 400x300 -o "$o" >/dev/null 2>&1
+  # (maximized while not the active one, it left the box with none: that is not put back)
+  check_eq "...a maximized one itself" "$(jq -c 'map(del(.active))' <<<"$was")" "$(wins | jq -c 'map(del(.active))')"
+  ob window -b "$B" -w 'title:^A$' --maximize off >/dev/null 2>&1
+  ob window -b "$B" -w 'title:^B$' --size 620x410 >/dev/null 2>&1; was=$(wins)
+  ob shot -b "$B" --window 'title:^B$' --sizes 400x300 -o "$o" >/dev/null 2>&1
+  check_eq "...a floating one: its size and place" "$was" "$(wins)"
+  "$CLI" shot -b "$B" --window 'title:^A$' --sizes 800x500,400x300,500x600,600x700 -o "$o/s" >/dev/null 2>&1 & p=$!
+  check "(the first size shot)" until_ok 10 test -s "$o/s/800x500.png"
+  kill -TERM "$p"; rc=0; wait "$p" || rc=$?
+  check_eq "a TERM midway: 143, the windows as they were" "143 $was" "$rc $(wins)"
+  check_fails "...the rest not shot" test -e "$o/s/600x700.png"
+  "$CLI" shot -b "$B" --window 'title:^A$' --sizes 800x500,400x300,500x600,600x700 -o "$o/g" >/dev/null 2>"$TMP/szs.err" & p=$!
+  until_ok 10 test -s "$o/g/800x500.png"
+  ob run -b "$B" -- pkill -f 'foot -T A' >/dev/null 2>&1; rc=0; wait "$p" || rc=$?
+  check_match "the window gone midway: exit 1, said" "^1 .*shot --sizes: stopped at [0-9x]+: window .* went away" "$rc $(tr '\n' ' ' <"$TMP/szs.err")"
+  check_eq "...nothing of omabox's left open" "B C" "$(wins | jq -r '[.[].title] | join(" ")')"
+  ob down "$B" >/dev/null
+}
+
 # window --fullscreen and --maximize (#443, finding 705): each set, set again (nothing changes: a
 # toggle would flip it back) and left, by the box's own Hyprland; windows --json's fullscreenMode
 # says which, and fullscreen and maximized as bools (#474); a shot of a fullscreen window has no bar,
@@ -29102,6 +29146,11 @@ t_unit_pixel() {
   check_match "shot --zoom or --fit" "not both" "$(ob shot -b "$P-x" -g "0,0 9x9" --zoom 4 --fit 100 2>&1)"
   # shot --burst (#132, finding 212)
   check_match "shot --every without --burst refused" "go with --burst" "$(ob shot -b "$P-x" --every 1s 2>&1)"
+  # shot --sizes (#675): one window, whole, its files in a folder.
+  check_match "shot --sizes without --window refused" "--sizes goes with --window SEL" "$(ob shot -b "$P-x" --sizes 800x600 2>&1)"
+  check_match "...not WxH" "--sizes takes WxH .*got 800x600,5" "$(ob shot -b "$P-x" --window a --sizes 800x600,5 2>&1)"
+  check_match "...with -g" "--sizes takes --window.*not -g" "$(ob shot -b "$P-x" --window a --sizes 800x600 -g "0,0 9x9" 2>&1)"
+  check_match "...with --burst" "--sizes or --burst" "$(ob shot -b "$P-x" --window a --sizes 800x600 --burst 3 2>&1)"
   check_match "shot --cols without --sheet refused" "--cols goes with --sheet" "$(ob shot -b "$P-x" --burst 3 --cols 2 2>&1)"
   # #191, finding 249: --every 0 is back to back (the default is 100 ms apart); a stray unit is not 0.
   check_match "...--every 0 too (it is a pace: back to back)" "go with --burst" "$(ob shot -b "$P-x" --every 0 2>&1)"
@@ -33028,7 +33077,7 @@ t_gpu_shared_nvidia() {
 
 UNIT=(t_unit_json t_unit_frames t_unit_fd_exposed t_unit_flag_forms t_unit_exit_codes t_unit_cli_contract t_unit_tree_layer t_unit_tree_controls t_unit_ns_fds t_unit_rec_ff t_unit_gdb_crashes t_unit_home_secrets t_unit_down_jail_race t_unit_calibrate t_unit_sheet t_unit_git_dirs t_unit_on_box_kill t_unit_monitors t_unit_agent_session t_unit_orphan t_unit_clip t_unit_keys_to_box t_unit_shot_hidden t_unit_config t_unit_shot_fit t_unit_bar_seed_note t_unit_bar_filter t_unit_wait t_unit_wait_facts t_unit_pixel t_unit_gpu t_unit_cpu t_unit_pointer t_unit_window_select t_unit_guard_exec_host t_unit_guard_omarchy_shell t_unit_guard_theme_set t_unit_guard_dispatcher t_unit_layout t_unit_parse_mode t_unit_record t_unit_scene t_unit_duration t_unit_deprecated t_unit_mount_rules t_unit_refusals t_unit_run_named_dead t_unit_cli t_unit_uwsm_guard t_unit_install t_unit_host_session t_unit_guard_settings t_unit_guard_codex_merge t_unit_theme_dir t_unit_plugin_cmd t_unit_plugin_link t_unit_shell_warnings t_unit_xwayland t_unit_desk_shell t_unit_no_seed t_unit_desk_fonts t_unit_version t_unit_skill_tools t_unit_bash_changes t_unit_omarchy_contract t_unit_omarchy45 t_unit_inotifywait t_unit_monitor_add_window t_unit_signal_cleanup t_unit_capture_errors t_unit_jailed_caller t_unit_broker_side t_unit_cli_opts t_unit_skill_opts t_unit_rust_ignored t_unit_saves t_unit_host_dispatch t_unit_bench_checks t_unit_mutants
   t_unit_aquamarine t_unit_aq_runpath t_unit_theme_check t_unit_aq_worktree t_unit_setup t_unit_docs t_unit_release t_unit_package_retries t_unit_no_theme t_unit_hyprland t_unit_quickshell t_unit_registry t_unit_leak_scan t_unit_evidence t_unit_jail_policy t_unit_jail_covers t_unit_jail_paths t_unit_relay t_unit_broker_units t_unit_inspect t_unit_parallel t_unit_which t_unit_brief t_unit_run_job t_unit_replace_others t_unit_link_out t_unit_user_unit t_unit_run_cwd_note t_unit_check t_unit_standin_mounts t_unit_doctor t_unit_session_scan t_unit_desk_copy t_unit_autostart t_unit_desk_shell_lua t_unit_missing_hook t_unit_inbox_refusals)
-BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_home_linked t_desk_dms t_desk_waybar t_desk_source t_up_pkg t_pkg_stamp t_pkg_prune t_aur_build t_aur_recipe t_aur_home t_aur_out t_aur_needs t_pkg_caches t_pkg_tools t_tools_ns t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_gdb_app_crash t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_tree_webkit t_run_splash t_run_wait_closed t_run_wait_closed_menu t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_ask t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_edges t_record_input t_record_hold t_record_frames_log t_frames t_frames_nvidia t_gpu_shared t_record_shared t_handover t_vulkan_nvidia t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_run_other_repo t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_reaper_kept t_caller_fds t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_file_transfer t_stock_bar t_saves t_save_killed t_save_paused t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
+BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_home_linked t_desk_dms t_desk_waybar t_desk_source t_up_pkg t_pkg_stamp t_pkg_prune t_aur_build t_aur_recipe t_aur_home t_aur_out t_aur_needs t_pkg_caches t_pkg_tools t_tools_ns t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_shot_sizes t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_gdb_app_crash t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_tree_webkit t_run_splash t_run_wait_closed t_run_wait_closed_menu t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_ask t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_edges t_record_input t_record_hold t_record_frames_log t_frames t_frames_nvidia t_gpu_shared t_record_shared t_handover t_vulkan_nvidia t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_run_other_repo t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_reaper_kept t_caller_fds t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_file_transfer t_stock_bar t_saves t_save_killed t_save_paused t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
   t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_same_title t_tree_same_title_open t_tree_qt_log t_read_processes t_tree_cuts t_tree_long_text t_tree_absent t_tree_password t_controls t_controls_cmd t_act t_press t_press_opened t_shot_after t_press_text t_press_more t_press_answers t_press_reach t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_bar t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_seed_unloaded t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_hyprland_folder_libs t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_up_dies t_stock)
 
 # The tests of what only Omarchy has (#247): its shell, bar and widget, plugins, themes, the desk's

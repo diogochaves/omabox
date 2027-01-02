@@ -565,7 +565,7 @@ fn find<'a>(cs: &'a [Value], addr: &str) -> Option<&'a Value> {
 }
 
 /// A chunk in the box's Hyprland: Ok, or its words for why not (a hung one ends the command).
-fn eval(ctx: &Ctx, chunk: Vec<u8>) -> Res<Result<(), String>> {
+pub fn eval(ctx: &Ctx, chunk: Vec<u8>) -> Res<Result<(), String>> {
     let r = on_box(
         ctx,
         &[
@@ -960,7 +960,7 @@ fn focus_lua(target: &str) -> Vec<u8> {
 
 /// The window that had the focus before has it again, if the scene's windows took it and it is
 /// still on a workspace the screen shows; the pointer left where it is (win_refocus's way).
-fn refocus(ctx: &Ctx, was: &[u8], cs: &[Value]) -> Res<()> {
+pub fn refocus(ctx: &Ctx, was: &[u8], cs: &[Value]) -> Res<()> {
     if !shell::re_match("^0x[0-9a-f]+$", was) {
         return Ok(());
     }

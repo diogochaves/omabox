@@ -119,6 +119,7 @@ const KEEP: &[&str] = &[
     "--similar",
     "--since",
     "--size",
+    "--sizes",
     "--source",
     "--speck",
     "--start",
