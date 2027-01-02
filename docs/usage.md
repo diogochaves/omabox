@@ -36,7 +36,8 @@ omabox press 12                        # pressed by its own action (or by name),
 omabox press Name --text Ada --enter   # a field filled and read back, Return typed; a combo box's option chosen
 omabox tray click myapp sync           # a tray menu's row clicked over the box's bus; omabox tray lists them
 omabox shot --changed --window myapp   # only what changed since its last shot, cropped
-omabox sheet dark.png light.png -o both.png   # PNGs you have on one sheet, each named under it
+omabox sheet dark.png light.png -o both.png   # PNGs you have on one sheet, each named under it (--cols N, --fit N)
+omabox shot --window myapp --sizes 1280x800,700x900 --sheet   # one window at several sizes, on one sheet
 omabox shot --burst 12 --sheet --after -- keys super+space   # a transition in frames
 omabox up --stock                      # Omarchy as a new user sees it: none of your look (a showcase)
 omabox up --clean                      # --stock, frozen: a desktop where only what is tested moves (no clock, pointer, network)
@@ -58,6 +59,7 @@ omabox gdb --pid PID --watch           # ...of an app in it, when it crashes: om
 omabox keys super+space                # key combos reach Hyprland binds and the focused app
 omabox keys -t 'hello world' Return    # type text, then press a key
 omabox keys --wait super+space         # ...and return once the screen has settled (no sleeps)
+omabox keys --window myapp --shot a.png Return   # ...and then a shot of that window (--fit N, -g to crop it)
 omabox keys --after 1s --shot a.png space   # a fixed pause, then a shot: for a video, which never settles
 omabox wait window myapp               # or: still, change, layer NAMESPACE, until -- CMD (--gone too)
 omabox click 960 540 [right] [--double]

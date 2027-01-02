@@ -6,13 +6,13 @@ use super::*;
 /// back), into a folder; each a shot of its own. From tools/burst, one capture client for the whole
 /// burst (#196, finding 314); a box without it takes a grim a frame. --after: the action beside the
 /// rest, from the first frame on; --diff: per frame, where it differs from the one before; --sheet:
-/// one contact sheet.
+/// one contact sheet (its --cols, when given).
 pub(super) fn burst_run(
     ctx: &mut Ctx,
     s: &mut Shot,
     nf: i64,
     every: i64,
-    sheet: bool,
+    sheet: Option<Option<usize>>,
     bd: bool,
     act_args: &[Vec<u8>],
 ) -> Res<()> {
@@ -21,27 +21,13 @@ pub(super) fn burst_run(
             "shot --burst: not for a jailed agent yet (its frames would each need a file of the jail's)",
         ));
     }
-    if (sheet || bd) && !on_path("magick") {
+    if (sheet.is_some() || bd) && !on_path("magick") {
         return Err(ctx.die(
             "shot: --sheet and --diff need ImageMagick's magick (package imagemagick, part of Omarchy)",
         ));
     }
     if s.out.is_empty() {
-        // A folder of its own (#167), to the millisecond, made here (no -p): two bursts started
-        // together never share one.
-        let tmp = shell::env("TMPDIR")
-            .filter(|t| !t.is_empty())
-            .unwrap_or(b"/tmp".to_vec());
-        let base = cat!(tmp, "/omabox-", ctx.name, "-burst-", hms_ms());
-        let mut k = 1;
-        s.out = base.clone();
-        while std::fs::create_dir(shell::path(&s.out)).is_err() {
-            if std::fs::symlink_metadata(shell::path(&s.out)).is_err() {
-                return Err(ctx.die(cat!("shot --burst: cannot make ", s.out)));
-            }
-            k += 1;
-            s.out = cat!(base, "-", n(k));
-        }
+        s.out = new_folder(ctx, "burst")?;
     } else {
         let p = shell::path(&s.out);
         if p.exists() && !p.is_dir() {
@@ -165,7 +151,8 @@ pub(super) fn burst_run(
             ))
         };
     if one {
-        // One client in the box (tools/burst), streaming `frame I T LEN` and LEN bytes of PNG. A
+        // One client in the box (tools/burst), streaming `taken 1` once the first frame is taken (its
+        // PNG is made beside the next ones, #710), then `frame I T LEN` and LEN bytes of PNG each. A
         // window is primed in it (finding 81).
         let mut a = vec![
             BOX_BURST.as_bytes().to_vec(),
@@ -210,6 +197,11 @@ pub(super) fn burst_run(
             }
             line.pop();
             line.retain(|&c| c != 0);
+            if line == b"taken 1" {
+                // The action, once the first frame is taken: beside the rest.
+                act = spawn_act(ctx);
+                continue;
+            }
             let f = shell::read_fields(&line, 4);
             let (w, fno, ft, fl) = (&f[0], &f[1], &f[2], &f[3]);
             let digits = cat!(fno, ft, fl);
@@ -233,8 +225,8 @@ pub(super) fn burst_run(
             }
             ts.push(ft.clone());
             files.push(fpath);
-            // The action, once the first frame is there: beside the rest.
-            if fno == b"1" {
+            // (a box started before the tool said `taken`)
+            if fno == b"1" && act.is_none() {
                 act = spawn_act(ctx);
             }
         }
@@ -381,8 +373,19 @@ pub(super) fn burst_run(
         prev = Some(f);
         out(cat!(line, "\n"))?;
     }
-    if sheet {
-        // Tiles at most 320 px wide, 5 a row, each frame's number and time under it.
+    if let Some(cols) = sheet {
+        // Each frame's number and time under it, 5 a row at most, 320 px wide or more where few leave
+        // room in a sheet read whole (#692); never wider than the frame (--fit's).
+        let cols = cols
+            .unwrap_or(crate::cmd::sheet::cols_for(files.len(), 5))
+            .min(files.len());
+        let w = crate::cmd::sheet::width(
+            &vec![(iw, ih); files.len()],
+            cols,
+            3,
+            crate::cmd::sheet::Wide::Read(320),
+        )
+        .unwrap_or(320);
         let mut c = crate::sig::command("magick");
         c.arg("montage");
         let font = crate::grid::font("sans");
@@ -395,10 +398,10 @@ pub(super) fn burst_run(
                 .arg(std::ffi::OsStr::from_bytes(&crate::shots::png_arg(f)));
         }
         c.arg("-tile")
-            .arg(format!("{}x", nf.min(5)))
+            .arg(format!("{cols}x"))
             .args([
                 "-geometry",
-                "320x>+3+3",
+                &format!("{w}x>+3+3"),
                 "-pointsize",
                 "16",
                 "-background",
@@ -450,6 +453,9 @@ pub(super) fn burst_run(
         s.out,
         "; click with --in a frame"
     ));
+    if let Some(m) = behind(every, bi(last)?, nf) {
+        say(m);
+    }
     // Frames identical to the one before (#191): the same pixels give the same PNG (grim -l 1).
     let mut same = 0;
     let mut pd: Option<Vec<u8>> = None;
@@ -484,4 +490,30 @@ pub(super) fn burst_run(
         return Err(Exit(1));
     }
     Ok(())
+}
+
+/// What to say of a burst that fell well short of --every's pace (#710): NF frames asked EVERY ms
+/// apart, the last taken at LAST ms. None: on its pace, near it, or back to back (0).
+fn behind(every: i64, last: i64, nf: i64) -> Option<String> {
+    let got = last / (nf - 1).max(1);
+    (every > 0 && got * 2 > every * 3 && got > every + 5).then(|| {
+        format!(
+            "shot --burst: asked for a frame every {every} ms, got one every {got}: a smaller -g or fewer frames would be nearer it"
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::behind;
+
+    #[test]
+    fn a_pace_missed_is_said() {
+        assert_eq!(behind(0, 5000, 10), None, "back to back: none asked for");
+        assert_eq!(behind(100, 900, 10), None);
+        assert_eq!(behind(100, 1300, 10), None, "near it");
+        assert_eq!(behind(5, 90, 10), None, "a few ms");
+        let m = behind(30, 1690, 14).unwrap();
+        assert!(m.contains("every 30 ms, got one every 130:"), "{m}");
+    }
 }

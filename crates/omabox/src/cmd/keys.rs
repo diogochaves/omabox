@@ -117,6 +117,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     let mut pass: Vec<Vec<u8>> = Vec::new();
     let mut st = Settle::default();
     let mut sa = ShotAfter::new("keys");
+    let mut geom: Vec<u8> = Vec::new();
     let mut i = 0;
     while i < args.len() {
         let a = &args[i];
@@ -160,7 +161,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
                 every = pause_ms(ctx, "keys --every", &args[i + 1])?;
                 i += 1;
             }
-            b"--shot" | b"--after" => i += sa.opt(ctx, &args[i..])? - 1,
+            b"--shot" | b"--after" | b"--fit" => i += sa.opt(ctx, &args[i..])? - 1,
             b"-m" | b"-p" => {
                 return Err(ctx.die(cat!(
                     "keys: ",
@@ -192,6 +193,9 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             }
             _ => {
                 st.opt(ctx, &args[i..])?;
+                if a == b"-g" {
+                    geom = args[i + 1].clone();
+                }
                 if st.took != 0 {
                     i += st.took - 1;
                 } else if a.len() > 2 && a.starts_with(b"--") {
@@ -214,6 +218,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     }
     sa.check(ctx, st.wait, st.json)?;
     st.wait |= sa.settles();
+    sa.region(&geom, &mut st);
     st.opts_check(ctx, sels.len())?;
     // (audit E8: what to send, by example)
     if toks.is_empty() {
@@ -236,6 +241,7 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     // 276). The active window is focused again: being active does not say it has the keyboard.
     if !sels.is_empty() {
         let w = window_for_keys(ctx, "keys --window", &sels)?;
+        sa.of_window(jq_r(".address", &w));
         // --wait's -g and --ignore: the window's own coordinates, where it is once focused (F8).
         if st.wait {
             // (`$(box_windows)` as an argument: its failure said, then an empty list)

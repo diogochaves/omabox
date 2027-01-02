@@ -54,6 +54,20 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
   changed on the screen in 2.00s`, or with where the screen did change. More than 50 new controls are counted, not listed.
   `--json` has `texts` and `screen`. What `--text -` or a password field was given is in none of it. A box started by an
   older omabox says `(text not compared)` ([#701](https://github.com/diogochaves/omabox/issues/701)).
+- `shot --window SEL --sizes 1280x800,700x900,640x460 --sheet` shoots one window at each size, waited for until still, and
+  puts them on one sheet labelled with the sizes it took. The window goes back to its size, its place or its tile (the
+  windows beside it too), on a signal as well ([#675](https://github.com/diogochaves/omabox/issues/675)).
+- **`keys`, `click` and `press` with `--window SEL --shot` take that window's picture**, not the whole screen's; `-g` crops it
+  and `--fit N` makes it smaller. Without `--window`, or when the input closed that window, it is the screen
+  ([#681](https://github.com/diogochaves/omabox/issues/681)).
+- `sheet` makes few pictures larger and fills its rows: two window shots come 992 px wide each, not 480, on a sheet of at
+  most 2000 px a side, and six go three a row. `--cols N` chooses the columns (1: one under another), `--fit N` the
+  sheet's size. `shot --burst --sheet` does the same and takes `--cols`
+  ([#692](https://github.com/diogochaves/omabox/issues/692)).
+- `shot --burst` takes its frames first and makes their pictures after, so `--fit` no longer halves the pace and a large
+  screen is as quick as a crop: 14 frames of 3440x1440 with `--fit 900` come 0.01 s apart, not 0.13, and `--every 30ms` is
+  30 ms there. `--every 0` covers much less time for it: to film a transition, give a pace. A pace well short of `--every`
+  is said, with what was asked and got ([#710](https://github.com/diogochaves/omabox/issues/710)).
 
 ### Fixed
 - The `omabox-feedback` skill's `digest.py` no longer takes the app's own binary, a heredoc's lines or a quoted pattern for a
@@ -61,6 +75,9 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
   such as `omabox: up: unknown option --name` and an `unsatisfied: ` wait count as failed, and a long command that is cut
   keeps its omabox lines ([#693](https://github.com/diogochaves/omabox/issues/693)).
 - `up --no-shell` no longer says it seeded a bar ([#715](https://github.com/diogochaves/omabox/issues/715)).
+- `shot --burst --after --`, `record --` and `frames --` take `press` as their action, as they take `click` and `keys`: a
+  control pressed by its name is filmed from its start
+  ([#711](https://github.com/diogochaves/omabox/issues/711)).
 
 ## 1.22.0 — 2026-12-31
 

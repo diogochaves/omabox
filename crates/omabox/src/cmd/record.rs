@@ -683,27 +683,52 @@ pub fn action_check(ctx: &Ctx, ract: &[Vec<u8>]) -> Res<()> {
     action_check_as(ctx, "record", ract)
 }
 
+/// The commands that act, as the refusals name them: `shot --after`'s, `record` and `frames`' `--
+/// ACTION` (these take `wait` too).
+pub const ACTS: &str = "keys, click, press, scroll, drag, pointer, run, hyprctl, lua, output, monitor, mode, window, tray menu|activate|click, restart-shell";
+
+/// Whether ACTION (an omabox command's words) is one of ACTS.
+pub fn acts(action: &[Vec<u8>]) -> bool {
+    match action.first().map_or(b"".as_slice(), Vec::as_slice) {
+        b"tray" => crate::cmd::tray::acts(&action[1..]),
+        w => matches!(
+            w,
+            b"keys"
+                | b"click"
+                | b"press"
+                | b"scroll"
+                | b"drag"
+                | b"pointer"
+                | b"run"
+                | b"hyprctl"
+                | b"lua"
+                | b"output"
+                | b"monitor"
+                | b"mode"
+                | b"window"
+                | b"restart-shell"
+        ),
+    }
+}
+
 /// action_check for WHAT's own `-- ACTION` (frames'): the same actions, said in its name.
 pub fn action_check_as(ctx: &Ctx, what: &str, ract: &[Vec<u8>]) -> Res<()> {
     let first = ract.first().cloned().unwrap_or_default();
-    match first.as_slice() {
-        b"keys" | b"click" | b"scroll" | b"drag" | b"pointer" | b"run" | b"hyprctl" | b"lua"
-        | b"output" | b"monitor" | b"mode" | b"window" | b"restart-shell" | b"wait" => {}
-        b"tray" if crate::cmd::tray::acts(&ract[1..]) => {}
-        _ => {
-            let got = if first.is_empty() {
-                b"nothing".to_vec()
-            } else if first == b"tray" {
-                cat!(first, crate::cmd::tray::LISTING_NOTE)
-            } else {
-                first
-            };
-            return Err(ctx.die(cat!(
-                what,
-                " -- ACTION: an omabox command that acts (keys, click, scroll, drag, pointer, run, hyprctl, lua, output, monitor, mode, window, tray menu|activate|click, restart-shell, wait), got ",
-                got
-            )));
-        }
+    if first != b"wait" && !acts(ract) {
+        let got = if first.is_empty() {
+            b"nothing".to_vec()
+        } else if first == b"tray" {
+            cat!(first, crate::cmd::tray::LISTING_NOTE)
+        } else {
+            first
+        };
+        return Err(ctx.die(cat!(
+            what,
+            " -- ACTION: an omabox command that acts (",
+            ACTS,
+            ", wait), got ",
+            got
+        )));
     }
     let own: Vec<&Vec<u8>> = ract.iter().take_while(|x| x.as_slice() != b"--").collect();
     let joined = cat!(

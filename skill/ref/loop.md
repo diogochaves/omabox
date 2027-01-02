@@ -45,6 +45,7 @@ omabox controls --window app              # its buttons, fields, rows, numbered 
 omabox press 12 [--text hi]               # one pressed by number or name; prints what changed
 omabox click --window app 40 12           # window coordinates, as in its shot; or --find NAME
 omabox keys --window app --wait --tree -t hi  # type, settle, what its tree changed
+omabox keys --window app --shot a.png Return  # key, settle, that window's shot, in one (click too; --fit N)
 omabox keys --wait super+space            # real key events; a secret: --pass VAR, never -t
 omabox wait window app                    # or --gone; layer NS; tree TEXT; notification RE; badge RE; until -- CMD
 omabox wait change --window app           # a redraw by itself; then wait still

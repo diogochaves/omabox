@@ -1,11 +1,13 @@
-//! `--shot [FILE]` and `--after DURATION` of `keys`, `click` and `press` (#640): a shot of the screen,
-//! as `shot` takes it, once the input settled (as --wait waits); --after is a fixed pause in place of
+//! `--shot [FILE]` and `--after DURATION` of `keys`, `click` and `press` (#640): a shot, as `shot` takes
+//! it, of the window the input went to (#681; the screen where the command named none), once the input settled (as --wait waits); --after is a fixed pause in place of
 //! that wait, for a window that never stops changing (a video), and alone a pause before returning.
 
 use crate::args::optarg;
 use crate::cat;
 use crate::exit::{Ctx, Res, say};
 use crate::num::ms_duration;
+use crate::settle::Settle;
+use crate::win::{box_windows, jq_r};
 use std::time::Duration;
 
 /// Whether W, the word after `--shot`, is its FILE: a name ending in .png. The commands' own words (a
@@ -19,6 +21,22 @@ pub struct ShotAfter {
     /// --shot, its FILE empty when none was given (shot names it).
     shot: Option<Vec<u8>>,
     pause: Option<Duration>,
+    /// --fit N beside it, as shot's.
+    fit: Vec<u8>,
+    /// -g beside it, as given: the picture's part too, in the coordinates the wait takes it in.
+    geom: Vec<u8>,
+    of: Of,
+}
+
+/// What the shot is of.
+#[derive(Default)]
+enum Of {
+    #[default]
+    Screen,
+    /// A window, by its address.
+    Window(Vec<u8>),
+    /// A layer, as --layer named it.
+    Layer(Vec<u8>),
 }
 
 impl ShotAfter {
@@ -27,10 +45,13 @@ impl ShotAfter {
             cmd,
             shot: None,
             pause: None,
+            fit: Vec::new(),
+            geom: Vec::new(),
+            of: Of::Screen,
         }
     }
 
-    /// ARGS' first word, `--shot` or `--after`, read with its value: how many words it took.
+    /// ARGS' first word, `--shot`, `--after` or `--fit`, read with its value: how many words it took.
     pub fn opt(&mut self, ctx: &Ctx, args: &[Vec<u8>]) -> Res<usize> {
         let v = args.get(1);
         if args[0] == b"--shot" {
@@ -40,6 +61,10 @@ impl ShotAfter {
             return Ok(took);
         }
         optarg(ctx, &args[0], v)?;
+        if args[0] == b"--fit" {
+            self.fit = crate::cmd::shot::fit_arg(ctx, self.cmd, &args[1])?;
+            return Ok(2);
+        }
         match ms_duration(&args[1]).filter(|&ms| ms <= 60_000) {
             Some(ms) => self.pause = Some(Duration::from_millis(ms.unsigned_abs())),
             None => {
@@ -63,6 +88,35 @@ impl ShotAfter {
         self.shot.is_some() && self.pause.is_none()
     }
 
+    /// The command's -g, G as given (empty: none), to the picture too (#681). Beside --after it has no
+    /// wait to narrow: taken out of ST, where opts_check would refuse it.
+    pub fn region(&mut self, g: &[u8], st: &mut Settle) {
+        if self.shot.is_none() || g.is_empty() {
+            return;
+        }
+        self.geom = g.to_vec();
+        if self.pauses()
+            && let Some(i) = st.args.iter().position(|a| a == b"--region")
+        {
+            st.args.drain(i..i + 2);
+        }
+    }
+
+    /// The shot is of the window at ADDRESS, the one the input goes to (#681).
+    pub fn of_window(&mut self, address: Vec<u8>) {
+        self.of = Of::Window(address);
+    }
+
+    /// The shot is of the layer SEL, as --layer named it.
+    pub fn of_layer(&mut self, sel: &[u8]) {
+        self.of = Of::Layer(sel.to_vec());
+    }
+
+    /// Whether --shot was given.
+    pub fn shoots(&self) -> bool {
+        self.shot.is_some()
+    }
+
     /// The options against --wait (WAIT) and --json, before anything is sent.
     pub fn check(&self, ctx: &mut Ctx, wait: bool, json: bool) -> Res<()> {
         if wait && self.pauses() {
@@ -72,6 +126,9 @@ impl ShotAfter {
             )));
         }
         if self.shot.is_none() {
+            if !self.fit.is_empty() {
+                return Err(ctx.die(cat!(self.cmd, ": --fit goes with --shot")));
+            }
             return Ok(());
         }
         if json {
@@ -105,6 +162,57 @@ impl ShotAfter {
         }
     }
 
+    /// shot's words for what the picture is of and how big. A window or a layer the input closed is no
+    /// more to be had: the screen whole, said, since the input worked and its picture was asked for.
+    fn aim(&self, ctx: &Ctx) -> Vec<Vec<u8>> {
+        let gone = |what: &str, a: &[u8]| {
+            say(cat!(
+                self.cmd,
+                ": ",
+                what,
+                " ",
+                a,
+                " is gone after the input: the shot is the whole screen"
+            ));
+        };
+        let mut w = Vec::new();
+        let mut geom = !self.geom.is_empty();
+        match &self.of {
+            Of::Screen => {}
+            Of::Window(a) => {
+                let wins = box_windows(ctx, None).unwrap_or_default();
+                let all = jq_r(".[].address", &wins);
+                if all.split(|&c| c == b'\n').any(|x| x == a.as_slice()) {
+                    w.extend([b"--window".to_vec(), a.clone()]);
+                } else {
+                    gone("window", a);
+                    geom = false;
+                }
+            }
+            // (its -g is the screen's coordinates, as the wait's: shot takes that alone)
+            Of::Layer(_) if geom => {}
+            Of::Layer(l) => {
+                let there = crate::exit::muted(|| {
+                    crate::hypr::hypr_json(ctx, &["layers"])
+                        .and_then(|lys| crate::layer::layer_select(ctx, &lys, l))
+                        .is_ok()
+                });
+                if there {
+                    w.extend([b"--layer".to_vec(), l.clone()]);
+                } else {
+                    gone("layer", l);
+                }
+            }
+        }
+        if geom {
+            w.extend([b"-g".to_vec(), self.geom.clone()]);
+        }
+        if !self.fit.is_empty() {
+            w.extend([b"--fit".to_vec(), self.fit.clone()]);
+        }
+        w
+    }
+
     /// The shot, when asked for: its path on stdout, as `shot` says it.
     pub fn take(&self, ctx: &Ctx) -> Res<()> {
         let Some(file) = &self.shot else {
@@ -114,6 +222,7 @@ impl ShotAfter {
         if !file.is_empty() {
             words.extend([b"-o".to_vec(), file.clone()]);
         }
+        words.extend(self.aim(ctx));
         crate::cmd::shot::run(&mut ctx.clone(), &words).inspect_err(|_| {
             say(cat!(
                 self.cmd,

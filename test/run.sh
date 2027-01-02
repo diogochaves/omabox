@@ -2479,13 +2479,25 @@ t_unit_sheet() {
   sh_() { local o r=0; o=$(cd "$d" && "$CLI" sheet "$@" 2>&1) || r=$?; echo "$r $o"; }
   out=$(cd "$d" && "$CLI" sheet dark/home.png light/home.png last.png -o all.png 2>"$d/err"); rc=$?
   check_eq "sheet: the sheet's path on stdout" "0 $d/all.png" "$rc $out"
-  # (each cell 480 px and its margins; the tallest picture, and a row for the labels under it)
-  check_match "...3 a row, each at most 480 px wide, a row for the names" '^1464x5[2-4][0-9]$' "$(magick identify -format %wx%h "$d/all.png" 2>&1)"
+  # (each cell 658 px and its margins: what 2000 leaves three, #692; the tallest picture, and a row for
+  # the labels under it)
+  check_match "...3 a row, as wide as a sheet of 2000 px leaves them, a row for the names" '^1998x5[2-4][0-9]$' "$(magick identify -format %wx%h "$d/all.png" 2>&1)"
   check_eq "...said on stderr" "omabox: sheet: 3 pictures, 3 a row, $(magick identify -format %wx%h "$d/all.png" 2>/dev/null)" "$(cat "$d/err")"
-  for f in 0 488 976; do
-    check "...a label under the picture at $f" test "$(magick "$d/all.png" -crop "480x18+$f+510" +repage -format %k info: 2>/dev/null || echo 0)" -gt 1
+  for f in 0 666 1332; do
+    check "...a label under the picture at $f" test "$(magick "$d/all.png" -crop "658x18+$f+510" +repage -format %k info: 2>/dev/null || echo 0)" -gt 1
   done
   check_match "...of one picture, over an earlier sheet" "^0 .*sheet: 1 picture, 1 a row, 488x" "$(sh_ last.png --output all.png)"
+  # #692: the columns and the sheet's size, chosen; full rows by default.
+  magick -size 1600x1040 xc:gray "png:$d/w.png"
+  local a; for a in 2 3 4 5 6; do cp "$d/w.png" "$d/w$a.png"; done
+  check_match "two window shots: 992 px each" "^0 .*2 pictures, 2 a row, 2000x" "$(sh_ w.png w2.png -o w_.png)"
+  check_match "...six: three a row" "^0 .*6 pictures, 3 a row, 1998x" "$(sh_ w.png w2.png w3.png w4.png w5.png w6.png -o w_.png)"
+  check_match "...--cols 1: one under another, 2000 px high at most" "^0 .*2 pictures, 1 a row, 1[45][0-9][0-9]x(19[5-9][0-9]|2000)"$'\n' "$(sh_ --cols 1 w.png w2.png -o w_.png)"
+  check_match "...--fit 1000: within it" "^0 .*2 pictures, 2 a row, 1000x[0-9]{3}"$'\n' "$(sh_ --fit 1000 w.png w2.png -o w_.png)"
+  check_match "...six in --fit 1000, one under another: its height" "^0 .*1 a row, [0-9]{3}x(9[5-9][0-9]|1000)"$'\n' "$(sh_ --fit 1000 --cols 1 w.png w2.png w3.png w4.png w5.png w6.png -o w_.png)"
+  check_match "...--fit 0: each at its own size" "^0 .*2 a row, 3216x" "$(sh_ --fit 0 w.png w2.png -o w_.png)"
+  check_match "...--fit too small for them: said (1)" "^1 omabox: sheet: --fit 20 leaves no room for 2 pictures" "$(sh_ --fit 20 w.png w2.png -o n.png)"
+  check_match "...--cols 0: refused (2)" "^2 omabox: sheet: --cols takes the pictures a row, 1-100" "$(sh_ --cols 0 w.png -o n.png)"
   # A name is drawn as it is (finding 974): one with \n in it on one line, the sheet as high as a plain
   # name's. (Not @FILE: magick reads it only at a label's start, where the number is; shots.rs's
   # labels_are_the_names and look's contact_sheet_names_each_picture have it.)
@@ -26619,20 +26631,23 @@ PY
   timed() { t0=${EPOCHREALTIME/[.,]/}; rc=0; out=$(ob "$@" 2>&1) || rc=$?; ms=$(((${EPOCHREALTIME/[.,]/} - t0) / 1000)); }
   ob run -b "$B" -d -- python3 /home/sbx/moving.py >/dev/null 2>&1
   ob wait -b "$B" --timeout 20s window "$WM" >/dev/null
-  timed keys -b "$B" --window "$WM" --after 1s --shot "$o/k.png" a
+  # (its stderr names the window the picture is of, #681)
+  timed keys -b "$B" --window "$WM" --after 1s --shot "$o/k.png" a; out=$(grep -v '^omabox: window 0x' <<<"$out")
   check_eq "keys --after 1s --shot FILE KEY: exit 0, the path alone on stdout" "0 $o/k.png" "$rc $out"
   check "...the shot is there" png "$o/k.png"
   check "...the key was typed" counted 1
   check "...after the pause, not the wait's 10 s ($ms ms)" test "$ms" -ge 1000 -a "$ms" -lt 6000
-  rc=0; out=$(cd "$o" && ob click -b "$B" --window "$WM" --after 300ms --shot 5 5 2>&1) || rc=$?
+  rc=0; out=$(cd "$o" && ob click -b "$B" --window "$WM" --after 300ms --shot 5 5 2>/dev/null) || rc=$?
   check_match "click --shot X Y: X no FILE, the shot named by omabox" '^0 /.*\.png$' "$rc $out"
   check "...there" png "$out"
   check_fails "...none named 5" test -e "$o/5"
-  timed press -b "$B" Add --window "$WM" --after 700ms --shot "$o/p.png"
+  timed press -b "$B" Add --window "$WM" --after 700ms --shot "$o/p.png"; out=$(grep -v '^omabox: window 0x' <<<"$out")
   check_match "press --after --shot: its answer first, what changed, the path last" \
     "^0 pressed by action click: [^|]*\"Add\".*unchanged\|$o/p.png\|\$" "$rc $(tr '\n' '|' <<<"$out")"
   check_fails "...not said unsettled" grep -q 'did not settle' <<<"$out"
   check "...the shot is there" png "$o/p.png"
+  local pw; pw=$(ob windows -b "$B" --json | jq -r '.[] | select(.title == "Moving") | "\(.w) x \(.h)"')
+  check_match "...of that window, not the screen (#681)" "PNG image data, $pw," "$(file "$o/p.png")"
   check "...pressed once" counted 2
   timed press -b "$B" Add --window "$WM" --after 700ms --no-changes
   check_match "press --after --no-changes: the first line, then the pause ($ms ms)" '^0 pressed by action click: [^|]*\|$' "$rc $(tr '\n' '|' <<<"$out")"
@@ -26693,6 +26708,28 @@ PY
     rc=0; out=$(ob keys -b "$B" --window 'title:^Quiet$' --shot "$o/q.png" -t hello 2>/dev/null) || rc=$?
     check_match "in a window that settles: satisfied, then the path; no word of --after" "^0 satisfied: settled[^|]*\|$o/q.png\|\$" "$rc $(tr '\n' '|' <<<"$out")"
     check_fails "...no word of --after" grep -q -- '--after' <<<"$out"
+    # #681: the window's own pixels, as `shot --window` takes them, --fit and -g with it; none named: the
+    # screen; one the input closed: the screen, said.
+    size() { magick identify -format '%wx%h' "$1" 2>&1; }
+    ob window -b "$B" --window 'title:^Quiet$' --size 800x500 >/dev/null 2>&1
+    ob shot -b "$B" --window 'title:^Quiet$' "$o/own.png" >/dev/null 2>&1
+    local own; own=$(size "$o/own.png")
+    check_match "(the window is smaller than the screen)" '^[78][0-9][0-9]x[45][0-9][0-9]$' "$own"
+    ob keys -b "$B" --window 'title:^Quiet$' --shot "$o/q1.png" -t x >/dev/null 2>&1
+    check_eq "keys --window --shot: that window's pixels (#681)" "$own" "$(size "$o/q1.png")"
+    ob click -b "$B" --window 'title:^Quiet$' --shot "$o/q2.png" --fit 400 20 20 >/dev/null 2>&1
+    check_match "click --window --shot --fit 400" '^400x[0-9]+$' "$(size "$o/q2.png")"
+    ob keys -b "$B" --window 'title:^Quiet$' --shot "$o/q3.png" -g '10,20 300x100' -t x >/dev/null 2>&1
+    check_eq "...-g crops the picture" 300x100 "$(size "$o/q3.png")"
+    rc=0; ob keys -b "$B" --window 'title:^Quiet$' --after 200ms --shot "$o/q4.png" -g '10,20 300x100' -t x >/dev/null 2>&1 || rc=$?
+    check_eq "...beside --after too" "0 300x100" "$rc $(size "$o/q4.png")"
+    ob keys -b "$B" --shot "$o/q5.png" -t x >/dev/null 2>&1
+    check_eq "...no --window: the screen" 1920x1080 "$(size "$o/q5.png")"
+    rc=0; out=$(ob keys -b "$B" --window 'title:^Quiet$' --fit 400 a 2>&1) || rc=$?
+    check_match "...--fit without --shot: refused, exit 2" '^2 .*keys: --fit goes with --shot' "$rc $out"
+    rc=0; out=$(ob keys -b "$B" --window 'title:^Quiet$' --shot "$o/q6.png" ctrl+c 2>&1) || rc=$?
+    check_match "...the input closed it: the screen, said" '^0 .*keys: window 0x[0-9a-f]+ is gone after the input: the shot is the whole screen' "$rc $(tr '\n' ' ' <<<"$out")"
+    check_eq "...the whole of it" 1920x1080 "$(size "$o/q6.png")"
   else
     skip "keys --shot in a window that settles" "no foot"
   fi
@@ -28864,6 +28901,50 @@ t_window_size() {
   ob down "$B" >/dev/null
 }
 
+# shot --sizes (#675, finding 997): a window at several sizes on one sheet, and back as it was, the windows
+# beside it too: tiled, floating, maximized, in the master layout, on a signal; one that goes away.
+t_shot_sizes() {
+  local B=$P-szs o=$TMP/szs out rc t was p
+  up_ok "$B" --no-shell --net isolated || { no "up" "$UP_OUT"; return; }
+  for t in A B C; do ob run -b "$B" -d --wait -- foot -T "$t" sleep 600 >/dev/null 2>&1; done
+  wins() { ob hyprctl -b "$B" -j clients | jq -cS '[.[] | {title, floating, at, size, fullscreen, active: (.focusHistoryID == 0)}] | sort_by(.title)'; }
+  was=$(wins)
+  check_eq "three windows tiled" 3 "$(jq '[.[] | select(.floating | not)] | length' <<<"$was")"
+  out=$(ob shot -b "$B" --window 'title:^A$' --sizes 800x500,400x600,5x5 --sheet -o "$o" 2>"$TMP/szs.err"); rc=$?
+  check_match "shot --sizes: a line each, its path and the size it took, the sheet last" \
+    "^0 $o/800x500.png 800x500\|$o/400x600.png 400x600\|$o/5x5.png [0-9]+x[0-9]+\|$o/sheet.png\|\$" "$rc $(tr '\n' '|' <<<"$out")"
+  on_gpu check_eq "...each of that size" "800x500 400x600" "$(magick identify -format '%wx%h ' "$o/800x500.png" "$o/400x600.png" 2>&1 | xargs)"
+  check_match "...a size its app does not take: said" "asked for 5x5, the window took [0-9]+x[0-9]+: its app's smallest" "$(cat "$TMP/szs.err")"
+  check_eq "...three a row on the sheet" 1464 "$(magick identify -format %w "$o/sheet.png" 2>&1 | awk '{ print ($1 >= 1464 ? 1464 : $1) }')"
+  check_eq "...the windows and the focus as they were" "$was" "$(wins)"
+  ob hyprctl -b "$B" eval "hl.config({ general = { layout = 'master' } })" >/dev/null
+  ob wait -b "$B" still >/dev/null 2>&1; was=$(wins)
+  ob shot -b "$B" --window 'title:^B$' --sizes 400x300 -o "$o" >/dev/null 2>&1
+  check_eq "...in the master layout too" "$was" "$(wins)"
+  ob hyprctl -b "$B" eval "hl.config({ general = { layout = 'dwindle' } })" >/dev/null
+  ob window -b "$B" -w 'title:^A$' --maximize >/dev/null 2>&1; was=$(wins)
+  ob shot -b "$B" --window 'title:^C$' --sizes 400x300 -o "$o" >/dev/null 2>&1
+  check_eq "...beside a maximized one" "$was" "$(wins)"
+  ob shot -b "$B" --window 'title:^A$' --sizes 400x300 -o "$o" >/dev/null 2>&1
+  # (maximized while not the active one, it left the box with none: that is not put back)
+  check_eq "...a maximized one itself" "$(jq -c 'map(del(.active))' <<<"$was")" "$(wins | jq -c 'map(del(.active))')"
+  ob window -b "$B" -w 'title:^A$' --maximize off >/dev/null 2>&1
+  ob window -b "$B" -w 'title:^B$' --size 620x410 >/dev/null 2>&1; was=$(wins)
+  ob shot -b "$B" --window 'title:^B$' --sizes 400x300 -o "$o" >/dev/null 2>&1
+  check_eq "...a floating one: its size and place" "$was" "$(wins)"
+  "$CLI" shot -b "$B" --window 'title:^A$' --sizes 800x500,400x300,500x600,600x700 -o "$o/s" >/dev/null 2>&1 & p=$!
+  check "(the first size shot)" until_ok 10 test -s "$o/s/800x500.png"
+  kill -TERM "$p"; rc=0; wait "$p" || rc=$?
+  check_eq "a TERM midway: 143, the windows as they were" "143 $was" "$rc $(wins)"
+  check_fails "...the rest not shot" test -e "$o/s/600x700.png"
+  "$CLI" shot -b "$B" --window 'title:^A$' --sizes 800x500,400x300,500x600,600x700 -o "$o/g" >/dev/null 2>"$TMP/szs.err" & p=$!
+  until_ok 10 test -s "$o/g/800x500.png"
+  ob run -b "$B" -- pkill -f 'foot -T A' >/dev/null 2>&1; rc=0; wait "$p" || rc=$?
+  check_match "the window gone midway: exit 1, said" "^1 .*shot --sizes: stopped at [0-9x]+: window .* went away" "$rc $(tr '\n' ' ' <"$TMP/szs.err")"
+  check_eq "...nothing of omabox's left open" "B C" "$(wins | jq -r '[.[].title] | join(" ")')"
+  ob down "$B" >/dev/null
+}
+
 # window --fullscreen and --maximize (#443, finding 705): each set, set again (nothing changes: a
 # toggle would flip it back) and left, by the box's own Hyprland; windows --json's fullscreenMode
 # says which, and fullscreen and maximized as bools (#474); a shot of a fullscreen window has no bar,
@@ -29293,6 +29374,12 @@ t_unit_pixel() {
   check_match "shot --zoom or --fit" "not both" "$(ob shot -b "$P-x" -g "0,0 9x9" --zoom 4 --fit 100 2>&1)"
   # shot --burst (#132, finding 212)
   check_match "shot --every without --burst refused" "go with --burst" "$(ob shot -b "$P-x" --every 1s 2>&1)"
+  # shot --sizes (#675): one window, whole, its files in a folder.
+  check_match "shot --sizes without --window refused" "--sizes goes with --window SEL" "$(ob shot -b "$P-x" --sizes 800x600 2>&1)"
+  check_match "...not WxH" "--sizes takes WxH .*got 800x600,5" "$(ob shot -b "$P-x" --window a --sizes 800x600,5 2>&1)"
+  check_match "...with -g" "--sizes takes --window.*not -g" "$(ob shot -b "$P-x" --window a --sizes 800x600 -g "0,0 9x9" 2>&1)"
+  check_match "...with --burst" "--sizes or --burst" "$(ob shot -b "$P-x" --window a --sizes 800x600 --burst 3 2>&1)"
+  check_match "shot --cols without --sheet refused" "--cols goes with --sheet" "$(ob shot -b "$P-x" --burst 3 --cols 2 2>&1)"
   # #191, finding 249: --every 0 is back to back (the default is 100 ms apart); a stray unit is not 0.
   check_match "...--every 0 too (it is a pace: back to back)" "go with --burst" "$(ob shot -b "$P-x" --every 0 2>&1)"
   check_match "shot --every 0x refused" "takes a duration .*0: back to back" "$(ob shot -b "$P-x" --burst 3 --every 0x 2>&1)"
@@ -29300,6 +29387,7 @@ t_unit_pixel() {
   check_match "shot --burst with --zoom refused" "--burst or --zoom" "$(ob shot -b "$P-x" --burst 3 --zoom 2 -g "0,0 9x9" 2>&1)"
   check_match "shot --after: an omabox command that acts" "got ls" "$(ob shot -b "$P-x" --burst 3 --after -- ls 2>&1)"
   check_match "...scroll and monitor are (#167)" "no box '$P-x' is up.*"$'\n'"omabox: no box '$P-x' is up" "$(ob shot -b "$P-x" --burst 3 --after -- scroll 1 1 15 2>&1; ob shot -b "$P-x" --burst 3 --after -- monitor add 800x600 2>&1)"
+  check_match "...press is (#711)" "^omabox: no box '$P-x' is up" "$(ob shot -b "$P-x" --burst 3 --after -- press OK --window APP 2>&1)"
   check_eq "...tray click, menu and activate are (#343)" 3 "$({ ob shot -b "$P-x" --burst 3 --after -- tray click x y; ob shot -b "$P-x" --burst 3 --after -- tray menu x; ob shot -b "$P-x" --burst 3 --after -- tray activate x; } 2>&1 | grep -c "^omabox: no box '$P-x' is up")"
   check_match "...a tray listing is not" "got tray \(a listing" "$(ob shot -b "$P-x" --burst 3 --after -- tray 2>&1)"
   check_match "...on the burst's box" "no -b" "$(ob shot -b "$P-x" --burst 3 --after -- keys -b other a 2>&1)"
@@ -29379,6 +29467,10 @@ t_burst() {
   check_match "...the first frame before the keys, a later one changed" "frame-001\.png 0\.[0-4][0-9]s"$'\n'".*changed [0-9]+,[0-9]+ [0-9]+x[0-9]+" "$out"
   check_match "...one contact sheet, last" "^$o/b/sheet\.png$" "$(tail -n 1 <<<"$out")"
   check_match "...a PNG" "PNG image data" "$(file "$o/b/sheet.png")"
+  ob shot -b "$B" --burst 2 --every 0 --sheet -g "0,0 1200x200" -o "$o/c" >/dev/null 2>&1
+  check_eq "...of two frames: as wide as 2000 px leaves them (#692)" 2000 "$(magick identify -format %w "$o/c/sheet.png" 2>&1)"
+  ob shot -b "$B" --burst 2 --every 0 --sheet --cols 1 -g "0,0 1200x200" -o "$o/c" >/dev/null 2>&1
+  check_eq "...--cols 1: one under another" 1206 "$(magick identify -format %w "$o/c/sheet.png" 2>&1)"
   ob click -b "$B" --in "$o/a/frame-003.png" 10 20 >/dev/null 2>&1
   check_eq "click --in a frame" "10, 20" "$(ob hyprctl -b "$B" cursorpos)"
   # #167, finding 236. --diff in the screen's coordinates: a crop at 60,30, halved by --fit, and the
@@ -29431,6 +29523,21 @@ t_burst() {
   out=$(ob shot -b "$B" --burst 5 -g "300,300 100x100" -o "$o/still" 2>&1 >/dev/null)
   check_match "...repeated frames said as nothing new drawn, no longer the grabs (#191)" \
     "4 of 4 frames identical to the one before: nothing new drawn between them$" "$out"
+  # #710, finding 996: made smaller after the taking, so --fit keeps the pace (it took twice as long a
+  # frame). 3 tries, as load comes and goes.
+  span() { awk 'END { sub(/s$/, "", $2); printf "%d", $2 * 1000 }' <<<"$1"; }
+  local t0 t1 i
+  for i in 1 2 3; do
+    t0=$(span "$(ob shot -b "$B" --burst 12 --every 0 -o "$o/p0" 2>/dev/null)")
+    t1=$(span "$(ob shot -b "$B" --burst 12 --every 0 --fit 700 -o "$o/p1" 2>/dev/null)")
+    [ $((t1 * 10)) -gt $((t0 * 14 + 200)) ] || break
+  done
+  check "--burst --fit at the pace of none ($t1 ms for 12 frames, $t0 without)" test "$t0" -gt 0 -a $((t1 * 10)) -le $((t0 * 14 + 200))
+  # ...and a frame that fails is counted after those before it are out.
+  out=$(ob shot -b "$B" --window A --burst 60 --every 50ms -o "$o/gone" --after -- hyprctl dispatch 'hl.dsp.window.close({ window = "title:^A$" })' 2>&1); rc=$?
+  i=$(find "$o/gone" -name 'frame-*.png' | wc -l)
+  check_match "the window closed midway: the frame said, those before it kept ($i)" "^1 omabox: shot --burst: frame $((i + 1)) failed: " "$rc $(grep -v '^ok$' <<<"$out" | tail -n 1)"
+  check "...some were" test "$i" -ge 1
   # Hyprland's screencast events (on: screencast, screencastv2; off 500 ms after the last frame): four
   # for a whole burst. A grim a frame was four a frame (finding 249).
   sleep 0.8   # (the bursts before: their sessions' last events, 500 ms after their last frames)
@@ -32853,6 +32960,8 @@ t_unit_frames() {
   check_eq "frames and record --frames-log: bad values and words that do not go together exit 2" "" "$bad"
   check_match "frames: a duration it does not take, said with its range" "frames: how long to watch, 100ms to 10m, like 5s .*got soon \(omabox help frames\)" "$(ob frames soon 2>&1)"
   check_match "...-- ACTION: one that acts" "frames -- ACTION: an omabox command that acts \(keys, click.*got shot" "$(ob frames -- shot 2>&1)"
+  check_eq "...press is, for frames and record (#711)" 2 \
+    "$({ ob frames -b "$P-x" -- press OK --window APP; ob record -b "$P-x" -- press OK --window APP; } 2>&1 | grep -c "^omabox: no box '$P-x' is up")"
   check_match "...on the watched box" "frames -- ACTION: the action runs on the watched box \(no -b\)" "$(ob frames -- keys -b x a 2>&1)"
   check_match "...DURATION or an action" "frames: DURATION or -- ACTION, not both" "$(ob frames 5 -- keys a 2>&1)"
   check_match "record -- ACTION's own words kept" "record -- ACTION: the action runs on the recorded box \(no -b\)" "$(ob record -- keys -b x a 2>&1)"
@@ -33242,7 +33351,7 @@ t_gpu_shared_nvidia() {
 
 UNIT=(t_unit_json t_unit_frames t_unit_fd_exposed t_unit_flag_forms t_unit_exit_codes t_unit_cli_contract t_unit_tree_layer t_unit_tree_controls t_unit_ns_fds t_unit_rec_ff t_unit_gdb_crashes t_unit_home_secrets t_unit_down_jail_race t_unit_calibrate t_unit_sheet t_unit_git_dirs t_unit_on_box_kill t_unit_monitors t_unit_agent_session t_unit_orphan t_unit_clip t_unit_keys_to_box t_unit_shot_hidden t_unit_config t_unit_shot_fit t_unit_bar_seed_note t_unit_bar_filter t_unit_wait t_unit_wait_facts t_unit_pixel t_unit_gpu t_unit_cpu t_unit_pointer t_unit_window_select t_unit_guard_exec_host t_unit_guard_omarchy_shell t_unit_guard_theme_set t_unit_guard_dispatcher t_unit_layout t_unit_parse_mode t_unit_record t_unit_scene t_unit_duration t_unit_deprecated t_unit_mount_rules t_unit_refusals t_unit_run_named_dead t_unit_cli t_unit_uwsm_guard t_unit_install t_unit_host_session t_unit_guard_settings t_unit_guard_codex_merge t_unit_theme_dir t_unit_plugin_cmd t_unit_plugin_link t_unit_shell_warnings t_unit_xwayland t_unit_desk_shell t_unit_no_seed t_unit_desk_fonts t_unit_version t_unit_skill_tools t_unit_bash_changes t_unit_omarchy_contract t_unit_omarchy45 t_unit_inotifywait t_unit_monitor_add_window t_unit_signal_cleanup t_unit_capture_errors t_unit_jailed_caller t_unit_broker_side t_unit_cli_opts t_unit_skill_opts t_unit_rust_ignored t_unit_saves t_unit_host_dispatch t_unit_bench_checks t_unit_mutants
   t_unit_aquamarine t_unit_aq_runpath t_unit_theme_check t_unit_aq_worktree t_unit_setup t_unit_docs t_unit_release t_unit_package_retries t_unit_no_theme t_unit_hyprland t_unit_quickshell t_unit_registry t_unit_leak_scan t_unit_evidence t_unit_jail_policy t_unit_jail_covers t_unit_jail_paths t_unit_relay t_unit_broker_units t_unit_inspect t_unit_parallel t_unit_which t_unit_brief t_unit_run_job t_unit_replace_others t_unit_link_out t_unit_user_unit t_unit_run_cwd_note t_unit_check t_unit_standin_mounts t_unit_doctor t_unit_session_scan t_unit_desk_copy t_unit_autostart t_unit_desk_shell_lua t_unit_missing_hook t_unit_inbox_refusals)
-BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_home_linked t_desk_dms t_desk_waybar t_desk_source t_up_pkg t_pkg_stamp t_pkg_prune t_aur_build t_aur_recipe t_aur_home t_aur_out t_aur_needs t_pkg_caches t_pkg_tools t_tools_ns t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_gdb_app_crash t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_tree_webkit t_run_splash t_run_wait_closed t_run_wait_closed_menu t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_ask t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_edges t_record_input t_record_hold t_record_frames_log t_frames t_frames_nvidia t_gpu_shared t_record_shared t_handover t_gpu_by_name t_vulkan_nvidia t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_run_other_repo t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_reaper_kept t_caller_fds t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_file_transfer t_stock_bar t_saves t_save_killed t_save_paused t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
+BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_home_linked t_desk_dms t_desk_waybar t_desk_source t_up_pkg t_pkg_stamp t_pkg_prune t_aur_build t_aur_recipe t_aur_home t_aur_out t_aur_needs t_pkg_caches t_pkg_tools t_tools_ns t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_shot_sizes t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_gdb_app_crash t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_tree_webkit t_run_splash t_run_wait_closed t_run_wait_closed_menu t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_ask t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_edges t_record_input t_record_hold t_record_frames_log t_frames t_frames_nvidia t_gpu_shared t_record_shared t_handover t_gpu_by_name t_vulkan_nvidia t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_run_other_repo t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_reaper_kept t_caller_fds t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_file_transfer t_stock_bar t_saves t_save_killed t_save_paused t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
   t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_same_title t_tree_same_title_open t_tree_qt_log t_read_processes t_tree_cuts t_tree_long_text t_tree_absent t_tree_password t_controls t_controls_choice t_controls_cmd t_act t_press t_press_says t_press_opened t_shot_after t_press_text t_press_more t_press_answers t_press_reach t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_bar t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_seed_unloaded t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_hyprland_folder_libs t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_up_dies t_stock)
 
 # The tests of what only Omarchy has (#247): its shell, bar and widget, plugins, themes, the desk's

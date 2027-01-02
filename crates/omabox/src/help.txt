@@ -42,8 +42,9 @@ omabox: a contained, invisible Hyprland desktop for agents, Omarchy's or plain.
   omabox shot [-b NAME] [-o FILE | FILE] [--window SEL | --active | --layer SEL [--monitor NAME]] [-g "X,Y WxH"] [--fit N | --zoom N] [--no-pointer] [--json]
               [--changed [--since SHOT] [--ignore "X,Y WxH"]...]    only what changed since the last shot of it
               [--grid N [--cell C3]]                  lettered cells to aim with, no tree; --cell: that cell, closer
-              [--burst N [--every DURATION] [--diff] [--sheet] [-o DIR] [--after -- ACTION...]]   frames over time
-  omabox sheet A.png B.png... -o OUT.png                 PNGs you have on one contact sheet, each named under it (no box needed)
+              [--burst N [--every DURATION] [--diff] [--sheet [--cols N]] [-o DIR] [--after -- ACTION...]]   frames over time
+              [--window SEL --sizes WxH,WxH... [--sheet [--cols N]] [-o DIR]]   one window at several sizes, then as it was
+  omabox sheet A.png B.png... -o OUT.png [--cols N] [--fit N]   PNGs you have on one contact sheet, each named under it (no box needed)
   omabox record [-b NAME] (start [-o FILE] [--monitor NAME|all] [--fps 30] [--crf 18] [--no-pointer] [--audio] [--glide DURATION]
                 | mark TEXT [--hold DURATION] | hold DURATION | stop [SHEET] [POLISH] | status [--json])   a video of the screen
   omabox record [-b NAME] [-o FILE] [--monitor NAME|all] [--fps 30] [--crf 18] [--hold 1s] [--no-pointer] [--audio] [--glide DURATION]
@@ -68,7 +69,7 @@ omabox: a contained, invisible Hyprland desktop for agents, Omarchy's or plain.
   omabox controls [-b NAME] [--window SEL | --layer SEL] [--find TEXT [--scroll]] [--role ROLE] [--limit N] [--json]
                                                          what can be pressed there, numbered: a line a control
   omabox press [-b NAME] (N | NAME | --name NAME) [--window SEL | --layer SEL] [--role ROLE] [--pointer] [--no-changes]
-               [--after DURATION] [--shot [FILE] | --json]
+               [--after DURATION] [--shot [FILE] [--fit N] | --json]
                                                          one control pressed, by its number or name: what that changed
   omabox press [-b NAME] (N | NAME) [--window SEL] (--text TEXT | --text - | --enter)... [OPTIONS as above]
                                                          a field filled, a combo box's option chosen, Enter typed
@@ -86,9 +87,9 @@ omabox: a contained, invisible Hyprland desktop for agents, Omarchy's or plain.
   omabox check wants ID...                               in a scenario: does this run take any of them (--only)? exit 0 yes, 1 no
   omabox check diff A.png B.png [--ignore "X,Y WxH"]... [--speck 32] [-o MARKED.png] [--report R.png [--report-scale N]] [--json]
                                                          what differs, as a check sees it
-  omabox keys [-b NAME] [--window SEL] [--wait | --after DURATION] [--shot [FILE]] [--every DURATION]
+  omabox keys [-b NAME] [--window SEL] [--wait | --after DURATION] [--shot [FILE] [--fit N]] [--every DURATION]
                (COMBO | 'KEY*N' | -t TEXT | --pass VAR | -s DURATION | down:KEY | up:KEY)...  e.g. super+space  -t hi  Return  'Down*25'
-  omabox click [-b NAME] [--window SEL [--no-raise] | --in SHOT] [--wait | --after DURATION] [--shot [FILE]] (X Y | --cell C3) [BTN] [--double]
+  omabox click [-b NAME] [--window SEL [--no-raise] | --in SHOT] [--wait | --after DURATION] [--shot [FILE] [--fit N]] (X Y | --cell C3) [BTN] [--double]
                [--steps N | --glide DURATION] [--mod MODS]  --steps: travel there; --glide: in that time; --mod ctrl: ctrl-click
   omabox click [-b NAME] [--window SEL | --layer SEL] --find TEXT [--index N] [BTN] [OPTIONS as above]
                                                          what the accessibility tree names TEXT, at its middle
@@ -224,7 +225,8 @@ too (omabox -b NAME windows).
        after it, a change on screen within --start, then still for --quiet; 124 if not by --timeout;
        the line adds what changed on the desktop (windows, layers, focus, an app not responding), a 124 where the input went
 @short keys click press
---shot [FILE]: then a shot of the screen, its path on stdout (FILE: a name ending in .png), once settled as with --wait;
+--shot [FILE]: then a shot, its path on stdout (FILE: a name ending in .png), once settled as with --wait: of
+--window SEL's own pixels where one is given (else the screen), cropped by -g, at most --fit N px
 --after DURATION: a fixed pause in place of the wait (a video never settles): keys --after 1s --shot a.png space
 @short run
 -d (or --detach): the command left running in the box, its pid on stdout (J=$(omabox run -d -- APP)), pid and log said on stderr; --replace: the same one stopped first
@@ -654,8 +656,10 @@ up:KEY not held, is exit 1, before any key of the call is sent. Anything still h
 the box goes down (with your agent, for a box named after your session); a holder killed outright,
 by the next keys (said). Not with --pass.
 @ keys click press
---shot [FILE] takes a shot of the screen after the input, as `shot -o FILE` takes it (none: a file of
-its own), and prints its path last. FILE is a name ending in .png: any other word there is the command's own
+--shot [FILE] takes a shot after the input, as `shot -o FILE` takes it (none: a file of its own), and
+prints its path last. With --window SEL it is that window's own pixels, as `shot --window` takes them, with
+--layer (press; click --find) the layer's place; else the screen. -g (keys, click) crops the picture as well as what the wait watches, in the same coordinates; --fit N is shot's.
+A window the input closed is no more: the whole screen then, said. FILE is a name ending in .png: any other word there is the command's own
 (a key, X, a control). It is taken once the screen settled, as --wait waits (the line, the 124 and
 its options as with --wait; a 124 takes the shot too), or after --after DURATION (up to 60s): a fixed
 pause in place of that wait, for a window that never stops changing (a video), where --wait runs to its
@@ -747,19 +751,23 @@ buttons, BTN_SIDE and BTN_EXTRA, which apps take as back and forward).
 stderr (`magick x.png x.ppm` converts one).
 @ shot
 `shot --burst N` takes N frames (2-200) of the same capture 100 ms apart (--every DURATION; --every 0:
-back to back, ~15 ms a crop, ~25 a 1920x1080 screen) into a folder, one line each: its path and time,
+back to back, 10 to 20 ms, a 3440x1440 screen and --fit too: over in a fraction of a second, so give a
+pace to cover a transition) into a folder, one line each: its path and time,
 with --diff where it differs from the frame before ("changed X,Y WxH", in the screen's coordinates as
 wait says them, whatever -g, --monitor or --fit took; with --window in the window's own, as `click
 --window` takes them). The whole burst is one capture client in the box, so Hyprland posts its
 screencast events once (four a monitor), not four a frame, which stalled the timers and animations of
 a shell or widget that works on each event: any pace is safe. Frames identical to the one before are
-counted on stderr: nothing new drawn between them. (A box started by an omabox from before takes a
+counted on stderr: nothing new drawn between them. A long burst of a large screen slows once ~256 MB of
+frames wait for their PNGs (60 of 3440x1440: ~40 ms apart); a pace well short of --every is said. (A box started by an omabox from before takes a
 grim a frame, and says so: there, faster than 100 ms can stall them.)
 -o DIR: a folder used before loses the frame-NNN.png and sheet.png a burst left there, nothing else;
 without -o, a new folder each time. --after -- ACTION takes the first frame, then runs `omabox
-ACTION` (keys, click, scroll, run -d, monitor add ...) beside the rest: a transition from its start
+ACTION` (keys, click, press, scroll, run -d, monitor add ...) beside the rest: a transition from its start
 (a run there takes no --env-file: it reads no host file, as the skill pre-approves shot).
---sheet adds one contact sheet of them all, labelled with their times: one image to read instead of N.
+--sheet adds one contact sheet of them all, labelled with their times: one image to read instead of N, up
+to 5 a row (--cols N: that many), each frame as wide as a sheet of 2000 px leaves it, 320 px at least
+(--fit N is the frames' own size, and the most they take there).
 @ record
 `record start` records one output of the box (its main screen, or --monitor NAME) at its own pixels:
 a box at `--size 3840x2160,scale=2` gives a 4K video. `record stop` ends it and prints the file, an
@@ -901,13 +909,24 @@ since): a whole shot, said why. A caret blinking alone (4 px thin, 40 long at mo
 pointer was before it moved are not changes; --ignore "X,Y WxH" (up to 16, in the shot's
 coordinates: the window's with --window, the screen's with --layer) leaves out an animation or a
 caret elsewhere. --since SHOT compares with that whole shot instead (not from a jail).
+@ shot window
+`shot --window SEL --sizes 1280x800,700x900,640x460 --sheet` shoots one window at each size (WxH in
+layout pixels, up to 24): floated at it, waited for until still (5 s at most, said past that), and
+written to -o DIR (or a new folder) as WxH.png by the size asked, one line each: its path and the size
+the window took, which its app's smallest or largest may keep from the one asked (said). --sheet adds
+DIR/sheet.png, each picture labelled with the size it took; --fit N is the shots'. The window then goes
+back to its size, place, tile (the windows beside it too) and fullscreen, on a signal as well. One that
+goes away on the way is an error, exit 1, the shots before it kept. Not a window in a group.
 @ sheet
-`sheet` puts PNGs you already have side by side, 4 a row, each at most 480 px wide with its number and
-name under it: one picture to read for an app at several sizes, in several themes or languages, or a
-flow's steps. Files of the same name are named by their paths (dark/home, light/home). It prints
+`sheet` puts PNGs you already have side by side, up to 4 a row (--cols N: that many; 1 is one under
+another), each with its number and name under it, as wide as a sheet of 2000 px a side leaves it (two
+window shots: 992 px each), at least 480 px. --fit N: a sheet of at most N px a side instead (0: each
+picture at its own size). None is enlarged. One picture to read for an app at several sizes, in several
+themes or languages, or a flow's steps.
+Files of the same name are named by their paths (dark/home, light/home). It prints
 OUT's path, and the sheet's size on stderr. Up to 100 PNGs, in the order given. One that is missing or
 damaged is an error that names it, and no sheet is made. OUT is written over only if it is a PNG, and
-never one of the pictures. Read small text in the PNG itself, not on the sheet. Shoot an app with
+never one of the pictures. With many pictures, read small text in the PNG itself. Shoot an app with
 `shot --window SEL`: once the app is gone that fails, where a shot of the screen shows an empty
 desktop. Not for an agent inside ai-jail yet.
 @ calibrate

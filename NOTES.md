@@ -19220,6 +19220,28 @@ from them.
     - *Rejected*: reading a text over 4000 characters to its end as `--past` does (#678): every press would read a log
       twice, up to 8 million characters. Its first 4000 and its length are compared, and the verdict says so.
 
+996. **A burst's frames are taken on one thread and drawn on others** (2027-01-02, #710; builds on 314). omabox-burst took a
+    frame, scaled it, compressed it and only then took the next. At 3440x1440 on a 144 Hz box (amdgpu, 16 CPUs): taking one is
+    under 10 ms, its PNG ~55, the scaling of --fit ~60 more (a Lanczos filter over every pixel), so --fit halved the pace.
+    - 14 frames back to back, before and after: whole screen 0.07 s apart and 0.01; --fit 900 0.13 and 0.01; a 3416x1416 window
+      with --fit 0.19 and 0.01; 60 frames with --fit 900 0.14 and 0.04, the pace four threads draw at once the held ones fill up.
+    - Frames not yet out are held up to 256 MiB (13 of that screen; the tool peaks at 355 MB); past it the taking waits. The
+      buffers are swapped with the drawers', not copied. The drawers run at nice 10: what is filmed goes first.
+    - Back to back is now so fast that 14 frames of a large screen are over in 0.15 s: to cover a transition, give --every.
+    - The tool says `taken 1` before the first PNG, and --after's action starts there: on the PNG it would start frames late.
+    - *Rejected*: taking without -s and scaling on the host with magick: another filter, so a frame would no longer be the
+      shot's own image (t_burst compares them), and the PNG of the full size is still made.
+
+997. **A tiled window floated and tiled again does not go back to its tile** (2027-01-02, #675). Hyprland 0.57.2 puts it where
+    a new window would go, so after `window --size` and `--tile` the windows beside it have changed places and sizes. For
+    `shot --sizes`, `omabox-burst place` opens an empty window on that workspace, which is swapped (`hl.dsp.window.swap` with
+    `window` and `target`) into the tile; on the way back the window is tiled, swapped with it, and the empty one closed.
+    - Seen right in dwindle, scrolling and master, on a hidden and a special workspace. In master a new window takes the
+      first place and moves the others round: after it closes, each tile not where it was is swapped with the one in it.
+    - A window opened or swapped under a fullscreen or maximized one takes it out of that: unset before, set again after.
+    - The placeholder ends when its stdin closes, so with omabox however that ends. Only a KILL leaves the window floating.
+    - *Rejected*: building the dwindle tree again from the rectangles (one layout only, every window floated on the way).
+
 ## Dead ends (kept so we don't retry them; probes in `spike/dead-ends/`)
 
 - Headless output inside the real Hyprland: shares seat/focus with the user; black-output bugs.

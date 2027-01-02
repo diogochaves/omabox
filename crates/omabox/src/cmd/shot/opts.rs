@@ -37,6 +37,10 @@ pub(super) struct Opts {
     /// --grid N, --cell C3[:D3]
     pub grid: Option<i64>,
     pub cell: Option<Span>,
+    /// --sizes, the window's sizes to shoot (#675); empty: none asked.
+    pub sizes: Vec<(u32, u32)>,
+    /// --cols N, the pictures a row of --sheet (#692).
+    pub cols: Option<usize>,
     /// --burst N, 2-200, and what goes with it: --every (ms; 0 back to back), --sheet, --diff,
     /// --after's action.
     pub burst: Option<i64>,
@@ -62,6 +66,18 @@ pub(super) fn host_here() -> Host<'static> {
         magick: &|| on_path("magick"),
         fit: &shot_fit_default,
     }
+}
+
+/// --fit's value, for CMD: the longest side in pixels, 0 for full size.
+pub fn fit_arg(ctx: &Ctx, cmd: &str, v: &[u8]) -> Res<Vec<u8>> {
+    if !shell::re_match("^(0|[1-9][0-9]{1,4})$", v) {
+        return Err(ctx.die(cat!(
+            cmd,
+            ": --fit takes the longest side in pixels (10-99999; 0: full size), got ",
+            v
+        )));
+    }
+    Ok(v.to_vec())
 }
 
 /// shot's words to its options, refusing what needs no box: a value that is none of its forms, and
@@ -127,13 +143,7 @@ pub(super) fn parse(ctx: &mut Ctx, args: &[Vec<u8>], host: &Host) -> Res<Opts> {
             }
             b"--fit" => {
                 optarg(ctx, a, v)?;
-                if !shell::re_match("^(0|[1-9][0-9]{1,4})$", &val()) {
-                    return Err(ctx.die(cat!(
-                        "shot: --fit takes the longest side in pixels (10-99999; 0: full size), got ",
-                        val()
-                    )));
-                }
-                o.fit = val();
+                o.fit = fit_arg(ctx, "shot", &val())?;
                 o.fit_given = true;
                 i += 1;
             }
@@ -199,7 +209,17 @@ pub(super) fn parse(ctx: &mut Ctx, args: &[Vec<u8>], host: &Host) -> Res<Opts> {
                 }
                 i += 1;
             }
+            b"--sizes" => {
+                optarg(ctx, a, v)?;
+                o.sizes = super::sizes::sizes_arg(ctx, &val())?;
+                i += 1;
+            }
             b"--sheet" => o.sheet = true,
+            b"--cols" => {
+                optarg(ctx, a, v)?;
+                o.cols = Some(crate::cmd::sheet::cols_arg(ctx, "shot", &val())?);
+                i += 1;
+            }
             b"--diff" => o.diff = true,
             b"--changed" => o.changed = true,
             b"--since" => {
@@ -269,10 +289,15 @@ fn together(ctx: &mut Ctx, o: &mut Opts, host: &Host) -> Res<()> {
     if o.fit == b"0" {
         o.fit.clear();
     }
-    if o.burst.is_some() {
+    if !o.sizes.is_empty() {
+        sizes_alone(ctx, o)?;
+    } else if o.burst.is_some() {
         burst_after(ctx, o)?;
     } else if !(o.every.is_none() && !o.sheet && !o.diff && o.after.is_empty()) {
-        return Err(ctx.die("shot: --every, --sheet, --diff and --after go with --burst N"));
+        return Err(ctx.die("shot: --every, --sheet, --diff and --after go with --burst N (--sheet with --sizes too)"));
+    }
+    if o.cols.is_some() && !o.sheet {
+        return Err(ctx.die("shot: --cols goes with --sheet"));
     }
     // --changed (#145, finding 243): the whole window or screen is compared, and the crop is its own.
     if o.changed {
@@ -338,6 +363,31 @@ fn together(ctx: &mut Ctx, o: &mut Opts, host: &Host) -> Res<()> {
     Ok(())
 }
 
+/// --sizes' own refusals (#675): it is of one window, whole, and its files go in a folder.
+fn sizes_alone(ctx: &Ctx, o: &Opts) -> Res<()> {
+    if o.sels.is_empty() {
+        return Err(ctx.die(
+            "shot: --sizes goes with --window SEL (or --active), the window to size (the screen's: omabox mode)",
+        ));
+    }
+    if o.burst.is_some() || o.every.is_some() || o.diff || !o.after.is_empty() {
+        return Err(ctx.die("shot: --sizes or --burst, not both"));
+    }
+    if o.g.is_some()
+        || !o.monitor.is_empty()
+        || !o.zoom.is_empty()
+        || o.grid.is_some()
+        || o.cell.is_some()
+        || o.changed
+        || o.json
+    {
+        return Err(ctx.die(
+            "shot: --sizes takes --window, --sheet, --cols, --fit and -o DIR: not -g, --monitor, --zoom, --grid, --changed or --json",
+        ));
+    }
+    Ok(())
+}
+
 /// --burst's own refusals: not with --zoom or --json, and --after's action one that acts, on the
 /// burst's box, reading no host file.
 fn burst_after(ctx: &Ctx, o: &Opts) -> Res<()> {
@@ -351,30 +401,16 @@ fn burst_after(ctx: &Ctx, o: &Opts) -> Res<()> {
     }
     let after = &o.after;
     let first = after.first().map(Vec::as_slice).unwrap_or_default();
-    if !matches!(
-        first,
-        b"" | b"keys"
-            | b"click"
-            | b"scroll"
-            | b"drag"
-            | b"pointer"
-            | b"run"
-            | b"hyprctl"
-            | b"lua"
-            | b"output"
-            | b"monitor"
-            | b"mode"
-            | b"window"
-            | b"restart-shell"
-    ) && !(first == b"tray" && crate::cmd::tray::acts(&after[1..]))
-    {
+    if !first.is_empty() && !crate::cmd::record::acts(after) {
         let note = if first == b"tray" {
             crate::cmd::tray::LISTING_NOTE
         } else {
             ""
         };
         return Err(ctx.die(cat!(
-            "shot --after: an omabox command that acts (keys, click, scroll, drag, pointer, run, hyprctl, lua, output, monitor, mode, window, tray menu|activate|click, restart-shell), got ",
+            "shot --after: an omabox command that acts (",
+            crate::cmd::record::ACTS,
+            "), got ",
             first,
             note
         )));

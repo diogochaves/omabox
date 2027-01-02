@@ -73,16 +73,16 @@ pub fn cmd_opts(cmd: &[u8]) -> Option<&'static str> {
         b"pixel" => Some("-b= --box= -w= --window= --active --in= --json"),
         b"find" => Some("-b= --box= --image= --similar= -g= -w= --window= --active --all --json"),
         b"keys" => Some(
-            "-b= --box= -w= --window= --active -t= -s= --every= --pass= --shot? --after= --wait --start= --quiet= --timeout= --strict --json --ignore= -g= --expect= --tree",
+            "-b= --box= -w= --window= --active -t= -s= --every= --pass= --shot? --fit= --after= --wait --start= --quiet= --timeout= --strict --json --ignore= -g= --expect= --tree",
         ),
         b"keys-to-box" => Some("-b= --box="),
         b"dnd" => Some("-b= --box= --clear"),
         b"dock" => Some("-b= --box= --json"),
         b"press" => Some(
-            "-b= --box= -w= --window= --active -l= --layer= --role= --name= --pointer --text= --enter --no-changes --shot? --after= --json",
+            "-b= --box= -w= --window= --active -l= --layer= --role= --name= --pointer --text= --enter --no-changes --shot? --fit= --after= --json",
         ),
         b"click" => Some(
-            "-b= --box= -w= --window= --active --in= --no-raise --double --steps= --glide= --mod= -l= --layer= --find= --index= --image= --similar= --offset= --cell= --shot? --after= --wait --start= --quiet= --timeout= --strict --json --ignore= -g= --expect= --tree",
+            "-b= --box= -w= --window= --active --in= --no-raise --double --steps= --glide= --mod= -l= --layer= --find= --index= --image= --similar= --offset= --cell= --shot? --fit= --after= --wait --start= --quiet= --timeout= --strict --json --ignore= -g= --expect= --tree",
         ),
         b"scroll" => Some(
             "-b= --box= -w= --window= --active --in= --no-raise --mod= --source= --every= --hires= --wait --start= --quiet= --timeout= --strict --json --ignore= -g= --expect= --tree",
@@ -92,9 +92,9 @@ pub fn cmd_opts(cmd: &[u8]) -> Option<&'static str> {
             "-b= --box= -w= --window= --active --in= --no-raise --steps= --glide= --hold= --shot= --shot-fit= --shot-g= --shot-monitor= --mod= --wait --start= --quiet= --timeout= --strict --json --ignore= -g= --expect= --tree",
         ),
         b"shot" | b"screenshot" => Some(
-            "-b= --box= -o= --output= --no-pointer -g= -w= --window= --active -l= --layer= --monitor= --fit= --zoom= --burst= --every= --sheet --diff --changed --since= --ignore= --grid= --cell= --after --json",
+            "-b= --box= -o= --output= --no-pointer -g= -w= --window= --active -l= --layer= --monitor= --fit= --zoom= --burst= --every= --sizes= --sheet --cols= --diff --changed --since= --ignore= --grid= --cell= --after --json",
         ),
-        b"sheet" => Some("-o= --output="),
+        b"sheet" => Some("-o= --output= --cols= --fit="),
         b"calibrate" => Some("-b= --box= -o= --output= --size= --answer= --json"),
         b"mode" => Some("-b= --box= --json"),
         b"output" => Some("-b= --box= --for= --cycles="),

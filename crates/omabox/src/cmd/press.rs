@@ -184,7 +184,7 @@ fn parse(ctx: &Ctx, args: &[Vec<u8>]) -> Res<Option<Opts>> {
             }
             b"--enter" => o.enter = true,
             b"--no-changes" => o.no_changes = true,
-            b"--shot" | b"--after" => i += o.sa.opt(ctx, &args[i..])? - 1,
+            b"--shot" | b"--after" | b"--fit" => i += o.sa.opt(ctx, &args[i..])? - 1,
             b"--json" => o.json = true,
             b"-h" | b"--help" => {
                 crate::args::usage("press")?;
@@ -1513,7 +1513,7 @@ fn settled(ctx: &Ctx, st: &mut Settle) -> Option<Vec<u8>> {
 }
 
 pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
-    let Some(o) = parse(ctx, args)? else {
+    let Some(mut o) = parse(ctx, args)? else {
         return Ok(());
     };
     o.sa.check(ctx, false, o.json)?;
@@ -1522,6 +1522,12 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     shell_note(ctx)?;
     o.sa.writable(ctx)?;
     let (t, before, place) = resolve(ctx, &o)?;
+    // --shot: of the window or layer named, as for keys and click (#681)
+    if !o.layer.is_empty() {
+        o.sa.of_layer(&o.layer);
+    } else if !o.sels.is_empty() {
+        o.sa.of_window(place.address.clone().into());
+    }
     if let Some(m) = refused(&t) {
         say(m);
         return Err(Exit(1));

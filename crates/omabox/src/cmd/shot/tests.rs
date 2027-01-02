@@ -490,7 +490,7 @@ fn parse_refuses_what_does_not_go_together() {
         ),
         (
             &["--burst", "2", "--after", "--", "frobnicate"],
-            "shot --after: an omabox command that acts (keys, click, scroll, drag, pointer, run, hyprctl, lua, output, monitor, mode, window, tray menu|activate|click, restart-shell), got frobnicate",
+            "shot --after: an omabox command that acts (keys, click, press, scroll, drag, pointer, run, hyprctl, lua, output, monitor, mode, window, tray menu|activate|click, restart-shell), got frobnicate",
         ),
         (
             &["--burst", "2", "--after", "--", "tray"],

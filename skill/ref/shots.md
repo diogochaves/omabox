@@ -136,16 +136,22 @@ Sections:
   8` shows a 1 px border or a glyph's edge unblended. Never read a colour off a scaled shot.
 - Frames over time (a transition): `shot --burst N --sheet --diff --after -- ACTION` ("Testing an app
   as a desktop app" in apps.md), one contact sheet, never a loop of shots. 100 ms apart by default (`--every`; `--every 0`:
-  back to back, ~15 ms a crop, ~25 a 1920x1080 screen, over in a fraction of a second, before an
-  `--after` action may have landed). The whole burst is one capture client, so Hyprland's `screencast`
+  back to back, 10 to 20 ms whatever the size or `--fit`, over in a fraction of a second, before an
+  `--after` action may have landed: for a short animation `--every 20ms`). A pace missed is said on stderr.
+  Of a recording: `omabox record sheet FILE.mp4 --changed`, the frames that differ, with their times. The whole burst is one capture client, so Hyprland's `screencast`
   events come once and a shell or widget that works on each event is not held up at any pace (a grim
   a frame stalled its timers). `N of M frames identical to the one before` on stderr: nothing new
   drawn between them.
-- Several shots to compare (an app at several sizes, in several themes or languages, a flow's steps):
+- An app at several sizes: `omabox shot --window app --sizes 1280x800,700x900,640x460 --sheet -o DIR`: each
+  size set, waited for and shot, one sheet labelled with the sizes it took (its smallest can win, said), and the
+  window back as it was. No loop of `window --size` and `shot`.
+- Several shots to compare (an app in several themes or languages, a flow's steps):
   `omabox sheet a.png b.png c.png -o all.png`, one picture to read instead of one each, numbered and
   named under each (`dark/home.png` and `light/home.png` by their paths). No box needed, no script of
   your own. Take each with `shot --window SEL`, which fails when the app is gone; a shot of the screen
-  shows an empty desktop then, and exits 0. 480 px each: read small text in the shot itself.
+  shows an empty desktop then, and exits 0. Two to six
+  come out large (two window shots at 992 px each, a sheet of 2000 px at most); `--cols N` chooses the
+  columns (1: one under another), `--fit N` the sheet's size. With many (480 px each), read small text in the shot itself.
 
 - A look compared with a baseline over time, no person looking (an app's or a plugin's screens after
   a change): `omabox check`, next section.
@@ -164,7 +170,7 @@ Sections:
   and apps at their usual size in twice the pixels, so `shot` is 3840x2160 and stays sharp when
   zoomed or cropped. Coordinates are still the layout's (1920x1080); `click --in SHOT` maps a shot's.
   Scale 1 to 4 (`7680x4320,scale=4` for 8K), headless boxes only; `mode WxH` without one is scale 1.
-- **One window at a width** (a narrow layout, a sheet that wraps, a breakpoint): `omabox window
+- **One window at a width** (to resize it: a narrow layout, a sheet that wraps, a breakpoint): `omabox window
   --window SEL --size 760x600`, then `--size 540x600` for the next, not `mode` (the whole screen).
   It floats the window, sizes it in layout pixels (as `windows` gives sizes) and centres it on its
   monitor's free area, in the box's own Hyprland; it prints `0x... CLASS "TITLE" floating at X,Y

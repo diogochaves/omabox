@@ -59,8 +59,11 @@ Sections:
   registers no other, QTBUG-112432): a Qt Quick `WheelHandler` at its default `acceptedDevices`
   (Mouse) never fires, in a box or on the desktop. Not omabox's to fix; for the app:
   `acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad`, or a `MouseArea`'s `onWheel`.
-- A look after an input, in one command: `keys`, `click` and `press` take `--shot [FILE.png]`, a shot of
-  the screen once it settled as `--wait` waits, its path the last line. A window that never stops
+- A look after an input, in one command: `keys`, `click` and `press` take `--shot [FILE.png]`, a shot
+  once the screen settled as `--wait` waits, its path the last line: `omabox keys --window app --shot
+  a.png --fit 800 Return`. With `--window SEL` it is that window's own pixels (another window the input
+  opened, a dialog, is not in it: `press` names it, `windows` lists it); without, the screen. `-g` (`keys`,
+  `click`) crops it. A window that never stops
   changing (a video) runs that wait to its 10 s: give `--after DURATION`, a fixed pause in its place
   (`omabox keys --window app --after 1s --shot a.png space`), and `-s DURATION` between keys where the
   next needs the last one's effect (`keys r -s 500ms -t text Return`: `r` opens a popup with a field).
