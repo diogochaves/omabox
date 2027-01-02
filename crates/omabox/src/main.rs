@@ -91,6 +91,7 @@ mod shots;
 mod sig;
 mod teardown;
 mod term;
+mod texts;
 mod theme_check;
 mod trap;
 mod treediff;

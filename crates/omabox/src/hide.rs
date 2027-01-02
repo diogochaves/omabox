@@ -30,7 +30,7 @@ fn norm(s: &str) -> String {
 }
 
 /// What stands for S.
-fn mark(s: &str) -> String {
+pub fn mark(s: &str) -> String {
     format!("(hidden: {} characters)", s.chars().count())
 }
 
@@ -64,6 +64,32 @@ impl Hide {
         } else {
             s.to_string()
         }
+    }
+
+    /// Whether S, a text an app shows, is to be hidden in what a press says of it (#701): an app says what it
+    /// was given in more ways than it names a control by it. Hidden too where S holds the text with other
+    /// spaces or signs in it (a card's number in fours), where S is a part of it (a key's lines, a label
+    /// each), or where S is cut and ends in its beginning. With a text under MIN characters, every S.
+    pub fn text(&self, s: &str) -> bool {
+        let bare = |t: &str| -> String { t.chars().filter(|c| c.is_alphanumeric()).collect() };
+        if self.norm.is_empty() {
+            return false;
+        }
+        let long = |t: &str| t.chars().count() >= MIN;
+        let (n, text) = (norm(s), bare(&self.norm));
+        let part = bare(&n);
+        let ends = || {
+            let c = n.strip_suffix('…')?;
+            let at = self.norm.char_indices().skip(MIN).map(|(i, _)| i);
+            at.chain([self.norm.len()])
+                .any(|i| c.ends_with(&self.norm[..i]))
+                .then_some(())
+        };
+        !long(&self.norm)
+            || self.holds(s)
+            || (long(&text) && part.contains(&text))
+            || (long(&part) && text.contains(&part))
+            || ends().is_some()
     }
 
     /// X as it may be printed: the control the text went INTO by its value's length whatever that
@@ -174,6 +200,20 @@ mod tests {
         assert_eq!(h.words("AB"), "(hidden: 2 characters)");
         assert_eq!(h.words("absent"), "absent");
         assert_eq!(Hide::new("").words("x"), "x");
+    }
+
+    #[test]
+    fn a_text_shown_is_hidden_in_more_ways() {
+        let h = Hide::new("4111 2222-33334444\nend");
+        let hid = |s: &str| h.text(s);
+        assert!(hid("Card 4111222233334444 END"), "other spaces and signs");
+        assert!(hid("4111 2222"), "a part of it");
+        assert!(hid("card: 4111 22…"), "cut, ending in its start");
+        assert!(!hid("Saved"));
+        assert!(!hid("41"), "too short to be said of it");
+        assert!(!hid(""));
+        assert!(Hide::new("12").text("Saved"), "a short one: every text");
+        assert!(!Hide::new("").text("Saved"));
     }
 
     #[test]

@@ -16,6 +16,7 @@ use crate::exit::{Ctx, Exit, Res, out, say};
 use crate::select::select_box;
 use crate::shell;
 use crate::shellnote::shell_note;
+use crate::texts::{self, Text};
 use crate::win::jq_r;
 use serde_json::Value;
 use std::time::Duration;
@@ -328,6 +329,15 @@ pub fn retire_gone(ctx: &Ctx) -> Res<()> {
     Ok(())
 }
 
+/// What a listing is asked for beside the controls.
+#[derive(Clone, Copy, Default)]
+pub struct Want {
+    /// The texts the walk passes over (#701), of a window.
+    pub texts: bool,
+    /// A window that has such texts and no control is a listing all the same (a message's).
+    pub bare: bool,
+}
+
 /// The helper's controls of the window SELS picks (none: the active one) or of the layer LAYER, and
 /// its read; refused (exit 1) where nothing is published. CMD names the command in what it says.
 pub fn listing(
@@ -336,11 +346,36 @@ pub fn listing(
     sels: &[Vec<u8>],
     layer: &[u8],
 ) -> Res<(Reading, Vec<Control>)> {
-    let r = tree::read(ctx, cmd, sels, layer, vec![b"--controls".to_vec()], true)?;
+    listing_with(ctx, cmd, sels, layer, Want::default()).map(|(r, l, _)| (r, l))
+}
+
+/// listing, and the texts of the same read when WANT asks for them. None: not read (a layer that has
+/// controls; a box whose helper is from before them). Those of a layer that has none are its controls.
+pub fn listing_with(
+    ctx: &mut Ctx,
+    cmd: &str,
+    sels: &[Vec<u8>],
+    layer: &[u8],
+    want: Want,
+) -> Res<(Reading, Vec<Control>, Option<Vec<Text>>)> {
     let layered = !layer.is_empty();
+    let mut targs = vec![b"--controls".to_vec()];
+    let mut texts = want.texts && !layered;
+    if texts {
+        targs.push(b"--texts".to_vec());
+    }
+    let mut r = tree::read(ctx, cmd, sels, layer, targs, true)?;
+    if texts && r.rc == 2 {
+        texts = false;
+        r = tree::read(ctx, cmd, sels, layer, vec![b"--controls".to_vec()], true)?;
+    }
+    let items = |ctx: &mut Ctx, r: Reading| {
+        let (r, l) = text_listing(ctx, cmd, sels, layer, r)?;
+        Ok((r, l, want.texts.then(Vec::new)))
+    };
     match r.rc {
         0 => {}
-        3 if layered => return text_listing(ctx, cmd, sels, layer, r),
+        3 if layered => return items(ctx, r),
         3 => {
             let e = tree::fail(ctx, cmd, &r);
             say(cat!(cmd, ": ", NOTHING_HINT));
@@ -351,7 +386,12 @@ pub fn listing(
             return Err(Exit(1));
         }
     }
-    let listed = match controls::parse(&r.out) {
+    let read = if texts {
+        texts::parse(&r.out).map(|(l, t)| (l, Some(t)))
+    } else {
+        controls::parse(&r.out).map(|l| (l, None))
+    };
+    let (listed, said) = match read {
         Ok(l) => l,
         Err(e) => {
             return Err(ctx.die(cat!(
@@ -364,11 +404,12 @@ pub fn listing(
             )));
         }
     };
-    if !listed.is_empty() {
-        return Ok((r, listed));
+    let words = |t: &Vec<Text>| t.iter().any(|t| !t.is_title());
+    if !listed.is_empty() || (want.bare && said.as_ref().is_some_and(words)) {
+        return Ok((r, listed, said));
     }
     if layered {
-        return text_listing(ctx, cmd, sels, layer, r);
+        return items(ctx, r);
     }
     say(cat!(
         cmd,

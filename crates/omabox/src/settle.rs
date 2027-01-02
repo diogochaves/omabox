@@ -381,6 +381,8 @@ pub struct Settle {
     /// and reason (`unsatisfied nothing`: no change began within --start) and the message.
     pub quiet: bool,
     pub said: Option<(Vec<u8>, Vec<u8>, Vec<u8>)>,
+    /// Where the screen last changed, as its words (`12,30 80x34`); empty: nowhere, or not known.
+    pub changed_at: Vec<u8>,
     tree_before: Option<Result<crate::treewait::Snap, Vec<u8>>>,
     snap: Option<JoinHandle<Vec<u8>>>,
     before: Vec<u8>,
@@ -1544,6 +1546,7 @@ impl Settle {
             None => "null".to_owned(),
         };
         self.said = Some((res.clone(), reason.clone(), msg.clone()));
+        self.changed_at.clone_from(&geo);
         // What an action did when the answer is not yes, and every note, before the answer or in its
         // line: the last lines are what a caller that keeps only those reads (#685).
         // A spot the tool took for a blinker (#307): the wait went on without it, said.

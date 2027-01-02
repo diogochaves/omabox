@@ -125,10 +125,14 @@ fn strings(v: Option<&Value>) -> Vec<String> {
 /// The helper's array (its stdout) as controls; Err: it is not one.
 pub fn parse(out: &[u8]) -> Result<Vec<Control>, String> {
     match serde_json::from_slice::<Value>(out) {
-        Ok(Value::Array(a)) => Ok(a.iter().filter_map(Control::from_value).collect()),
-        Ok(_) => Err("not a JSON array".into()),
+        Ok(v) => of_array(&v),
         Err(e) => Err(e.to_string()),
     }
+}
+/// parse, of the array itself.
+pub fn of_array(v: &Value) -> Result<Vec<Control>, String> {
+    let a = v.as_array().ok_or("not a JSON array")?;
+    Ok(a.iter().filter_map(Control::from_value).collect())
 }
 
 /// A layer's text items, from `tree --layer --json`'s array: its `text` nodes.
@@ -423,7 +427,7 @@ pub fn shown<'a>(
 }
 
 /// A value or name cut for the text view, ending in an ellipsis past N characters.
-fn cut(s: &str, n: usize) -> String {
+pub fn cut(s: &str, n: usize) -> String {
     if s.chars().count() <= n {
         return s.to_string();
     }

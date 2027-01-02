@@ -10,6 +10,12 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
   `press` says when it changed. GTK 3 gave nothing but the name, and `press Country --text Chile` could not check what it
   chose. A control with no name, an icon alone, shows what describes it, its tooltip in most toolkits: `button described
   "Delete the row"` ([#702](https://github.com/diogochaves/omabox/issues/702)).
+- `press` says which text changed, not only which control: `text: "chair: 31" → "chair: 32"`, `text: new "Saved"`, eight at
+  most. A dialog it opened gives its own words too, `says: "Discard it?"`. Its last line is the verdict, `1 text changed; 8
+  controls unchanged`, where it was `8 unchanged` before a dialog's listing; a button that does nothing ends with `nothing
+  changed on the screen in 2.00s`, or with where the screen did change. More than 50 new controls are counted, not listed.
+  `--json` has `texts` and `screen`. What `--text -` or a password field was given is in none of it. A box started by an
+  older omabox says `(text not compared)` ([#701](https://github.com/diogochaves/omabox/issues/701)).
 
 ### Fixed
 - The `omabox-feedback` skill's `digest.py` no longer takes the app's own binary, a heredoc's lines or a quoted pattern for a

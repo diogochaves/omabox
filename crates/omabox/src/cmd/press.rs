@@ -14,9 +14,10 @@
 //!   Return into a field once it says it is focused (#597 step 5, rules 6-8): `text`.
 //! - Then (rule 11) the screen is let settle as --wait does, the window read again, and the
 //!   difference said by number: new, changed, gone, how many unchanged (a change of focus alone is
-//!   none); a window the app opened since, with its whole listing: `focus moved to` it, or `opened,
+//!   none); the texts beside them that changed (#701, crate::texts); a window the app opened since, with its whole listing: `focus moved to` it, or `opened,
 //!   not focused` (#649); with none, `focus moved to` a window of the box that took the focus, so too;
-//!   `closed` when the window is gone, and `focus now on` the window that has it then.
+//!   `closed` when the window is gone, and `focus now on` the window that has it then. The last line is
+//!   the verdict: how much changed, or that nothing did, on the screen either.
 //! - Once the input went out its first line is always the answer's (#602): a window that cannot be
 //!   listed after it (a page with no controls, a busy app) is `not listed after the press: WHY`, and
 //!   exit 0, since what was asked for was done.
@@ -38,6 +39,7 @@ use crate::select::select_box;
 use crate::settle::Settle;
 use crate::shell::strip_nl;
 use crate::shellnote::shell_note;
+use crate::texts::{self, Text};
 use crate::win::{box_windows, jq_r, win_select};
 use serde_json::{Value, json};
 
@@ -78,6 +80,21 @@ impl Opts {
         match &self.hide {
             Some(h) => h.line(&w),
             None => w,
+        }
+    }
+
+    /// Whether a text a window shows is hidden in what a press of T says (#701): what was given on stdin,
+    /// or went into a password field.
+    fn hides(&self, t: &Numbered) -> Box<dyn Fn(&str) -> bool + '_> {
+        if let Some(h) = &self.hide {
+            return Box::new(|s| h.text(s));
+        }
+        match &self.text {
+            Some(v) if t.c.role == "password text" => {
+                let h = Hide::new(&String::from_utf8_lossy(v));
+                Box::new(move |s| h.text(s))
+            }
+            _ => Box::new(|_| false),
         }
     }
 }
@@ -448,8 +465,58 @@ struct Focus {
     what: String,
     address: String,
     controls: Option<Vec<Numbered>>,
+    /// Its own words (#701): a message's are often the answer.
+    texts: Vec<Text>,
     /// Why that listing was cut short, when it was.
     cut: Option<String>,
+}
+
+/// The most controls an answer's text says as new, as changed, as gone, and of a window it lists: the
+/// rest is counted (`controls` and --json have them all).
+const LINES_MOST: usize = 50;
+
+/// L's first LINES_MOST, and how many more there are.
+fn capped<T>(l: &[T]) -> (&[T], usize) {
+    let n = l.len().min(LINES_MOST);
+    (&l[..n], l.len() - n)
+}
+
+/// What the screen did after the press, as the wait for it to settle saw it.
+#[derive(Debug, Clone, PartialEq)]
+enum Screen {
+    /// Nothing, in so long (`2.00s`, and what was left out of it).
+    Still(String),
+    /// It last changed there (`12,30 80x34`).
+    Changed(String),
+    /// Not watched (--after), or not to be.
+    Unknown,
+}
+
+impl Screen {
+    fn of(st: &Settle) -> Screen {
+        let t = |v: &[u8]| String::from_utf8_lossy(v).into_owned();
+        match &st.said {
+            Some((_, reason, msg)) if reason == b"nothing" => {
+                let m = t(msg);
+                Screen::Still(m.strip_prefix("nothing changed in ").unwrap_or(&m).into())
+            }
+            _ if st.changed_at.is_empty() => Screen::Unknown,
+            _ => Screen::Changed(t(&st.changed_at)),
+        }
+    }
+
+    fn json(&self) -> Value {
+        match self {
+            Screen::Still(_) => json!({"changed": false, "at": null}),
+            Screen::Changed(at) => json!({"changed": true, "at": at}),
+            Screen::Unknown => Value::Null,
+        }
+    }
+}
+
+/// N of WHAT, its plural with an s.
+fn count(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
 /// What a press answers (rule 11).
@@ -470,6 +537,9 @@ struct Answer<'a> {
     /// The app's other new windows. None: not looked at (--no-changes, a layer's control), or the box
     /// did not say.
     others: Option<Vec<Other>>,
+    /// What became of the texts beside the controls (#701). None: not compared.
+    texts: Option<texts::Diff>,
+    screen: Screen,
 }
 
 /// A value for a changed line: quoted, or `none`.
@@ -520,29 +590,42 @@ fn gone_line(g: &Numbered) -> String {
 }
 
 impl Answer<'_> {
-    /// The text: the first line, then `closed`, or the difference (`new:`, `changed:`, `gone:`, `N
-    /// unchanged`); then `focus moved to WINDOW:` (or `opened, not focused: WINDOW:`) and its listing,
-    /// and `also opened: WINDOW` for each other window the app opened.
+    /// The text: the first line, then `closed`, or the difference (`new:`, `changed:`, `gone:`, the texts'
+    /// `text:`); then `focus moved to WINDOW:` (or `opened, not focused: WINDOW:`) with its listing and
+    /// what it says, and `also opened: WINDOW` for each other window the app opened; last the verdict.
     fn text(&self) -> String {
         let mut v = vec![first_line(&self.how, self.control)];
         if self.closed == Some(true) {
             v.push("closed".into());
         }
-        if let Some(w) = &self.unread {
-            v.push(format!("not listed after the press: {w} ({UNREAD_HINT})"));
-        }
         if let Some(d) = &self.diff {
             let (before, after) = &self.cut;
+            let more = |v: &mut Vec<String>, what: &str, n: usize| {
+                if n > 0 {
+                    v.push(format!(
+                        "{what}: {n} more (omabox controls lists what is there)"
+                    ));
+                }
+            };
             if before.is_none() {
-                v.extend(d.new.iter().map(|x| format!("new: {}", controls::line(x))));
+                let (l, n) = capped(&d.new);
+                v.extend(l.iter().map(|x| format!("new: {}", controls::line(x))));
+                more(&mut v, "new", n);
             }
-            v.extend(d.changed.iter().map(|c| changed_line(c, self.after)));
+            let (l, n) = capped(&d.changed);
+            v.extend(l.iter().map(|c| changed_line(c, self.after)));
+            more(&mut v, "changed", n);
             if after.is_none() {
-                v.extend(d.gone.iter().map(|g| gone_line(g)));
+                let (l, n) = capped(&d.gone);
+                v.extend(l.iter().map(|g| gone_line(g)));
+                more(&mut v, "gone", n);
             }
-            v.push(format!("{} unchanged", d.unchanged));
+            if let Some(t) = &self.texts {
+                v.extend(t.lines());
+            }
             v.extend(self.cut_lines());
         }
+        let mut listed = false;
         if let Some(f) = &self.focus {
             let how = if f.focused {
                 "focus moved to"
@@ -555,8 +638,17 @@ impl Answer<'_> {
                     v.push(format!("focus now on {}", f.what));
                 }
                 Some(cs) => {
+                    listed = true;
                     v.push(format!("{how} {}:", f.what));
-                    v.extend(cs.iter().map(controls::line));
+                    let (l, n) = capped(cs);
+                    v.extend(l.iter().map(controls::line));
+                    if n > 0 {
+                        v.push(format!(
+                            "{n} more controls (omabox controls --window {} lists them)",
+                            f.address
+                        ));
+                    }
+                    v.extend(texts::says(&f.texts));
                     if let Some(w) = &f.cut {
                         v.push(format!("read in part: that listing was cut short ({w})"));
                     }
@@ -566,7 +658,84 @@ impl Answer<'_> {
         }
         let others = self.others.iter().flatten();
         v.extend(others.map(|w| format!("also opened: {}", w.what)));
+        v.extend(self.verdict(listed));
         v.join("\n") + "\n"
+    }
+
+    /// The last line, what a caller that keeps only that reads (#685): what changed, counted, or that
+    /// nothing did, and how many controls are the same. None: nothing was looked at (--no-changes), or
+    /// `closed` said it all (LISTED: a window's listing came after that).
+    fn verdict(&self, listed: bool) -> Option<String> {
+        if let Some(w) = &self.unread {
+            return Some(format!("not listed after the press: {w} ({UNREAD_HINT})"));
+        }
+        let mut v: Vec<String> = Vec::new();
+        if let Some(d) = &self.diff {
+            let n =
+                |n: usize, what: &str| (n > 0).then(|| format!("{} {what}", count(n, "control")));
+            v.extend(n(if self.cut.0.is_some() { 0 } else { d.new.len() }, "new"));
+            v.extend(n(d.changed.len(), "changed"));
+            v.extend(n(
+                if self.cut.1.is_some() {
+                    0
+                } else {
+                    d.gone.len()
+                },
+                "gone",
+            ));
+            if let Some(t) = self.texts.as_ref().filter(|t| !t.changes.is_empty()) {
+                v.push(format!("{} changed", count(t.changes.len(), "text")));
+            }
+        } else if self.closed == Some(true) && listed {
+            v.push("the window closed".into());
+        }
+        match &self.focus {
+            Some(f) if f.opened => {
+                let n = 1 + self.others.as_ref().map_or(0, Vec::len);
+                v.push(format!("{} opened", count(n, "window")));
+            }
+            Some(_) if self.closed != Some(true) => v.push("the focus moved".into()),
+            _ => {}
+        }
+        let Some(d) = &self.diff else {
+            return (listed && !v.is_empty()).then(|| v.join(", "));
+        };
+        let cut = self.cut.0.is_some() || self.cut.1.is_some();
+        let mut notes: Vec<String> = Vec::new();
+        if v.is_empty() {
+            // (what a read cut short did not reach, or no read compared, may have changed)
+            let what = match (&self.texts, cut) {
+                (_, true) => "no change in the part read",
+                (None, _) => "no control changed",
+                (Some(_), _) => "no control or text changed",
+            };
+            v.push(match &self.screen {
+                Screen::Still(t) => format!("nothing changed on the screen in {t}"),
+                Screen::Changed(at) => format!("{what}; the screen last changed at {at}"),
+                Screen::Unknown => what.into(),
+            });
+        }
+        match &self.texts {
+            None => notes.push("text not compared: omabox tree".into()),
+            Some(t) if t.part > 0 => notes.push(format!(
+                "{} compared only in the first 4000 characters",
+                count(t.part, "long text")
+            )),
+            _ => {}
+        }
+        if cut {
+            notes.push("read in part".into());
+        }
+        let notes = if notes.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", notes.join("; "))
+        };
+        Some(format!(
+            "{}; {} unchanged{notes}",
+            v.join(", "),
+            count(d.unchanged, "control")
+        ))
     }
 
     /// What a read cut short leaves unknown, a line for each of the two (none: both whole).
@@ -605,7 +774,7 @@ impl Answer<'_> {
         }
     }
 
-    /// The --json object: `how, control, new, changed, gone, unchanged, read, read_why, focus_moved,
+    /// The --json object: `how, control, new, changed, gone, unchanged, texts, screen, read, read_why, focus_moved,
     /// opened_not_focused, also_opened, closed` (the difference's keys null with --no-changes, once the window closed or when it was not read; `new` null
     /// too when the read before the press was cut short, `gone` when the one after was).
     fn json(&self) -> Value {
@@ -657,6 +826,7 @@ impl Answer<'_> {
                 "window": f.what,
                 "address": f.address,
                 "controls": f.controls.as_ref().map(|cs| cs.iter().map(controls::json_of).collect::<Vec<_>>()),
+                "texts": f.texts.iter().filter(|t| !t.is_title()).map(Text::json).collect::<Vec<_>>(),
                 "whole": f.controls.as_ref().map(|_| f.cut.is_none()),
             }))
         };
@@ -673,6 +843,8 @@ impl Answer<'_> {
             "changed": changed,
             "gone": gone,
             "unchanged": unchanged,
+            "texts": self.diff.as_ref().and(self.texts.as_ref()).map(|t| t.json((self.cut.0.is_some(), self.cut.1.is_some()))),
+            "screen": self.screen.json(),
             "read": read,
             "read_why": read_why,
             "focus_moved": focus(true),
@@ -773,6 +945,8 @@ fn shell_word(s: &str) -> String {
 struct Listed {
     r: Reading,
     all: Vec<Numbered>,
+    /// Its texts (#701), when they were read.
+    texts: Option<Vec<Text>>,
 }
 
 /// The controls of the window SELS picks (none: the active one) or of LAYER, read now and numbered
@@ -787,10 +961,18 @@ fn list_numbered(ctx: &mut Ctx, o: &Opts, sels: &[Vec<u8>], layer: &[u8]) -> Res
 
 /// list_numbered, the helper's words left in the Reading (press's answer says a cut read itself).
 fn list_quiet(ctx: &mut Ctx, o: &Opts, sels: &[Vec<u8>], layer: &[u8]) -> Res<Listed> {
-    let (r, listed) = cc::listing(ctx, "press", sels, layer)?;
+    let want = cc::Want {
+        texts: !o.no_changes,
+        bare: false,
+    };
+    list_as(ctx, o, sels, layer, want)
+}
+
+fn list_as(ctx: &mut Ctx, o: &Opts, sels: &[Vec<u8>], layer: &[u8], want: cc::Want) -> Res<Listed> {
+    let (r, listed, texts) = cc::listing_with(ctx, "press", sels, layer, want)?;
     let w = cc::win_of(&r);
     let all = with_numbers(ctx, o, |nb| controls::renumber(nb, &w, listed, r.whole))?;
-    Ok(Listed { r, all })
+    Ok(Listed { r, all, texts })
 }
 
 /// cc::with_numbers, the text given on stdin kept out of the file.
@@ -1207,6 +1389,7 @@ fn refused(t: &Numbered) -> Option<String> {
 fn followed(
     ctx: &mut Ctx,
     o: &Opts,
+    hides: &dyn Fn(&str) -> bool,
     (place, acted, closed): (&Place, Option<&BoxWin>, bool),
     (before, active_before): (&[BoxWin], &str),
 ) -> (Option<Focus>, Option<Vec<Other>>) {
@@ -1230,6 +1413,7 @@ fn followed(
         what: String::new(),
         address,
         controls: None,
+        texts: Vec::new(),
         cut: None,
     };
     if closed && !f.opened {
@@ -1238,8 +1422,19 @@ fn followed(
         return (Some(f), others);
     }
     let sels = [f.address.clone().into_bytes()];
-    match list_numbered(ctx, o, &sels, &[]) {
+    let want = cc::Want {
+        texts: true,
+        bare: true,
+    };
+    match list_as(ctx, o, &sels, &[], want) {
         Ok(l) => {
+            if !l.r.why.is_empty() {
+                say(cat!("press: ", l.r.why));
+            }
+            f.texts = l.texts.unwrap_or_default();
+            for t in f.texts.iter_mut().filter(|t| hides(&t.words)) {
+                t.words = crate::hide::mark(&t.words);
+            }
             f.what = o.title(String::from_utf8_lossy(&l.r.what).into_owned());
             f.cut = cut_of(&l.r);
             f.controls = Some(l.all.iter().map(|x| o.seen(x, false)).collect());
@@ -1261,7 +1456,7 @@ fn other(o: &Opts, w: &BoxWin) -> Other {
 /// The screen let settle (rule 11), as ST watched it; no change begun within --start (a window not
 /// shown, a press that changed nothing on the screen) is no wait to the timeout: listed as it is. Why
 /// it did not settle, when it did not.
-fn settled(ctx: &Ctx, mut st: Settle) -> Option<Vec<u8>> {
+fn settled(ctx: &Ctx, st: &mut Settle) -> Option<Vec<u8>> {
     let ended = tried(|| st.end(ctx, "settle", false, b""));
     let (_, reason, msg) = st.said.clone().unwrap_or_default();
     match ended {
@@ -1345,15 +1540,18 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             closed: None,
             focus: None,
             others: None,
+            texts: None,
+            screen: Screen::Unknown,
         };
         emit(&o, &a)?;
         o.sa.pause();
-        let late = st.and_then(|st| settled(ctx, st));
+        let late = st.and_then(|mut st| settled(ctx, &mut st));
         o.sa.take(ctx)?;
         return in_time(late, false);
     }
     o.sa.pause();
-    let late = st.and_then(|st| settled(ctx, st));
+    let late = st.as_mut().and_then(|st| settled(ctx, st));
+    let screen = st.as_ref().map_or(Screen::Unknown, Screen::of);
     // From here nothing ends the command before its answer (#602).
     let is_up = |ctx: &Ctx| match acted_on {
         // (its address alone may be the next window's by now: #649)
@@ -1380,17 +1578,19 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         }
     }
     let closed = up == Ok(false);
-    let (after, cut_after, unread) = match read {
-        None => (Vec::new(), None, None),
+    let (after, texts_after, cut_after, unread) = match read {
+        None => (Vec::new(), None, None, None),
         Some(Ok(l)) => {
             let cut = cut_of(&l.r);
-            (l.all, cut, None)
+            (l.all, l.texts, cut, None)
         }
-        Some(Err(why)) => (Vec::new(), None, Some(why)),
+        Some(Err(why)) => (Vec::new(), None, None, Some(why)),
     };
+    let hides = o.hides(&t);
     let (focus, others) = followed(
         ctx,
         &o,
+        &*hides,
         (&place, acted_on, closed),
         (&wins_before, &active_before),
     );
@@ -1415,17 +1615,27 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
             unchanged: d.unchanged,
         }
     });
+    // (as above: compared as read)
+    let texts = before.texts.as_ref().zip(texts_after).map(|(b, a)| {
+        let mut d = texts::diff(b, &a, (!before.r.whole, cut_after.is_some()));
+        for c in &mut d.changes {
+            c.said(&*hides);
+        }
+        d
+    });
     // What is printed now is what a later `press N` holds a number to.
     {
+        let most = if o.json { usize::MAX } else { LINES_MOST };
         let mut shown: Vec<&Numbered> = Vec::new();
         if let Some(d) = &diff {
             if before.r.whole {
-                shown.extend(d.new.iter().copied());
+                shown.extend(d.new.iter().take(most).copied());
             }
-            shown.extend(d.changed.iter().filter_map(|c| by_n(&said_after, c.n)));
+            let changed = d.changed.iter().take(most);
+            shown.extend(changed.filter_map(|c| by_n(&said_after, c.n)));
         }
         if let Some(cs) = focus.as_ref().and_then(|f| f.controls.as_ref()) {
-            shown.extend(cs.iter());
+            shown.extend(cs.iter().take(most));
         }
         if !shown.is_empty() {
             // (not recorded: said, and the answer goes out all the same)
@@ -1442,6 +1652,8 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
         closed: up.ok().map(|u| !u),
         focus,
         others,
+        texts,
+        screen,
     };
     emit(&o, &a)?;
     o.sa.take(ctx)?;
@@ -1736,9 +1948,16 @@ mod tests {
                     n: 9,
                     c: ctl("/9", "button", "OK"),
                 }]),
+                texts: vec![told("/20", "Discard it?")],
                 cut: None,
             }),
             others: Some(Vec::new()),
+            texts: Some(texts::diff(
+                &[told("/10", "chair: 31")],
+                &[told("/10", "chair: 32")],
+                (false, false),
+            )),
+            screen: Screen::Unknown,
         };
         assert_eq!(
             a.text(),
@@ -1747,9 +1966,11 @@ mod tests {
              changed: 2 combo box \"Blue\": name \"Red\" → \"Blue\"; value \"Red\" → \"Blue\"\n\
              changed: 4 check box \"Remember\": states [] → [checked]\n\
              gone: 3 button \"Extra 1\"\n\
-             1 unchanged\n\
+             text: \"chair: 31\" → \"chair: 32\"\n\
              focus moved to 0xd app \"Sure?\":\n\
-             9 button \"OK\"\n"
+             9 button \"OK\"\n\
+             says: \"Discard it?\"\n\
+             1 control new, 2 controls changed, 1 control gone, 1 text changed, the focus moved; 1 control unchanged\n"
         );
         let j = a.json();
         let keys: Vec<&String> = j.as_object().unwrap().keys().collect();
@@ -1765,6 +1986,8 @@ mod tests {
             "opened_not_focused",
             "read",
             "read_why",
+            "screen",
+            "texts",
             "unchanged",
         ];
         want.sort_unstable();
@@ -1797,7 +2020,7 @@ mod tests {
         a.focus.as_mut().unwrap().opened = true;
         assert!(
             a.text()
-                .ends_with("opened, not focused: 0xd app \"Sure?\":\n9 button \"OK\"\n")
+                .contains("\nopened, not focused: 0xd app \"Sure?\":\n9 button \"OK\"\nsays: ")
         );
         let j = a.json();
         assert_eq!(j["focus_moved"], Value::Null);
@@ -1811,7 +2034,7 @@ mod tests {
         }]);
         assert!(
             a.text()
-                .ends_with("9 button \"OK\"\nalso opened: 0xe app \"Really?\"\n")
+                .contains("says: \"Discard it?\"\nalso opened: 0xe app \"Really?\"\n1 control new")
         );
         assert_eq!(
             a.json()["also_opened"],
@@ -1826,6 +2049,7 @@ mod tests {
             ),
             focus: None,
             others: Some(Vec::new()),
+            texts: Some(texts::Diff::default()),
             ..a
         };
         assert_eq!(
@@ -1833,14 +2057,99 @@ mod tests {
             "pressed by action click: 1 button \"Add\"\n\
              changed: 2 combo box \"Blue\": name \"Red\" → \"Blue\"; value \"Red\" → \"Blue\"\n\
              changed: 4 check box \"Remember\": states [] → [checked]\n\
-             1 unchanged\n\
              read in part before the press: 1 listed now, not known to be new (stopped at 4000 nodes)\n\
-             read in part after the press: 1 listed before not reached, not known gone (its deadline)\n"
+             read in part after the press: 1 listed before not reached, not known gone (its deadline)\n\
+             2 controls changed; 1 control unchanged (read in part)\n"
         );
         let j = a.json();
         assert_eq!((&j["new"], &j["gone"]), (&Value::Null, &Value::Null));
         assert_eq!((&j["read"], &j["unchanged"]), (&json!("part"), &json!(1)));
         assert!(j["read_why"].as_str().unwrap().contains("not known gone"));
+    }
+
+    fn told(path: &str, words: &str) -> Text {
+        let o = json!({"controls": [], "texts": [{"bus": ":1.5", "path": path, "role": "label", "text": words}]});
+        texts::parse(o.to_string().as_bytes()).unwrap().1.remove(0)
+    }
+
+    #[test]
+    fn the_verdict_when_nothing_changed() {
+        let mut nb = Numbers::default();
+        let all = renumber(&mut nb, &win(), vec![ctl("/1", "button", "Add")], true);
+        let mut a = Answer {
+            how: How::default(),
+            control: &all[0],
+            diff: Some(controls::diff(&all, &all)),
+            after: &all,
+            cut: (None, None),
+            unread: None,
+            closed: Some(false),
+            focus: None,
+            others: Some(Vec::new()),
+            texts: Some(texts::Diff::default()),
+            screen: Screen::Still("2.01s".into()),
+        };
+        let last = |a: &Answer| a.text().lines().last().unwrap().to_string();
+        assert_eq!(
+            last(&a),
+            "nothing changed on the screen in 2.01s; 1 control unchanged"
+        );
+        assert_eq!(a.json()["screen"], json!({"changed": false, "at": null}));
+        a.screen = Screen::Changed("12,30 80x34".into());
+        assert_eq!(
+            last(&a),
+            "no control or text changed; the screen last changed at 12,30 80x34; 1 control unchanged"
+        );
+        a.screen = Screen::Unknown;
+        assert_eq!(last(&a), "no control or text changed; 1 control unchanged");
+        // A cut read claims nothing of what it did not reach, an older box's helper reads no text.
+        a.cut.1 = Some("its deadline".into());
+        assert_eq!(
+            last(&a),
+            "no change in the part read; 1 control unchanged (read in part)"
+        );
+        a.cut.1 = None;
+        a.texts = None;
+        assert_eq!(
+            last(&a),
+            "no control changed; 1 control unchanged (text not compared: omabox tree)"
+        );
+        assert_eq!(a.json()["texts"], Value::Null);
+        a.texts = Some(texts::Diff {
+            part: 1,
+            ..texts::Diff::default()
+        });
+        assert!(last(&a).ends_with("(1 long text compared only in the first 4000 characters)"));
+    }
+
+    #[test]
+    fn fifty_lines_of_each_and_the_rest_counted() {
+        let mut nb = Numbers::default();
+        let b = |n: usize| {
+            (0..n)
+                .map(|i| ctl(&format!("/{i}"), "button", "B"))
+                .collect()
+        };
+        let before = renumber(&mut nb, &win(), b(1), true);
+        let after = renumber(&mut nb, &win(), b(61), true);
+        let a = Answer {
+            how: How::default(),
+            control: &before[0],
+            diff: Some(controls::diff(&before, &after)),
+            after: &after,
+            cut: (None, None),
+            unread: None,
+            closed: Some(false),
+            focus: None,
+            others: None,
+            texts: None,
+            screen: Screen::Unknown,
+        };
+        let t = a.text();
+        assert_eq!(t.lines().filter(|l| l.starts_with("new: ")).count(), 51);
+        assert!(t.contains("\nnew: 10 more (omabox controls lists what is there)\n"));
+        assert!(t.contains("\n60 controls new; 1 control unchanged"));
+        assert_eq!(a.json()["new"].as_array().unwrap().len(), 60);
     }
 
     #[test]
@@ -1865,6 +2174,8 @@ mod tests {
             closed: Some(true),
             focus: None,
             others: None,
+            texts: Some(texts::Diff::default()),
+            screen: Screen::Unknown,
         };
         assert_eq!(
             a.text(),
@@ -1887,9 +2198,12 @@ mod tests {
                     n: 9,
                     c: ctl("/9", "button", "OK"),
                 }]),
+                texts: Vec::new(),
                 cut: None,
             }),
             others: Some(Vec::new()),
+            texts: Some(texts::Diff::default()),
+            screen: Screen::Unknown,
         };
         assert_eq!(
             f.text(),
@@ -1900,7 +2214,7 @@ mod tests {
         f.focus.as_mut().unwrap().opened = true;
         assert!(
             f.text()
-                .ends_with("closed\nfocus moved to 0xa app \"Calc\":\n9 button \"OK\"\n"),
+                .ends_with("closed\nfocus moved to 0xa app \"Calc\":\n9 button \"OK\"\nthe window closed, 1 window opened\n"),
             "...a window the press opened is listed"
         );
         assert_eq!(a.json()["closed"], true);
@@ -1915,6 +2229,8 @@ mod tests {
             closed: None,
             focus: None,
             others: None,
+            texts: Some(texts::Diff::default()),
+            screen: Screen::Unknown,
         };
         assert_eq!(n.text(), "pressed by action click: 3 button \"Quit\"\n");
         assert_eq!(

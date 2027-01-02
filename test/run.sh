@@ -26157,8 +26157,8 @@ PY
     j=$(ob controls -b "$B" --window "$W4" --json 2>&1)
     n=$(pn "$j" Approve)
     rc=0; out=$(ob press -b "$B" "$n" 2>&1) || rc=$?
-    check_match "GTK 4: press N (no --window): by its action, said first, then the difference" \
-      "^0 pressed by action click: $n button \"Approve\".*[0-9]+ unchanged$" "$rc $(tr '\n' ' ' <<<"$out" | sed 's/ $//')"
+    check_match "GTK 4: press N (no --window): by its action, said first, then the text that changed, the verdict last (#701)" \
+      "^0 pressed by action click: $n button \"Approve\".* text: \"count 0\" → \"count 1\" 1 text changed; [0-9]+ controls unchanged$" "$rc $(tr '\n' ' ' <<<"$out" | sed 's/ $//')"
     check "...the app counted it" count "Press GTK4" 1
     rc=0; out=$(ob press -b "$B" Approve --window "$W4" 2>&1) || rc=$?
     check_match "...press NAME --window: the same control, by its number" "^0 pressed by action click: $n button \"Approve\"" "$rc $out"
@@ -26167,7 +26167,7 @@ PY
     check_match "...a name's start (any case), --no-changes: the first line alone" "^0 pressed by action click: $n button \"Approve\"( \\[[a-z ]+\\])?\$" "$rc $out"
     check "...counted" count "Press GTK4" 3
     rc=0; out=$(ob press -b "$B" "$n" --json 2>/dev/null) || rc=$?
-    check_eq "...--json: one object, its keys" '0 ["also_opened","changed","closed","control","focus_moved","gone","how","new","opened_not_focused","read","read_why","unchanged"] action true' \
+    check_eq "...--json: one object, its keys" '0 ["also_opened","changed","closed","control","focus_moved","gone","how","new","opened_not_focused","read","read_why","screen","texts","unchanged"] action true' \
       "$rc $(jq -c 'keys' <<<"$out" 2>&1) $(jq -r '"\(.how.way) \(.control.n == '"$n"')"' <<<"$out" 2>&1)"
     check "...counted" count "Press GTK4" 4
     rc=0; out=$(ob press -b "$B" "$n" --pointer 2>&1) || rc=$?
@@ -26281,6 +26281,109 @@ QML
   check "down" ob down "$B"
 }
 
+# The texts a press changed (#701): a label beside the button, a message that came, a title, a dialog's own
+# words, in its window and as another one; nothing changed, said so, of the screen too; what went into a
+# password field, and the text before it, in no label said; a great many new controls, counted past 50.
+t_press_says() {
+  local B=$P-pry H out rc secret=Sw0rdfish7 W4='title:^Says GTK4$' WQ='title:^Says Qt$'
+  up_ok "$B" --no-shell --net isolated || { no "up" "$UP_OUT"; return; }
+  H=$(ob path -b "$B" --home)
+  one() { tr '\n' ' ' <<<"$1" | sed 's/ $//'; }
+  if python3 -c 'import gi; gi.require_version("Gtk", "4.0")' >/dev/null 2>&1; then
+    cat > "$H/says4.py" <<'PY'
+import gi
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk
+def build(app):
+    w = Gtk.ApplicationWindow(application=app, title="Says GTK4"); w.set_default_size(400, 600)
+    b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL); w.set_child(b)
+    chairs, note, rows, n = Gtk.Label(label="chair: 31"), Gtk.Label(label="x"), Gtk.Box(orientation=Gtk.Orientation.VERTICAL), [31]
+    note.set_visible(False)
+    def add():
+        n[0] += 1; chairs.set_text("chair: %d" % n[0])
+    def save(): note.set_text("Saved"); note.set_visible(True)
+    def ask():
+        d = Gtk.Window(title="Sure?", transient_for=w, modal=True)
+        v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL); v.append(Gtk.Label(label="Discard 3 changes?"))
+        ok = Gtk.Button(label="OK"); ok.connect("clicked", lambda *_: d.destroy()); v.append(ok)
+        d.set_child(v); d.present()
+    def say():
+        d = Gtk.Window(title="Word", transient_for=w); d.set_child(Gtk.Label(label="Only words here")); d.present()
+    def many():
+        for i in range(70): rows.append(Gtk.Button(label="Row %d" % i))
+    b.append(chairs)
+    for l, f in (("Add chair", add), ("Dead", lambda: None), ("Save", save), ("Ask", ask), ("Say", say), ("Many", many)):
+        x = Gtk.Button(label=l); x.connect("clicked", lambda _, f=f: f()); b.append(x)
+    p, shows = Gtk.PasswordEntry(), Gtk.Label(label="empty")
+    p.connect("changed", lambda *_: shows.set_text("it is " + p.get_text()))
+    for x in (p, shows, note, rows): b.append(x)
+    w.present()
+app = Gtk.Application(application_id="org.omabox.Says4")
+app.connect("activate", build)
+app.run(None)
+PY
+    ob run -b "$B" -d -- python3 /home/sbx/says4.py >/dev/null 2>&1
+    ob wait -b "$B" --timeout 20s window "$W4" >/dev/null
+    rc=0; out=$(ob press -b "$B" "Add chair" --window "$W4" 2>&1) || rc=$?
+    check_match "a label a press changed: old and new, then how much changed" \
+      '^0 pressed by action click: .* text: "chair: 31" → "chair: 32" 1 text changed; 7 controls unchanged$' "$rc $(one "$out")"
+    rc=0; out=$(ob press -b "$B" Dead --window "$W4" 2>&1) || rc=$?
+    check_match "a dead button: nothing changed; GTK draws the press itself, and where is said" \
+      '^0 pressed by action click: [^"]*"Dead"[^"]* (nothing changed on the screen in 2\.[0-9]+s|no control or text changed; the screen last changed at [0-9]+,[0-9]+ [0-9]+x[0-9]+); 7 controls unchanged$' "$rc $(one "$out")"
+    out=$(ob press -b "$B" Save --window "$W4" --json 2>/dev/null)
+    check_eq "a text that came, --json: new, its role; where the screen changed" '[] [{"role":"label","text":"Saved","in_view":true}] [] true' \
+      "$(jq -c '.texts.changed, .texts.new, .texts.gone, .screen.changed' <<<"$out" 2>&1 | tr '\n' ' ' | sed 's/ $//')"
+    rc=0; out=$(ob press -b "$B" Ask --window "$W4" 2>&1) || rc=$?
+    check_match "a dialog: its controls, then its own words" \
+      '"Sure\?": [0-9]+ button "OK"[^"]* says: "Discard 3 changes\?" 1 window opened; 7 controls unchanged$' "$(one "$out")"
+    ob press -b "$B" OK --window 'title:^Sure\?$' >/dev/null 2>&1
+    rc=0; out=$(ob press -b "$B" Say --window "$W4" 2>&1) || rc=$?
+    check_match "...one of words alone: said" '"Word": says: "Only words here" 1 window opened' "$(one "$out")"
+    # A password field whose label shows it: what it holds, then what it held.
+    local n; n=$(ob controls -b "$B" --window "$W4" --role 'password text' --json 2>/dev/null | jq -r '.[0].n')
+    out=$(printf %s "$secret" | ob press -b "$B" "$n" --text - 2>&1)
+    check_match "a label that shows a secret (--text -): by its length" '^text: "\(hidden: 5 characters\)" → "\(hidden: 16 characters\)"$' "$(grep '^text:' <<<"$out")"
+    out+=$(ob press -b "$B" "$n" --text "other-$secret" --json 2>&1)
+    out+=$(ob press -b "$B" "$n" --text third-one 2>&1)
+    check_fails "...in no output, nor as the text before, nor given with --text to a password field" grep -qE "$secret|third-one" <<<"$out"
+    out=$(ob press -b "$B" Many --window "$W4" 2>&1)
+    check_eq "70 new controls: 50 said, the rest counted" "50 new: 20 more (omabox controls lists what is there) 70 controls new; 7 controls unchanged" \
+      "$(grep -c '^new: [0-9]* button' <<<"$out") $(one "$(grep -A1 'more (omabox' <<<"$out")")"
+  else
+    skip "press: the texts of a GTK 4 window" "no python3-gobject with GTK 4 here"
+  fi
+  if ob run -b "$B" -- sh -c 'command -v qml6' >/dev/null 2>&1; then
+    cat > "$H/saysq.qml" <<'QML'
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+ApplicationWindow {
+    id: w; width: 400; height: 400; visible: true; title: "Says Qt"
+    property int n: 0
+    ColumnLayout {
+        Label { text: "count " + w.n }
+        Button { text: "Add"; onClicked: w.n++ }
+        Button { text: "Dead" }
+        Button { text: "Ask"; onClicked: dlg.open() }
+    }
+    Dialog { id: dlg; title: "Sure?"; modal: true; standardButtons: Dialog.Ok; Label { text: "Discard it?" } }
+}
+QML
+    ob run -b "$B" -d -- qml6 /home/sbx/saysq.qml >/dev/null 2>&1
+    ob wait -b "$B" --timeout 20s window "$WQ" >/dev/null
+    out=$(ob press -b "$B" Add --window "$WQ" 2>&1)
+    check_match "Qt Quick: a label a press changed" 'text: "count 0" → "count 1" 1 text changed; 3 controls unchanged$' "$(one "$out")"
+    out=$(ob press -b "$B" Dead --window "$WQ" 2>&1)
+    check_match "...a dead button: nothing changed, on the screen either, in the last line" \
+      '^nothing changed on the screen in 2\.[0-9]+s; 3 controls unchanged$' "$(tail -1 <<<"$out")"
+    out=$(ob press -b "$B" Ask --window "$WQ" 2>&1)
+    check_match "...a dialog inside the window: its words, new" 'text: new "Discard it\?"' "$(one "$out")"
+  else
+    skip "press: the texts of a Qt Quick window" "no qml6 (qt6-declarative)"
+  fi
+  check "down" ob down "$B"
+}
+
 # omabox press, a window the press opened (#649): the app's new window listed whether or not it took the
 # focus: one that opens without it (`opened, not focused`), one another app's window covers and takes
 # the focus from; one with the address a closed window had; and what stays as it was: a new window that
@@ -26360,7 +26463,7 @@ PY
   other_gone
   rc=0; out=$(ob press -b "$B" Quiet --window "$WO" 2>&1) || rc=$?
   check_match "a window opened without the focus: said so, its controls listed" \
-    '^0 pressed by action click: .*[0-9]+ unchanged opened, not focused: 0x[0-9a-f]+ .*"Quiet one": [0-9]+ button "Quiet OK"' "$rc $(one "$out")"
+    '^0 pressed by action click: .*opened, not focused: 0x[0-9a-f]+ .*"Quiet one": [0-9]+ button "Quiet OK".* 1 window opened; [0-9]+ controls unchanged $' "$rc $(one "$out")"
   check_fails "...no focus moved said" grep -q 'focus moved' <<<"$out"
   rc=0; out=$(ob press -b "$B" Nothing --window "$WO" 2>&1) || rc=$?
   check_fails "...a press after it, the window still open: not said again" grep -qE 'opened, not focused|focus moved' <<<"$out"
@@ -26398,7 +26501,7 @@ PY
   three_gone() { ob hyprctl -b "$B" eval 'for _, w in ipairs(hl.get_windows()) do if w.title:match("^First ") or w.title:match("^Second ") or w.title:match("^Third ") then hl.dispatch(hl.dsp.window.close({ window = w })) end end' >/dev/null 2>&1; ob wait -b "$B" --timeout 10s window "$three" --gone >/dev/null 2>&1; }
   rc=0; out=$(ob press -b "$B" Three --window "$WO" 2>&1) || rc=$?
   check_match "three windows opened: one listed, a line for each of the others" \
-    '^0 .*focus moved to 0x[0-9a-f]+ [^ ]+ "(First|Second|Third) of three": [0-9]+ button "(First|Second|Third) OK".* also opened: 0x[0-9a-f]+ [^ ]+ "(First|Second|Third) of three" also opened: 0x[0-9a-f]+ [^ ]+ "(First|Second|Third) of three" $' "$rc $(one "$out")"
+    '^0 .*focus moved to 0x[0-9a-f]+ [^ ]+ "(First|Second|Third) of three": [0-9]+ button "(First|Second|Third) OK".* also opened: 0x[0-9a-f]+ [^ ]+ "(First|Second|Third) of three" also opened: 0x[0-9a-f]+ [^ ]+ "(First|Second|Third) of three" 3 windows opened; [0-9]+ controls unchanged $' "$rc $(one "$out")"
   check_eq "...each of the three said once" "First Second Third" "$(grep -oE '"(First|Second|Third) of three"' <<<"$out" | tr -d '"' | cut -d' ' -f1 | sort | xargs)"
   check "...they close" three_gone
   rc=0; out=$(ob press -b "$B" Three --window "$WO" --json 2>/dev/null) || rc=$?
@@ -26412,7 +26515,7 @@ PY
   # A title that holds the text given on stdin: not said there either.
   rc=0; out=$(printf %s "sk-Three-9041" | ob press -b "$B" Word --window "$WO" --text - --enter 2>&1) || rc=$?
   check_match "...titles holding a text given on stdin: two lines, the text hidden" \
-    '^0 .* also opened: 0x[0-9a-f]+ [^ ]+ "(First|Second|Third) \(hidden: 13 characters\)" also opened: 0x[0-9a-f]+ [^ ]+ "(First|Second|Third) \(hidden: 13 characters\)" $' "$rc $(one "$out")"
+    '^0 .* also opened: 0x[0-9a-f]+ [^ ]+ "(First|Second|Third) \(hidden: 13 characters\)" also opened: 0x[0-9a-f]+ [^ ]+ "(First|Second|Third) \(hidden: 13 characters\)" 1 control changed, 3 windows opened; [0-9]+ controls unchanged $' "$rc $(one "$out")"
   check_fails "...the text nowhere" grep -q 'sk-Three' <<<"$out"
   check "down" ob down "$B"
 }
@@ -26663,7 +26766,7 @@ PY
     rc=0; out=$(ob press -b "$B" Frozen --window "$W4" --enter 2>&1) || rc=$?
     check_match "...--enter on a field that takes no focus: exit 1, nothing typed" '^1 .*Frozen.*does not say it is focused.*nothing typed' "$rc $(one "$out")"
     rc=0; out=$(ob press -b "$B" Noop --window "$W4" 2>&1) || rc=$?
-    check_match "...a press that only moves focus: no changed line, all unchanged" '^0 pressed by action click: [0-9]+ button "Noop".* [0-9]+ unchanged$' "$rc $(one "$out")"
+    check_match "...a press that only moves focus: no changed line, all unchanged" '^0 pressed by action click: [0-9]+ button "Noop".* [0-9]+ controls unchanged$' "$rc $(one "$out")"
     check_fails "...nothing under changed" grep -q '^changed:' <<<"$out"
     check_match "a control outside the window: listed, out of view" '^[0-9]+ button "Deep" \(out of view\)$' "$(ob controls -b "$B" --window "$W4" --find Deep 2>&1)"
     rc=0; out=$(ob controls -b "$B" --window "$W4" --find Deep --scroll 2>&1) || rc=$?
@@ -26980,7 +27083,7 @@ PY
   ob wait -b "$B" --timeout 20s window "$WB" >/dev/null
   n=$(ob controls -b "$B" --window "$WB" --json 2>/dev/null | jq -r '[.[] | select(.name == "Last")][0].n' 2>&1)
   rc=0; out=$(ob press -b "$B" Fit --window "$WB" 2>&1) || rc=$?
-  check_match "a window under the limit: listed whole" '^0 pressed by action click: .*[0-9]+ unchanged$' "$rc $(one "$out")"
+  check_match "a window under the limit: listed whole" '^0 pressed by action click: .*[0-9]+ controls unchanged$' "$rc $(one "$out")"
   rc=0; out=$(ob wait -b "$B" --timeout 1s tree Saving --window "$WB" --gone 2>&1) || rc=$?
   check_match "wait tree --gone, its reads cut at their deadline before the text: 124, never gone" \
     '^unsatisfied: tree "Saving".* (not known gone after .*cut short|still there after .*did not answer in time).*\|124$' "$out|$rc"
@@ -33039,7 +33142,7 @@ t_gpu_shared_nvidia() {
 UNIT=(t_unit_json t_unit_frames t_unit_fd_exposed t_unit_flag_forms t_unit_exit_codes t_unit_cli_contract t_unit_tree_layer t_unit_tree_controls t_unit_ns_fds t_unit_rec_ff t_unit_gdb_crashes t_unit_home_secrets t_unit_down_jail_race t_unit_calibrate t_unit_sheet t_unit_git_dirs t_unit_on_box_kill t_unit_monitors t_unit_agent_session t_unit_orphan t_unit_clip t_unit_keys_to_box t_unit_shot_hidden t_unit_config t_unit_shot_fit t_unit_bar_seed_note t_unit_bar_filter t_unit_wait t_unit_wait_facts t_unit_pixel t_unit_gpu t_unit_cpu t_unit_pointer t_unit_window_select t_unit_guard_exec_host t_unit_guard_omarchy_shell t_unit_guard_theme_set t_unit_guard_dispatcher t_unit_layout t_unit_parse_mode t_unit_record t_unit_scene t_unit_duration t_unit_deprecated t_unit_mount_rules t_unit_refusals t_unit_run_named_dead t_unit_cli t_unit_uwsm_guard t_unit_install t_unit_host_session t_unit_guard_settings t_unit_guard_codex_merge t_unit_theme_dir t_unit_plugin_cmd t_unit_plugin_link t_unit_shell_warnings t_unit_xwayland t_unit_desk_shell t_unit_no_seed t_unit_desk_fonts t_unit_version t_unit_skill_tools t_unit_bash_changes t_unit_omarchy_contract t_unit_omarchy45 t_unit_inotifywait t_unit_monitor_add_window t_unit_signal_cleanup t_unit_capture_errors t_unit_jailed_caller t_unit_broker_side t_unit_cli_opts t_unit_skill_opts t_unit_rust_ignored t_unit_saves t_unit_host_dispatch t_unit_bench_checks t_unit_mutants
   t_unit_aquamarine t_unit_aq_runpath t_unit_theme_check t_unit_aq_worktree t_unit_setup t_unit_docs t_unit_release t_unit_package_retries t_unit_no_theme t_unit_hyprland t_unit_quickshell t_unit_registry t_unit_leak_scan t_unit_evidence t_unit_jail_policy t_unit_jail_covers t_unit_jail_paths t_unit_relay t_unit_broker_units t_unit_inspect t_unit_parallel t_unit_which t_unit_brief t_unit_run_job t_unit_replace_others t_unit_link_out t_unit_user_unit t_unit_run_cwd_note t_unit_check t_unit_standin_mounts t_unit_doctor t_unit_session_scan t_unit_desk_copy t_unit_autostart t_unit_desk_shell_lua t_unit_missing_hook t_unit_inbox_refusals)
 BOX=(t_leak_control t_home_ram t_home_ram_interactive t_cli_up t_run_options t_run_stdio t_main t_plain t_plain_clean t_plain_auto t_plain_shell t_plain_profile t_plain_dms t_shell_qtext t_desk_home t_desk_autoreload t_desk_permissions t_desk_home_standin t_desk_home_linked t_desk_dms t_desk_waybar t_desk_source t_up_pkg t_pkg_stamp t_pkg_prune t_aur_build t_aur_recipe t_aur_home t_aur_out t_aur_needs t_pkg_caches t_pkg_tools t_tools_ns t_look_pkg t_check_pkg t_desk_copy t_desk_idle_links t_desk_lua t_desk_omarchy t_desk_wallpaper t_desk_shell_slot t_desk_idle t_desk_refusals t_window t_window_resizing t_window_size t_window_fullscreen t_anr t_scene t_scene_show t_json t_keys_to_box t_keys_layer t_wait_facts t_click_layer t_in_changed t_wait_since t_pointer t_pixel t_burst t_changed t_shot_fit t_output t_output_nvidia t_gdb t_gdb_app_crash t_cpu t_wait t_replace t_look t_look_box t_page_driver t_jobs t_dbus_user_app t_tree t_wait_tree t_tree_webkit t_run_splash t_run_wait_closed t_run_wait_closed_menu t_click_find t_tray t_tree_layer t_agent_session t_mode_lock t_new t_keys t_peek t_peek_monitors t_peek_take t_ask t_guard t_special_ws t_conf_host t_uwsm_app t_widget t_widget_list t_widget_mark t_monitors t_monitors_nvidia t_record_layout t_record_layout_nvidia t_record_edges t_record_input t_record_hold t_record_frames_log t_frames t_frames_nvidia t_gpu_shared t_record_shared t_handover t_vulkan_nvidia t_gpu_shared_nvidia t_audio t_polkit t_monitors_turned t_monitors_turned_nvidia t_monitors_window t_monitors_wait t_monitors_wait_nvidia t_scale t_scale_nvidia t_no_pointer t_no_pointer_nvidia t_cursor_hw_nvidia t_throwaway t_throwaway_home t_home_ram_run t_throwaway_killed t_throwaway_term t_throwaway_dead t_isolated t_isolated_addr t_connected t_net_host t_protect_ports t_protect_ports_ns t_seat_check t_mount_replaced t_helpers_replaced t_proto_error t_host_paths t_run_other_repo t_jail_held t_jail_record t_jail_recipe t_ports t_isolated_no_pidfile t_up_killed t_orphan t_idle t_reap_race t_reaper_kept t_caller_fds t_run_idle t_log_rolling t_cmdlog t_cmdlog_secrets t_log_missing t_wait_log t_notifications t_file_transfer t_stock_bar t_saves t_save_killed t_save_paused t_diff t_wait_tree_diff t_find_image t_wait_blink t_record_sheet_frames t_record_links t_dnd_dock t_fixture t_drag_dnd t_shot_grid t_shot_layer t_system_dirs
-  t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_same_title t_tree_same_title_open t_tree_qt_log t_read_processes t_tree_cuts t_tree_long_text t_tree_absent t_tree_password t_controls t_controls_choice t_controls_cmd t_act t_press t_press_opened t_shot_after t_press_text t_press_more t_press_answers t_press_reach t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_bar t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_seed_unloaded t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_hyprland_folder_libs t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_up_dies t_stock)
+  t_clip t_systemd t_omarchy_restart t_own_processes t_config_kept t_autoreload t_keys_down_up t_held_keys t_keys_held_text t_tree_popups t_tree_same_title t_tree_same_title_open t_tree_qt_log t_read_processes t_tree_cuts t_tree_long_text t_tree_absent t_tree_password t_controls t_controls_choice t_controls_cmd t_act t_press t_press_says t_press_opened t_shot_after t_press_text t_press_more t_press_answers t_press_reach t_tree_scaled_web t_up_again t_theme_dir t_theme t_theme_links t_desk_backgrounds t_plugin_check t_plugin_bar t_plugin_hosted t_desk_shell t_no_seed t_desk_fonts t_seed_unloaded t_user_hypr t_hypr_notify t_hypr_old_dispatch t_plugin_link t_plugin_add t_submap_release t_setup_prompts t_omarchy_tree t_lock t_hostile t_hostile_reads t_race t_failed_up t_up_software t_hung t_shell_crash t_shell_other_crash t_shell_hung t_shell_restart_race t_shell_restart_dup t_up_aborted t_up_signals t_up_signals_window t_extensions_secret t_hyprland_dies t_hyprland_crash t_pasta_dies t_other_userns t_no_new_privs t_no_shell t_hyprland t_hyprland_folder t_hyprland_folder_libs t_quickshell t_no_git_identity t_git_worktree t_up_cwd_unreadable t_stale_pid t_home_sweep t_jail t_jail_down_race t_inspect t_which t_pid t_cli_box t_brief t_link_out t_run_cwd t_user_drive t_clean t_check t_check_only t_check_proof t_doctor_smoke t_up_dies t_stock)
 
 # The tests of what only Omarchy has (#247): its shell, bar and widget, plugins, themes, the desk's
 # look, its Hyprland modules. Where Omarchy is not (omarchy_here) every box is plain and refuses what

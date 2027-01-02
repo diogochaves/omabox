@@ -169,7 +169,8 @@ its list of names, paths, windows and times, `--env`'s and `--detail`'s as their
 its length; a hidden value is taken out of the error line too.
 
 A text given to `press --text -` on stdin is in no output, error, log or record of that call but as
-its length, also where the app copies it (`hide.rs`, finding 939); `controls.json` keeps no field's
+its length, also where the app copies it (`hide.rs`, finding 939), a label it changed among them (#701: nor is
+what goes into a password field any other way); `controls.json` keeps no field's
 value. A jailed caller's lines, the broker's refusals of its calls among them, go only into the logs
 of its own jail's boxes, never the user's or another jail's, and a name a jail merely typed gets no
 log.
@@ -246,6 +247,7 @@ says only that such a field's text changed (#586).
   providers' token shapes and JWTs, a URL's password or key, ordinary desktop lines let in),
   `names_refused`);
 - `t_plain` (no Omarchy look in a plain box's HOME);
+- `t_press_says` (a label that shows what a password field was given: now, and after the next one);
 - `t_press_answers` (`press --text -` into plain fields: the outputs, `controls.json`, the log; on a
   combo box: no command line), `t_cmdlog_secrets` (`keys -t`, `--env`, `--pass`, `--accept` and an
   unknown option's values planted, none in the box dir, its HOME or the log), `cmdlog.rs`'s

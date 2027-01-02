@@ -113,9 +113,13 @@ Sections:
   `--name 3`). Its first line says
   which way it went: `pressed by action click: 12 button "Approve"`, `selected: ...` (a row),
   `clicked at X,Y: ...` (no action to take, or `--pointer`). Then what changed, by number: `new:`,
-  `changed:` (old -> new), `gone:`, `N unchanged`, `focus moved to WINDOW:` with its listing (a
+  `changed:` (old -> new), `gone:`, `text: "chair: 31" → "chair: 32"` (a label's, eight at most; `text: new
+  "Saved"`), `focus moved to WINDOW:` with its listing and its words, `says: "Discard it?"` (a
   dialog of its own; `opened, not focused: WINDOW:` for one its app opened without the focus, or that
   another app's window took it from: it is there, waiting; of several one is listed, each other one a line, `also opened: WINDOW`), or `closed`.
+  The last line is the verdict: `1 text changed; 8 controls unchanged`, or `nothing changed on the screen in
+  2.00s; ...`, so a test needs no second look; `the screen last changed at X,Y WxH` with no control or text
+  changed: a focus ring, or something only a shot shows.
   `read in part ...` (over 4000 nodes, a busy app): what was not
   reached is not said as new or gone, and may still be there. `not listed after the press: WHY` (a
   page with no controls, a busy app): exit 0, it was pressed: look, never press again. A number whose control is gone, or whose name or row is no longer what was printed, is
