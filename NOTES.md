@@ -19225,7 +19225,9 @@ from them.
     under 10 ms, its PNG ~55, the scaling of --fit ~60 more (a Lanczos filter over every pixel), so --fit halved the pace.
     - 14 frames back to back, before and after: whole screen 0.07 s apart and 0.01; --fit 900 0.13 and 0.01; a 3416x1416 window
       with --fit 0.19 and 0.01; 60 frames with --fit 900 0.14 and 0.04, the pace four threads draw at once the held ones fill up.
-    - Frames not yet out are held up to 256 MiB (13 of that screen; the tool peaks at 355 MB); past it the taking waits. The
+    - Frames not yet out are held up to 256 MiB (12 or 13 of that screen; the tool peaks at 355 MB), counted in bytes as
+      they are, a PNG in place of its frame once drawn; past it the taking waits, and one bigger than that is held alone. (Counted
+      in frames of the first one's size, a window that grew from 200x100 to 1900x1000 had the tool at 515 MB.) The
       buffers are swapped with the drawers', not copied. The drawers run at nice 10: what is filmed goes first.
     - Back to back is now so fast that 14 frames of a large screen are over in 0.15 s: to cover a transition, give --every.
     - The tool says `taken 1` before the first PNG, and --after's action starts there: on the PNG it would start frames late.
@@ -19239,6 +19241,7 @@ from them.
     - Seen right in dwindle, scrolling and master, on a hidden and a special workspace. In master a new window takes the
       first place and moves the others round: after it closes, each tile not where it was is swapped with the one in it.
     - A window opened or swapped under a fullscreen or maximized one takes it out of that: unset before, set again after.
+      Two can be in it at once by `fullscreen_state`, and `fullscreen`'s set on one takes the other out: each is given its state back.
     - The placeholder ends when its stdin closes, so with omabox however that ends. Only a KILL leaves the window floating.
     - *Rejected*: building the dwindle tree again from the rectangles (one layout only, every window floated on the way).
 
