@@ -14,7 +14,10 @@
 # guard's directory is off PATH and this is not reached; omabox's own hyprctl skips it (host.rs).
 r=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 what="" opts=1 batch=""
+size=""
 for a in "$@"; do
+  # (asked for the screen's size: a box can have it, #718; a batch or a dispatch's word may match too, no harm)
+  case $a in monitors|"monitors "*) size=" A box at the desk's size and rate: omabox up --size host." ;; esac
   if [ -n "$opts" ]; then
     case $a in
       --) opts=""; continue ;;
@@ -24,7 +27,7 @@ for a in "$@"; do
     esac
   fi
 done
-next="For a box's Hyprland: omabox hyprctl -b BOX ... Only when the user asked for their real desktop: omabox host -- hyprctl ..."
+next="For a box's Hyprland: omabox hyprctl -b BOX ... Only when the user asked for their real desktop: omabox host -- hyprctl ...$size"
 if [ -n "$what" ]; then
   echo "omabox guard: not running hyprctl $what here: from this shell it reaches the user's desktop (their Hyprland, not a box's). $next" >&2
   exit 4

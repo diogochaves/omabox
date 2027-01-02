@@ -641,7 +641,12 @@ fn parse(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<Opts> {
                         }
                     }
                 } else {
-                    return Err(unexpected(ctx, cat!("record ", o.sub), x, ""));
+                    let hint = if o.sub == b"start" {
+                        "(the file goes after -o: omabox record start -o FILE.mp4)"
+                    } else {
+                        ""
+                    };
+                    return Err(unexpected(ctx, cat!("record ", o.sub), x, hint));
                 }
             }
         }

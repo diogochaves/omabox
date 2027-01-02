@@ -1306,6 +1306,15 @@ t_unit_exit_codes() {
   check_eq "...a word agents try, the command for it: layers" \
     "omabox: unknown command: layers (layers is: omabox hyprctl layers; one layer's items: omabox tree --layer NAMESPACE) (omabox help lists the commands and their options)" "$(ob layers 2>&1)"
   check_match "...notify" "unknown command: notify \(notify is: omabox run -- notify-send TITLE BODY; what was sent: omabox log notifications\)" "$(ob notify x 2>&1)"
+  # #690: the first guesses of agents that got no hint, or a wrong one.
+  check_match "...hover and move: the pointer's move" "hover is: omabox pointer --window SEL -- move X Y.*move is: the pointer: omabox pointer --window SEL -- move X Y" \
+    "$(ob hover 5 5 2>&1 | tr -d '\n'; ob move 5 5 2>&1)"
+  check_match "...resize" "resize is: omabox window --window SEL --size WxH\)" "$(ob resize --size 800x600 2>&1)"
+  check_match "...theme, not tree" "theme is: omabox run -- omarchy-theme-set NAME, .*up --theme NAME\)" "$(ob theme 2>&1)"
+  check_match "...up --name: the name goes bare" "up: unknown option --name \(the name goes bare: omabox up NAME\)" "$(ob up --name "$P-x" 2>&1)"
+  check_match "...--name elsewhere is -b, not --home" "path: unknown option --name \(a box goes with -b: -b NAME\)" "$(ob path --home --name "$P-x" 2>&1)"
+  check_match "...pointer's options after its first word" "pointer: --window goes before the sequence: omabox pointer --window SEL -- move X Y" "$(ob pointer move --window app 5 5 2>&1)"
+  check_match "...record start FILE: -o" "record start: unexpected turn.mp4 \(the file goes after -o: omabox record start -o FILE.mp4\)" "$(ob record start turn.mp4 2>&1)"
   check_eq "look with no kind: the look it was meant as" \
     "omabox: look: app, plugin, theme or page, got hello: omabox look app -- python3 hello.py (omabox help look)|2" \
     "$(ob look hello -- python3 hello.py 2>&1 | tr -d '\n'; echo "|${PIPESTATUS[0]}")"
@@ -1402,6 +1411,8 @@ t_unit_exit_codes() {
   check_match "...one past 40 characters too" "write $(printf 'a%.0s' {1..40})" "$(ob windows -b "$(printf 'a%.0s' {1..41})" 2>&1)"
   check_match "a box's name where no word goes: -b named (E4)" "windows: unexpected e4box \(box 'e4box'\? a box goes with -b: -b e4box\)" \
     "$(mkdir -p "$TMP/bx/omabox/e4box"; XDG_RUNTIME_DIR=$TMP/bx "$CLI" windows e4box 2>&1)"
+  check_match "...run BOX -d -- CMD: refused before a throwaway box starts, run's 125 (#690)" "^omabox: run: unexpected e4box \(box 'e4box'\? a box goes with -b: -b e4box\).*"$'\n'"125$" \
+    "$(XDG_RUNTIME_DIR=$TMP/bx "$CLI" run e4box -d -- foot 2>&1; echo $?)"
   check_match "keys with nothing to send: by example (E8)" "keys: nothing to send: a combo \(keys super\+space\), text \(keys -t hello\)" "$(ob keys 2>&1)"
   check_match "--mod with no modifier: the command, and the list (E15, E17)" "^omabox: click: --mod: '' is not a modifier \(super, ctrl, shift, alt, altgr\)" "$(ob click --mod + 1 1 2>&1)"
   check_match "config with three words: what goes there (E6)" "config: one KEY and a VALUE at most, got 3 words \(keys: workspace" "$(ob config a b c 2>&1)"
@@ -10337,7 +10348,10 @@ t_stock_bar() {
   mkdir -p "$d/desk"
   jq '.bar.position = "left"' /usr/share/omarchy/config/omarchy/shell.json > "$d/desk/shell.json"
   printf '[font]\nbase-size = 14\n\n[bar]\nicon-canvas = 20\n' > "$d/desk/shell.toml"
-  out=$(OMABOX_DESK_CONFIG=$d/desk ob up "$B" --no-shell 2>&1) || { no "up on a fake desk" "$out"; return; }
+  out=$(OMABOX_DESK_CONFIG=$d/desk ob up "$B" --no-shell 2>&1) || { no "up --no-shell on a fake desk" "$out"; return; }
+  check_fails "up --no-shell: nothing said of a bar the box has not (#715)" grep -q "seeded the bar" <<<"$out"
+  ob down "$B" >/dev/null 2>&1
+  out=$(OMABOX_DESK_CONFIG=$d/desk ob up "$B" 2>&1) || { no "up on a fake desk" "$out"; return; }
   check_match "up says the bar is the desk's, by name, and how to get Omarchy's" \
     "up: seeded the bar from $d/desk: its shell.json layout and shell.toml \\[font\\], \\[bar\\] \\(--stock-bar starts from Omarchy's default\\)" "$out"
   check_eq "...the box has the desk's bar and shell.toml" "left 20" \
@@ -23629,6 +23643,9 @@ t_unit_guard_exec_host() {
       "Couldn't connect to $hrt/hypr/omabox-guard/\.socket\.sock\. \(4\)
 omabox guard: hyprctl reaches no Hyprland from this shell .*omabox hyprctl -b BOX .*omabox host -- hyprctl .*
 rc=4$" "$ho"
+    check_match "...for monitors, a box of the desk's size too (#718)" "omabox host -- hyprctl \.\.\. A box at the desk's size and rate: omabox up --size host\." \
+      "$(env XDG_RUNTIME_DIR="$hrt" "$CLI" guard exec -- hyprctl monitors -j 2>&1)"
+    check_fails "...and for no other request" grep -q "size host" <<<"$ho"
     check_eq "...a signature set by hand is not caught (the guard is not a boundary)" '{"tag": "stand-in"}' \
       "$(env XDG_RUNTIME_DIR="$hrt" "$CLI" guard exec -- env HYPRLAND_INSTANCE_SIGNATURE="$hsig" hyprctl -j version 2>&1)"
   else

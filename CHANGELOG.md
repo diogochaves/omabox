@@ -5,11 +5,19 @@ share one version (`omabox --version`). Update: [docs/install.md](docs/install.m
 
 ## Unreleased
 
+### Changed
+- First guesses that got no hint, or a wrong one, name the command that does it: `hover`, `move`, `resize`, `theme`,
+  `up --name`, `--name` for `-b`, `record start FILE`, `pointer move --window`. `omabox run BOX -d -- CMD` is refused before a
+  throwaway box starts ([#690](https://github.com/diogochaves/omabox/issues/690)).
+- The guard's answer to `hyprctl monitors` names `omabox up --size host`, a box at the desk's size and rate
+  ([#718](https://github.com/diogochaves/omabox/issues/718)).
+
 ### Fixed
 - The `omabox-feedback` skill's `digest.py` no longer takes the app's own binary, a heredoc's lines or a quoted pattern for a
   script that drives omabox, and keeps every command omabox answered, one through a variable or a function too. A refusal
   such as `omabox: up: unknown option --name` and an `unsatisfied: ` wait count as failed, and a long command that is cut
   keeps its omabox lines ([#693](https://github.com/diogochaves/omabox/issues/693)).
+- `up --no-shell` no longer says it seeded a bar ([#715](https://github.com/diogochaves/omabox/issues/715)).
 
 ## 1.22.0 — 2026-12-31
 

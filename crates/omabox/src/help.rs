@@ -260,6 +260,19 @@ const ALIASES: &[(&str, &str)] = &[
     ("list", "omabox ls"),
     ("logs", "omabox log"),
     ("eval", "omabox lua EXPR"),
+    (
+        "hover",
+        "omabox pointer --window SEL -- move X Y; without --window, the screen's X Y",
+    ),
+    (
+        "move",
+        "the pointer: omabox pointer --window SEL -- move X Y; a window: omabox help window",
+    ),
+    ("resize", "omabox window --window SEL --size WxH"),
+    (
+        "theme",
+        "omabox run -- omarchy-theme-set NAME, or a box that starts in it: omabox up --theme NAME",
+    ),
 ];
 
 /// The command for word C when it is one of ALIASES: " (C is: omabox ...)", else empty.

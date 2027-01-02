@@ -74,6 +74,19 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
     if !inp.is_empty() && !sels.is_empty() {
         return Err(ctx.die("pointer: --in or --window, not both"));
     }
+    // An option of omabox's after the tool's first word (`pointer move --window app X Y`, #690).
+    if let Some(o) = rest.iter().find(|a| {
+        matches!(
+            a.as_slice(),
+            b"-b" | b"--box" | b"--in" | b"-w" | b"--window" | b"--active" | b"--glide" | b"--mod"
+        )
+    }) {
+        return Err(ctx.die(cat!(
+            "pointer: ",
+            o,
+            " goes before the sequence: omabox pointer --window SEL -- move X Y"
+        )));
+    }
     if rest.iter().any(|a| a == b"--hold") {
         return Err(ctx.die(
             "pointer: --hold is omabox's own (it never returns); to keep a button down: down, move ..., up (or omabox drag)",

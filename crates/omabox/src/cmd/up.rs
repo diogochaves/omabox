@@ -2416,6 +2416,7 @@ fn up_opt_hint(opt: &[u8]) -> &'static str {
         b"--config" | b"--hypr-config" | b"--hyprland-config" => {
             "(a box's Hyprland runs a Lua config of its own: once it is up, omabox lua 'hl.config({ general = { gaps_out = 40 } })' sets an option, read back with omabox hyprctl getoption general:gaps_out; omabox help lua)"
         }
+        b"--name" => "(the name goes bare: omabox up NAME)",
         _ => "",
     }
 }
@@ -2434,6 +2435,7 @@ mod tests {
             "{c}"
         );
         assert_eq!(up_opt_hint(b"--config"), c);
+        assert!(up_opt_hint(b"--name=demo").contains("omabox up NAME"));
         assert_eq!(up_opt_hint(b"--nope"), "");
     }
 

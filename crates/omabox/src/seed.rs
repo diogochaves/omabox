@@ -237,6 +237,8 @@ pub struct SeedPlan {
     pub from: bool,
     /// STOCK_BAR (--stock-bar, or --clean without --keep bar): Omarchy's shell.json, no shell.toml.
     pub stock_bar: bool,
+    /// NO_SHELL (--no-shell): no bar in the box, so nothing said of where it came from (#715).
+    pub no_shell: bool,
     /// DESK_SHELL (--desk-shell, #206), DESK (desk_config's folder, resolved), DESK_SHOWN (how it is
     /// said) and DESK_IDS (the desk's plugins in PLUGINS).
     pub desk_shell: bool,
@@ -2316,7 +2318,7 @@ fn seed_home_look(ctx: &Ctx, plan: &SeedPlan, h: &[u8]) -> Res<Vec<u8>> {
             }
             None => write(ctx, &sjf, EMPTY_SHELL)?,
         }
-        if !plan.stock_bar {
+        if !plan.stock_bar && !plan.no_shell {
             bar_seed_note(&desk_dir(), &plan.omarchy, &ids, notify, &pagers);
         }
     }

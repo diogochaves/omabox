@@ -392,6 +392,11 @@ impl Ctx {
     pub fn in_boxes(&self, rel: impl AsRef<[u8]>) -> std::path::PathBuf {
         crate::shell::path(&cat!(self.boxes, "/", rel))
     }
+
+    /// W is the name of a box there is (up or down with its folder left).
+    pub fn names_box(&self, w: &[u8]) -> bool {
+        crate::shell::re_match("^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$", w) && self.in_boxes(w).is_dir()
+    }
 }
 
 /// omarchy_too_old WHAT INSTALLED (#312): why an Omarchy box cannot run on WHAT (as

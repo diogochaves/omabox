@@ -954,6 +954,7 @@ fn seed_plan(u: &Up) -> crate::seed::SeedPlan {
     crate::seed::SeedPlan {
         from: !u.from.is_empty(),
         stock_bar: u.stock_bar,
+        no_shell: !u.shell,
         desk_shell: u.desk_shell,
         desk: u.desk.clone(),
         desk_shown: u.desk_shown.clone(),

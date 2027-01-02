@@ -269,7 +269,13 @@ pub fn run(ctx: &mut Ctx, args: &[Vec<u8>]) -> Res<()> {
                     "(the command goes after --; --interactive is up's only)",
                 ));
             }
-            _ => break,
+            _ => {
+                // (`run demo -d -- foot`, demo a box: not a throwaway box running "demo", #690)
+                if ctx.names_box(a) && args[i + 1..].iter().any(|w| w == b"--") {
+                    return Err(crate::args::unexpected(ctx, "run", a, ""));
+                }
+                break;
+            }
         }
         i += 1;
     }

@@ -290,6 +290,8 @@ pub fn unknown_opt_hint(ctx: &Ctx, label: &str, opt: &[u8], hint: &str) -> Exit 
     let word = String::from_utf8_lossy(opt.split(|&c| c == b'=').next().unwrap_or_default());
     let (near, hint) = if known.contains(&"--ro-bind") && MOUNT_WORDS.contains(&&*word) {
         (RO_BIND_HINT.to_string(), "")
+    } else if word == "--name" && hint.is_empty() && known.contains(&"-b") {
+        (" (a box goes with -b: -b NAME)".to_string(), "")
     } else {
         (did_you_mean(&word, &known), hint)
     };
@@ -324,7 +326,7 @@ pub fn unknown_word(
 /// goes with -b (audit E4).
 pub fn unexpected(ctx: &Ctx, label: impl AsRef<[u8]>, w: &[u8], hint: &str) -> Exit {
     let mut why = hint.as_bytes().to_vec();
-    if crate::shell::re_match("^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$", w) && ctx.in_boxes(w).is_dir() {
+    if ctx.names_box(w) {
         why = cat!("(box '", w, "'? a box goes with -b: -b ", w, ")");
     }
     let sep: &[u8] = if why.is_empty() { b"" } else { b" " };
